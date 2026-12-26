@@ -65,6 +65,13 @@ class TestIncludeMetrics:
         assert by_id["db-edit"].metrics["dl"]["lastBy"] == "alice"
         assert "lastBy" not in by_id["db-read"].metrics["dl"]
 
+    def test_a_failed_read_leaves_metrics_out_and_never_reports_zeros(self, listing, monkeypatch):
+        error = svc.UsageMetricsReadError("down")
+        monkeypatch.setattr(svc, "database_metrics_for", MagicMock(side_effect=error))
+        result = svc.get_databases({"includeMetrics": "true"}, claims_and_roles=AUTHENTICATED)
+        assert len(result.Items) == 2
+        assert all(item.metrics is None for item in result.Items)
+
     def test_a_false_flag_reads_nothing(self, listing):
         svc.get_databases({"includeMetrics": "false"}, claims_and_roles=AUTHENTICATED)
         listing.assert_not_called()

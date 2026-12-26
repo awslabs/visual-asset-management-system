@@ -73,8 +73,20 @@ class TestBatchRead:
         rows = read.batch_get_rows([("A#db#a1", "#A"), ("A#db#a2", "#A")])
         assert set(rows) == {("A#db#a1", "#A"), ("A#db#a2", "#A")}
 
-    def test_a_failed_read_leaves_the_rows_out_and_never_raises(self, monkeypatch):
+    def test_a_failed_read_raises_and_is_not_zero(self, monkeypatch):
         self._resource(monkeypatch, [RuntimeError("throttled")])
+        with pytest.raises(read.UsageMetricsReadError):
+            read.batch_get_rows([("A#db#a1", "#A")])
+
+    def test_keys_left_unprocessed_after_the_retries_raise(self, monkeypatch):
+        leftover = {"Responses": {"usage-table": []},
+                    "UnprocessedKeys": {"usage-table": {"Keys": [{"pk": "A#db#a1", "sk": "#A"}]}}}
+        self._resource(monkeypatch, [leftover] * 3)
+        with pytest.raises(read.UsageMetricsReadError):
+            read.batch_get_rows([("A#db#a1", "#A")])
+
+    def test_a_missing_row_is_absent_not_an_error(self, monkeypatch):
+        self._resource(monkeypatch, [{"Responses": {"usage-table": []}}])
         assert read.batch_get_rows([("A#db#a1", "#A")]) == {}
 
     def test_asset_metrics_for_reads_zero_for_a_missing_row(self, monkeypatch):

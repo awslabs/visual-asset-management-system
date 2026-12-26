@@ -25,6 +25,11 @@ from customLogging.logger import safeLogger
 
 logger = safeLogger()
 
+class UsageMetricsReadError(Exception):
+    """The counters could not be read (a failed or throttled batch, or keys left unprocessed). A caller
+    returns an error or leaves `metrics` out; it never reports the rows it could not read as zero."""
+
+
 BATCH_GET_LIMIT = 100
 BATCH_GET_RETRIES = 3
 
@@ -85,8 +90,9 @@ def serialize_entity_metrics(item: Optional[Dict[str, Any]], entity: str,
 
 
 def batch_get_rows(keys: Iterable[Tuple[str, str]]) -> Dict[Tuple[str, str], Dict[str, Any]]:
-    """Read counter rows by (pk, sk), 100 keys per call, unprocessed keys retried a few times.
-    Best effort: rows that cannot be read are left out, which reads as zero. Never raises."""
+    """Read counter rows by (pk, sk), 100 keys per call, unprocessed keys retried a few times. A row that
+    does not exist is absent from the result (it reads zero). Raises `UsageMetricsReadError` when a read
+    fails or keys stay unprocessed, so a failed read is never mistaken for zero."""
     unique: List[Tuple[str, str]] = list(dict.fromkeys(keys))
     found: Dict[Tuple[str, str], Dict[str, Any]] = {}
     name = table_name()
@@ -99,10 +105,13 @@ def batch_get_rows(keys: Iterable[Tuple[str, str]]) -> Dict[Tuple[str, str], Dic
                 response = _resource().batch_get_item(RequestItems={name: {"Keys": pending}})
             except Exception as error:
                 logger.warning(f"Usage metrics batch read failed ({type(error).__name__})")
-                break
+                raise UsageMetricsReadError("usage metrics read failed") from error
             for row in response.get("Responses", {}).get(name, []):
                 found[(row["pk"], row["sk"])] = row
             pending = response.get("UnprocessedKeys", {}).get(name, {}).get("Keys", [])
+        if pending:
+            logger.warning("Usage metrics batch read left keys unprocessed")
+            raise UsageMetricsReadError("usage metrics read incomplete")
     return found
 
 
