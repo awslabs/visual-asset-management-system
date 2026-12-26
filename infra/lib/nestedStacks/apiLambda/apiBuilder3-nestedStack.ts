@@ -12,6 +12,11 @@ import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
 import { buildUsageMetricsServiceFunction } from "../../lambdaBuilder/usageMetricsFunctions";
+import {
+    buildFavoritesServiceFunction,
+    buildFavoritesCleanupFunction,
+    FAVORITES_ROUTES,
+} from "../../lambdaBuilder/favoritesFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 
@@ -76,6 +81,31 @@ export class ApiBuilder3NestedStack extends NestedStack {
             method: apigateway.HttpMethod.GET,
             registry: registry,
         });
+
+        // Favorites (#3103): the favorites API and the cleanup consumer of a permanently deleted asset.
+        const favoritesService = buildFavoritesServiceFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
+        for (const route of FAVORITES_ROUTES) {
+            attachFunctionToApi(this, favoritesService, {
+                routePath: route.routePath,
+                method: route.method,
+                registry: registry,
+            });
+        }
+        buildFavoritesCleanupFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
 
         if (Config.isAuditSearchEnabled(config)) {
             const auditLogService = buildAuditLogService(

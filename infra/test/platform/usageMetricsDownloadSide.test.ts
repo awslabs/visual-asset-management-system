@@ -155,6 +155,10 @@ describe("readers", () => {
         for (const fn of lambdas(s)) {
             if (fn.properties.Handler === AGGREGATOR) continue;
             if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
+            // The favorites service (UpdateItem, for the favorite count in its transaction) and the
+            // favorites cleanup consumer are the two other writers; test/platform/favoritesInfra.test.ts
+            // pins what each may do.
+            if (FAVORITES_WRITERS.includes(fn.properties.Handler)) continue;
             const writes = actionsOf(statementsOf(s, fn).filter(mentionsMetricsTable)).filter((a) =>
                 /Put|Update|Delete|BatchWrite/.test(a)
             );
@@ -166,11 +170,21 @@ describe("readers", () => {
     });
 });
 
+const FAVORITES_WRITERS = [
+    "handlers.usageMetrics.favoritesService.lambda_handler",
+    "handlers.usageMetrics.favoritesCleanup.lambda_handler",
+];
+
 describe("routes", () => {
-    test.each(ALL_TEMPLATES)("%s: the two metrics routes are registered", (name) => {
-        const pairs = restApiPairs(synthTemplate(name));
-        expect(pairs.has("GET /database/{databaseId}/assets/{assetId}/metrics")).toBe(true);
-        expect(pairs.has("GET /database/{databaseId}/assets/{assetId}/metrics/files")).toBe(true);
-        expect(pairs.has("GET /favorites")).toBe(false);
-    });
+    test.each(ALL_TEMPLATES)(
+        "%s: the two metrics routes and the favorites list are registered",
+        (name) => {
+            const pairs = restApiPairs(synthTemplate(name));
+            expect(pairs.has("GET /database/{databaseId}/assets/{assetId}/metrics")).toBe(true);
+            expect(pairs.has("GET /database/{databaseId}/assets/{assetId}/metrics/files")).toBe(
+                true
+            );
+            expect(pairs.has("GET /favorites")).toBe(true);
+        }
+    );
 });
