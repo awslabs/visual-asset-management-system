@@ -587,7 +587,7 @@ A star marks an asset as a favorite. Favorites are yours alone: no one else sees
 -   An asset you can no longer read is left out of your list without being named.
 -   The favorite counts of a whole database are kept up to date in the background and can be off by one for a while after a failure; an administrator can have them recomputed. After an administrator turns usage metrics off and on again, favorites of assets deleted in the meantime stay hidden but still count toward your limit until that recomputation runs.
 
-See the [Favorites API](../api/favorites.md) for the routes the web app, the CLI and integrations use.
+See the [Favorites API](../api/favorites.md) for the routes the web app, the CLI and integrations use. From the command line, `vamscli favorites add`, `remove` and `list` manage your favorites and `vamscli assets metrics` shows an asset's usage counters; see [Favorites Commands](../cli/commands/favorites.md).
 
 ## Related Topics
 

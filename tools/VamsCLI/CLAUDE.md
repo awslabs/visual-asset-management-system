@@ -37,6 +37,8 @@ tools/VamsCLI/
       auth.py                # Login, change-password, forgot-password, logout, status, refresh, set-override, routes (API route listing)
       apiKey.py              # API key management (admin: list/get/create/update/delete) + 'user' sub-group (self-service own keys)
       zip_download.py        # Download as Zip jobs (create, list, get, download, cancel, delete); the archive URL is streamed, never printed (`--verbose` shows it with its signature and token masked)
+      favorites.py           # favorites add|remove|list: the caller's own favorites, gated on FEATURE_USAGEMETRICS (#3146)
+      usage_metrics.py       # 'assets metrics' and 'file metrics' (usage counters), registered on the assets and file groups in main.py (#3146)
       assets.py              # Asset CRUD operations + lifecycle history lookup (history)
       assetsExport.py        # 'assets export' sub-command, registered on the assets group in assets.py
       asset_version.py       # Asset version management (list, get, create, update, archive, unarchive, revert)
@@ -119,7 +121,7 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, favorites
 ```
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands](#add-on-commands).
@@ -141,6 +143,8 @@ Comment and subscription cover the comments and subscriptions APIs:
 -   `comment list|get|add|update|delete` -- every command takes `-d/--database-id` and `-a/--asset-id` (two databases may hold assets with the same asset ID). `list` takes `-v/--asset-version-id` as a query filter; `add` sends the version in the body and reports the `commentId` the API generates; `get`, `update` and `delete` address a comment by its own `-c/--comment-id`
 -   `subscription create|update|delete|unsubscribe|check` -- each takes a required `-d/--database-id`, sent as `databaseId` in the body
 -   `subscription list|create|update|delete|unsubscribe|check` -- every command acts only for the signed-in user: `create` and `unsubscribe` take only the caller's own user ID (`unsubscribe` removes only that entry, through its own route), `list` and `check` show only the caller, and the API refuses `update` and `delete` with 403 for every caller
+
+Favorites and usage metrics (#3103, #3146): `favorites add|remove|list` (`commands/favorites.py`) are gated on `FEATURE_USAGEMETRICS` with `USAGE_METRICS_DISABLED_MESSAGE`. `add` and `remove` are idempotent and report `changed`; a 409 at the per-user cap is `FavoriteLimitError`; `list` shows only the caller's own favorites (`--page-size` is the API's `maxItems`, `--max-items` the CLI-side total with `--auto-paginate`). `assets metrics ASSET_ID -d DB` and `file metrics -d DB -a ASSET` (`commands/usage_metrics.py`) read the metrics routes, which deploy with or without the switch, and show `lastBy` only when the API returns it. `--include-metrics` on `database list`, `file list` and `favorites list` sends `includeMetrics=true`; each item carries `metrics`, or `null` when its counter read failed. `download_asset_file`, `download_asset_files_bulk` and `download_asset_preview` take a `download_context` keyword (`standard` is the default and is not sent; `viewer` or `preview`), and the preview fetches of `assets download` send `preview`. The download resume flag and `assets list --favorites-only` are not part of this change. The CLI and MCP versions were not rolled: no command, flag or JSON shape the MCP server uses changed.
 
 Zip-download covers the Download as Zip (prepared downloads) API:
 
