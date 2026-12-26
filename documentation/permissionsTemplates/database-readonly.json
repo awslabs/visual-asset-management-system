@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Database Read-Only",
-        "description": "Read-only access scoped to a specific database. Users can view all data types within the database and cannot modify, create, or delete anything, except that they can unsubscribe themselves from asset notifications.",
+        "description": "Read-only access scoped to a specific database. Users can view all data types within the database and cannot modify, create, or delete anything, except that they can unsubscribe themselves from asset notifications and mark assets as favorite for themselves.",
         "version": "1.0"
     },
     "variables": [
@@ -241,6 +241,33 @@
             "groupPermissions": [
                 { "action": "GET", "type": "allow" },
                 { "action": "POST", "type": "allow" },
+                { "action": "DELETE", "type": "allow" }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-favorites",
+            "description": "Allow listing the caller's own favorite assets; the list is outside the /database prefix, so it needs its own route. Each listed asset is still checked for read access",
+            "objectType": "api",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "equals", "value": "/favorites" }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-favorite",
+            "description": "Allow marking an asset as favorite and removing the mark. A favorite is a personal preference of the caller and changes no asset data; the route also needs read access to the asset. The pattern matches that one route only, whatever its path parameters are",
+            "objectType": "api",
+            "criteriaAnd": [
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/database/[^/]+/assets/[^/]+/favorite"
+                }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [
+                { "action": "PUT", "type": "allow" },
                 { "action": "DELETE", "type": "allow" }
             ]
         },

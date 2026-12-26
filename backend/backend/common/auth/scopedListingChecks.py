@@ -117,6 +117,12 @@ SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     (_ASSET + "/download/zip/{requestId}", "DELETE"): (_asset("GET"),),
     (_ASSET + "/download/zip/{requestId}/url", "POST"): (_asset("GET"),),
     (_ASSET + "/download/zip-all-users", "GET"): (_asset("GET"),),
+    # Usage metrics and favorites: the handlers check GET on the asset. A favorite is the caller's own
+    # preference, so marking and unmarking need no write on the asset.
+    (_ASSET + "/favorite", "PUT"): (_asset("GET"),),
+    (_ASSET + "/favorite", "DELETE"): (_asset("GET"),),
+    (_ASSET + "/metrics", "GET"): (_asset("GET"),),
+    (_ASSET + "/metrics/files", "GET"): (_asset("GET"),),
     # assets/assetFiles.py
     (_ASSET + "/listFiles", "GET"): (_asset("GET"),),
     (_ASSET + "/fileInfo", "GET"): (_asset("GET"),),
