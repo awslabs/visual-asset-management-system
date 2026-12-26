@@ -32,6 +32,7 @@ from common.compliance.quarantineGuard import (
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from common.usageMetricsDownloads import DOWNLOAD_CONTEXTS, CONTEXT_STANDARD, count_download
+from common.downloadEligibility import asset_relative_key
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from handlers.assets.assetVersions import (
     resolve_file_version_from_asset_version,
@@ -172,14 +173,15 @@ def _stream_is_resume(query_parameters):
     return str(query_parameters.get('isResume') or '').strip().lower() == 'true'
 
 
-def _count_stream(database_id, asset_id, raw_key, query_parameters):
+def _count_stream(database_id, asset_id, resolved_key, asset_base_key, query_parameters):
     """Usage metrics: a stream GET that issued its redirect or its body is one file delivery. The
     stream signs without a Range, so each range request is a new redirect and the read is deduplicated
     per user, file and window. HEAD never reaches this. Best effort, never raises."""
     tokens = claims_and_roles.get("tokens") or []
     if not tokens:
         return
-    count_download(database_id, asset_id, tokens[0], file_paths=[raw_key],
+    count_download(database_id, asset_id, tokens[0],
+                   file_paths=[asset_relative_key(resolved_key, asset_base_key)],
                    context=_stream_context(query_parameters) or CONTEXT_STANDARD,
                    is_resume=_stream_is_resume(query_parameters), dedupe=True)
 
@@ -418,7 +420,6 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         assetId = path_parameters.get('assetId', "")
         databaseId = path_parameters.get('databaseId', "")
         object_key = path_parameters.get('proxy', "")
-        object_key_requested = object_key  # asset-relative, as the caller sent it (the usage metrics path)
         version_id = query_parameters.get('versionId')
         asset_version_id = query_parameters.get('assetVersionId')
         asset_version_id_alias = query_parameters.get('assetVersionIdAlias')
@@ -673,7 +674,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                         }
                     )
                     
-                    _count_stream(databaseId, assetId, object_key_requested, query_parameters)
+                    _count_stream(databaseId, assetId, object_key, asset_base_key, query_parameters)
 
                     # Return 307 redirect to presigned URL
                     return {
@@ -704,7 +705,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     }
                 )
                 
-                _count_stream(databaseId, assetId, object_key_requested, query_parameters)
+                _count_stream(databaseId, assetId, object_key, asset_base_key, query_parameters)
 
                 # Extract the file data
                 file_data = s3_response['Body'].read()

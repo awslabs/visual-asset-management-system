@@ -1523,7 +1523,8 @@ def job_url(event, database_id, asset_id, request_id):
                entity_id=request_id, bytes=size, details=users)
     # USAGE METRICS: one download action per URL issued (the requester's or another user's), every
     # member a file delivery. Job creation counts nothing. Best effort; never raises.
-    count_download(database_id, asset_id, caller, file_paths=members, file_count=len(members),
+    counted = [rel if rel.startswith("/") else "/" + rel for rel in members]
+    count_download(database_id, asset_id, caller, file_paths=counted, file_count=len(members),
                    is_resume=_is_resume(event))
     return success(body={"url": url, "expiresIn": PRESIGNED_URL_TIMEOUT_SECONDS,
                          "archiveFileName": file_name, "archiveSizeBytes": size})

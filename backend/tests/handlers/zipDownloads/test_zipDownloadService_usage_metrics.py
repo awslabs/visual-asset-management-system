@@ -82,6 +82,17 @@ class TestZipCounting:
         assert response["statusCode"] == 200
         assert counter.call_args.args[2] == "bob"
 
+    def test_members_are_recorded_with_exactly_one_leading_slash(self, env, counter):
+        request_id = h.body_of(_create(env, FILE_SELECTION))["requestId"]
+        row = next(iter(env.zip.items.values()))
+        row["status"] = "SUCCEEDED"
+        env.s3.add(row["archiveKey"], size=4242, bucket=h.AUX)
+        env.s3.add("xasset1/b.glb", size=10, version="vb")
+        h.write_resolved_manifest(env, row, members=("/a.glb", "b.glb"))
+        response = _job_route(env, "POST", request_id, suffix="/url")
+        assert response["statusCode"] == 200
+        assert counter.call_args.kwargs["file_paths"] == ["/a.glb", "/b.glb"]
+
     def test_listing_and_get_count_nothing(self, env, counter):
         request_id, _row = _succeeded(env)
         _job_route(env, "GET", request_id)

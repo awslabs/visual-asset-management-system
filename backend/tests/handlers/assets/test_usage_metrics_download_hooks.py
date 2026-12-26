@@ -144,7 +144,7 @@ class TestStreamRoute:
         counter.assert_called_once()
         args, kwargs = counter.call_args
         assert args[:3] == (_DB, _ASSET, "test-user")
-        assert kwargs["file_paths"] == ["scans/pump.glb"]
+        assert kwargs["file_paths"] == ["/scans/pump.glb"]
         assert kwargs["dedupe"] is True and kwargs["context"] == "standard"
 
     def test_the_viewer_context_comes_from_the_query_string(self):

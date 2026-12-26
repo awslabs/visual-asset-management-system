@@ -18,10 +18,12 @@ from common.usageMetricsDownloads import count_download
 # Shared download-eligibility checks (asset, key, version pin, delete marker, blocklist).
 # is_file_archived and normalize_s3_path keep their historical names in this module.
 from common.downloadEligibility import (  # noqa: F401 (is_file_archived, normalize_s3_path)
+    asset_relative_key,
     check_file_eligibility,
     get_distributable_asset_context as _get_distributable_asset_context,
     is_file_archived,
     normalize_s3_path,
+    resolve_asset_file_key,
     s3_object_exists,
 )
 from handlers.authz import CasbinEnforcer
@@ -242,7 +244,15 @@ def resolve_and_sign_file_key(databaseId, assetId, asset_bucket, asset_base_key,
         logger.exception(f"Error generating presigned URL: {e}")
         raise VAMSGeneralErrorResponse(f"Error generating download URL.")
 
-def download_asset_file(databaseId, assetId, request_model):
+def counted_file_path(asset_base_key, raw_key):
+    """The one path the usage counters record for a requested file: its path in the asset with one
+    leading '/', the form the file listing reports (`relativePath`) and the aggregator keys its rows by.
+    The request's key may be that path (with or without the '/'), or the file's full key as the file
+    list gives it (what the web viewers send); all name the same file and give the same path."""
+    return asset_relative_key(resolve_asset_file_key(asset_base_key, raw_key), asset_base_key)
+
+
+def download_asset_file(databaseId, assetId, request_model, counted_paths=None):
     """Generate download URL for asset file
 
     Args:
@@ -263,6 +273,9 @@ def download_asset_file(databaseId, assetId, request_model):
         asset_version_alias=request_model.assetVersionIdAlias,
         check_quarantine_for_key=True
     )
+
+    if counted_paths is not None and request_model.key:
+        counted_paths.append(counted_file_path(asset_base_key, request_model.key))
 
     # Return response model
     return DownloadAssetResponseModel(
@@ -298,7 +311,7 @@ def estimate_bulk_response_bytes(keys):
         total += len(json.dumps(json.dumps(raw_key))) - 6
     return total
 
-def download_asset_files_bulk(databaseId, assetId, request_model):
+def download_asset_files_bulk(databaseId, assetId, request_model, counted_paths=None):
     """Generate download URLs for multiple files of the same asset
 
     Asset-level checks (existence, distributable, bucket lookup) run once;
@@ -357,6 +370,9 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
 
     successful = [f for f in file_entries if f.success]
     skipped = [f for f in file_entries if not f.success]
+    if counted_paths is not None:
+        # One path per file, however many ways or times the request named it (usage counters).
+        counted_paths.extend(dict.fromkeys(counted_file_path(asset_base_key, f.key) for f in successful))
     if not successful:
         raise VAMSGeneralErrorResponse("No download URLs could be generated for the requested files")
 
@@ -540,11 +556,12 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
         # Process download request based on type
         try:
+            counted_paths = []
             if request_model.downloadType == "assetFile":
                 if request_model.keys is not None:
-                    response = download_asset_files_bulk(database_id, asset_id, request_model)
+                    response = download_asset_files_bulk(database_id, asset_id, request_model, counted_paths)
                 else:
-                    response = download_asset_file(database_id, asset_id, request_model)
+                    response = download_asset_file(database_id, asset_id, request_model, counted_paths)
             else:  # assetPreview
                 response = download_asset_preview(database_id, asset_id, request_model)
 
@@ -581,14 +598,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             # refused request never reaches this line, and previews and resumed requests are skipped
             # inside count_download. Best effort: it never fails or delays the response past its bound.
             if request_model.downloadType == "assetFile":
-                if request_model.keys is not None:
-                    delivered = [f.key for f in (response.files or []) if f.success]
-                else:
-                    delivered = [request_model.key] if request_model.key else []
                 count_download(
                     database_id, asset_id,
                     claims_and_roles["tokens"][0],
-                    file_paths=delivered,
+                    file_paths=counted_paths,
                     context=request_model.downloadContext,
                     is_resume=request_model.isResume,
                 )
