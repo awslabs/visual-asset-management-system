@@ -117,10 +117,10 @@ def lambda_handler(event, context):
         try:
             if not asset_is_gone(*ids):
                 continue  # an archive or an unarchive: the favorites and counts stay
-            result = cleanup_asset(ids[0], ids[1], deadline)
+            counts = cleanup_asset(ids[0], ids[1], deadline)
             seen.add(ids)
-            logger.info(f"Asset cleanup finished: favoritesRemoved={result['favoritesRemoved']} "
-                        f"counterRowsDeleted={result['counterRowsDeleted']}")
+            logger.info(f"Asset cleanup finished: favoritesRemoved={counts['favoritesRemoved']} "
+                        f"counterRowsDeleted={counts['counterRowsDeleted']}")
         except OutOfTime:
             logger.warning("Asset cleanup ran out of time; the record is delivered again")
             failures.append({"itemIdentifier": record_id})

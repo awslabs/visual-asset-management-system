@@ -139,7 +139,8 @@ class TestFailures:
         table.get_item.return_value = {}
         with patch.object(module, "asset_table", table):
             assert module.asset_is_gone("db1", "asset1") is True
-        keys = [c.kwargs["Key"] for c in table.get_item.call_args_list]
-        assert keys == [{"databaseId": "db1", "assetId": "asset1"},
-                        {"databaseId": "db1#deleted", "assetId": "asset1"}]
-        assert all(c.kwargs["ConsistentRead"] is True for c in table.get_item.call_args_list)
+        calls = table.get_item.call_args_list
+        assert len(calls) == 2
+        assert calls[0].kwargs["Key"] == {"databaseId": "db1", "assetId": "asset1"}
+        assert calls[1].kwargs["Key"] == {"databaseId": "db1#deleted", "assetId": "asset1"}
+        assert calls[0].kwargs["ConsistentRead"] is True and calls[1].kwargs["ConsistentRead"] is True

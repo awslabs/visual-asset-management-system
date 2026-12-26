@@ -273,9 +273,11 @@ class TestList:
         self._setup(wired, [("db1", "asset1"), ("db1", "asset2")])
         _call(wired, LIST, asset=False)
         calls = wired.enforcer.return_value.enforce.call_args_list
-        assert [c.args[1] for c in calls] == ["GET", "GET"]
-        assert [c.args[0]["assetId"] for c in calls] == ["asset1", "asset2"]
-        assert all(c.args[0]["object__type"] == "asset" for c in calls)
+        assert len(calls) == 2
+        first, second = calls
+        assert (first.args[1], second.args[1]) == ("GET", "GET")
+        assert (first.args[0]["assetId"], second.args[0]["assetId"]) == ("asset1", "asset2")
+        assert first.args[0]["object__type"] == "asset" and second.args[0]["object__type"] == "asset"
 
     def test_a_short_page_with_a_token_is_allowed(self, wired):
         self._setup(wired, [("db1", "asset1")], readable=[])
