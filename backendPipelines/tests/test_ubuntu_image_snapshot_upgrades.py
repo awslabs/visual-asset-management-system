@@ -1,28 +1,30 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The Ubuntu GPU images upgrade glibc to a pinned version, read from one dated Ubuntu snapshot only.
+"""The Ubuntu GPU images upgrade named packages to pinned versions, read from dated Ubuntu snapshots only.
 
-The Isaac Lab training image and the GR00T image build on digest-pinned NVIDIA bases (Ubuntu 24.04 and 22.04).
-Their glibc security update is one ``RUN`` that writes a sources file holding a single
-``snapshot.ubuntu.com/ubuntu/<YYYYMMDDTHHMMSSZ> <codename>-security main`` entry and points both ``apt-get``
-commands at it alone (``-o Dir::Etc::SourceList=<file> -o Dir::Etc::SourceParts=-``), so the step contacts no
-other apt host. It selects every installed package whose source package is glibc, whatever its want flag (a
-held one included, which then stops the build, because apt changes no held package under ``-y``), installs each
-with ``--only-upgrade`` at the exact fixed version, removes the package lists, fails the build if the installed
-package names changed, and then fails it with ``dpkg --compare-versions <installed> ge <fixed>`` if one is still
-below the fix. A dated snapshot is a fixed package set, so two builds of one commit install the same packages;
-the live archive lists only its newest version, so an exact pin against it would fail once Ubuntu publishes a
-later one. This mirrors the named Amazon Linux release of the Lambda images
-(``test_lambda_image_named_release_upgrades.py``). Move a version by changing the snapshot timestamp to one that
-lists it and the version in the table below, together.
+The Isaac Lab training image, the GR00T image and the Cosmos images build on digest-pinned NVIDIA bases (Ubuntu
+24.04; GR00T 22.04). Their security update (glibc in all, shadow in the Ubuntu 24.04 ones) is one ``RUN`` that writes
+a sources file holding one ``snapshot.ubuntu.com/ubuntu/<YYYYMMDDTHHMMSSZ> <codename>-security main`` entry per
+dated snapshot and points both ``apt-get`` commands at it alone
+(``-o Dir::Etc::SourceList=<file> -o Dir::Etc::SourceParts=-``), so the step contacts no other apt host. For each
+pinned source package it selects every installed binary package built from it, whatever its want flag (a held one
+included, which then stops the build, because apt changes no held package under ``-y``), installs each with
+``--only-upgrade`` at the exact fixed version, removes the package lists, fails the build if the installed package
+names changed, and then fails it with ``dpkg --compare-versions <installed> ge <fixed>`` if one is still below the
+fix. A dated snapshot is a fixed package set, so two builds of
+one commit install the same packages; the live archive lists only its newest version, so an exact pin against it
+would fail once Ubuntu publishes a later one. This mirrors the named Amazon Linux release of the Lambda images
+(``test_lambda_image_named_release_upgrades.py``). Move a version by changing the snapshot timestamps to ones that
+list it and the version in the table below, together. A step reads more than one snapshot only when no single one
+lists every pinned version at the 7-day release age.
 
-The step is held to its exact command text, in order, with nothing between the commands: the sources entry
-written by the one ``printf``, the selection, the empty-selection guard, the package-name record, each
-``apt-get`` call up to its ``&&``, the clean-up, the package-name check and the floor loop. It fails only through
-the two known branches (``|| { ...; exit 1; }``). No option that trusts an unsigned or insecure source, skips a
-TLS check, allows a downgrade or changes a held package, and no ``|| true`` or ``exit 0``, may appear in it. No
-other instruction of the Dockerfile may change what apt reads or trusts (apt configuration, sources, keyrings).
+The step is held to its exact command text, in order, with nothing between the commands: the sources entries
+written by the one ``printf``, each selection and its empty-selection guard, the package-name record, each
+``apt-get`` call up to its ``&&``, the clean-up, the package-name check and the floor loops. It fails only through
+the known branches (``|| { ...; exit 1; }``). No option that trusts an unsigned or insecure source, skips a TLS
+check, allows a downgrade or changes a held package, and no ``|| true`` or ``exit 0``, may appear in it. No other
+instruction of the Dockerfile may change what apt reads or trusts (apt configuration, sources, keyrings).
 
 Read from each Dockerfile instruction by instruction, with continuation lines joined.
 """
@@ -34,10 +36,26 @@ import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-# Dockerfile -> (Ubuntu codename of its base, the glibc version every installed glibc package is upgraded to)
-PINNED_GLIBC = {
-    "backendPipelines/simulation/isaacLabTraining/container/Dockerfile": ("noble", "2.39-0ubuntu8.13"),
-    "backendPipelines/genAi/nvidia/gr00t/container/Dockerfile": ("jammy", "2.35-0ubuntu3.19"),
+# Dockerfile -> (Ubuntu codename of its base, the dated snapshots the step reads, in sources order, and the pins:
+# source package, the shell variable its installed binary packages are selected into, the version each is
+# upgraded to). apt takes a version from the first entry that lists it.
+# The Ubuntu 24.04 images (Isaac Lab, and the Cosmos images on their CUDA base) take the same two updates.
+NOBLE_GLIBC_AND_SHADOW = (
+    "noble",
+    ("20261224T000000Z", "20261218T000000Z"),
+    (("glibc", "pkgs", "2.39-0ubuntu8.13"), ("shadow", "shadow_pkgs", "1:4.13+dfsg1-4ubuntu3.4")),
+)
+PINNED = {
+    "backendPipelines/simulation/isaacLabTraining/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/gr00t/container/Dockerfile": (
+        "jammy",
+        ("20261218T000000Z",),
+        (("glibc", "pkgs", "2.35-0ubuntu3.19"),),
+    ),
+    "backendPipelines/genAi/nvidia/cosmos/3/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/cosmos/predict/containerv2.5/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/cosmos/reason/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/cosmos/transfer/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
 }
 
 SOURCES_FILE = "/tmp/vams-glibc-snapshot.list"
@@ -46,20 +64,11 @@ SNAPSHOT_URL = re.compile(r"https://snapshot\.ubuntu\.com/ubuntu/(\d{8}T\d{6}Z)"
 # Any URL on the snapshot host, dated or not: selects the step, so an undated one fails the dated-URL check.
 SNAPSHOT_HOST = re.compile(r"https?://snapshot\.ubuntu\.com/")
 
-SELECTION = (
-    "pkgs=\"$(dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${source:Package}\\n' "
-    "| awk 'substr($1, 2, 1) == \"i\" && $3 == \"glibc\" {print $2}')\" && "
-)
-EMPTY_SELECTION_FAILS = 'test -n "$pkgs" && '
-SHOW_SELECTION = 'echo "glibc packages: $pkgs" && '
 NAMES_BEFORE = "before=\"$(dpkg-query -W -f='${binary:Package}\\n')\" && "
 UPDATE_CALL = f"apt-get {ONLY_THE_SNAPSHOT} update && "
 # The only prefix an apt-get call may carry (the GR00T image sets it with ENV instead).
 INSTALL_ENV = "DEBIAN_FRONTEND=noninteractive "
 CLEAN = f"rm -rf /var/lib/apt/lists/* {SOURCES_FILE} && "
-NAMES_FAIL_BRANCH = '|| { echo "the glibc update changed the installed package names"; exit 1; }'
-NAMES_UNCHANGED = "{ test \"$(dpkg-query -W -f='${binary:Package}\\n')\" = \"$before\" " + NAMES_FAIL_BRANCH + "; } && "
-FLOOR_LOOP_HEAD = "for p in $pkgs; do v=\"$(dpkg-query -W -f='${Version}' \"$p\")\"; "
 
 # Options that let the step read an unsigned or insecure source, skip a TLS check, downgrade or change a held
 # package, or ignore a failure, in any spelling apt accepts (a flag, a source option or an apt option).
@@ -113,121 +122,164 @@ def _snapshot_step(relative):
     return steps[0]
 
 
-def _sources_entry(codename):
-    """The step's first command, exactly: one signed entry for the dated -security pocket, written to the file."""
+def _sources_entry(codename, snapshots):
+    """The step's first command, exactly: one signed entry per dated snapshot, -security pocket, written to the file."""
+    urls = " ".join(f'"https://snapshot.ubuntu.com/ubuntu/{stamp}"' for stamp in snapshots)
     return (
-        re.escape(
-            "RUN printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s "
-            f"{codename}-security main\\n' \""
-        )
-        + SNAPSHOT_URL.pattern
-        + re.escape(f'" > {SOURCES_FILE} && ')
+        "RUN printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s "
+        f"{codename}-security main\\n' {urls} > {SOURCES_FILE} && "
     )
 
 
-def _install_call(version):
+def _selection(source, var):
     return (
-        f"apt-get {ONLY_THE_SNAPSHOT} install -y --no-install-recommends --only-upgrade "
-        f'$(for p in $pkgs; do echo "$p={version}"; done) && '
+        f"{var}=\"$(dpkg-query -W -f='${{db:Status-Abbrev}} ${{Package}} ${{source:Package}}\\n' "
+        f"| awk 'substr($1, 2, 1) == \"i\" && $3 == \"{source}\" {{print $2}}')\" && "
     )
 
 
-def _apt_calls(version):
+def _empty_selection_fails(var):
+    return f'test -n "${var}" && '
+
+
+def _show_selection(source, var):
+    return f'echo "{source} packages: ${var}" && '
+
+
+def _selections(pins):
+    return "".join(
+        _selection(source, var) + _empty_selection_fails(var) + _show_selection(source, var)
+        for source, var, _ in pins
+    )
+
+
+def _pinned_versions(var, version):
+    return f'$(for p in ${var}; do echo "$p={version}"; done)'
+
+
+def _install_call(pins):
+    versions = " ".join(_pinned_versions(var, version) for _, var, version in pins)
+    return f"apt-get {ONLY_THE_SNAPSHOT} install -y --no-install-recommends --only-upgrade {versions} && "
+
+
+def _apt_calls(pins):
     """Both apt-get calls, each whole up to its &&, with the command before them and nothing in between."""
     return (
         re.escape(NAMES_BEFORE + UPDATE_CALL)
         + f"(?:{re.escape(INSTALL_ENV)})?"
-        + re.escape(_install_call(version) + CLEAN)
+        + re.escape(_install_call(pins) + CLEAN)
     )
+
+
+def _names_fail_branch(pins):
+    sources = " and ".join(source for source, _, _ in pins)
+    return f'|| {{ echo "the {sources} update changed the installed package names"; exit 1; }}'
+
+
+def _names_unchanged(pins):
+    return (
+        "{ test \"$(dpkg-query -W -f='${binary:Package}\\n')\" = \"$before\" " + _names_fail_branch(pins) + "; } && "
+    )
+
+
+def _floor_loop_head(var):
+    return f"for p in ${var}; do v=\"$(dpkg-query -W -f='${{Version}}' \"$p\")\"; "
 
 
 def _floor_branch(version):
     return f'dpkg --compare-versions "$v" ge {version} || {{ echo "$p is $v, below {version}"; exit 1; }}'
 
 
-def _floor_loop(version):
-    return FLOOR_LOOP_HEAD + _floor_branch(version) + "; done"
+def _floor_loops(pins):
+    return " && ".join(_floor_loop_head(var) + _floor_branch(version) + "; done" for _, var, version in pins)
 
 
-@pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
-def test_the_step_reads_one_dated_security_pocket_and_nothing_else(relative):
-    codename, version = PINNED_GLIBC[relative]
+@pytest.mark.parametrize("relative", sorted(PINNED))
+def test_the_step_reads_dated_security_pockets_and_nothing_else(relative):
+    codename, snapshots, pins = PINNED[relative]
+    assert len(set(snapshots)) == len(snapshots), f"{relative}: each snapshot is listed once"
     step = _snapshot_step(relative)
-    urls = SNAPSHOT_URL.findall(step)
-    assert len(urls) == 1, f"{relative}: the snapshot URL must carry one dated timestamp (YYYYMMDDTHHMMSSZ)"
-    assert re.match(_sources_entry(codename), step), (
-        f"{relative}: the step must open with exactly one signed {codename}-security main entry written to "
-        f"{SOURCES_FILE}"
+    assert SNAPSHOT_URL.findall(step) == list(snapshots) and len(SNAPSHOT_HOST.findall(step)) == len(snapshots), (
+        f"{relative}: the step must read exactly the dated snapshots {list(snapshots)} (YYYYMMDDTHHMMSSZ)"
+    )
+    assert step.startswith(_sources_entry(codename, snapshots)), (
+        f"{relative}: the step must open with exactly one signed {codename}-security main entry per snapshot "
+        f"written to {SOURCES_FILE}"
     )
     assert step.count("printf") == 1 and step.count(SOURCES_FILE) == 4, (
         f"{relative}: the sources file is written once, by the one printf, then only read by the two apt-get "
         "calls and removed"
     )
-    assert step.count("apt-get") == 2 and re.search(_apt_calls(version), step), (
-        f"{relative}: the step runs exactly `{UPDATE_CALL}` and `{_install_call(version)}`, each whole up to its "
+    assert step.count("apt-get") == 2 and re.search(_apt_calls(pins), step), (
+        f"{relative}: the step runs exactly `{UPDATE_CALL}` and `{_install_call(pins)}`, each whole up to its "
         f"&&, with no other option or prefix than `{INSTALL_ENV.strip()}` on the install"
     )
 
 
-@pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
+@pytest.mark.parametrize("relative", sorted(PINNED))
 def test_the_step_has_no_weakening_option(relative):
     step = _snapshot_step(relative)
     found = [name for name, pattern in WEAKENING.items() if pattern.search(step)]
     assert not found, f"{relative}: the snapshot step must not contain {found}"
 
 
-@pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
+@pytest.mark.parametrize("relative", sorted(PINNED))
 def test_the_step_fails_only_through_its_known_branches(relative):
-    _, version = PINNED_GLIBC[relative]
+    _, _, pins = PINNED[relative]
     step = _snapshot_step(relative)
-    assert step.count("||") == 2 and NAMES_FAIL_BRANCH in step and _floor_branch(version) in step, (
-        f"{relative}: the only `||` in the step are the package-name check's and the floor's failing branches"
+    branches = 1 + len(pins)
+    assert step.count("||") == branches and _names_fail_branch(pins) in step, (
+        f"{relative}: the only `||` in the step are the package-name check's and each floor's failing branch"
     )
-    assert step.count("exit") == 2 and step.count("exit 1;") == 2, (
-        f"{relative}: the step exits only through `exit 1` in those two branches"
+    assert all(_floor_branch(version) in step for _, _, version in pins), (
+        f"{relative}: every pinned version has its floor's failing branch"
+    )
+    assert step.count("exit") == branches and step.count("exit 1;") == branches, (
+        f"{relative}: the step exits only through `exit 1` in those branches"
     )
 
 
-@pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
-def test_every_installed_glibc_package_is_upgraded_to_the_exact_version_and_checked(relative):
-    _, version = PINNED_GLIBC[relative]
+@pytest.mark.parametrize("relative", sorted(PINNED))
+def test_every_installed_package_of_each_pin_is_upgraded_to_the_exact_version_and_checked(relative):
+    _, _, pins = PINNED[relative]
     step = _snapshot_step(relative)
-    assert SELECTION in step, (
-        f"{relative}: the selection must be every installed package of source glibc, whatever its want flag"
-    )
-    assert '$1 == "ii"' not in step, f"{relative}: a held (hi) glibc package must not drop out of the selection"
-    assert EMPTY_SELECTION_FAILS in step, f"{relative}: an empty selection must fail the build"
-    assert NAMES_BEFORE in step and NAMES_UNCHANGED in step, (
+    for source, var, version in pins:
+        assert _selection(source, var) in step, (
+            f"{relative}: the selection must be every installed package of source {source}, whatever its want flag"
+        )
+        assert _empty_selection_fails(var) in step, f"{relative}: an empty {source} selection must fail the build"
+        assert _pinned_versions(var, version) in step, (
+            f"{relative}: each {source} package must be installed at exactly {version}"
+        )
+        assert _floor_loop_head(var) + _floor_branch(version) + "; done" in step, (
+            f"{relative}: each {source} package must be checked against {version}"
+        )
+    assert '$1 == "ii"' not in step, f"{relative}: a held (hi) package must not drop out of a selection"
+    assert NAMES_BEFORE in step and _names_unchanged(pins) in step, (
         f"{relative}: the step must fail when the installed package names change"
     )
-    assert f'$(for p in $pkgs; do echo "$p={version}"; done)' in step, (
-        f"{relative}: each package must be installed at exactly {version}"
+    assert step.endswith(_floor_loops(pins)), (
+        f"{relative}: the step must end with the floor loops over the selected packages, exactly: "
+        f"`{_floor_loops(pins)}`"
     )
-    assert step.endswith(_floor_loop(version)), (
-        f"{relative}: the step must end with the floor loop over the selected packages, exactly: "
-        f"`{_floor_loop(version)}`"
-    )
-    order = [
-        step.index(SELECTION),
-        step.index(EMPTY_SELECTION_FAILS),
+    order = [step.index(_selection(source, var)) for source, var, _ in pins] + [
         step.index(NAMES_BEFORE),
         step.index("install -y"),
         step.index("rm -rf /var/lib/apt/lists/*"),
-        step.index(NAMES_UNCHANGED),
-        step.index(FLOOR_LOOP_HEAD),
+        step.index(_names_unchanged(pins)),
+        step.index(_floor_loop_head(pins[0][1])),
     ]
     assert order == sorted(order), f"{relative}: select, guard, record names, install, clean, compare, check"
 
 
-@pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
+@pytest.mark.parametrize("relative", sorted(PINNED))
 def test_the_step_is_exactly_these_commands_in_this_order(relative):
-    codename, version = PINNED_GLIBC[relative]
+    codename, snapshots, pins = PINNED[relative]
     step = _snapshot_step(relative)
     whole = (
-        _sources_entry(codename)
-        + re.escape(SELECTION + EMPTY_SELECTION_FAILS + SHOW_SELECTION)
-        + _apt_calls(version)
-        + re.escape(NAMES_UNCHANGED + _floor_loop(version))
+        re.escape(_sources_entry(codename, snapshots) + _selections(pins))
+        + _apt_calls(pins)
+        + re.escape(_names_unchanged(pins) + _floor_loops(pins))
     )
     assert re.fullmatch(whole, step), (
         f"{relative}: the snapshot step must be exactly the commands this test names, in order, with nothing "
@@ -235,7 +287,7 @@ def test_the_step_is_exactly_these_commands_in_this_order(relative):
     )
 
 
-@pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
+@pytest.mark.parametrize("relative", sorted(PINNED))
 def test_no_other_instruction_changes_what_apt_reads_or_trusts(relative):
     step = _snapshot_step(relative)
     others = [i for i in _all_instructions(relative) if i != step]
