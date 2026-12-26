@@ -686,6 +686,13 @@ USAGE_METRICS_ROUTES: Tuple[ApiRoute, ...] = (
     API_ASSET_METRICS_FILES,
 )
 
+# Route constants declared ahead of their handler and API Gateway route. They stay in ALL_API_ROUTES
+# (the audit registry, the route-parity checks and the permission tests read it) but
+# ``get_public_api_routes()`` leaves them out, so neither ``GET /auth/routes/api`` nor the allowed-route
+# listing offers an endpoint the deployment does not serve yet. The slice that wires a route removes it
+# from this tuple (and from the audit and CDK pending lists, see backend/CLAUDE.md rule 12).
+PENDING_ROUTES: Tuple[ApiRoute, ...] = USAGE_METRICS_ROUTES
+
 # ---------------------------------------------------------------------------
 # Master list and lookups
 # ---------------------------------------------------------------------------
@@ -727,9 +734,11 @@ def get_public_api_routes() -> Tuple[ApiRoute, ...]:
     add-on feature) the deployment did not enable, and the route of a core feature that is switched
     off (audit log search, natural-language search) (``ApiRoute.addon_feature``,
     ``common/addonFeatures.py``): API Gateway serves no such route, so neither the route listing nor
-    the allowed-route check offers or evaluates it.
+    the allowed-route check offers or evaluates it. A route still in ``PENDING_ROUTES`` (declared
+    ahead of its handler) is left out for the same reason.
     """
     return tuple(
         route for route in ALL_API_ROUTES
-        if not route.internal and addon_feature_deployed(route.addon_feature)
+        if not route.internal and route not in PENDING_ROUTES
+        and addon_feature_deployed(route.addon_feature)
     )

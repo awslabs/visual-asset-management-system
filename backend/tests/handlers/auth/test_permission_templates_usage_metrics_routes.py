@@ -33,6 +33,8 @@ from backend.tests.handlers.auth.test_permission_templates_file_download import 
 )
 
 OTHER_DATABASE_ID = "other-db"
+REPO_BACKEND = __import__("pathlib").Path(__file__).resolve().parents[3] / "backend"
+TEMPLATES_DIR = __import__("pathlib").Path(__file__).resolve().parents[4] / "documentation" / "permissionsTemplates"
 
 # (route, method) -> path used in the request, for DATABASE_ID.
 FAVORITES_LIST = (API_FAVORITES, "GET")
@@ -55,6 +57,11 @@ ALLOWED = {
     "compliance-readonly.json": set(),
     "edh-user.json": set(),
     "edh-admin.json": set(),
+    # Compliance roles reach `/compliance`, `GET /database` and the workflow execute route only; the
+    # deny overlay carries no api grant at all.
+    "compliance-admin.json": set(),
+    "compliance-global-admin.json": set(),
+    "deny-tagged-assets.json": set(),
 }
 SEEDED_ALLOWED = {"admin": set(ALL_OPERATIONS), "basicReadOnly": set(ALL_OPERATIONS)}
 
@@ -125,6 +132,74 @@ class TestShippedTemplatesAgainstTheRoutes:
         asset = {"object__type": "asset", "databaseId": DATABASE_ID, "assetName": "probe",
                  "assetType": ".glb", "tags": []}
         assert enforcer.enforce(asset, "GET") is True
+
+
+@pytest.mark.unit
+class TestEveryShippedTemplateIsInTheMatrix:
+    def test_the_matrix_names_every_shipped_template(self):
+        shipped = {path.name for path in TEMPLATES_DIR.glob("*.json")}
+        assert shipped == set(ALLOWED), (
+            f"templates not in the matrix: {sorted(shipped - set(ALLOWED))}, "
+            f"matrix rows without a template: {sorted(set(ALLOWED) - shipped)}")
+
+
+@pytest.mark.unit
+class TestScopingOfTheFavoriteMarkOnTheReadOnlyTemplate:
+    """The Database Read-Only favorite constraint names the route shape, not the database, like the
+    download and export constraints beside it: Tier 1 passes for any database, and the decision on an
+    asset of another database is Tier 2 (the favorite handler checks GET on the asset, and the template's
+    asset constraint is scoped to its own database). Database User scopes the same pattern to its own
+    database at Tier 1 as well."""
+
+    @pytest.fixture
+    def enforcer(self, template_enforcer):
+        return template_enforcer(_stored_constraints("database-readonly.json"))
+
+    def test_tier_one_passes_for_the_route_shape_in_any_database(self, enforcer):
+        for database in (DATABASE_ID, OTHER_DATABASE_ID):
+            assert enforcer.enforce(_api_request(_path(API_ASSET_FAVORITE, database)), "PUT") is True
+
+    def test_tier_two_refuses_an_asset_of_another_database(self, enforcer):
+        own = {"object__type": "asset", "databaseId": DATABASE_ID, "assetName": "a", "assetType": ".glb",
+               "tags": []}
+        other = dict(own, databaseId=OTHER_DATABASE_ID)
+        assert enforcer.enforce(own, "GET") is True
+        assert enforcer.enforce(other, "GET") is False
+
+    def test_the_pattern_matches_that_one_route_shape_only(self, enforcer):
+        for suffix in ("favorite/extra", "favorites", "xfavorite", "metrics"):
+            path = f"/database/{OTHER_DATABASE_ID}/assets/probe-id/{suffix}"
+            assert enforcer.enforce(_api_request(path), "PUT") is False, path
+            assert enforcer.enforce(_api_request(path), "DELETE") is False, path
+        # An extra path segment in the database or asset position does not match `[^/]+`.
+        assert enforcer.enforce(_api_request("/database/a/b/assets/probe-id/favorite"), "PUT") is False
+        assert enforcer.enforce(_api_request("/database/a/assets/b/c/favorite"), "PUT") is False
+
+
+@pytest.mark.unit
+class TestPendingRoutesAreNotListed:
+    """The four constants exist before their handlers; the listings must not offer a route the
+    deployment does not serve (`GET /auth/routes/api`, the allowed-route listing)."""
+
+    def test_the_pending_routes_are_in_the_master_list_but_not_the_public_one(self):
+        from backend.backend.common import apiRoutes
+        public = set(apiRoutes.get_public_api_routes())
+        for route in apiRoutes.PENDING_ROUTES:
+            assert route in apiRoutes.ALL_API_ROUTES
+            assert route not in public
+
+    def test_every_pending_route_method_is_audit_exempt_as_pending(self):
+        from backend.backend.common import apiRoutes, auditActions
+        for route in apiRoutes.PENDING_ROUTES:
+            for method in route.methods:
+                assert (route.path, method) in auditActions.CORE_AUDIT_EXEMPT, (route.path, method)
+
+    def test_both_listings_are_built_from_the_public_list(self):
+        """`get_api_routes` and `get_allowed_api_routes` read `get_public_api_routes()` and nothing
+        wider, so leaving a route out of it leaves it out of both listings."""
+        source = (REPO_BACKEND / "handlers" / "auth" / "routes.py").read_text(encoding="utf-8")
+        assert source.count("get_public_api_routes()") >= 2
+        assert "ALL_API_ROUTES" not in source
 
 
 @pytest.mark.unit

@@ -561,7 +561,9 @@ backend/
     permissions ship first) is listed in `PENDING_ROUTE_CONSTANTS` in
     `infra/test/api/apiRouteBackendCdkParity.test.ts`, in `CORE_AUDIT_EXEMPT` (`common/auditActions.py`)
     and in `PENDING_HANDLER_ROUTES` in `tests/handlers/auth/test_routes_allowed_scope.py`, each with a
-    reason. The slice that wires the route removes all three entries and adds its audit action.
+    reason, and in `PENDING_ROUTES` (`common/apiRoutes.py`), which keeps the route out of
+    `get_public_api_routes()` and so out of `GET /auth/routes/api` and the allowed-route listing until its
+    handler is served. The slice that wires the route removes all four entries and adds its audit action.
 
 13. **ALWAYS use a leading `/` for normalized asset-relative file paths.** Normalized file
     paths (DynamoDB composite keys like `databaseId:assetId:filePath`, the `filePath`
