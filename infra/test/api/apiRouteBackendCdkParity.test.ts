@@ -234,6 +234,15 @@ describe("apiRoutes.py parses as expected", () => {
 });
 
 describe("routes declared ahead of their registration", () => {
+    test("PENDING_ROUTES in apiRoutes.py names exactly the pending route constants here", () => {
+        // The listings read PENDING_ROUTES, the CDK registration reads this list: a route removed from one
+        // and not the other is served but never listed, or listed but not served.
+        const match = /PENDING_ROUTES\s*:\s*Tuple\[[^\]]*\]\s*=\s*\(([^)]*)\)/.exec(CODE);
+        expect(match).not.toBeNull();
+        const names = (match as RegExpExecArray)[1].match(/API_[A-Z0-9_]+/g) ?? [];
+        expect([...names].sort()).toEqual(Object.keys(PENDING_ROUTE_CONSTANTS).sort());
+    });
+
     test("each pending constant is still declared, grouped and has a reason", () => {
         for (const [name, reason] of Object.entries(PENDING_ROUTE_CONSTANTS)) {
             expect(DECLARED.map((r) => r.name)).toContain(name);
