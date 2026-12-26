@@ -2942,6 +2942,128 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+    /database/{databaseId}/assets/{assetId}/favorite:
+        put:
+            summary: "Add an asset to the caller's favorites."
+            description: "Adds the asset to the favorites of the authenticated caller; no request field names a user. Idempotent: adding an asset that is already a favorite changes nothing and answers 200 with changed false. A caller who already holds the most favorites a user may hold (default 5000, app.usageMetrics.maxFavoritesPerUser) gets 409. Requires API authorization and GET on the asset; a caller who may not read the asset gets the same 404 as for a missing asset."
+            parameters:
+                - name: databaseId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: assetId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The asset is a favorite. changed is false when it already was.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/favoriteState'
+                "400":
+                    description: Invalid database or asset id.
+                "403":
+                    description: Not authorized for the route.
+                "404":
+                    description: Asset not found, or not readable by the caller.
+                "409":
+                    description: The caller holds the most favorites a user may hold.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: The favorite could not be written. Nothing was changed.
+        delete:
+            summary: "Remove an asset from the caller's favorites."
+            description: "Removes the asset from the favorites of the authenticated caller. Idempotent: removing an asset that is not a favorite answers 200 with changed false. The caller's own favorite of an archived or deleted asset can be removed, so a hidden favorite never holds a place under the cap. Requires API authorization and the same asset read verdict as the add; a caller who may not read the asset gets 404."
+            parameters:
+                - name: databaseId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: assetId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The asset is not a favorite. changed is false when it was not.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/favoriteState'
+                "400":
+                    description: Invalid database or asset id.
+                "403":
+                    description: Not authorized for the route.
+                "404":
+                    description: Not readable by the caller.
+                "500":
+                    description: The favorite could not be removed. Nothing was changed.
+    /favorites:
+        get:
+            summary: "List the caller's favorites."
+            description: "Lists the favorites of the authenticated caller, joined with the asset name, in database id then asset id ascending order. Favorites whose asset is archived, deleted (including by the soft delete of its database) or not readable by the caller are left out without being named, so a page can hold fewer than maxItems rows and can be empty with a NextToken; follow NextToken until it is absent. A failed read answers an error, never an empty list. Requires API authorization; every row passes the asset read check."
+            parameters:
+                - name: databaseId
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+                  description: "Only the favorites in this database."
+                - name: entityType
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+                      enum: [asset]
+                      default: asset
+                  description: "Only asset is accepted today; any other value is a 400. File favorites are reserved."
+                - name: maxItems
+                  in: query
+                  required: false
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                      default: 100
+                - name: startingToken
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+                  description: "Sealed paging token from NextToken. Bound to the caller and to the other query parameters."
+                - name: includeMetrics
+                  in: query
+                  required: false
+                  schema:
+                      type: boolean
+                      default: false
+                  description: "Add each asset's metrics map (the shape of the metrics route)."
+            responses:
+                "200":
+                    description: One page of favorites. NextToken is present when more rows may follow.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/listFavoritesResponse'
+                "400":
+                    description: Invalid parameter, unsupported entityType or invalid paging token.
+                "403":
+                    description: Not authorized for the route.
+                "500":
+                    description: A read failed. The response never carries an empty list in place of a failed read.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
     /database/{databaseId}/assets/{assetId}/assetHistory:
         get:
             summary: "Get asset lifecycle history records."
@@ -13548,6 +13670,47 @@ components:
             description: "Custom Amazon API Gateway Lambda authorizer. Supply an Amazon Cognito or external OAuth ID token as 'Bearer {idToken}', or a VAMS-issued API key as the raw header value. The authorizer validates the credential, applies any configured IP restrictions, and passes the resolved identity to the handler for two-tier ABAC/RBAC authorization. A credential it does not accept is answered with 401 (#/components/responses/Unauthorized); an accepted credential it refuses (IP restriction, an API key whose user has no roles) with 403. Applies to every operation except those declaring 'security: []'."
             x-amazon-apigateway-authtype: custom
     schemas:
+        favoriteState:
+            type: object
+            properties:
+                databaseId:
+                    type: string
+                assetId:
+                    type: string
+                entityType:
+                    type: string
+                    enum: [asset]
+                isFavorite:
+                    type: boolean
+                changed:
+                    type: boolean
+                    description: True when this call changed the favorite.
+                message:
+                    type: string
+        listFavoritesResponse:
+            type: object
+            properties:
+                Items:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            entityType:
+                                type: string
+                                enum: [asset]
+                            databaseId:
+                                type: string
+                            assetId:
+                                type: string
+                            assetName:
+                                type: string
+                            addedAt:
+                                type: string
+                            metrics:
+                                type: object
+                                description: Present only with includeMetrics=true.
+                NextToken:
+                    type: string
         apiKeyMetadata:
             type: object
             properties:
