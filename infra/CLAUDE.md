@@ -210,6 +210,9 @@ infra/
                                                  # adds the templates' bucket read to roles allowed the bucket routes (bucket_read_constraints.py),
                                                  # moves database-user roles to the anchored archive constraint (archive_route_constraints.py),
                                                  # writes the file version history rows existing versions lack (file_version_history_backfill.py)
+    v2.7_to_v2.8/upgrade/                        # Standalone usage-metrics tools (#3103, dry run unless --apply): usage_upload_backfill.py (upload counts from the
+                                                 # file version history, required --cutover) and usage_metrics_reconcile.py (favorite counts, user counters,
+                                                 # orphan rows, database roll-ups); shared code in usage_metrics_common.py
 ```
 
 ---
@@ -885,7 +888,7 @@ test-tree pytest never collects (no configuration, no `__init__.py`), so it deca
 repository-level contract for the scripts — the wrapper's exit-status propagation, the README's IAM policy,
 and the step names the upgrade guide documents — is pinned by `test/platform/migrationTooling.test.ts`,
 which is where a new cross-cutting migration guarantee belongs. A step's own read-only report logic can run against a fake table through a standard-library harness under `test/platform/fixtures/` (`bucketReadConstraintsHarness.py`, `retirementConstraintReportHarness.py`), driven by a jest test beside `migrationTooling.test.ts`; the `systemPipelineRetirement` report also lists role and user constraints whose criteria name a retired pipeline id (`find_constraints_naming_retired_pipelines`; report only, nothing is repointed). `test/platform/migrationNoCommittedTests.test.ts`
-fails the build when a test file appears under the tree. Tests of a step's behaviour live in the backend test tree, which pytest collects: `backend/tests/common/test_migration_data_harness.py` runs the script's `main()` against a `moto` copy of a 2.6.7-shaped deployment (tables as the storage stack declares them, rows as 2.6.7 wrote them), `test_migration_helper_parity.py` pins every copy of an asset-location helper in the scripts to `common.assetLocations` over a fixed and a seeded random corpus (add a new copy to its `ONE_ARGUMENT` or `TWO_ARGUMENTS` table), and `test_migration_wrapper_flags.py` pins the wrappers' flags and `-Steps` list to the script's parser.
+fails the build when a test file appears under the tree. Tests of a step's behaviour live in the backend test tree, which pytest collects: `backend/tests/common/test_migration_data_harness.py` runs the script's `main()` against a `moto` copy of a 2.6.7-shaped deployment (tables as the storage stack declares them, rows as 2.6.7 wrote them), `test_migration_helper_parity.py` pins every copy of an asset-location helper in the scripts to `common.assetLocations` over a fixed and a seeded random corpus (add a new copy to its `ONE_ARGUMENT` or `TWO_ARGUMENTS` table), and `test_migration_wrapper_flags.py` pins the wrappers' flags and `-Steps` list to the script's parser, and `backend/tests/common/test_usage_metrics_migration_tools.py` runs the v2.7 to v2.8 usage-metrics tools against moto tables, pins their key and attribute names to the backend registry, and interleaves live favorite changes with a repair.
 
 ---
 
