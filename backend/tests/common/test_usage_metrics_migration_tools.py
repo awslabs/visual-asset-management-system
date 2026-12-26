@@ -325,10 +325,60 @@ def test_backfill_catches_up_the_last_upload_after_a_stop_between_count_and_last
 def test_backfill_transaction_refuses_to_count_twice_when_the_marker_appears_after_the_read(world, capsys, monkeypatch):
     _history_world(world)
     world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
-    monkeypatch.setattr(BACKFILL, "existing_marker", lambda *a, **k: None)  # another run wrote it since the read
+    monkeypatch.setattr(BACKFILL, "existing_marker",
+                        lambda *a, **k: {"marker": None, "liveCount": 0, "liveLastAt": None})  # another run wrote it since the read
     code, summary = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
     assert code == 0 and summary["assets-written"] == 0
     assert world.num("A#db1#a1", "#A", "ulCount") == 2 and world.num("D#db1", "#D", "ulCount") == 3
+
+
+def _live_before_cutover_world(world):
+    _history_world(world)
+    # live counting started on 2026-12-08, before the cutover of 12-15: a1 already holds live counts
+    world.asset_metrics("db1", "a1", ulCount=4, lastUlAt="2026-12-09T00:00:00.000Z", lastUlBy="live")
+
+
+def test_backfill_flags_assets_whose_live_counting_started_before_the_cutover(world, capsys):
+    _live_before_cutover_world(world)
+    before = world.snapshot()
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER)
+    assert code == 0 and summary["assets-live-before-cutover"] == 1 and world.snapshot() == before
+
+
+def test_backfill_apply_is_refused_when_live_counting_started_before_the_cutover(world, capsys):
+    _live_before_cutover_world(world)
+    before = world.snapshot()
+    code, _ = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 2 and world.snapshot() == before
+
+
+def test_backfill_skip_flagged_leaves_the_flagged_asset_and_writes_the_rest(world, capsys):
+    _live_before_cutover_world(world)
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, "--skip-flagged", *APPLY)
+    assert code == 0 and summary["assets-skipped-flagged"] == 1 and summary["assets-written"] == 1
+    assert world.num("A#db1#a1", "#A", "ulCount") == 4  # untouched
+    assert world.num("A#db1#a2", "#A", "ulCount") == 1
+
+
+def test_backfill_accept_double_count_risk_counts_the_flagged_asset_anyway(world, capsys):
+    _live_before_cutover_world(world)
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, "--accept-double-count-risk", *APPLY)
+    assert code == 0 and summary["assets-written"] == 2
+    assert world.num("A#db1#a1", "#A", "ulCount") == 6
+
+
+def test_backfill_a_cutover_before_the_first_live_count_raises_no_flag(world, capsys):
+    _live_before_cutover_world(world)
+    code, summary = world.backfill(capsys, "--cutover", "2026-12-08T00:00:00Z", *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+
+
+def test_backfill_finds_the_first_live_count(world, capsys):
+    world.asset_metrics("db1", "a1", ulCount=2, lastUlAt="2026-12-09T00:00:00.000Z")
+    world.asset_metrics("db1", "a2", ulCount=1, lastUlAt="2026-12-07T05:00:00.000Z")
+    world.asset_metrics("db1", "a3", ulCount=1, lastUlAt="2026-12-01T00:00:00.000Z", ulBackfillAt="x")  # not live
+    code, summary = world.backfill(capsys, "--find-first-live-count")
+    assert code == 0 and summary["firstLiveUploadCount"] == "2026-12-07T05:00:00.000Z"
 
 
 def test_backfill_reports_a_marker_written_for_another_cutover(world, capsys):
@@ -406,8 +456,8 @@ def test_backfill_refuses_a_wrong_account_a_missing_confirmation_and_a_future_cu
     code, _ = world.backfill(capsys, "--cutover", "2099-01-01T00:00:00Z", *APPLY)
     assert code == 2
     assert world.snapshot() == before
-    with pytest.raises(SystemExit):
-        world.backfill(capsys)  # --cutover has no default
+    code, _ = world.backfill(capsys)  # --cutover has no default
+    assert code == 2
 
 
 def test_backfill_history_pages_are_aggregated_across_pages(world, capsys, monkeypatch):

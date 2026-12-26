@@ -64,7 +64,8 @@ MARKER_COUNT = "ulBackfillCount"
 COUNTER_NAMES = (
     "assets-scanned", "assets-with-uploads", "uploads-counted", "uploads-system-user", "uploads-no-user",
     "uploads-at-or-after-cutover", "uploads-undated", "assets-would-write", "assets-written",
-    "assets-already-backfilled", "assets-cutover-differs", "last-actor-updated", "errors",
+    "assets-already-backfilled", "assets-cutover-differs", "assets-live-before-cutover", "assets-skipped-flagged",
+    "last-actor-updated", "errors",
 )
 
 
@@ -200,17 +201,28 @@ def write_last_actor(client: Any, metrics_table_name: str, pk: str, sk: str, whe
         raise
 
 
-def existing_marker(client: Any, metrics_table_name: str, database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
-    """The backfill marker of an asset row, or None when it has none (consistent read)."""
+def existing_marker(client: Any, metrics_table_name: str, database_id: str, asset_id: str) -> Dict[str, Any]:
+    """What the asset's counter row says (consistent read): the backfill marker (`marker` None without one) and
+    the live count and last upload time, which only live counting writes while there is no marker."""
     response = client.get_item(
         TableName=metrics_table_name, Key=_key(f"A#{database_id}#{asset_id}", ASSET_SORT_KEY), ConsistentRead=True,
-        ProjectionExpression="#m, #mc, #mn", ExpressionAttributeNames={"#m": MARKER, "#mc": MARKER_CUTOVER,
-                                                                      "#mn": MARKER_COUNT})
-    item = response.get("Item")
-    if not item or MARKER not in item:
-        return None
-    return {"at": item[MARKER].get("S"), "cutover": item.get(MARKER_CUTOVER, {}).get("S"),
-            "count": item.get(MARKER_COUNT, {}).get("N")}
+        ProjectionExpression="#m, #mc, #mn, #c, #at",
+        ExpressionAttributeNames={"#m": MARKER, "#mc": MARKER_CUTOVER, "#mn": MARKER_COUNT, "#c": UL_COUNT,
+                                  "#at": UL_LAST_AT})
+    item = response.get("Item") or {}
+    marker = None
+    if MARKER in item:
+        marker = {"at": item[MARKER].get("S"), "cutover": item.get(MARKER_CUTOVER, {}).get("S"),
+                  "count": item.get(MARKER_COUNT, {}).get("N")}
+    return {"marker": marker, "liveCount": int(item.get(UL_COUNT, {}).get("N", 0)),
+            "liveLastAt": item.get(UL_LAST_AT, {}).get("S")}
+
+
+def live_before_cutover(state: Dict[str, Any], cutover_text: str) -> bool:
+    """True for an asset with no marker whose live counter already holds a count with a last upload before the
+    cutover: live counting started before the cutover, so the history between the two would be counted twice."""
+    return (state["marker"] is None and state["liveCount"] > 0 and state["liveLastAt"] is not None
+            and state["liveLastAt"] < cutover_text)
 
 
 def process_asset(context: "Context", database_id: str, asset_id: str) -> None:
@@ -226,7 +238,14 @@ def process_asset(context: "Context", database_id: str, asset_id: str) -> None:
     counters.add("assets-with-uploads")
     counters.add("uploads-counted", aggregate.count)
     newest_text = common.format_event_time(aggregate.newest_time)
-    marker = existing_marker(context.client, context.metrics_name, database_id, asset_id)
+    state = existing_marker(context.client, context.metrics_name, database_id, asset_id)
+    marker = state["marker"]
+    if live_before_cutover(state, context.cutover_text):
+        counters.add("assets-live-before-cutover")
+        context.report.write(step=STEP, event="live-before-cutover", databaseId=database_id, assetId=asset_id)
+        if context.apply and context.skip_flagged:
+            counters.add("assets-skipped-flagged")
+            return
     if marker is not None:
         counters.add("assets-already-backfilled")
         if marker["cutover"] != context.cutover_text:
@@ -271,15 +290,50 @@ def database_and_asset(item: dict) -> Optional[Tuple[str, str]]:
     return database_id, asset_id
 
 
+def scan_live_counts(context: "Context", metrics_table: Any, cutover_text: Optional[str]) -> Tuple[int, Optional[str]]:
+    """One streamed scan of the asset counter rows that carry a live upload count and no backfill marker.
+    Returns (rows whose last upload is before `cutover_text`, the earliest live last upload seen). It reads
+    only the counter table, so it costs a fraction of the backfill."""
+    found = {"flagged": 0, "first": None}
+
+    def page(items: list) -> None:
+        for item in items:
+            moment = item.get(UL_LAST_AT)
+            if not isinstance(moment, str) or MARKER in item or common.number(item, UL_COUNT) <= 0:
+                continue
+            if found["first"] is None or moment < found["first"]:
+                found["first"] = moment
+            if cutover_text is not None and moment < cutover_text:
+                found["flagged"] += 1
+
+    common.scan_segments(
+        metrics_table, context.segments, None, page, context.limiter,
+        FilterExpression="sk = :a", ExpressionAttributeValues={":a": ASSET_SORT_KEY},
+        ProjectionExpression="pk, #c, #at, #m",
+        ExpressionAttributeNames={"#c": UL_COUNT, "#at": UL_LAST_AT, "#m": MARKER})
+    return found["flagged"], found["first"]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Backfill the upload count and last upload of every asset from the file version history "
                     "(#3103). A dry run unless --apply is given.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     common.add_common_arguments(parser)
-    parser.add_argument("--cutover", required=True, type=common.cutover_argument,
-                        help="REQUIRED, no default: the time the live usage counters went live (ISO-8601, for "
-                             "example 2026-12-30T08:00:00Z). Only uploads before it are counted.")
+    parser.add_argument("--cutover", required=False, default=None, type=common.cutover_argument,
+                        help="REQUIRED (except with --find-first-live-count), no default: the time the live usage counters "
+                             "went live (ISO-8601, for example 2026-12-30T08:00:00Z). Only uploads before it are "
+                             "counted. When unsure choose the EARLIER time: a cutover earlier than the truth "
+                             "misses the uploads in between (an undercount), a later one counts them twice.")
+    parser.add_argument("--find-first-live-count", dest="find_first_live", action="store_true",
+                        help="print the earliest last-upload time the live counters hold (no marker) and exit: the "
+                             "first upload the live counters counted. Your --cutover must not be later than it.")
+    parser.add_argument("--accept-double-count-risk", dest="accept_double_count", action="store_true",
+                        help="with --apply: go on although some assets show live counting started before "
+                             "--cutover; their uploads between the two are counted twice")
+    parser.add_argument("--skip-flagged", dest="skip_flagged", action="store_true",
+                        help="with --apply: leave the assets that show live counting started before --cutover "
+                             "untouched (report them; rerun with an earlier --cutover)")
     parser.add_argument("--history-table", dest="history_table", default=None,
                         help="override: the file version history table name")
     parser.add_argument("--limit", type=common.positive_int, default=None,
@@ -291,7 +345,10 @@ def build_parser() -> argparse.ArgumentParser:
 def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLimiter] = None) -> int:
     common.configure_logging(args.log_level)
     session = session or common.make_session(args)
-    if args.cutover > datetime.now(timezone.utc) + timedelta(minutes=5):
+    if args.cutover is None and not args.find_first_live:
+        print("--cutover is required: the time the live counters went live.", file=sys.stderr)
+        return common.EXIT_USAGE
+    if args.cutover is not None and args.cutover > datetime.now(timezone.utc) + timedelta(minutes=5):
         print("--cutover is in the future; give the time the live counters went live.", file=sys.stderr)
         return common.EXIT_USAGE
     problem = common.check_account(session, args)
@@ -305,13 +362,18 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
     limiter = limiter or RateLimiter(args.rate)
     counters = Counters(COUNTER_NAMES)
     report = Report(args.report_file)
+    if args.find_first_live:
+        probe = Context(segments=args.segments, limiter=limiter)
+        _, first = scan_live_counts(probe, tables.metrics()[1], None)
+        print(json.dumps({"step": STEP, "firstLiveUploadCount": first}, sort_keys=True))
+        return common.EXIT_OK
     cutover_text = common.format_event_time(args.cutover)
     fingerprint = {"step": STEP, "cutover": cutover_text, "segments": 1 if args.limit is not None else args.segments, "assets": assets_name,
                    "metrics": metrics_name}
     checkpoint = common.Checkpoint(common.default_checkpoint_path(args, STEP), fingerprint, args.resume)
     context = Context(client=tables.client, history_table=history_table, metrics_name=metrics_name,
                       cutover=args.cutover, cutover_text=cutover_text, apply=args.apply, limiter=limiter,
-                      counters=counters, report=report, now_text=common.format_event_time(datetime.now(timezone.utc)))
+                      counters=counters, report=report, skip_flagged=args.skip_flagged, segments=args.segments, now_text=common.format_event_time(datetime.now(timezone.utc)))
     stop = {"reached": False}
 
     def handle_page(items: list) -> None:
@@ -330,6 +392,17 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
                 report.write(step=STEP, event="error", databaseId=pair[0], assetId=pair[1],
                              error=type(error).__name__)
 
+    flagged, first_live = scan_live_counts(context, tables.metrics()[1], cutover_text)
+    if flagged:
+        message = (f"{flagged} asset(s) already hold live upload counts from before the cutover (the earliest is "
+                   f"{first_live}), so live counting started before {cutover_text}. Uploads between the two would "
+                   "be counted twice. Choose an earlier --cutover (--find-first-live-count shows the bound).")
+        print(message, file=sys.stderr)
+        if args.apply and not (args.accept_double_count or args.skip_flagged):
+            report.close()
+            print("Nothing was written. Give an earlier --cutover, or --skip-flagged to leave those assets alone, "
+                  "or --accept-double-count-risk to count them anyway.", file=sys.stderr)
+            return common.EXIT_USAGE
     mode = "APPLY" if args.apply else "DRY RUN (nothing is written)"
     logger.info("%s: upload backfill, cutover %s", mode, cutover_text)
     segments = fingerprint["segments"]
