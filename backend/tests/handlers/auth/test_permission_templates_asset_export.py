@@ -40,6 +40,7 @@ from backend.backend.common.apiRoutes import (  # noqa: E402
     API_SEARCH,
     API_SEARCH_NLP,
     API_SEARCH_SIMPLE,
+    API_ASSET_FAVORITE,
     API_UNSUBSCRIBE,
     API_ZIP_DOWNLOADS_ASSET,
     API_ZIP_DOWNLOADS_ASSET_REQUEST,
@@ -221,10 +222,12 @@ _TEMPLATE_MIRIS_VIEWER_KEY = {(POST, API_ADDON_MIRIS_VIEWER_KEY)}
 # Every read-only set unsubscribes the caller itself from an asset's notifications; the route removes
 # only the caller's own entry and needs GET on the asset.
 _UNSUBSCRIBE = {(DELETE, API_UNSUBSCRIBE)}
+# The caller's own favorite mark: a personal preference, no asset data changes (#3136).
+_FAVORITE = {(PUT, API_ASSET_FAVORITE), (DELETE, API_ASSET_FAVORITE)}
 EXPECTED_WRITE_METHOD_ROUTES = {
-    "template database-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
-    "template global-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
-    "seeded basicReadOnly": _TEMPLATE_ALLOWED | _UNSUBSCRIBE | {
+    "template database-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _FAVORITE | _TEMPLATE_MIRIS_VIEWER_KEY,
+    "template global-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _FAVORITE | _TEMPLATE_MIRIS_VIEWER_KEY,
+    "seeded basicReadOnly": _TEMPLATE_ALLOWED | _UNSUBSCRIBE | _FAVORITE | {
         (method, route) for route in ALL_API_ROUTES if route.path.startswith("/auth/user/api-keys")
         for method in WRITE_METHODS if method in route.methods},
 }

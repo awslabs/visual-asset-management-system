@@ -40,6 +40,7 @@ import backend.backend.handlers.authz as authz_module  # noqa: E402
 from backend.backend.common.apiRoutes import (  # noqa: E402
     ALL_API_ROUTES,
     API_ARCHIVE_FILE,
+    API_ASSET_FAVORITE,
     API_DATABASE_METADATA,
     API_UNARCHIVE_ASSET,
     API_ZIP_DOWNLOADS_ASSET_REQUEST,
@@ -247,6 +248,8 @@ class TestDatabaseUserTemplate:
             API_ARCHIVE_FILE.path,
             API_DATABASE_METADATA.path,
             API_ZIP_DOWNLOADS_ASSET_REQUEST.path,
+            # Removing one's own favorite mark changes no asset data.
+            API_ASSET_FAVORITE.path,
         ])
 
 
