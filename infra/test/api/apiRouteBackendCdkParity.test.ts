@@ -170,12 +170,7 @@ const GROUPED = groupedNames(CODE);
  * the routes exist. The slice that registers a route removes its entry here; the test below fails
  * if an entry is registered with API Gateway or no longer declared.
  */
-const PENDING_ROUTE_CONSTANTS: Record<string, string> = {
-    API_FAVORITES:
-        "usage metrics and favorites: handler and registration come with the favorites slice",
-    API_ASSET_FAVORITE:
-        "usage metrics and favorites: handler and registration come with the favorites slice",
-};
+const PENDING_ROUTE_CONSTANTS: Record<string, string> = {};
 
 /** Public (non-internal) method+path pairs the backend recognises and serves. */
 const BACKEND_PAIRS = new Set(
@@ -259,7 +254,7 @@ describe("routes declared ahead of their registration", () => {
         const pending = DECLARED.filter((r) => r.name in PENDING_ROUTE_CONSTANTS).flatMap(
             (r) => r.methodPathPairs
         );
-        expect(pending.length).toBeGreaterThan(0);
+        expect(pending.length).toBeGreaterThanOrEqual(0); // none pending once every route is wired
         expect(pending.filter((pair) => restApiPairs(synth).has(pair))).toEqual([]);
     });
 });

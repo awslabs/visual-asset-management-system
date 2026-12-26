@@ -39,6 +39,15 @@ class TestSerialize:
         no_actor = {"dlCount": 1, "lastDlAt": "2026-12-26T00:00:00.000Z"}
         assert "lastBy" not in read.serialize_entity_metrics(no_actor, "asset", include_actors=True)["dl"]
 
+    def test_a_negative_stored_count_reads_zero(self):
+        """The database favorites roll-up is a best-effort sum of +1 and -1 events and can drift below zero;
+        the API never shows it."""
+        row = {"favCount": -3, "dlCount": -1, "dlFileCount": -2}
+        assert read.serialize_entity_metrics(row, "database")["fav"] == {"count": 0}
+        assert read.serialize_entity_metrics(row, "asset")["fav"] == {"count": 0}
+        assert read.serialize_entity_metrics(row, "asset")["dl"] == {"count": 0, "fileCount": 0}
+        assert read.serialize_entity_metrics({"favCount": 2}, "database")["fav"] == {"count": 2}
+
     def test_wf_has_a_time_but_no_actor_field(self):
         row = {"wfCount": 2, "lastWfAt": "2026-12-26T00:00:00.000Z", "lastWfBy": "ignored"}
         entry = read.serialize_entity_metrics(row, "asset", include_actors=True)["wf"]

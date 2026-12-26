@@ -741,10 +741,7 @@ class TestUnscopedListingUnchangedForCustomRoles:
 
 # Usage metrics and favorites routes declared ahead of their handlers (the permission slice). Each has
 # its Tier 2 table entry; the handler slice adds the handler case and removes the route here.
-PENDING_HANDLER_ROUTES = {
-    ("/database/{databaseId}/assets/{assetId}/favorite", "PUT"),
-    ("/database/{databaseId}/assets/{assetId}/favorite", "DELETE"),
-}
+PENDING_HANDLER_ROUTES = set()
 
 
 @pytest.mark.unit

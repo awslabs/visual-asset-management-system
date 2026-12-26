@@ -38,6 +38,7 @@ const LISTING_HANDLERS = [
     "handlers.subscription.subscriptionService.lambda_handler",
     "handlers.tags.tagService.lambda_handler",
     "handlers.tagTypes.tagTypeService.lambda_handler",
+    "handlers.usageMetrics.favoritesService.lambda_handler",
     "handlers.usageMetrics.usageMetricsService.lambda_handler",
     "handlers.roles.roleService.lambda_handler",
     "handlers.userRoles.userRolesService.lambda_handler",

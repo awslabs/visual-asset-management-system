@@ -31,7 +31,7 @@ from common.resourceNames import ResourceKeys, get_resource_name
 from common.s3MetadataKeys import normalize_history_file_path
 from common.usageMetricsRegistry import PRODUCER_QUEUE, get_metric
 from customLogging.logger import safeLogger
-from models.usageMetrics import MESSAGE_VERSION, format_event_time
+from models.usageMetrics import MESSAGE_VERSION, ROLLUP_VARIANT, format_event_time
 
 logger = safeLogger()
 
@@ -186,6 +186,25 @@ def build_messages(metric_id: str, database_id: str, asset_id: str, user_id: str
 
 
 _UNREACHABLE = (BotocoreConnectionError, ConnectTimeoutError, ReadTimeoutError)
+
+
+def record_favorite_rollup(database_id: str, asset_id: str, user_id: str, delta: int) -> bool:
+    """Send the database roll-up of a favorite added (+1) or removed (-1), or of `abs(delta)` favorites
+    removed by a cleanup (negative). The aggregator adds it to the database row in its batch, one write per
+    key per batch, so the favorites transaction never touches that hot row. Best effort like every event:
+    returns False when nothing was sent and never raises; a lost event leaves the database count off by
+    that much until the reconcile tool recomputes it."""
+    try:
+        if not usage_metrics_enabled() or not delta or not database_id or not asset_id or not user_id:
+            return False
+        bodies = build_messages("fav", database_id, asset_id, user_id, delta=delta, variant=ROLLUP_VARIANT)
+        client, queue_url = _get_client_and_queue()
+        for body in bodies:
+            client.send_message(QueueUrl=queue_url, MessageBody=body)
+        return True
+    except Exception as error:
+        logger.warning(f"Favorite roll-up event not sent ({type(error).__name__})")
+        return False
 
 
 def record_event(metric_id: str, database_id: str, asset_id: str, user_id: str,

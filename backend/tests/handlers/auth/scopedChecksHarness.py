@@ -363,6 +363,9 @@ CASES = [
     # the last actor is shown (refusing it still answers the metrics).
     Case("usageMetrics.usageMetricsService", _A + "/metrics", "GET", per_item=(("asset", "PUT"),)),
     Case("usageMetrics.usageMetricsService", _A + "/metrics/files", "GET", per_item=(("asset", "PUT"),)),
+    # usageMetrics/favoritesService.py: GET on the asset, for the add and the remove
+    Case("usageMetrics.favoritesService", _A + "/favorite", "PUT"),
+    Case("usageMetrics.favoritesService", _A + "/favorite", "DELETE"),
     # The zip listing decides each listed request's asset on its own (a refused row is left out).
     Case("zipDownloads.zipDownloadService", _A + "/download/zip", "GET", per_item=(("asset", "GET"),)),
     Case("zipDownloads.zipDownloadService", _A + "/download/zip", "POST",
@@ -583,6 +586,7 @@ REFUSAL_STATUS = {
     # A caller who may not read the asset gets the answer for a missing asset.
     "GET /database/{databaseId}/assets/{assetId}/metrics": 404,
     "GET /database/{databaseId}/assets/{assetId}/metrics/files": 404,
+    "PUT /database/{databaseId}/assets/{assetId}/favorite": 404,
 }
 
 

@@ -13,9 +13,14 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel
-from pydantic import Field, validator
+from pydantic import Field, root_validator, validator
 
 MESSAGE_VERSION = 1
+
+# The favorites API writes the asset's `favCount` in its own transaction and sends the database roll-up as
+# one event of this metric and variant (delta +1 or -1), which the aggregator adds to the database row only.
+FAVORITE_METRIC_ID = "fav"
+ROLLUP_VARIANT = "databaseRollup"
 
 # Most events one message may carry, and the most file paths one event may carry. The producer
 # keeps messages far below both; the aggregator refuses larger ones as malformed.
@@ -56,7 +61,8 @@ class UsageMetricEvent(BaseModel):
     metricId: str = Field(..., min_length=1, max_length=16)
     time: str
     userId: str = Field(..., min_length=1, max_length=256)
-    delta: int = Field(1, ge=0, le=1000000)
+    # Negative only for the favorites database roll-up (a removed favorite); every other metric counts up.
+    delta: int = Field(1, ge=-1000000, le=1000000)
     databaseId: str
     assetId: str
     # File paths relative to the asset (at most the producer's per-action row cap), and the total
@@ -64,6 +70,13 @@ class UsageMetricEvent(BaseModel):
     filePaths: Optional[List[str]] = None
     fileCount: Optional[int] = Field(None, ge=0, le=100000000)
     variant: Optional[str] = Field(None, max_length=32)
+
+    @root_validator(skip_on_failure=True)
+    def _only_the_favorite_rollup_counts_down(cls, values):
+        if values.get("delta", 1) < 0 and not (
+                values.get("metricId") == FAVORITE_METRIC_ID and values.get("variant") == ROLLUP_VARIANT):
+            raise ValueError("delta must not be negative")
+        return values
 
     @validator("metricId")
     def _metric_id_shape(cls, value):
