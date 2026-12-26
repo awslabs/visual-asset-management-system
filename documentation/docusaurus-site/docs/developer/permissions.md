@@ -319,9 +319,9 @@ DELETE is granted at Tier 2 because archive operations require it. Permanent del
 
 ### Database read-only
 
-View-only access scoped to a single database. Can browse assets, view files, and read metadata but cannot modify anything, except that its users can unsubscribe themselves from asset notifications.
+View-only access scoped to a single database. Can browse assets, view files, and read metadata but cannot modify anything, except that its users can unsubscribe themselves from asset notifications and mark assets as favorite for themselves.
 
-**Key constraints (18 constraints):**
+**Key constraints (20 constraints):**
 
 -   `web` -- Allow GET on viewing pages only (no `/upload`, no `/metadataschema`)
 -   `api` -- Allow GET on all read routes; allow POST only on `/auth/routes`, `/auth/loginProfile`, `/search`, `/check-subscription`; allow GET only on `/auth/user/api-keys` (the user can view their own API keys but cannot create, extend, or delete them)
@@ -341,12 +341,14 @@ View-only access scoped to a single database. Can browse assets, view files, and
 Key differences from the admin and user roles: web routes are a narrower set of pages, and the UI respects the lack of write permissions. API routes only allow `GET` method, plus `POST` on non-mutating operations and `DELETE` on `/unsubscribe`. Data constraints have only `GET` permission on all object types. They name only `{DATABASE_ID}`, so archived assets and the archived database record are not matched.
 
 :::note[A role keeps the grants it was imported with]
-Importing a template creates constraints; it does not modify the constraints of an existing role, and each import creates new constraint identifiers, so re-importing the template adds a second constraint alongside the first. A read-only role whose `<role>-user-api-keys` constraint allows `POST`, `PUT` or `DELETE` on `/auth/user/api-keys` lets its users create, extend and delete their own API keys; to make it view-only, edit that constraint to `GET` only (`vamscli role constraint update`) or delete it (`vamscli role constraint delete`). A role without the `<role>-api-routes-download` constraint cannot request a file download, so most file viewers report that the file failed to download; add that one constraint to the role. Likewise, a role without the `<role>-api-routes-export` constraint receives `403` from `vamscli assets export`, and a role without the `<role>-api-routes-unsubscribe` constraint cannot unsubscribe its users from asset notifications; add each constraint the same way. The API takes the permission as `groupId`, `permission` and `permissionType`, not the template's `action` and `type`, so pass the constraint in the API's format, with `<role>` replaced by the role name:
+Importing a template creates constraints; it does not modify the constraints of an existing role, and each import creates new constraint identifiers, so re-importing the template adds a second constraint alongside the first. A read-only role whose `<role>-user-api-keys` constraint allows `POST`, `PUT` or `DELETE` on `/auth/user/api-keys` lets its users create, extend and delete their own API keys; to make it view-only, edit that constraint to `GET` only (`vamscli role constraint update`) or delete it (`vamscli role constraint delete`). A role without the `<role>-api-routes-download` constraint cannot request a file download, so most file viewers report that the file failed to download; add that one constraint to the role. Likewise, a role without the `<role>-api-routes-export` constraint receives `403` from `vamscli assets export`, and a role without the `<role>-api-routes-unsubscribe` constraint cannot unsubscribe its users from asset notifications. A role without `<role>-api-routes-favorites` cannot list its favorites, and one without `<role>-api-routes-favorite` cannot mark or unmark one (the favorite routes ship with the usage metrics and favorites feature); add each constraint the same way. The API takes the permission as `groupId`, `permission` and `permissionType`, not the template's `action` and `type`, so pass the constraint in the API's format, with `<role>` replaced by the role name:
 
 ```bash
 vamscli role constraint create -c <role>-api-routes-download --json-input '{"name":"<role>-api-routes-download","description":"Allow requesting a file download","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/database/[^/]+/assets/[^/]+/download"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"POST","permissionType":"allow"}]}'
 vamscli role constraint create -c <role>-api-routes-export --json-input '{"name":"<role>-api-routes-export","description":"Allow requesting an asset export","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/database/[^/]+/assets/[^/]+/export"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"POST","permissionType":"allow"}]}'
 vamscli role constraint create -c <role>-api-routes-unsubscribe --json-input '{"name":"<role>-api-routes-unsubscribe","description":"Allow users to unsubscribe themselves from asset notifications","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/unsubscribe"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"DELETE","permissionType":"allow"}]}'
+vamscli role constraint create -c <role>-api-routes-favorites --json-input '{"name":"<role>-api-routes-favorites","description":"Allow listing the caller's own favorite assets","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/favorites"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"GET","permissionType":"allow"}]}'
+vamscli role constraint create -c <role>-api-routes-favorite --json-input '{"name":"<role>-api-routes-favorite","description":"Allow marking an asset as favorite and removing the mark","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/database/[^/]+/assets/[^/]+/favorite"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"PUT","permissionType":"allow"},{"groupId":"<role>","permission":"DELETE","permissionType":"allow"}]}'
 ```
 
 Each grant takes effect within about a minute, when the role's cached policy expires. The same applies to the Global read-only template below.
@@ -354,7 +356,7 @@ Each grant takes effect within about a minute, when the role's cached policy exp
 
 ### Global read-only
 
-View-only access across all databases, plus unsubscribing yourself from asset notifications (18 constraints). Same as database read-only, except the entity constraints match every database with `databaseId contains .*` instead of scoping to one `databaseId`. That criterion matches both forms of an archived record's id, so this role also views archived assets and archived database records.
+View-only access across all databases, plus unsubscribing yourself from asset notifications and marking assets as favorite for yourself (20 constraints). Same as database read-only, except the entity constraints match every database with `databaseId contains .*` instead of scoping to one `databaseId`. That criterion matches both forms of an archived record's id, so this role also views archived assets and archived database records.
 
 ### Database tag admin
 

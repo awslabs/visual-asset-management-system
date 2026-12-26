@@ -581,8 +581,10 @@ the role's database in Database User). The metrics routes follow the `GET /datab
 these roles already has. A role built from an older template keeps what its patterns already match:
 the metrics routes through `GET /database`, and for Database User the favorite `PUT` through its
 `PUT /database/<id>/` prefix, but not `GET /favorites` or the favorite `DELETE`. Import the current
-template again, or add the two constraints, to give such a role the feature. Seeded `basicReadOnly`
-receives the two constraints on the next deployment.
+template again, or add the two constraints (the `vamscli role constraint create` examples are on the
+[Permissions](../developer/permissions.md) page), to give such a role the feature. Seeded `basicReadOnly`
+receives the two constraints on the next deployment. The route listings (`GET /auth/routes/api` and the
+allowed-route listing) offer each of these routes only from the release that serves it.
 
 ### Tag and tag type routes
 
