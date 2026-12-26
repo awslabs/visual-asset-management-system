@@ -15,6 +15,9 @@ each seeded role's construct; Tier 2 (GET on the asset) stays in each handler.
 
 import pytest
 
+# The scoped-listing test module is imported first: it sets up the handler import order the listing
+# handler needs under the test harness.
+from tests.handlers.auth.test_routes_allowed_scope import PENDING_HANDLER_ROUTES, routes_module  # noqa: E402
 from backend.backend.common.apiRoutes import (  # noqa: E402
     API_ASSET_FAVORITE,
     API_ASSET_METRICS,
@@ -188,18 +191,55 @@ class TestPendingRoutesAreNotListed:
             assert route in apiRoutes.ALL_API_ROUTES
             assert route not in public
 
-    def test_every_pending_route_method_is_audit_exempt_as_pending(self):
+    def test_the_audit_pending_entries_are_exactly_the_pending_routes(self):
+        """Both directions: a pending route must be audit-exempt as pending, and an entry exempt as pending
+        must still be a pending route. A slice that wires a route removes it from both."""
         from backend.backend.common import apiRoutes, auditActions
-        for route in apiRoutes.PENDING_ROUTES:
-            for method in route.methods:
-                assert (route.path, method) in auditActions.CORE_AUDIT_EXEMPT, (route.path, method)
+        pending = {(route.path, method) for route in apiRoutes.PENDING_ROUTES for method in route.methods}
+        exempt = {key for key, reason in auditActions.CORE_AUDIT_EXEMPT.items()
+                  if reason == auditActions._PENDING_ROUTE_REASON}
+        assert pending - exempt == set(), f"pending but not audit-exempt as pending: {sorted(pending - exempt)}"
+        assert exempt - pending == set(), f"audit-exempt as pending but not pending: {sorted(exempt - pending)}"
 
-    def test_both_listings_are_built_from_the_public_list(self):
-        """`get_api_routes` and `get_allowed_api_routes` read `get_public_api_routes()` and nothing
-        wider, so leaving a route out of it leaves it out of both listings."""
-        source = (REPO_BACKEND / "handlers" / "auth" / "routes.py").read_text(encoding="utf-8")
-        assert source.count("get_public_api_routes()") >= 2
-        assert "ALL_API_ROUTES" not in source
+    def test_the_database_scoped_pending_routes_are_the_pending_handler_cases(self):
+        """The scoped listing's handler-case test lists the pending database routes by (path, method);
+        it must name exactly the pending routes whose path has a database id."""
+        from backend.backend.common import apiRoutes
+        scoped = {(route.path, method) for route in apiRoutes.PENDING_ROUTES
+                  if "{databaseId}" in route.path for method in route.methods}
+        assert scoped == set(PENDING_HANDLER_ROUTES), (
+            f"pending database routes {sorted(scoped)} != PENDING_HANDLER_ROUTES {sorted(PENDING_HANDLER_ROUTES)}")
+
+    def test_the_pending_routes_are_an_explicit_tuple_of_declared_routes(self):
+        """The tuple names each route (no alias for a group wired by several slices), each declared once."""
+        from backend.backend.common import apiRoutes
+        assert isinstance(apiRoutes.PENDING_ROUTES, tuple)
+        assert len(set(apiRoutes.PENDING_ROUTES)) == len(apiRoutes.PENDING_ROUTES)
+        assert set(apiRoutes.PENDING_ROUTES) <= set(apiRoutes.USAGE_METRICS_ROUTES)
+        source = (REPO_BACKEND / "common" / "apiRoutes.py").read_text(encoding="utf-8")
+        assert "PENDING_ROUTES: Tuple[ApiRoute, ...] = USAGE_METRICS_ROUTES" not in source
+
+    def test_both_listings_leave_the_pending_routes_out(self, monkeypatch):
+        """Behaviour: the route listing and the allowed-route listing (every check allowed) answer without
+        any pending path, and with the served routes."""
+        import json
+        from backend.backend.common import apiRoutes
+
+        class _AllowAll:
+            def __init__(self, claims):
+                self.service_object = self
+
+            def enforce(self, obj, act):
+                return True
+
+        monkeypatch.setattr(routes_module, "CasbinEnforcer", _AllowAll)
+        monkeypatch.setattr(routes_module, "claims_and_roles", {"tokens": ["user-1"], "roles": []})
+        pending = {route.path for route in apiRoutes.PENDING_ROUTES}
+        for answer in (routes_module.get_api_routes({}), routes_module.get_allowed_api_routes({})):
+            assert answer["statusCode"] == 200
+            listed = {item["path"] for item in json.loads(answer["body"])["routes"]}
+            assert not listed & pending
+            assert "/database" in listed and len(listed) > 50
 
 
 @pytest.mark.unit
@@ -231,3 +271,21 @@ class TestTheGrantIsTheNewConstraint:
             self, template_enforcer, template_name, expected):
         enforcer = template_enforcer(self._without_new_constraints(template_name))
         assert _reached(enforcer) == expected
+
+
+@pytest.mark.unit
+class TestTheDocumentedCliExamplesParse:
+    """Every `vamscli role constraint create` example on the permissions page is copy-pasteable: the shell
+    reads it, and its `--json-input` argument is valid JSON."""
+
+    def test_every_example_parses_as_shell_and_json(self):
+        import json
+        import shlex
+        page = TEMPLATES_DIR.parent / "docusaurus-site" / "docs" / "developer" / "permissions.md"
+        lines = [line for line in page.read_text(encoding="utf-8").split("\n")
+                 if line.startswith("vamscli role constraint create")]
+        assert len(lines) >= 5
+        for line in lines:
+            words = shlex.split(line)
+            payload = json.loads(words[words.index("--json-input") + 1])
+            assert payload["objectType"] == "api" and payload["name"].startswith("<role>-")

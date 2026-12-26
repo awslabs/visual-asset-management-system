@@ -691,7 +691,12 @@ USAGE_METRICS_ROUTES: Tuple[ApiRoute, ...] = (
 # ``get_public_api_routes()`` leaves them out, so neither ``GET /auth/routes/api`` nor the allowed-route
 # listing offers an endpoint the deployment does not serve yet. The slice that wires a route removes it
 # from this tuple (and from the audit and CDK pending lists, see backend/CLAUDE.md rule 12).
-PENDING_ROUTES: Tuple[ApiRoute, ...] = USAGE_METRICS_ROUTES
+PENDING_ROUTES: Tuple[ApiRoute, ...] = (
+    API_FAVORITES,
+    API_ASSET_FAVORITE,
+    API_ASSET_METRICS,
+    API_ASSET_METRICS_FILES,
+)
 
 # ---------------------------------------------------------------------------
 # Master list and lookups

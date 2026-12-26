@@ -563,7 +563,12 @@ backend/
     and in `PENDING_HANDLER_ROUTES` in `tests/handlers/auth/test_routes_allowed_scope.py`, each with a
     reason, and in `PENDING_ROUTES` (`common/apiRoutes.py`), which keeps the route out of
     `get_public_api_routes()` and so out of `GET /auth/routes/api` and the allowed-route listing until its
-    handler is served. The slice that wires the route removes all four entries and adds its audit action.
+    handler is served. `PENDING_ROUTES` is an explicit tuple, not the `USAGE_METRICS_ROUTES` group, because the
+    slices wire its routes at different times (the metrics routes first, the favorites routes later): a slice removes
+    only the routes it wires. Tests tie the four lists together: the pending audit exemptions equal `PENDING_ROUTES`
+    (both ways), the database routes in it equal `PENDING_HANDLER_ROUTES`, and the CDK parity test requires
+    `PENDING_ROUTE_CONSTANTS` to equal it. The slice that wires the route removes all four entries and adds its audit
+    action.
 
 13. **ALWAYS use a leading `/` for normalized asset-relative file paths.** Normalized file
     paths (DynamoDB composite keys like `databaseId:assetId:filePath`, the `filePath`
