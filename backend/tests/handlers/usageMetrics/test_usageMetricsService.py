@@ -161,6 +161,12 @@ class TestAssetMetrics:
         _call(wired, METRICS)
         assert wired.m.log_action.call_args.args[1] == "metricsRead"
 
+    def test_a_failed_counter_read_is_an_error_not_zeros(self, wired):
+        wired.table.get_item.side_effect = RuntimeError("table unavailable")
+        response, body = _call(wired, METRICS)
+        assert response["statusCode"] == 500
+        assert "metrics" not in body
+
     def test_another_method_is_refused(self, wired):
         response, _b = _call(wired, METRICS, method="POST")
         assert response["statusCode"] == 400
@@ -206,6 +212,22 @@ class TestFileMetrics:
         _allow(wired, put=True)
         _r, body = _call(wired, FILES)
         assert body["Items"][0]["metrics"]["dl"]["lastBy"] == "alice"
+
+    def test_rows_of_removed_files_stay_listed_as_history(self, wired):
+        """No file operation rewrites the counters, so a row can name a file that is gone; the handler
+        reads only the counters table (never the bucket), so it lists the row as recorded."""
+        wired.table.query.return_value = {"Items": [
+            {"pk": "A#db1#asset1", "sk": "F#/deleted/old.glb", "dlCount": 2}]}
+        response, body = _call(wired, FILES)
+        assert response["statusCode"] == 200
+        assert [item["filePath"] for item in body["Items"]] == ["/deleted/old.glb"]
+        assert body["Items"][0]["metrics"]["dl"]["count"] == 2
+
+    def test_a_failed_row_read_is_an_error_not_an_empty_page(self, wired):
+        wired.table.query.side_effect = RuntimeError("table unavailable")
+        response, body = _call(wired, FILES)
+        assert response["statusCode"] == 500
+        assert "Items" not in body
 
     def test_a_next_page_token_is_issued_and_accepted(self, wired):
         wired.table.query.return_value = {"Items": self._rows(), "LastEvaluatedKey": {
