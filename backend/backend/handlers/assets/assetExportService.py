@@ -37,6 +37,7 @@ from common.compliance.quarantineGuard import (
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
+from common.usageMetricsDownloads import count_download
 from customLogging.auditLogging import audited_handler, log_action, log_file_download_bulk
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
@@ -1515,6 +1516,7 @@ def process_asset_batch(
             distributable = bool(asset.get('isDistributable', False))
             sign_files = request_model.generatePresignedUrls and distributable
             signed_files = []
+            signed_paths = []
 
             # Filter on what the listing carries, read the survivors' primaryType, then apply
             # the one filter that selects on it. primaryType lives only in the object's own
@@ -1644,6 +1646,7 @@ def process_asset_batch(
                     if presigned_url:
                         presigned_expires = int(presigned_url_timeout)
                         signed_files.append({"filePath": file['key'], "versionId": file['versionId']})
+                        signed_paths.append(file['relativePath'])
 
                 # Find preview file for this base file
                 preview_file_path = ''
@@ -1696,6 +1699,12 @@ def process_asset_batch(
                     signed_files,
                     {"downloadType": "export"}
                 )
+                # USAGE METRICS: an export that issued file URLs is one standard download action for
+                # the asset, every URL a file delivery (the staged JSON payload is not one). An export
+                # that issued no URL counts nothing. Best effort; never raises.
+                count_download(asset['databaseId'], asset['assetId'],
+                               (claims_and_roles.get("tokens") or [""])[0], file_paths=signed_paths,
+                               file_count=len(signed_paths))
 
             # Build export asset model
             return {

@@ -14,6 +14,7 @@ from common.fileAttribution import nested_locations_of_asset
 from common.constants import STANDARD_JSON_RESPONSE
 from common.dynamodb import asset_authorization_object
 from common.validators import validate
+from common.usageMetricsDownloads import count_download
 # Shared download-eligibility checks (asset, key, version pin, delete marker, blocklist).
 # is_file_archived and normalize_s3_path keep their historical names in this module.
 from common.downloadEligibility import (  # noqa: F401 (is_file_archived, normalize_s3_path)
@@ -574,6 +575,22 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                         "downloadType": request_model.downloadType,
                         "versionId": request_model.versionId
                     }
+                )
+
+            # USAGE METRICS: one download action per request that issued at least one URL; a failed or
+            # refused request never reaches this line, and previews and resumed requests are skipped
+            # inside count_download. Best effort: it never fails or delays the response past its bound.
+            if request_model.downloadType == "assetFile":
+                if request_model.keys is not None:
+                    delivered = [f.key for f in (response.files or []) if f.success]
+                else:
+                    delivered = [request_model.key] if request_model.key else []
+                count_download(
+                    database_id, asset_id,
+                    claims_and_roles["tokens"][0],
+                    file_paths=delivered,
+                    context=request_model.downloadContext,
+                    is_resume=request_model.isResume,
                 )
 
             return success(body=response.dict())

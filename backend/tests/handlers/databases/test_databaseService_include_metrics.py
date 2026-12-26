@@ -1,0 +1,70 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""`includeMetrics` on the database listing (#3103): no extra read unless asked, one batched read for
+the page, zero for a database with no row, and the last actor only for a caller who may edit it."""
+
+from unittest.mock import MagicMock
+
+import pytest
+from boto3.dynamodb.types import TypeSerializer
+
+from backend.backend.handlers.databases import databaseService as svc
+
+AUTHENTICATED = {"tokens": ["some-user"], "roles": ["admin"], "mfaEnabled": False}
+
+
+def _row(database_id):
+    return {"databaseId": database_id, "description": "a database", "dateCreated": "2026-01-01"}
+
+
+def _serialize(row):
+    serializer = TypeSerializer()
+    return {k: serializer.serialize(v) for k, v in row.items()}
+
+
+class _Enforcer:
+    can_put = {"db-edit"}
+
+    def __init__(self, claims_and_roles):
+        pass
+
+    def enforce(self, obj, act):
+        return act == "GET" or (act == "PUT" and obj.get("databaseId") in self.can_put)
+
+
+@pytest.fixture
+def listing(monkeypatch):
+    monkeypatch.setattr(svc, "CasbinEnforcer", _Enforcer)
+    client = MagicMock()
+    client.scan.return_value = {"Items": [_serialize(_row("db-edit")), _serialize(_row("db-read"))]}
+    monkeypatch.setattr(svc, "dbClient", client)
+    reader = MagicMock(side_effect=lambda ids, actors: {
+        db: {"dl": {"count": 3, "lastAt": "t", **({"lastBy": "alice"} if actors.get(db) else {})}}
+        for db in ids})
+    monkeypatch.setattr(svc, "database_metrics_for", reader)
+    return reader
+
+
+@pytest.mark.unit
+class TestIncludeMetrics:
+    def test_without_the_flag_nothing_is_read(self, listing):
+        result = svc.get_databases({}, claims_and_roles=AUTHENTICATED)
+        listing.assert_not_called()
+        assert all(item.metrics is None for item in result.Items)
+
+    def test_with_the_flag_the_page_is_read_once(self, listing):
+        result = svc.get_databases({"includeMetrics": "true"}, claims_and_roles=AUTHENTICATED)
+        listing.assert_called_once()
+        assert sorted(listing.call_args.args[0]) == ["db-edit", "db-read"]
+        assert all(item.metrics["dl"]["count"] == 3 for item in result.Items)
+
+    def test_the_actor_is_decided_per_database_by_the_edit_check(self, listing):
+        result = svc.get_databases({"includeMetrics": "true"}, claims_and_roles=AUTHENTICATED)
+        by_id = {item.databaseId: item for item in result.Items}
+        assert by_id["db-edit"].metrics["dl"]["lastBy"] == "alice"
+        assert "lastBy" not in by_id["db-read"].metrics["dl"]
+
+    def test_a_false_flag_reads_nothing(self, listing):
+        svc.get_databases({"includeMetrics": "false"}, claims_and_roles=AUTHENTICATED)
+        listing.assert_not_called()

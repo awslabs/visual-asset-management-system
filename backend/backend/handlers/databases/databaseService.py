@@ -33,6 +33,7 @@ from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
 from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError, PagingTokenUnavailableError
 from common.eventLogSummary import event_log_summary
+from common.usageMetricsRead import database_metrics_for
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import APIGatewayProxyResponseV2, commonHeaders, internal_error, success, validation_error, authorization_error, general_error, VAMSGeneralErrorResponse, validation_error_message
 from models.databases import GetDatabaseResponseModel, GetDatabasesRequestModel, GetDatabasesResponseModel, DeleteDatabaseResponseModel, UpdateDatabaseRequestModel, UpdateDatabaseResponseModel, BucketModel, GetBucketsRequestModel, GetBucketsResponseModel
@@ -224,7 +225,8 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
             maxItems=int(query_params.get('maxItems', 10000)),
             pageSize=int(query_params.get('pageSize', 3000)),
             startingToken=query_params.get('startingToken'),
-            showDeleted=show_deleted
+            showDeleted=show_deleted,
+            includeMetrics=str(query_params.get('includeMetrics', 'false')).lower() == 'true'
         )
         
         # Build scan parameters
@@ -253,6 +255,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
         response = dbClient.scan(**scan_params)
 
         items = []
+        actors_by_database = {}
         for item in response.get('Items', []):
             deserialized_document = {k: deserializer.deserialize(v) for k, v in item.items()}
 
@@ -296,6 +299,17 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         complianceAutoEval=deserialized_document.get('complianceAutoEval'),
                     )
                     items.append(database_model)
+                    # Who may see the last actor is decided here: a caller who may also edit the database.
+                    actors_by_database[database_model.databaseId] = bool(
+                        request_model.includeMetrics and casbin_enforcer.enforce(deserialized_document, "PUT"))
+
+        # Usage metrics: one batched read for the page, only when asked. A deleted database
+        # (`<id>#deleted`) has no counters. Missing rows read zero.
+        if request_model.includeMetrics and items:
+            live_ids = [i.databaseId for i in items if '#deleted' not in i.databaseId]
+            metrics_by_database = database_metrics_for(live_ids, actors_by_database)
+            for database_item in items:
+                database_item.metrics = metrics_by_database.get(database_item.databaseId)
 
         # Build response with nextToken
         result = GetDatabasesResponseModel(Items=items)

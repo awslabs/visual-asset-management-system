@@ -744,8 +744,6 @@ class TestUnscopedListingUnchangedForCustomRoles:
 PENDING_HANDLER_ROUTES = {
     ("/database/{databaseId}/assets/{assetId}/favorite", "PUT"),
     ("/database/{databaseId}/assets/{assetId}/favorite", "DELETE"),
-    ("/database/{databaseId}/assets/{assetId}/metrics", "GET"),
-    ("/database/{databaseId}/assets/{assetId}/metrics/files", "GET"),
 }
 
 
