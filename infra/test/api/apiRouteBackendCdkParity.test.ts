@@ -164,9 +164,27 @@ const CODE = [API_ROUTES_PY, ...SPLICED_ROUTE_LISTS_PY]
 const DECLARED = declaredRoutes(CODE);
 const GROUPED = groupedNames(CODE);
 
-/** Public (non-internal) method+path pairs the backend recognises. */
+/**
+ * Route constants declared ahead of their handler and CDK registration, with the reason. They are in
+ * `apiRoutes.py` so the permission templates, the route listing and the seeded roles cover them before
+ * the routes exist. The slice that registers a route removes its entry here; the test below fails
+ * if an entry is registered with API Gateway or no longer declared.
+ */
+const PENDING_ROUTE_CONSTANTS: Record<string, string> = {
+    API_FAVORITES:
+        "usage metrics and favorites: handler and registration come with the favorites slice",
+    API_ASSET_FAVORITE:
+        "usage metrics and favorites: handler and registration come with the favorites slice",
+    API_ASSET_METRICS: "usage metrics: handler and registration come with the download-side slice",
+    API_ASSET_METRICS_FILES:
+        "usage metrics: handler and registration come with the download-side slice",
+};
+
+/** Public (non-internal) method+path pairs the backend recognises and serves. */
 const BACKEND_PAIRS = new Set(
-    DECLARED.filter((r) => !r.internal).flatMap((r) => r.methodPathPairs)
+    DECLARED.filter((r) => !r.internal && !(r.name in PENDING_ROUTE_CONSTANTS)).flatMap(
+        (r) => r.methodPathPairs
+    )
 );
 
 /** Enable every optional feature that contributes an API route. */
@@ -215,6 +233,28 @@ describe("apiRoutes.py parses as expected", () => {
         // every group is excluded from get_public_api_routes() while still reading as present.
         const orphans = DECLARED.filter((r) => !GROUPED.has(r.name)).map((r) => r.name);
         expect(orphans).toEqual([]);
+    });
+});
+
+describe("routes declared ahead of their registration", () => {
+    test("each pending constant is still declared, grouped and has a reason", () => {
+        for (const [name, reason] of Object.entries(PENDING_ROUTE_CONSTANTS)) {
+            expect(DECLARED.map((r) => r.name)).toContain(name);
+            expect(GROUPED.has(name)).toBe(true);
+            expect(reason.length).toBeGreaterThan(10);
+        }
+    });
+
+    test("no pending route is registered with API Gateway (remove its entry when it is wired)", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: withRouteContributingFeatures,
+            mutateKey: "route-parity-pending",
+        });
+        const pending = DECLARED.filter((r) => r.name in PENDING_ROUTE_CONSTANTS).flatMap(
+            (r) => r.methodPathPairs
+        );
+        expect(pending.length).toBeGreaterThan(0);
+        expect(pending.filter((pair) => restApiPairs(synth).has(pair))).toEqual([]);
     });
 });
 

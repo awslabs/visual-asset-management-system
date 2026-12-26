@@ -118,6 +118,10 @@ from common.apiRoutes import (
     API_ROLES,
     API_ROLE_BY_ID,
     API_SEARCH,
+    API_FAVORITES,
+    API_ASSET_FAVORITE,
+    API_ASSET_METRICS,
+    API_ASSET_METRICS_FILES,
     API_SEARCH_NLP,
     API_SEARCH_SIMPLE,
     API_SECURE_CONFIG,
@@ -534,6 +538,9 @@ _HEAD_REASON = "returns object headers only, no content; the GET of the same fil
 _PROBE_REASON = ("permission probe: answers which routes the caller may use; each denial is recorded "
                  "as an authorization record with the probe marker")
 
+_PENDING_ROUTE_REASON = ("pending: the route constant exists for permissions and listings, no handler serves it "
+                         "yet; the slice that adds the handler registers its audit action and removes this entry")
+
 CORE_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
     (API_SECURE_CONFIG.path, GET): "deployment configuration read, the same for every caller",
     (API_AMPLIFY_CONFIG.path, GET): "unauthenticated sign-in configuration, served before sign-in",
@@ -546,6 +553,14 @@ CORE_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
     (API_AUTH_ROUTES_API_ALLOWED.path, GET): _PROBE_REASON,
     (API_AUTH_CONSTRAINT_PERMISSION_OBJECTS.path, GET): "static listing of the permission object types",
     (API_SEARCH.path, GET): "search index field mapping, the same for every caller",
+    # Usage metrics and favorites: the route constants ship before the handlers. The slice that wires
+    # each route replaces its entry here with a registered action (metricsRead, favoriteList,
+    # favoriteAdd, favoriteRemove).
+    (API_FAVORITES.path, GET): _PENDING_ROUTE_REASON,
+    (API_ASSET_FAVORITE.path, PUT): _PENDING_ROUTE_REASON,
+    (API_ASSET_FAVORITE.path, DELETE): _PENDING_ROUTE_REASON,
+    (API_ASSET_METRICS.path, GET): _PENDING_ROUTE_REASON,
+    (API_ASSET_METRICS_FILES.path, GET): _PENDING_ROUTE_REASON,
 }
 
 # Actions recorded inside a request in addition to the route's own action.
