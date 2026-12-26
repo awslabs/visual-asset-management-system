@@ -585,6 +585,7 @@ A star marks an asset as a favorite. Favorites are yours alone: no one else sees
 -   An archived asset, or one in a deleted database, drops out of your list and comes back when it is restored. Its favorite count does not change while it is archived. It still counts toward your limit, and you can remove it from your favorites while it is hidden.
 -   When an asset is permanently deleted, every user's favorite of it is removed within seconds, and an asset created again with the same ID starts with no favorites.
 -   An asset you can no longer read is left out of your list without being named.
+-   The favorite counts of a whole database are kept up to date in the background and can be off by one for a while after a failure; an administrator can have them recomputed. After an administrator turns usage metrics off and on again, favorites of assets deleted in the meantime stay hidden but still count toward your limit until that recomputation runs.
 
 See the [Favorites API](../api/favorites.md) for the routes the web app, the CLI and integrations use.
 
