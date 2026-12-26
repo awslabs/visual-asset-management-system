@@ -7,7 +7,8 @@
  * T1 tier: favorites (#3103, slice 3) across every shipped template.
  *
  * The favorites service holds exactly the favorites table (read and write), the usage metrics table
- * (UpdateItem, GetItem, BatchGetItem) and read of the asset table, and no queue. The cleanup consumer reads
+ * (UpdateItem, GetItem, BatchGetItem) and read of the asset table, and with the switch on SendMessage on the
+ * usage metrics queue only (the database roll-up event). The cleanup consumer reads
  * one cleanup queue that only the asset indexer topic can feed, and writes only what its cleanup needs.
  * The three routes are registered, with the switch on and off.
  */
@@ -40,32 +41,45 @@ describe("favorites service", () => {
     test.each(ALL_TEMPLATES)("%s: one function with the cap in its environment", (name) => {
         const found = byHandler(synthTemplate(name), SERVICE);
         expect(found).toHaveLength(1);
-        expect(found[0].properties.Environment.Variables.USAGE_METRICS_MAX_FAVORITES_PER_USER).toBe(
-            "5000"
-        );
+        const env = found[0].properties.Environment.Variables;
+        expect(env.USAGE_METRICS_MAX_FAVORITES_PER_USER).toBe("5000");
+        expect(env.USAGE_METRICS_ENABLED).toBe("true");
     });
 
-    test.each(ALL_TEMPLATES)("%s: exactly the table actions it needs, and no queue", (name) => {
-        const s = synthTemplate(name);
-        const [fn] = byHandler(s, SERVICE);
-        const statements = statementsOf(s, fn);
-        expect(sorted(dynamoActions(statements, "UserFavoritesStorageTable"))).toEqual([
-            "dynamodb:BatchGetItem",
-            "dynamodb:DeleteItem",
-            "dynamodb:GetItem",
-            "dynamodb:PutItem",
-            "dynamodb:Query",
-            "dynamodb:UpdateItem",
-        ]);
-        expect(sorted(dynamoActions(statements, "UsageMetricsStorageTable"))).toEqual([
-            "dynamodb:BatchGetItem",
-            "dynamodb:GetItem",
-            "dynamodb:UpdateItem",
-        ]);
-        const assetActions = sorted(dynamoActions(statements, "AssetStorageTable"));
-        expect(assetActions.filter((a) => /Put|Update|Delete|BatchWrite/.test(a))).toEqual([]);
-        expect(actionsOf(statements).filter((a) => a.startsWith("sqs:"))).toEqual([]);
-    });
+    test.each(ALL_TEMPLATES)(
+        "%s: exactly the table actions it needs, and one queue action",
+        (name) => {
+            const s = synthTemplate(name);
+            const [fn] = byHandler(s, SERVICE);
+            const statements = statementsOf(s, fn);
+            expect(sorted(dynamoActions(statements, "UserFavoritesStorageTable"))).toEqual([
+                "dynamodb:BatchGetItem",
+                "dynamodb:DeleteItem",
+                "dynamodb:GetItem",
+                "dynamodb:PutItem",
+                "dynamodb:Query",
+                "dynamodb:UpdateItem",
+            ]);
+            expect(sorted(dynamoActions(statements, "UsageMetricsStorageTable"))).toEqual([
+                "dynamodb:BatchGetItem",
+                "dynamodb:GetItem",
+                "dynamodb:UpdateItem",
+            ]);
+            const assetActions = sorted(dynamoActions(statements, "AssetStorageTable"));
+            expect(assetActions.filter((a) => /Put|Update|Delete|BatchWrite/.test(a))).toEqual([]);
+            const queueStatements = statements.filter((st) =>
+                actionsOf([st]).some((a) => a.startsWith("sqs:"))
+            );
+            expect(sorted(actionsOf(queueStatements))).toEqual([
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:SendMessage",
+            ]);
+            for (const st of queueStatements) {
+                expect(JSON.stringify(st.Resource)).toContain("UsageMetricsQueue");
+            }
+        }
+    );
 
     test.each(ALL_TEMPLATES)("%s: the three routes are registered", (name) => {
         const pairs = restApiPairs(synthTemplate(name));
@@ -74,7 +88,7 @@ describe("favorites service", () => {
         expect(pairs.has("DELETE /database/{databaseId}/assets/{assetId}/favorite")).toBe(true);
     });
 
-    test("with usage metrics off the routes and the tables are still served", () => {
+    test("with usage metrics off the routes are registered, the service refuses and holds no queue action", () => {
         const s = synthTemplate("commercial", {
             mutate: (c: any) => {
                 c.app.usageMetrics = { ...(c.app.usageMetrics ?? {}), enabled: false };
@@ -83,7 +97,34 @@ describe("favorites service", () => {
         });
         const pairs = restApiPairs(s);
         expect(pairs.has("GET /favorites")).toBe(true);
-        expect(byHandler(s, SERVICE)).toHaveLength(1);
+        const [fn] = byHandler(s, SERVICE);
+        expect(fn.properties.Environment.Variables.USAGE_METRICS_ENABLED).toBe("false");
+        expect(actionsOf(statementsOf(s, fn)).filter((a) => a.startsWith("sqs:"))).toEqual([]);
+    });
+
+    test("with usage metrics off the cleanup queue, subscription, alarm and consumer are not built", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                c.app.usageMetrics = { ...(c.app.usageMetrics ?? {}), enabled: false };
+            },
+            mutateKey: "favorites-switch-off",
+        });
+        expect(byHandler(s, CLEANUP)).toHaveLength(0);
+        const subs = s
+            .ofType("AWS::SNS::Subscription")
+            .filter((r) =>
+                JSON.stringify(r.properties.Endpoint ?? "").includes("FavoritesCleanupQueue")
+            );
+        expect(subs).toHaveLength(0);
+        const alarms = s
+            .ofType("AWS::CloudWatch::Alarm")
+            .filter((a) => String(a.properties.AlarmName ?? "").includes("favoritesCleanupDLQ"));
+        expect(alarms).toHaveLength(0);
+        // the tables stay deployed with the switch off
+        const tables = s
+            .ofType("AWS::DynamoDB::Table")
+            .filter((t) => JSON.stringify(t).includes("fav"));
+        expect(tables.length).toBeGreaterThan(0);
     });
 
     test("the cap follows the configuration", () => {
@@ -113,12 +154,13 @@ describe("favorites cleanup consumer", () => {
             "sqs:GetQueueAttributes",
             "sqs:GetQueueUrl",
             "sqs:ReceiveMessage",
+            "sqs:SendMessage",
         ]);
         const queueStatements = statements.filter((st) =>
             actionsOf([st]).some((a) => a.startsWith("sqs:"))
         );
         for (const st of queueStatements) {
-            expect(JSON.stringify(st.Resource)).toContain("FavoritesCleanupQueue");
+            expect(JSON.stringify(st.Resource)).toMatch(/FavoritesCleanupQueue|UsageMetricsQueue/);
         }
     });
 
@@ -164,7 +206,7 @@ describe("favorites cleanup consumer", () => {
         const s = synthTemplate(name);
         const queue = s
             .ofType("AWS::SQS::Queue")
-            .filter((q) => q.properties.RedrivePolicy?.maxReceiveCount === 5);
+            .filter((q) => q.properties.RedrivePolicy?.maxReceiveCount === 25);
         expect(queue.length).toBeGreaterThanOrEqual(1);
         const alarms = s
             .ofType("AWS::CloudWatch::Alarm")

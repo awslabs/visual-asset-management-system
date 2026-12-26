@@ -435,6 +435,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 ...addonBuilderNestedStack.enabledFeatures,
                 ...(auditSearchEnabled ? [VAMS_APP_FEATURES.AUDITLOGSEARCH] : []),
                 ...(props.config.app.vectorSearch.enabled ? [VAMS_APP_FEATURES.VECTORSEARCH] : []),
+                ...(props.config.app.usageMetrics.enabled ? [VAMS_APP_FEATURES.USAGEMETRICS] : []),
             ].join(",");
             for (const listingFunction of [
                 ...apiBuilderNestedStack.addonFeatureListingFunctions,

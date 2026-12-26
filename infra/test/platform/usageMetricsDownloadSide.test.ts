@@ -66,6 +66,9 @@ describe("producers", () => {
         const s = synthTemplate(name);
         for (const fn of lambdas(s)) {
             if (PRODUCERS.includes(fn.properties.Handler)) continue;
+            // The favorites service and the cleanup consumer send the database roll-up event only
+            // (test/platform/favoritesInfra.test.ts pins their statements).
+            if (FAVORITES_WRITERS.includes(fn.properties.Handler)) continue;
             if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
             expect({
                 handler: fn.properties.Handler,

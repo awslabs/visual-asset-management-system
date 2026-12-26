@@ -74,14 +74,18 @@ const vectorSearchOff = (c: any) => {
 
 // The core switches the commercial template publishes in the list: audit log search and
 // natural-language search (app.vectorSearch.enabled), both on there.
-const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH];
+const COMMERCIAL_CORE = [
+    CORE_FEATURES.AUDITLOGSEARCH,
+    CORE_FEATURES.VECTORSEARCH,
+    CORE_FEATURES.USAGEMETRICS,
+];
 
 // What each shipped template publishes with no add-on: GovCloud has audit log search but ships
-// vector search off, and EU Sovereign ships both off.
+// vector search off, and EU Sovereign ships both off. Usage metrics (favorites) is on in all three.
 const SHIPPED: Record<TemplateName, string> = {
     commercial: COMMERCIAL_CORE.join(","),
-    govcloud: CORE_FEATURES.AUDITLOGSEARCH,
-    eusovereign: "",
+    govcloud: [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.USAGEMETRICS].join(","),
+    eusovereign: CORE_FEATURES.USAGEMETRICS,
 };
 
 const expectEveryListingLambda = (s: SynthResult, value: string) => {
@@ -104,14 +108,26 @@ describe("the add-on switches reach the listing Lambdas", () => {
     test("audit log search switched off: the variable leaves out its switch only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: auditSearchOff, mutateKey: "auditSearchOff" }),
-            CORE_FEATURES.VECTORSEARCH
+            [CORE_FEATURES.VECTORSEARCH, CORE_FEATURES.USAGEMETRICS].join(",")
+        );
+    });
+
+    test("usage metrics switched off: the variable leaves out USAGEMETRICS (the favorites routes) only", () => {
+        expectEveryListingLambda(
+            synthTemplate("commercial", {
+                mutate: (c: any) => {
+                    c.app.usageMetrics = { ...(c.app.usageMetrics ?? {}), enabled: false };
+                },
+                mutateKey: "usageMetricsOff",
+            }),
+            [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH].join(",")
         );
     });
 
     test("natural-language search switched off: the variable leaves out VECTORSEARCH only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: vectorSearchOff, mutateKey: "vectorSearchOff" }),
-            CORE_FEATURES.AUDITLOGSEARCH
+            [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.USAGEMETRICS].join(",")
         );
     });
 

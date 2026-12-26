@@ -20,6 +20,7 @@ import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Config from "../../config/config";
+import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -35,7 +36,8 @@ import {
  * `FavoritesCleanupQueue` (with `FavoritesCleanupDLQ`) is subscribed to the asset indexer topic with a
  * filter that admits only a DynamoDB stream REMOVE of the asset table (the relay the compliance trigger
  * reads), so no existing handler is changed to learn of a permanent delete. It is built in the storage
- * stack, beside the topics. Construct ids are part of the deployed template.
+ * stack, beside the topics. Construct ids are part of the deployed template. The queue, its subscription, the
+ * alarm and the consumer exist only with `app.usageMetrics.enabled`; the routes and the service always do.
  */
 export const FAVORITES_CLEANUP_QUEUE_ID = "FavoritesCleanupQueue";
 export const FAVORITES_CLEANUP_DLQ_ID = "FavoritesCleanupDLQ";
@@ -43,9 +45,12 @@ export const FAVORITES_CLEANUP_DLQ_ALARM_ID = "FavoritesCleanupDLQAlarm";
 export const FAVORITES_CLEANUP_FUNCTION_NAME = "favoritesCleanup";
 export const FAVORITES_CLEANUP_EVENT_SOURCE_ID = "FavoritesCleanupSqsEventSource";
 export const FAVORITES_CLEANUP_TIMEOUT = Duration.minutes(5);
-export const FAVORITES_CLEANUP_VISIBILITY_TIMEOUT = Duration.minutes(30);
+// A little over the consumer's timeout. A run that runs out of time shortens its own message's visibility
+// to seconds, so this is only the wait after a crash.
+export const FAVORITES_CLEANUP_VISIBILITY_TIMEOUT = Duration.minutes(6);
 export const FAVORITES_CLEANUP_DLQ_RETENTION = Duration.days(14);
-export const FAVORITES_CLEANUP_MAX_RECEIVE_COUNT = 5;
+// Each run of an asset with tens of thousands of favoriting users ends at the timeout and counts one receive.
+export const FAVORITES_CLEANUP_MAX_RECEIVE_COUNT = 25;
 export const FAVORITES_CLEANUP_BATCH_SIZE = 10;
 export const FAVORITES_CLEANUP_MAX_CONCURRENCY = 2;
 export const FAVORITES_SERVICE_NAME = "favoritesService";
@@ -97,7 +102,8 @@ export function buildFavoritesCleanupQueue(
     config: Config.Config,
     assetIndexerSnsTopic: sns.ITopic,
     kmsKey?: kms.IKey
-): { queue: sqs.Queue; deadLetterQueue: sqs.Queue } {
+): { queue: sqs.Queue; deadLetterQueue: sqs.Queue } | undefined {
+    if (!config.app.usageMetrics.enabled) return undefined;
     const encryption = kmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED;
     const deadLetterQueue = new sqs.Queue(scope, FAVORITES_CLEANUP_DLQ_ID, {
         retentionPeriod: FAVORITES_CLEANUP_DLQ_RETENTION,
@@ -215,6 +221,9 @@ export function buildFavoritesServiceFunction(
         "dynamodb:BatchGetItem"
     );
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
+    // USAGE_METRICS_ENABLED (the routes answer 404 when it is false) and, with the switch on, SendMessage on
+    // the usage metrics queue for the database roll-up event.
+    grantUsageMetricsProducer(fun, storageResources, config);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
@@ -238,7 +247,8 @@ export function buildFavoritesCleanupFunction(
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
-): lambda.Function {
+): lambda.Function | undefined {
+    if (!storageResources.sqs.favoritesCleanupQueue) return undefined;
     const fun = favoritesLambda(
         scope,
         FAVORITES_CLEANUP_FUNCTION_NAME,
@@ -264,8 +274,12 @@ export function buildFavoritesCleanupFunction(
         "dynamodb:UpdateItem",
         "dynamodb:BatchWriteItem"
     );
-    const queue = storageResources.sqs.favoritesCleanupQueue;
+    const queue = storageResources.sqs.favoritesCleanupQueue as sqs.Queue;
     queue.grantConsumeMessages(fun);
+    // A run that ran out of time shortens its own message's visibility (ChangeMessageVisibility, part of the
+    // consume grant) so the next run starts within seconds, and sends the database roll-up event.
+    fun.addEnvironment("FAVORITES_CLEANUP_QUEUE_URL", queue.queueUrl);
+    grantUsageMetricsProducer(fun, storageResources, config);
     // GovCloud and EU Sovereign Lambda reject Tags on an event source mapping (as for the aggregator).
     if (config.app.govCloud.enabled) {
         const esm = new lambda.EventSourceMapping(scope, FAVORITES_CLEANUP_EVENT_SOURCE_ID, {
