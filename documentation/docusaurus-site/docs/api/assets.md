@@ -652,14 +652,16 @@ A key that names a folder (ending in `/`, `/` for the asset's own folder, or no 
 }
 ```
 
-| Field                 | Type               | Required | Description                                                                                                                                                                                                                             |
-| --------------------- | ------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                                                                                              |
-| `key`                 | string             | No       | The file's path in the asset with its leading `/` ([file path](files.md#concepts)). If omitted, the asset's primary file is used. Mutually exclusive with `keys`. Ignored for `assetPreview`, which signs the preview the asset stores. |
-| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`, read by the [file path](files.md#concepts) rule. Mutually exclusive with `key`.               |
-| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                                                                                             |
-| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                                                                                     |
-| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                                                                                           |
+| Field                 | Type               | Required | Description                                                                                                                                                                                                                                                                                          |
+| --------------------- | ------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                                                                                                                                                           |
+| `key`                 | string             | No       | The file's path in the asset with its leading `/` ([file path](files.md#concepts)). If omitted, the asset's primary file is used. Mutually exclusive with `keys`. Ignored for `assetPreview`, which signs the preview the asset stores.                                                              |
+| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`, read by the [file path](files.md#concepts) rule. Mutually exclusive with `key`.                                                                            |
+| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                                                                                                                                                          |
+| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                                                                                                                                                  |
+| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                                                                                                                                                        |
+| `downloadContext`     | string             | No       | A statistics label for the [usage counters](#usage-metrics), never an authorization input: `standard` (default), `viewer` (a web viewer's read, counted separately and once per user and file in a window) or `preview` (a thumbnail or preview fetch, not counted). An unknown value answers `400`. |
+| `isResume`            | boolean            | No       | `true` when the client asks for a new URL to continue an interrupted download; the request is not counted as another download.                                                                                                                                                                       |
 
 :::warning[Version Resolution and Exclusivity]
 Version resolution is applied per file: `assetVersionId`/`assetVersionIdAlias` pins **all** files to that asset version snapshot; otherwise a per-file `versionId` (or the single `versionId` for a single `key`) selects that S3 version; with no version specified the **latest** file version is returned. Only one of `versionId`, `assetVersionId`, or `assetVersionIdAlias` can be specified at the request level. Per-file `versionId`s in `keys` cannot be combined with `assetVersionId`/`assetVersionIdAlias`. Version parameters are not allowed for asset preview downloads, and `key`/`keys` are mutually exclusive.
@@ -848,6 +850,54 @@ Two constraints apply to the redirect target:
 | `500`  | Internal server error.                                                                                                                                                                                                                                        |
 
 ---
+
+### Usage Metrics
+
+`GET /database/{databaseId}/assets/{assetId}/metrics`
+
+Returns the usage counters of one asset, keyed by metric id: `dl` (downloads), `dlViewer` (viewer downloads), `ul` (uploads), `wf` (workflow runs) and `fav` (favorites). Each entry has `count`, a second `fileCount` where the metric counts files delivered, `lastAt` once the metric has happened, and `lastBy` only for a caller who may also edit the asset. An asset with no counters reads zero for every metric. Access needs the route and `GET` on the asset; an asset the caller cannot read answers the same `404` as a missing asset.
+
+```json
+{
+    "databaseId": "my-database",
+    "assetId": "my-asset",
+    "metrics": {
+        "dl": {
+            "count": 7,
+            "fileCount": 31,
+            "lastAt": "2026-12-26T10:15:00.000Z",
+            "lastBy": "alice"
+        },
+        "dlViewer": { "count": 0, "fileCount": 0 },
+        "ul": { "count": 2, "lastAt": "2026-12-20T08:00:00.000Z" },
+        "wf": { "count": 1, "lastAt": "2026-12-20T08:05:00.000Z" },
+        "fav": { "count": 0 }
+    }
+}
+```
+
+`GET /database/{databaseId}/assets/{assetId}/metrics/files` lists the per-file rows (`dl` and `dlViewer`), one page at a time.
+
+| Parameter       | Type    | Default | Description                                                            |
+| --------------- | ------- | ------- | ---------------------------------------------------------------------- |
+| `prefix`        | string  | none    | Only files whose path starts with the prefix.                          |
+| `maxItems`      | integer | 100     | Rows per page, 1 to 1,000.                                             |
+| `startingToken` | string  | none    | The `NextToken` of the previous page (sealed; valid for this request). |
+
+Each item has `filePath` (`null` with `pathHash` set for a very long path) and `metrics`. `GET /database` and the asset file list accept `includeMetrics=true` to add a `metrics` object to each database or file with one batched read per page (absent counters read zero). Counting rules: see [Download counting](#download-counting).
+
+#### Download counting
+
+A download action is one request that delivers at least one file; a file delivery is one file that received a URL. The counter increases when the URL is issued, because the bytes travel directly from Amazon S3.
+
+-   The file download route counts one action and one delivery per issued URL, the bulk route one action for all issued URLs, a zip archive when its URL is issued (not when the job is created), and an asset export only when it signs file URLs.
+-   Failed and refused requests, `HEAD` requests, workflow and pipeline reads, and thumbnails and previews are not counted. A key that is a preview companion file (`.previewFile.`) is never counted, whatever the label.
+-   `downloadContext=viewer` and the stream route count once per user and file in a 10-minute window (`app.usageMetrics.viewerDedupeWindowSeconds`), because a tiled or streamed view asks for one URL per tile; at most `app.usageMetrics.maxViewerFileRowsPerWindow` (50) per-file rows are written per user and asset in that window. The window is kept in memory in each Lambda container, so across containers it is best effort: one count per warm container, not exactly one.
+-   A request with `isResume` set is not counted. The web app does not send it, so a retried browser download counts again.
+-   Tools that read file by file (such as the Isaac Sim storage adapter) count each file read as one download of one file.
+-   An action counts at most `app.usageMetrics.maxFileRowsPerAction` per-file rows; the asset and database file counts still add the full number.
+
+The label is a statistic, not a permission: a client can mislabel its own downloads and skew the viewer count for them, and nothing else.
 
 ### Get Asset History
 
