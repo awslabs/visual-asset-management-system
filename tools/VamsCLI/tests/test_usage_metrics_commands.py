@@ -162,12 +162,32 @@ class TestIncludeMetricsOptions:
             cli_runner.invoke(cli, ['database', 'list'])
         assert m['api_client'].list_databases.call_args.kwargs['params'] == {}
 
-    def test_database_list_null_metrics_prints_no_block(self, cli_runner, generic_command_mocks):
+    def test_database_list_null_metrics_prints_a_notice(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('database') as m:
             m['api_client'].list_databases.return_value = {"Items": [
                 {"databaseId": "db1", "description": "d", "assetCount": 1, "metrics": None}]}
             result = cli_runner.invoke(cli, ['database', 'list', '--include-metrics'])
-        assert 'Usage Metrics:' not in result.output
+        assert 'Usage Metrics: unavailable' in result.output
+
+    def test_database_list_null_metrics_without_the_flag_prints_nothing(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('database') as m:
+            m['api_client'].list_databases.return_value = {"Items": [
+                {"databaseId": "db1", "description": "d", "assetCount": 1}]}
+            result = cli_runner.invoke(cli, ['database', 'list'])
+        assert 'Usage Metrics' not in result.output
+
+    def test_database_list_null_metrics_json_is_as_returned(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('database') as m:
+            m['api_client'].list_databases.return_value = {"Items": [{"databaseId": "db1", "metrics": None}]}
+            result = cli_runner.invoke(cli, ['database', 'list', '--include-metrics', '--json-output'])
+        assert json.loads(result.output)['Items'][0]['metrics'] is None
+
+    def test_file_list_null_metrics_notice(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('file') as m:
+            m['api_client'].list_asset_files.return_value = {"items": [
+                {"relativePath": "/a.glb", "size": 3, "isFolder": False, "metrics": None}]}
+            result = cli_runner.invoke(cli, ['file', 'list', '-d', 'db1', '-a', 'a1', '--include-metrics'])
+        assert 'Usage metrics: unavailable' in result.output
 
     def test_database_list_auto_paginate_sends_on_every_page(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('database') as m:

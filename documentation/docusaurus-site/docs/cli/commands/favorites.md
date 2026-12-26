@@ -7,7 +7,7 @@ title: Favorites Commands
 
 Mark assets as favorites and list them. A favorite is private to the signed-in user: these commands add, remove and list your own favorites and never another user's. See [Favorites API](../../api/favorites.md) for the rules the API applies.
 
-The `favorites` commands need a deployment with usage metrics enabled (`app.usageMetrics.enabled`). The CLI reads this from the profile's feature switches (the `USAGEMETRICS` switch; see `vamscli features list`). Without it, each command stops before any request with a message that says so. If the switch was turned on after you signed in, run `vamscli auth login` to refresh the profile.
+The `favorites` commands need a deployment with usage metrics enabled (`app.usageMetrics.enabled`). The CLI reads this from the profile's feature switches (the `USAGEMETRICS` switch; see `vamscli features list`). Without it, each command stops before any request with a message that says so. If the switch was turned on after you signed in, run `vamscli auth login` to refresh the profile. If the profile says favorites are on but the API answers that the route is not found, the deployment has favorites turned off: the command stops with "Favorites are not available on this deployment (usage metrics is off)" and the configuration to check (`app.usageMetrics.enabled`). A missing or unreadable asset gives a different error ("Asset Not Found").
 
 ---
 
@@ -56,7 +56,7 @@ vamscli favorites remove -d my-db -a my-asset
 
 ## favorites list
 
-List your own favorite assets, newest page first as the API returns them. A favorite of an asset you can no longer read is left out of the list.
+List your own favorite assets, newest page first as the API returns them. A favorite of an asset you can no longer read is left out of the list. With `--include-metrics`, an item whose counters could not be read shows `Usage metrics: unavailable` in the text output; `--json-output` carries the API's answer unchanged.
 
 ```bash
 vamscli favorites list [OPTIONS]

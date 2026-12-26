@@ -50,6 +50,24 @@ def format_metrics_lines(metrics: Dict[str, Any], indent: str = "  ") -> List[st
     return lines
 
 
+METRICS_UNAVAILABLE_TEXT = "unavailable (the counters could not be read)"
+
+
+def item_metrics_lines(item: Dict[str, Any], requested: bool, label: Optional[str] = None,
+                       indent: str = "  ") -> List[str]:
+    """Metric lines of one listed item. When the caller asked for metrics (`--include-metrics`) and the API
+    left them out or sent null (a counter read that failed), a notice replaces them, so a failed read is not
+    mistaken for a flag that did nothing. The JSON output is never touched."""
+    metrics = item.get('metrics')
+    if metrics:
+        if label:
+            return [f"{indent}{label}"] + format_metrics_lines(metrics, indent=indent + "  ")
+        return format_metrics_lines(metrics, indent=indent)
+    if requested:
+        return [f"{indent}{label or 'Usage metrics:'} {METRICS_UNAVAILABLE_TEXT}"]
+    return []
+
+
 def format_asset_metrics(data: Dict[str, Any]) -> str:
     lines = [f"Usage metrics for {data.get('databaseId', 'N/A')}/{data.get('assetId', 'N/A')}:"]
     metric_lines = format_metrics_lines(data.get('metrics', {}))

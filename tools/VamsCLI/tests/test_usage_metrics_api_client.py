@@ -11,7 +11,7 @@ import requests
 from vamscli import constants
 from vamscli.utils.api_client import APIClient
 from vamscli.utils.exceptions import (
-    APIError, AssetNotFoundError, FavoriteLimitError,
+    APIError, AssetNotFoundError, FavoriteLimitError, FavoritesDisabledError,
 )
 
 BASE = "https://api.example.com"
@@ -132,12 +132,33 @@ class TestFavorites:
             client.add_favorite("db1", "a1")
         assert caught.value.json_error_type == "APIError"
 
-    @pytest.mark.parametrize("call", ["add_favorite", "remove_favorite"])
-    def test_404_is_asset_not_found(self, monkeypatch, call):
+    def test_add_404_with_the_asset_body_is_asset_not_found(self, monkeypatch):
         client = _client()
         _Wire(monkeypatch, client, _response({"message": "Asset not found"}, status=404))
         with pytest.raises(AssetNotFoundError):
+            client.add_favorite("db1", "a1")
+
+    @pytest.mark.parametrize("call", ["add_favorite", "remove_favorite"])
+    def test_404_not_found_body_means_favorites_are_off(self, monkeypatch, call):
+        """The routes answer 404 "Not found" while usage metrics is off: a stale profile switch."""
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Not found"}, status=404))
+        with pytest.raises(FavoritesDisabledError, match="usage metrics is off") as caught:
             getattr(client, call)("db1", "a1")
+        assert caught.value.json_error_type == "APIError"
+
+    def test_remove_404_is_always_favorites_off(self, monkeypatch):
+        """Remove never reads the asset, so a 404 cannot mean a missing asset."""
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Asset not found"}, status=404))
+        with pytest.raises(FavoritesDisabledError):
+            client.remove_favorite("db1", "a1")
+
+    def test_list_404_is_favorites_off(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Not found"}, status=404))
+        with pytest.raises(FavoritesDisabledError, match="Check the deployment configuration"):
+            client.list_favorites()
 
     def test_list_400_maps_to_api_error(self, monkeypatch):
         client = _client()

@@ -7,7 +7,7 @@ import pytest
 
 from vamscli.commands.favorites import favorites
 from vamscli.main import cli
-from vamscli.utils.exceptions import APIError, AssetNotFoundError, FavoriteLimitError
+from vamscli.utils.exceptions import APIError, AssetNotFoundError, FavoriteLimitError, FavoritesDisabledError
 
 ADDED = {"databaseId": "db1", "assetId": "a1", "entityType": "asset", "isFavorite": True,
          "changed": True, "message": "Favorite added"}
@@ -205,3 +205,43 @@ class TestFeatureGate:
         assert not m['api_client'].remove_favorite.called
         assert not m['api_client'].list_favorites.called
         m['profile_manager'].has_feature_switch.assert_called_with('USAGEMETRICS')
+
+
+class TestStaleSwitch:
+    """The profile says favorites are on but the server answers 404 "Not found": say so, not "asset not found"."""
+
+    @pytest.mark.parametrize("args,method", [
+        (['add', '-d', 'd', '-a', 'a'], 'add_favorite'),
+        (['remove', '-d', 'd', '-a', 'a'], 'remove_favorite'),
+        (['list'], 'list_favorites'),
+    ])
+    def test_clear_message(self, cli_runner, mocks, args, method):
+        from vamscli.constants import FAVORITES_UNAVAILABLE_MESSAGE
+        with mocks as m:
+            getattr(m['api_client'], method).side_effect = FavoritesDisabledError(FAVORITES_UNAVAILABLE_MESSAGE)
+            result = cli_runner.invoke(cli, ['favorites'] + args)
+        assert result.exit_code != 0
+        assert 'Favorites Unavailable' in result.output
+        assert 'usage metrics is off' in result.output
+        assert 'Asset Not Found' not in result.output
+
+    def test_json_mode(self, cli_runner, mocks):
+        with mocks as m:
+            m['api_client'].remove_favorite.side_effect = FavoritesDisabledError("off")
+            result = cli_runner.invoke(cli, ['favorites', 'remove', '-d', 'd', '-a', 'a', '--json-output'])
+        assert result.exit_code == 1
+        assert json.loads(result.output) == {"error": "off", "error_type": "FavoritesDisabledError"}
+
+
+class TestMetricsUnavailable:
+    def test_list_notice_when_metrics_missing(self, cli_runner, mocks):
+        with mocks as m:
+            m['api_client'].list_favorites.return_value = _page(1)  # the API drops a null `metrics`
+            result = cli_runner.invoke(cli, ['favorites', 'list', '--include-metrics'])
+        assert 'Usage metrics: unavailable' in result.output
+
+    def test_no_notice_without_the_flag(self, cli_runner, mocks):
+        with mocks as m:
+            m['api_client'].list_favorites.return_value = _page(1)
+            result = cli_runner.invoke(cli, ['favorites', 'list'])
+        assert 'unavailable' not in result.output

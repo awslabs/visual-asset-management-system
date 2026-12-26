@@ -420,7 +420,7 @@ from ..constants import (
     API_ARCHIVE_FILE, API_UNARCHIVE_FILE, API_DELETE_ASSET_PREVIEW, 
     API_DELETE_AUXILIARY_PREVIEW, API_DELETE_FILE, API_REVERT_FILE_VERSION, API_SET_PRIMARY_FILE,
     API_ARCHIVE_ASSET, API_UNARCHIVE_ASSET, API_DELETE_ASSET, API_DOWNLOAD_ASSET, API_ASSET_METRICS, API_ASSET_FILE_METRICS, API_ASSET_FAVORITE, API_FAVORITES,
-    DOWNLOAD_CONTEXTS, DOWNLOAD_CONTEXT_STANDARD, API_ASSET_EXPORT, API_GET_ASSET_HISTORY, API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS,
+    DOWNLOAD_CONTEXTS, DOWNLOAD_CONTEXT_STANDARD, FAVORITES_UNAVAILABLE_MESSAGE, API_ASSET_EXPORT, API_GET_ASSET_HISTORY, API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS,
     API_TAGS, API_TAG_DELETE, API_TAG_TYPES, API_TAG_TYPE_DELETE,
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION, API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION,
     API_ASSET_VERSION_BY_ID, API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
@@ -484,7 +484,7 @@ from .exceptions import (
     UploadStatusNotFoundError, RouteNotDeployedError,
     ComplianceSchemaNotFoundError, ComplianceCascadeNotFoundError, InvalidComplianceDataError,
     AuditSearchError, AuditSearchNotSupportedError, InvalidAuditRequestError, AuditQueryNotFoundError,
-    FavoriteLimitError
+    FavoriteLimitError, FavoritesDisabledError
 )
 from .exceptions import GlobalInfrastructureError, InvalidRequestPathError
 from .profile import ProfileManager, read_active_profile_name
@@ -4166,8 +4166,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             {"databaseId", "assetId", "entityType", "isFavorite", "changed", "message"}
 
         Raises:
-            AssetNotFoundError: When the asset is missing or the caller cannot read it (one answer for both),
-                or the deployment has favorites off (the route answers 404 then)
+            AssetNotFoundError: When the asset is missing or the caller cannot read it (one answer for both)
+            FavoritesDisabledError: When the deployment has favorites off (the route answers 404 "Not found")
             FavoriteLimitError: When the caller already has the maximum number of favorites (409)
             APIError: When the API call fails
         """
@@ -4178,6 +4178,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
+                # "Not found" is the body the route answers while favorites are off; a missing or unreadable
+                # asset answers "Asset not found".
+                if _api_error_message(e.response, "").strip().lower() == "not found":
+                    raise _json_as_api_error(e, FavoritesDisabledError(FAVORITES_UNAVAILABLE_MESSAGE))
                 raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
             if e.response.status_code == 409:
                 raise _json_as_api_error(e, FavoriteLimitError(_api_error_message(e.response, "Favorites limit reached")))
@@ -4199,7 +4203,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             {"databaseId", "assetId", "entityType", "isFavorite", "changed", "message"}
 
         Raises:
-            AssetNotFoundError: When the deployment has favorites off (the route answers 404 then)
+            FavoritesDisabledError: When the deployment has favorites off (the route answers 404)
             APIError: When the API call fails
         """
         try:
@@ -4209,7 +4213,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
+                # Remove never reads the asset, so its only 404 is the route being off or missing.
+                raise _json_as_api_error(e, FavoritesDisabledError(FAVORITES_UNAVAILABLE_MESSAGE))
             raise _generic_api_error(e, "Failed to remove favorite: ")
 
         except GlobalInfrastructureError:
@@ -4237,6 +4242,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return response.json()
 
         except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 404:
+                raise _json_as_api_error(e, FavoritesDisabledError(FAVORITES_UNAVAILABLE_MESSAGE))
             raise _generic_api_error(e, "Failed to list favorites: ")
 
         except GlobalInfrastructureError:

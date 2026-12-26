@@ -1858,6 +1858,9 @@ class TestAssetDownloadCommand:
             assert result.exit_code == 0
             assert '✓ Shareable links generated successfully!' in result.output
             assert 'asset_preview' in result.output
+            # The shareable-link path sends the preview context too (an asset preview is never counted)
+            mocks['api_client'].download_asset_preview.assert_called_once_with(
+                'test-database', 'test-asset', download_context='preview')
     
     def test_download_missing_local_path(self, cli_runner, assets_command_mocks):
         """Test download command without local path for actual download."""

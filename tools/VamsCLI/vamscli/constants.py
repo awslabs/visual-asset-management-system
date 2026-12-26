@@ -446,6 +446,13 @@ FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
 # is true. The `favorites` commands need it (the favorites routes answer 404 without it); the metrics read
 # routes deploy either way and read zero while it is off.
 FEATURE_USAGEMETRICS = "USAGEMETRICS"
+# The favorites routes answer 404 with the body "Not found" while app.usageMetrics.enabled is off (a missing or
+# unreadable asset answers "Asset not found"), so a 404 of that body, or any 404 on remove and list, means the
+# deployment has favorites off even when the profile's feature list still says on.
+FAVORITES_UNAVAILABLE_MESSAGE = (
+    "Favorites are not available on this deployment (usage metrics is off). "
+    "Check the deployment configuration (app.usageMetrics.enabled); if it was turned off after you signed in, "
+    "run 'vamscli auth login' to refresh the feature switches.")
 USAGE_METRICS_DISABLED_MESSAGE = (
     "Favorites are not enabled on this deployment (the USAGEMETRICS feature switch is off). "
     "Ask your VAMS administrator whether app.usageMetrics.enabled is set. If it was turned on after you "

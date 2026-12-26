@@ -28,7 +28,7 @@ from ..utils.file_processor import (
 )
 from ..utils.upload_manager import UploadManager, UploadProgress, failed_file_reasons, format_duration
 from ..utils.api_client import APIClient
-from .usage_metrics import format_metrics_lines
+from .usage_metrics import item_metrics_lines
 from ..utils.profile import ProfileManager
 from ..constants import DEFAULT_PARALLEL_UPLOADS, DEFAULT_RETRY_ATTEMPTS, DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS
 
@@ -1046,8 +1046,7 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
                     if item.get('isPermanentlyDeleted'):
                         lines.append("      Permanently Deleted: file no longer exists in storage")
                     # Present only with --include-metrics; null when the counters could not be read.
-                    if item.get('metrics'):
-                        lines.extend(format_metrics_lines(item['metrics'], indent="      "))
+                    lines.extend(item_metrics_lines(item, include_metrics, indent="      "))
             
             # Show nextToken for manual pagination
             if not data.get('autoPaginated') and data.get('NextToken'):

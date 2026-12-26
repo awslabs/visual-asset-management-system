@@ -13,9 +13,9 @@ import click
 from ..constants import FAVORITES_MAX_ITEMS, FEATURE_USAGEMETRICS, USAGE_METRICS_DISABLED_MESSAGE
 from ..utils.api_client import APIClient
 from ..utils.decorators import requires_feature, requires_setup_and_auth, get_profile_manager_from_context
-from ..utils.exceptions import APIError, AssetNotFoundError, DatabaseNotFoundError, FavoriteLimitError
+from ..utils.exceptions import APIError, AssetNotFoundError, DatabaseNotFoundError, FavoriteLimitError, FavoritesDisabledError
 from ..utils.json_output import output_error, output_result, output_status
-from .usage_metrics import DEFAULT_AUTO_PAGINATE_MAX_ITEMS, format_metrics_lines
+from .usage_metrics import DEFAULT_AUTO_PAGINATE_MAX_ITEMS, item_metrics_lines
 
 
 def _api_client(ctx: click.Context) -> APIClient:
@@ -25,7 +25,9 @@ def _api_client(ctx: click.Context) -> APIClient:
 
 
 def _report(error: Exception, json_output: bool, database: Optional[str] = None, asset: Optional[str] = None) -> None:
-    if isinstance(error, FavoriteLimitError):
+    if isinstance(error, FavoritesDisabledError):
+        output_error(error, json_output, error_type="Favorites Unavailable")
+    elif isinstance(error, FavoriteLimitError):
         output_error(error, json_output, error_type="Favorites Limit Reached",
                      helpful_message="Remove a favorite first with 'vamscli favorites remove -d <database> -a <asset>'. "
                                      "'vamscli favorites list' shows your favorites.")
@@ -51,7 +53,7 @@ def format_favorite_state(data: Dict[str, Any]) -> str:
     return f"{marker} {message}: {name}{suffix}"
 
 
-def format_favorites_list(data: Dict[str, Any]) -> str:
+def format_favorites_list(data: Dict[str, Any], include_metrics: bool = False) -> str:
     items = data.get('Items', [])
     if not items:
         return "No favorites found."
@@ -69,8 +71,7 @@ def format_favorites_list(data: Dict[str, Any]) -> str:
             lines.append(f"  Name: {item['assetName']}")
         if item.get('addedAt'):
             lines.append(f"  Added: {item['addedAt']}")
-        if item.get('metrics'):
-            lines.extend(format_metrics_lines(item['metrics']))
+        lines.extend(item_metrics_lines(item, include_metrics))
     if not data.get('autoPaginated') and data.get('NextToken'):
         lines.append("")
         lines.append(f"Next token: {data['NextToken']}")
@@ -108,7 +109,7 @@ def add(ctx: click.Context, database_id: str, asset_id: str, json_output: bool):
         result = api_client.add_favorite(database_id, asset_id)
         output_result(result, json_output, cli_formatter=format_favorite_state)
         return result
-    except (FavoriteLimitError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
+    except (FavoritesDisabledError, FavoriteLimitError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
         _report(e, json_output, database_id, asset_id)
 
 
@@ -136,7 +137,7 @@ def remove(ctx: click.Context, database_id: str, asset_id: str, json_output: boo
         result = api_client.remove_favorite(database_id, asset_id)
         output_result(result, json_output, cli_formatter=format_favorite_state)
         return result
-    except (AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
+    except (FavoritesDisabledError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
         _report(e, json_output, database_id, asset_id)
 
 
@@ -219,7 +220,8 @@ def list_favorites(ctx: click.Context, database_id: Optional[str], include_metri
         else:
             output_status("Retrieving favorites...", json_output)
             result = api_client.list_favorites(page_params(starting_token))
-        output_result(result, json_output, cli_formatter=format_favorites_list)
+        output_result(result, json_output,
+                      cli_formatter=lambda data: format_favorites_list(data, include_metrics))
         return result
-    except (APIError, AssetNotFoundError, DatabaseNotFoundError) as e:
+    except (FavoritesDisabledError, APIError, AssetNotFoundError, DatabaseNotFoundError) as e:
         _report(e, json_output)
