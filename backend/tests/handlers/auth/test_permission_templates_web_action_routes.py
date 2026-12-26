@@ -52,6 +52,10 @@ EXPECTED_LISTING = {
         "/auth/user/api-keys/{apiKeyId}": {"GET"},
         "/subscriptions": {"GET"},
         "/unsubscribe": {"DELETE"},
+        "/favorites": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/favorite": {"PUT", "DELETE"},
+        "/database/{databaseId}/assets/{assetId}/metrics": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/metrics/files": {"GET"},
     },
     "database-user.json": {
         "/database": {"GET"},
@@ -84,6 +88,11 @@ EXPECTED_LISTING = {
         # The template grants PUT and DELETE; the handler refuses them for every caller.
         "/subscriptions": {"GET", "POST", "PUT", "DELETE"},
         "/unsubscribe": {"DELETE"},
+        # The favorite mark (PUT, DELETE) is granted for the role's own database only, which the
+        # listing does not report.
+        "/favorites": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/metrics": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/metrics/files": {"GET"},
     },
 }
 # Routes the web gates an action on that no template above grants, so neither listing names them.

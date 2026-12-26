@@ -666,6 +666,27 @@ AUDIT_ROUTES: Tuple[ApiRoute, ...] = (
 )
 
 # ---------------------------------------------------------------------------
+# Usage metrics and favorites (routes only; the handlers and CDK wiring come in later slices)
+# Favoriting is a personal preference of the caller, so the favorite routes follow the asset read
+# permission. The metrics routes are reads of the asset's usage counters.
+# ---------------------------------------------------------------------------
+API_FAVORITES = ApiRoute("/favorites", (GET,), "favorites")
+API_ASSET_FAVORITE = ApiRoute(
+    "/database/{databaseId}/assets/{assetId}/favorite", (PUT, DELETE), "favorites"
+)
+API_ASSET_METRICS = ApiRoute("/database/{databaseId}/assets/{assetId}/metrics", (GET,), "metrics")
+API_ASSET_METRICS_FILES = ApiRoute(
+    "/database/{databaseId}/assets/{assetId}/metrics/files", (GET,), "metrics"
+)
+
+USAGE_METRICS_ROUTES: Tuple[ApiRoute, ...] = (
+    API_FAVORITES,
+    API_ASSET_FAVORITE,
+    API_ASSET_METRICS,
+    API_ASSET_METRICS_FILES,
+)
+
+# ---------------------------------------------------------------------------
 # Master list and lookups
 # ---------------------------------------------------------------------------
 ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
@@ -673,6 +694,7 @@ ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
     + DATABASE_ROUTES
     + ASSET_ROUTES
     + ZIP_DOWNLOAD_ROUTES
+    + USAGE_METRICS_ROUTES
     + ASSET_FILE_ROUTES
     + ASSET_VERSION_ROUTES
     + UPLOAD_ROUTES

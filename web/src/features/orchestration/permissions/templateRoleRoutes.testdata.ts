@@ -41,6 +41,11 @@ export const DATABASE_READONLY_ROUTES: ListedRoute[] = [
     // Unsubscribing yourself only: the template holds no POST /subscriptions.
     route("/subscriptions", ["GET"]),
     route("/unsubscribe", ["DELETE"]),
+    // Usage metrics and favorites: reads, and the caller's own favorite mark.
+    route("/favorites", ["GET"]),
+    route("/database/{databaseId}/assets/{assetId}/favorite", ["PUT", "DELETE"]),
+    route("/database/{databaseId}/assets/{assetId}/metrics", ["GET"]),
+    route("/database/{databaseId}/assets/{assetId}/metrics/files", ["GET"]),
 ];
 
 /** A role from the `database-user` template: creates, uploads, archives and edits metadata. */
@@ -79,6 +84,11 @@ export const DATABASE_USER_ROUTES: ListedRoute[] = [
     // The API refuses PUT and DELETE /subscriptions for every caller; the listing reports the grant.
     route("/subscriptions", ["GET", "POST", "PUT", "DELETE"]),
     route("/unsubscribe", ["DELETE"]),
+    // Usage metrics and favorites. The favorite mark is granted for the role's own database only
+    // (concrete-value grants), which the listing does not report.
+    route("/favorites", ["GET"]),
+    route("/database/{databaseId}/assets/{assetId}/metrics", ["GET"]),
+    route("/database/{databaseId}/assets/{assetId}/metrics/files", ["GET"]),
 ];
 
 /**
@@ -122,6 +132,10 @@ export const ADMIN_ROUTES: ListedRoute[] = [
     route("/auth/api-keys/{apiKeyId}", ["GET", "PUT", "DELETE"]),
     route("/auth/user/api-keys", ["GET", "POST"]),
     route("/auth/user/api-keys/{apiKeyId}", ["GET", "PUT", "DELETE"]),
+    route("/favorites", ["GET"]),
+    route("/database/{databaseId}/assets/{assetId}/favorite", ["PUT", "DELETE"]),
+    route("/database/{databaseId}/assets/{assetId}/metrics", ["GET"]),
+    route("/database/{databaseId}/assets/{assetId}/metrics/files", ["GET"]),
 ];
 
 /** The `fetchAllowedApiRoutes` result for a role's listing. */
