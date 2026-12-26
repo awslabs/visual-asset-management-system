@@ -4075,7 +4075,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetVersionOperationResponse"
                 "400":
-                    description: Invalid parameters. A missing asset or version also answers 400.
+                    description: Invalid parameters. A missing asset or version also answers 400, and so does a version that names files of which none could be restored; that revert creates no version and leaves the current version unchanged.
                     content:
                         application/json:
                             schema:
@@ -19656,7 +19656,7 @@ components:
                     type: array
                     items:
                         type: string
-                    description: "Relative keys of the files the operation skipped. A revert skips a file whose source version no longer exists or could not be copied, including a file whose user metadata, with the provenance keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit; the revert still answers success."
+                    description: "Relative keys of the files the operation skipped. A revert skips a file whose source version no longer exists or could not be copied, including a file whose user metadata, with the provenance keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit. The revert still answers success when another file is restored; when the version names files and none of them is restored, it answers 400 and creates no version (issue #3098)."
             required:
                 - success
                 - message

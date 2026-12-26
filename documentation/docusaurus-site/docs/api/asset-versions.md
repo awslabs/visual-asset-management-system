@@ -300,7 +300,7 @@ Same as [Archive an asset version](#archive-an-asset-version).
 
 ## Revert to an asset version
 
-Reverts the asset to the state captured in a specific version, as a new version. Each file the revert copies forward is recorded as a file revert (`fileRevert`) and starts each matching `fileUpload` workflow, also when a workflow wrote the version being restored. A file the revert cannot copy is listed in `skippedFiles` and the request still succeeds; this includes a file whose user metadata, with the keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit.
+Reverts the asset to the state captured in a specific version, as a new version. Each file the revert copies forward is recorded as a file revert (`fileRevert`) and starts each matching `fileUpload` workflow, also when a workflow wrote the version being restored. A file the revert cannot copy is listed in `skippedFiles` and the request still succeeds when another file is restored; this includes a file whose user metadata, with the keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit. When the version names files and none of them is restored, the revert answers `400` and creates no version.
 
 ```
 POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
@@ -346,11 +346,14 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
 
 ### Error responses
 
-| Status | Description                             |
-| ------ | --------------------------------------- |
-| `400`  | Invalid parameters or version not found |
-| `403`  | Not authorized                          |
-| `500`  | Internal server error                   |
+| Status | Description                              |
+| ------ | ---------------------------------------- |
+| `400`  | Invalid parameters or version not found  |
+| `400`  | No file of the version could be restored |
+| `403`  | Not authorized                           |
+| `500`  | Internal server error                    |
+
+A file the revert cannot restore (its version was permanently deleted, it belongs to another asset stored inside this asset's location, or the copy failed) is listed in `skippedFiles`, and the new version holds the files that were restored. When the version names files and none of them is restored, the revert answers `400` with a message naming the files, creates no version, and leaves the asset's current version unchanged. A revert to a version that names no file creates an empty version.
 
 ---
 
