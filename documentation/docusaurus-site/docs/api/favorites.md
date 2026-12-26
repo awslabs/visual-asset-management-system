@@ -3,7 +3,7 @@
 The Favorites API lets a user mark assets as favorites, remove the mark, and list their own favorites. A favorite belongs to one user. Marking an asset changes nothing for anyone else, except that the asset's favorite count (a usage metric, see [Assets](assets.md)) goes up by one.
 
 :::info[Authorization]
-All endpoints require a valid JWT token in the `Authorization` header. Each endpoint needs its API route. `PUT` and `DELETE` also need `GET` on the asset, the check the asset GET makes, and a caller who may not read the asset gets the same `404` as for a missing asset. `GET /favorites` checks `GET` on every asset it returns and leaves out the ones the caller may not read. The decision is made by the API; clients show or hide a star from what the API returns.
+All endpoints require a valid JWT token in the `Authorization` header. Each endpoint needs its API route. `PUT` also needs `GET` on the asset, the check the asset GET makes, and a caller who may not read the asset gets the same `404` as for a missing asset. `DELETE` needs no access to the asset (see below). `GET /favorites` checks `GET` on every asset it returns and leaves out the ones the caller may not read. The decision is made by the API; clients show or hide a star from what the API returns.
 :::
 
 :::info[Every route acts only for the caller]
@@ -31,14 +31,15 @@ Adds the asset to the caller's favorites. Repeating the call changes nothing and
 }
 ```
 
-| Status | Meaning                                                                                                                                           |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `200`  | The asset is a favorite.                                                                                                                          |
-| `400`  | The database or asset id is not valid.                                                                                                            |
-| `403`  | The caller may not use the route.                                                                                                                 |
-| `404`  | The asset does not exist, or the caller may not read it.                                                                                          |
-| `409`  | The caller already holds the most favorites a user may hold (5000 by default, `app.usageMetrics.maxFavoritesPerUser`). Remove one to add another. |
-| `500`  | The write failed. Nothing was changed.                                                                                                            |
+| Status | Meaning                                                                                                                                                  |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`  | The asset is a favorite.                                                                                                                                 |
+| `400`  | The database or asset id is not valid.                                                                                                                   |
+| `403`  | The caller may not use the route.                                                                                                                        |
+| `404`  | The asset does not exist, or the caller may not read it.                                                                                                 |
+| `409`  | The caller already holds the most favorites a user may hold (5000 by default, `app.usageMetrics.maxFavoritesPerUser`). Remove one to add another.        |
+| `429`  | Many callers changed favorites at once and the write did not settle after retries. Nothing was changed. Repeat the call after the `Retry-After` seconds. |
+| `500`  | The write failed. Nothing was changed.                                                                                                                   |
 
 ## Remove a favorite
 
@@ -46,7 +47,7 @@ Adds the asset to the caller's favorites. Repeating the call changes nothing and
 DELETE /database/{databaseId}/assets/{assetId}/favorite
 ```
 
-Removes the asset from the caller's favorites. Repeating the call answers `200` with `changed` set to `false`. The caller can remove a favorite of an archived or deleted asset too, so a favorite the list no longer shows never keeps a place under the limit.
+Removes the asset from the caller's favorites. Repeating the call answers `200` with `changed` set to `false`. It needs only the route: it deletes the caller's own row and reads nothing of the asset, so it answers the same `200` for an asset the caller can read, one they lost access to, an archived or deleted one, and an id that never existed. A favorite the list no longer shows therefore never keeps a place under the limit.
 
 ## List favorites
 
@@ -84,11 +85,15 @@ GET /favorites?databaseId={databaseId}&maxItems=100&startingToken={token}&includ
 
 ## What happens to favorites
 
-| Event                        | Effect                                                                                                |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Asset archived               | The favorite stays, is left out of the list and the count, and comes back when the asset is restored. |
-| Database deleted             | Its favorites stay hidden in the same way and return if the database is restored.                     |
-| Asset permanently deleted    | Every user's favorite of the asset and the asset's usage counters are removed within seconds.         |
-| Asset created again, same id | It starts with no favorites and no counters.                                                          |
+| Event                        | Effect                                                                                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Asset archived               | The favorite stays and is left out of your list. The asset's favorite count and the database total do not change, so they keep counting it. Both come back with the asset when it is restored. |
+| Database deleted             | A database with assets cannot be deleted, so its assets are archived or gone; their favorites are hidden in the same way.                                                                      |
+| Asset permanently deleted    | Every user's favorite of the asset and the asset's usage counters are removed within seconds.                                                                                                  |
+| Asset created again, same id | It starts with no favorites and no counters.                                                                                                                                                   |
 
-The cleanup runs from the asset table's change stream and repeats safely. The database's favorite and usage counts drop by what the asset held; a failure between two steps can leave a database count too high until the reconcile tool recomputes it, and a count never goes below zero.
+The cleanup runs from the asset table's change stream and repeats safely; an asset that many thousands of users favorited is cleaned over several runs a few seconds apart. The asset's favorite count is exact. The database's favorite count is a best-effort roll-up that the usage metrics aggregator applies in batches (it is not part of the favorite's own write), as are the database's other usage counts, which drop by what the asset held. A lost event or a failure between two steps can leave a database count off until the reconcile tool recomputes it, and a count is never shown below zero. A favorite added in the same instant the asset is permanently deleted can be left behind; the list omits it and the reconcile tool removes it. An asset created again with the same ID within seconds of the delete can keep the old counts for the same reason.
+
+## Switch and counts
+
+Favorites follow `app.usageMetrics.enabled` (the `USAGEMETRICS` feature switch). With it off all three routes answer `404` and are left out of the route listings, and the permanent-delete cleanup is not built; the tables and their rows stay. `includeMetrics=true` returns each asset's metric counts (no actors) to any caller who holds `/favorites`, whether or not the caller holds the metrics routes.

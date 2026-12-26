@@ -2969,7 +2969,9 @@ paths:
                 "403":
                     description: Not authorized for the route.
                 "404":
-                    description: Asset not found, or not readable by the caller.
+                    description: Asset not found, or not readable by the caller, or favorites are switched off (app.usageMetrics.enabled is false).
+                "429":
+                    description: Concurrent changes did not settle after retries. Nothing was changed. Repeat the call after the Retry-After seconds.
                 "409":
                     description: The caller holds the most favorites a user may hold.
                     content:
@@ -2980,7 +2982,7 @@ paths:
                     description: The favorite could not be written. Nothing was changed.
         delete:
             summary: "Remove an asset from the caller's favorites."
-            description: "Removes the asset from the favorites of the authenticated caller. Idempotent: removing an asset that is not a favorite answers 200 with changed false. The caller's own favorite of an archived or deleted asset can be removed, so a hidden favorite never holds a place under the cap. Requires API authorization and the same asset read verdict as the add; a caller who may not read the asset gets 404."
+            description: "Removes the asset from the favorites of the authenticated caller. Idempotent: removing an asset that is not a favorite answers 200 with changed false. Requires API authorization only: it deletes the caller's own row and reads nothing of the asset, so it answers the same 200 for a readable, an unreadable, an archived, a deleted and a made-up asset id, and a hidden favorite never holds a place under the cap."
             parameters:
                 - name: databaseId
                   in: path
@@ -3004,7 +3006,9 @@ paths:
                 "403":
                     description: Not authorized for the route.
                 "404":
-                    description: Not readable by the caller.
+                    description: Favorites are switched off (app.usageMetrics.enabled is false).
+                "429":
+                    description: Concurrent changes did not settle after retries. Nothing was changed. Repeat the call after the Retry-After seconds.
                 "500":
                     description: The favorite could not be removed. Nothing was changed.
     /favorites:
