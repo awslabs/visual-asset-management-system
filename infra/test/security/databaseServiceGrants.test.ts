@@ -82,6 +82,8 @@ const buildStorageResources = (stack: cdk.Stack): storageResources => {
             complianceEvaluationStorageTable: table("ComplianceEvaluationTable"),
             complianceCascadeStorageTable: table("ComplianceCascadeTable"),
             complianceAuditStorageTable: table("ComplianceAuditTable"),
+            // includeMetrics on the database list reads the usage counters (#3103).
+            usageMetricsStorageTable: table("UsageMetricsTable"),
         },
         sqs: {
             complianceTriggerQueue: new sqs.Queue(stack, "ComplianceTriggerQueue"),
