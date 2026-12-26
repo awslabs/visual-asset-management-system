@@ -878,6 +878,8 @@ Returns the usage counters of one asset, keyed by metric id: `dl` (downloads), `
 
 `GET /database/{databaseId}/assets/{assetId}/metrics/files` lists the per-file rows (`dl` and `dlViewer`), one page at a time.
 
+Both routes answer `403` for a caller without access to the route, `404` for a missing or unreadable asset, `400` for an invalid parameter or paging token, and `500` when the counters cannot be read (never zeros or an empty page in place of a failed read).
+
 | Parameter       | Type    | Default | Description                                                            |
 | --------------- | ------- | ------- | ---------------------------------------------------------------------- |
 | `prefix`        | string  | none    | Only files whose path starts with the prefix.                          |

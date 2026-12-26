@@ -2872,6 +2872,12 @@ paths:
                     description: Not authorized for the route.
                 "404":
                     description: Asset not found, or not readable by the caller.
+                "500":
+                    description: The counters could not be read. The response never carries zeros in place of a failed read.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
     /database/{databaseId}/assets/{assetId}/metrics/files:
         get:
             summary: "List the usage metrics of an asset's files."
@@ -2930,6 +2936,12 @@ paths:
                     description: Not authorized for the route.
                 "404":
                     description: Asset not found, or not readable by the caller.
+                "500":
+                    description: The counter rows could not be read. The response never carries an empty page in place of a failed read.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
     /database/{databaseId}/assets/{assetId}/assetHistory:
         get:
             summary: "Get asset lifecycle history records."
