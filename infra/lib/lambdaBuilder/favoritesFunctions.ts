@@ -150,6 +150,7 @@ export function buildFavoritesCleanupQueue(
 function favoritesLambda(
     scope: Construct,
     name: string,
+    handler: string,
     timeout: Duration,
     lambdaCommonBaseLayer: LayerVersion,
     config: Config.Config,
@@ -160,7 +161,7 @@ function favoritesLambda(
     const inVpc = config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas;
     return new lambda.Function(scope, name, {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
-        handler: `handlers.usageMetrics.${name}.lambda_handler`,
+        handler: handler,
         runtime: LAMBDA_PYTHON_RUNTIME,
         layers: [lambdaCommonBaseLayer],
         timeout: timeout,
@@ -190,6 +191,7 @@ export function buildFavoritesServiceFunction(
     const fun = favoritesLambda(
         scope,
         FAVORITES_SERVICE_NAME,
+        "handlers.usageMetrics.favoritesService.lambda_handler",
         Duration.minutes(2),
         lambdaCommonBaseLayer,
         config,
@@ -240,6 +242,7 @@ export function buildFavoritesCleanupFunction(
     const fun = favoritesLambda(
         scope,
         FAVORITES_CLEANUP_FUNCTION_NAME,
+        "handlers.usageMetrics.favoritesCleanup.lambda_handler",
         FAVORITES_CLEANUP_TIMEOUT,
         lambdaCommonBaseLayer,
         config,

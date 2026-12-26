@@ -339,9 +339,11 @@ describe("the third API stack carries only the audit search and usage metrics se
         ]) {
             expect(in2).toContain(h);
         }
-        // ApiBuilder3 holds the audit search Lambda and the usage metrics read service, nothing else.
+        // ApiBuilder3 holds the audit search Lambda, the usage metrics read service and the favorites service and cleanup consumer, nothing else.
         expect([...in3].sort()).toEqual([
             "handlers.audit.auditLogService.lambda_handler",
+            "handlers.usageMetrics.favoritesCleanup.lambda_handler",
+            "handlers.usageMetrics.favoritesService.lambda_handler",
             "handlers.usageMetrics.usageMetricsService.lambda_handler",
         ]);
     });
