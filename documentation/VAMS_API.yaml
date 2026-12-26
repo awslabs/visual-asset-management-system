@@ -1662,14 +1662,6 @@ paths:
                                 $ref: '#/components/schemas/error'
         get:
             summary: "List all databases."
-            parameters:
-                - name: includeMetrics
-                  in: query
-                  required: false
-                  schema:
-                      type: boolean
-                      default: false
-                  description: "true adds a metrics object (usage counters by metric id, the last actor only for a caller who may edit) to each database. One batched read per page; absent counters read zero."
             responses:
                 "200":
                     description: OK
@@ -1724,6 +1716,13 @@ paths:
                     maximum: 10000
                     default: 10000
               - $ref: "#/components/parameters/startingTokenParam"
+              - name: includeMetrics
+                in: query
+                required: false
+                schema:
+                    type: boolean
+                    default: false
+                description: "true adds a metrics object (usage counters by metric id, the last actor only for a caller who may edit) to each database. One batched read per page; absent counters read zero."
             security:
               - DefaultCognitoAuthorizer: []
     /database/{databaseId}:
@@ -2990,21 +2989,6 @@ paths:
               - DefaultCognitoAuthorizer: []
     /database/{databaseId}/assets/{assetId}/download/stream/{proxy+}:
         get:
-            parameters:
-                - name: downloadContext
-                  in: query
-                  required: false
-                  schema:
-                      type: string
-                      enum: [standard, viewer, preview]
-                      default: standard
-                  description: "Usage metrics label (statistics only, never an authorization input). viewer counts the read as a viewer download; preview is not counted. Each GET counts once per user and file in the dedupe window (default 10 minutes, app.usageMetrics.viewerDedupeWindowSeconds). HEAD is never counted. An unknown value answers 400."
-                - name: isResume
-                  in: query
-                  required: false
-                  schema:
-                      type: boolean
-                  description: "true when the client asks again to continue an interrupted download; not counted again."
             summary: "Stream asset files with HTTP range support."
             description: "Stream asset files with HTTP range support for large files. Requires asset to be distributable. Delivery uses one of two modes selected by the ALWAYS_REDIRECT_TO_PRESIGNED toggle in the streamAsset handler. In presigned-redirect mode (required on the API Gateway REST API, and the current default), every request returns a 307 redirect to a short-lived S3 presigned URL that the client follows to fetch the bytes directly from the CORS-enabled asset bucket (S3 serves Range/206 natively). In inline mode, files at or under ~4.4MB are returned inline (base64-encoded for binary) and larger files fall back to the 307 redirect. Optionally specify a version using one of versionId (S3 version), assetVersionId (VAMS asset version snapshot), or assetVersionIdAlias (named version alias). Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified. Version parameters are not allowed for assetPreview downloads."
             responses:
@@ -3164,6 +3148,20 @@ paths:
                   required: false
                   schema:
                       type: string
+                - name: downloadContext
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+                      enum: [standard, viewer, preview]
+                      default: standard
+                  description: "Usage metrics label (statistics only, never an authorization input). viewer counts the read as a viewer download; preview is not counted. Each GET counts once per user and file in the dedupe window (default 10 minutes, app.usageMetrics.viewerDedupeWindowSeconds). HEAD is never counted. An unknown value answers 400."
+                - name: isResume
+                  in: query
+                  required: false
+                  schema:
+                      type: boolean
+                  description: "true when the client asks again to continue an interrupted download; not counted again."
             security:
                 - DefaultCognitoAuthorizer: []
         head:
@@ -3503,14 +3501,6 @@ paths:
         get:
             summary: "List files in an asset."
             description: "List files in an asset with optional pagination and filtering. Supports two modes: basic mode (fast, minimal data) and full mode (detailed data with version info, preview files, and metadata). Use basic mode for quick file listings and full mode when you need complete file information."
-            parameters:
-                - name: includeMetrics
-                  in: query
-                  required: false
-                  schema:
-                      type: boolean
-                      default: false
-                  description: "true adds a metrics object (usage counters by metric id, the last actor only for a caller who may edit) to each file (folders have none). One batched read per page; absent counters read zero."
             responses:
                 "200":
                     description: OK
@@ -3601,6 +3591,14 @@ paths:
                     type: string
                 description: Optional asset version ID. When provided, returns files from the specified version snapshot instead of current state.
               - $ref: "#/components/parameters/showArchivedAssetParam"
+              - name: includeMetrics
+                in: query
+                required: false
+                schema:
+                    type: boolean
+                    default: false
+                description: "true adds a metrics object (usage counters by metric id, the last actor only for a caller who may edit) to each file (folders have none). One batched read per page; absent counters read zero."
+
     /database/{databaseId}/assets/{assetId}/fileInfo:
         get:
             summary: "Get detailed information about a specific file."

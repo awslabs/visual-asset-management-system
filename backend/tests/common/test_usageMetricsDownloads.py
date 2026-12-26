@@ -176,8 +176,7 @@ class TestStreamReads:
         dl.count_download("db1", "a1", "u1", file_paths=["/m.e57"], dedupe=True)
         assert dl.count_download("db1", "a1", "u1", file_paths=["/m.e57"], dedupe=True) is False
         assert dl.count_download("db1", "a1", "u1", file_paths=["/n.e57"], dedupe=True) is True
-        assert [c["metric"] for c in sent.calls] == ["dl", "dl"]
-        assert all(c["delta"] == 1 for c in sent.calls)
+        assert [(c["metric"], c["delta"]) for c in sent.calls] == [("dl", 1), ("dl", 1)]
 
     def test_a_standard_download_does_not_use_the_stream_window(self, sent, clock):
         dl.count_download("db1", "a1", "u1", file_paths=["/m.e57"], dedupe=True)
