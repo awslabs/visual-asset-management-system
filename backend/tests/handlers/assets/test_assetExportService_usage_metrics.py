@@ -64,4 +64,5 @@ class TestExportUsageMetrics:
         m = _load_asset_export_service()
         counter = _counted(m, [_asset_item(), _asset_item(_OTHER_ASSET)], _Spies(), generatePresignedUrls=True)
         assert counter.call_count == 2
-        assert sorted(call.args[1] for call in counter.call_args_list) == sorted([_ASSET, _OTHER_ASSET])
+        counted_assets = {call.args[1] for call in counter.call_args_list}
+        assert counted_assets == {_ASSET, _OTHER_ASSET}
