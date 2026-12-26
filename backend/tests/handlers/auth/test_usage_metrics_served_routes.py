@@ -15,12 +15,12 @@ from backend.backend.common.apiRoutes import (
 
 @pytest.mark.unit
 class TestServedRoutesAreListed:
-    """A route leaves PENDING_ROUTES when its handler is wired: the two metrics routes are served by the
-    usage metrics service, so the listings offer them; the favorites routes are still pending."""
+    """A route leaves PENDING_ROUTES when its handler is wired: the metrics routes are served by the usage
+    metrics service and the favorites routes by the favorites service, so the listings offer all four and
+    nothing is pending."""
 
-    def test_the_metrics_routes_are_listed_and_the_favorites_routes_are_not(self):
+    def test_the_metrics_and_favorites_routes_are_listed(self):
         from backend.backend.common import apiRoutes
         public = set(apiRoutes.get_public_api_routes())
-        assert {API_ASSET_METRICS, API_ASSET_METRICS_FILES} <= public
-        assert not {API_FAVORITES, API_ASSET_FAVORITE} & public
-        assert set(apiRoutes.PENDING_ROUTES) == {API_FAVORITES, API_ASSET_FAVORITE}
+        assert {API_ASSET_METRICS, API_ASSET_METRICS_FILES, API_FAVORITES, API_ASSET_FAVORITE} <= public
+        assert apiRoutes.PENDING_ROUTES == ()

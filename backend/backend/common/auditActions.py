@@ -265,6 +265,9 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_GET_ASSET_HISTORY, {GET: read("assetHistoryGet", "asset")}),
     **route_entries(API_ASSET_METRICS, {GET: read("metricsRead", "asset")}),
     **route_entries(API_ASSET_METRICS_FILES, {GET: read("metricsRead", "asset")}),
+    # Favorites (#3103): the caller's own list and the add and remove of one asset
+    **route_entries(API_FAVORITES, {GET: read("favoriteList", "asset")}),
+    **route_entries(API_ASSET_FAVORITE, {PUT: spec("favoriteAdd", "asset"), DELETE: spec("favoriteRemove", "asset")}),
     # Asset files
     **route_entries(API_LIST_FILES, {GET: read("fileList", "file")}),
     **route_entries(API_FILE_INFO, {GET: read("fileInfoGet", "file")}),
@@ -555,12 +558,6 @@ CORE_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
     (API_AUTH_ROUTES_API_ALLOWED.path, GET): _PROBE_REASON,
     (API_AUTH_CONSTRAINT_PERMISSION_OBJECTS.path, GET): "static listing of the permission object types",
     (API_SEARCH.path, GET): "search index field mapping, the same for every caller",
-    # Usage metrics and favorites: the route constants ship before the handlers. The slice that wires
-    # each route replaces its entry here with a registered action (favoriteList, favoriteAdd,
-    # favoriteRemove; the metrics routes record metricsRead).
-    (API_FAVORITES.path, GET): _PENDING_ROUTE_REASON,
-    (API_ASSET_FAVORITE.path, PUT): _PENDING_ROUTE_REASON,
-    (API_ASSET_FAVORITE.path, DELETE): _PENDING_ROUTE_REASON,
 }
 
 # Actions recorded inside a request in addition to the route's own action.
@@ -635,6 +632,7 @@ AUDIT_SYSTEM_EXEMPT: Dict[str, str] = {
     "handlers.indexing.snsQueuing": "fans a recorded change out to the indexers",
     "handlers.sendEmail.sendEmail": "delivers the notification of a recorded subscription",
     "handlers.usageMetrics.usageMetricsAggregator": "usage counters derived from recorded downloads, uploads and workflow launches",
+    "handlers.usageMetrics.favoritesCleanup": "favorites and counters of an asset removed after its recorded permanent delete",
 }
 
 # Lambda entrypoints that do not open the request audit context, with the reason. Every other

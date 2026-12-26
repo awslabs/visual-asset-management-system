@@ -23,6 +23,9 @@ _MODULES = (
     ("common.usageMetrics", "common/usageMetrics.py"),
     ("common.usageMetricsDownloads", "common/usageMetricsDownloads.py"),
     ("common.usageMetricsRead", "common/usageMetricsRead.py"),
+    ("models.favorites", "models/favorites.py"),
+    ("common.favorites", "common/favorites.py"),
+    ("common.favoritesCleanup", "common/favoritesCleanup.py"),
     ("handlers.usageMetrics.usageMetricsAggregator", "handlers/usageMetrics/usageMetricsAggregator.py"),
 )
 
