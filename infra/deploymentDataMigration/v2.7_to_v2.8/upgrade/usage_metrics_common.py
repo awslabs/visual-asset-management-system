@@ -59,6 +59,13 @@ DATABASE_PARTITION_PREFIX = "D#"
 UL_COUNT, UL_LAST_AT, UL_LAST_BY = "ulCount", "lastUlAt", "lastUlBy"
 WF_COUNT, WF_LAST_AT = "wfCount", "lastWfAt"
 FAV_COUNT = "favCount"
+# Every counter and last-actor attribute of the counter table (backend/common/usageMetricsRegistry.py
+# all_attribute_names()) and the upload backfill marker. A conditional delete names each one.
+ALL_COUNTER_ATTRIBUTES = (
+    "dlCount", "dlFileCount", "lastDlAt", "lastDlBy", "dlViewerCount", "dlViewerFileCount", "lastDlViewerAt",
+    "lastDlViewerBy", "ulCount", "lastUlAt", "lastUlBy", "wfCount", "lastWfAt", "favCount",
+    "ulBackfillAt", "ulBackfillCutover", "ulBackfillCount",
+)
 DOWNLOAD_COUNTERS = ("dlCount", "dlFileCount", "dlViewerCount", "dlViewerFileCount")
 # (count attribute, last-at attribute, last-by attribute or None) of the metrics whose roll-up the tool recomputes.
 ROLLUP_METRICS = {

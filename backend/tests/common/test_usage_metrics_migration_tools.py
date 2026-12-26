@@ -651,19 +651,79 @@ def test_orphan_metrics_remove_rows_of_gone_assets_only(world, capsys):
     before = world.snapshot()
     code, lines = world.reconcile(capsys, "orphan-metrics")
     assert world.snapshot() == before and lines[-1]["orphan-asset-rows"] == 1 and lines[-1]["orphan-file-rows"] == 1
-    code, lines = world.reconcile(capsys, "orphan-metrics", *APPLY)
+    code, lines = world.reconcile(capsys, "orphan-metrics", *APPLY, "--delete-orphans")
     assert lines[-1]["deleted"] == 2
     assert world.get("A#db1#gone", "#A") is None and world.get("A#db1#gone", "F#/a.glb") is None
     assert world.get("A#db1#live", "#A") and world.get("A#db1#arch", "F#/a.glb")
     assert world.get("D#dbgone", "#D")  # a database row stays unless --include-databases is given
-    code, lines = world.reconcile(capsys, "orphan-metrics", "--include-databases", *APPLY)
+    code, lines = world.reconcile(capsys, "orphan-metrics", "--include-databases", *APPLY, "--delete-orphans")
     assert world.get("D#dbgone", "#D") is None and world.get("D#db1", "#D")
+
+
+def test_orphan_metrics_apply_needs_delete_orphans_and_dry_run_reports_the_downloads_lost(world, capsys):
+    world.asset("db1", "live")
+    world.asset_metrics("db1", "gone", dlCount=7)
+    code, lines = world.reconcile(capsys, "orphan-metrics")
+    assert lines[-1]["download-counts-removed"] == 7
+    code, _ = world.reconcile(capsys, "orphan-metrics", *APPLY)
+    assert code == 2 and world.get("A#db1#gone", "#A")
+    code, _ = world.reconcile(capsys, "all", *APPLY)
+    assert code == 2 and world.get("A#db1#gone", "#A")
+
+
+def test_orphan_metrics_skip_an_asset_created_again_between_the_page_check_and_the_delete(world, capsys):
+    world.asset("db1", "live")
+    world.asset_metrics("db1", "back", dlCount=3)
+
+    def recreate(**_info):
+        world.asset("db1", "back")  # the id is created again after the page was checked
+
+    code, lines = world.reconcile(capsys, "orphan-metrics", *APPLY, "--delete-orphans",
+                                  hooks={"orphan-before-recheck": recreate})
+    assert lines[-1]["recreated-skipped"] == 1 and lines[-1]["deleted"] == 0
+    assert world.num("A#db1#back", "#A", "dlCount") == 3
+
+
+def test_orphan_metrics_do_not_delete_a_row_a_live_counter_wrote_after_it_was_read(world, capsys):
+    world.asset("db1", "live")
+    world.asset_metrics("db1", "gone", dlCount=3)
+    world.file_metrics("db1", "gone", "/a.glb", dlCount=1)
+    seen = {"n": 0}
+
+    def live_counter(key, **_info):
+        seen["n"] += 1
+        if seen["n"] == 1:  # a counter moves, then a new attribute appears on the other row
+            world.ddb.update_item(TableName="metrics", Key=key, UpdateExpression="ADD dlCount :one",
+                                  ExpressionAttributeValues={":one": {"N": "1"}})
+        elif seen["n"] == 2:
+            world.ddb.update_item(TableName="metrics", Key=key, UpdateExpression="SET lastDlAt = :t",
+                                  ExpressionAttributeValues={":t": {"S": "2026-12-25T00:00:00.000Z"}})
+
+    code, lines = world.reconcile(capsys, "orphan-metrics", *APPLY, "--delete-orphans",
+                                  hooks={"before-orphan-delete": live_counter})
+    assert lines[-1]["changed-during-run"] == 2 and lines[-1]["deleted"] == 0
+    assert world.get("A#db1#gone", "#A") and world.get("A#db1#gone", "F#/a.glb")
+
+
+def test_the_counter_attribute_list_matches_the_registry():
+    registry = harness.load()["common.usageMetricsRegistry"]
+    expected = set(registry.all_attribute_names())
+    assert expected <= set(COMMON.ALL_COUNTER_ATTRIBUTES)
+    assert set(COMMON.ALL_COUNTER_ATTRIBUTES) - expected == {"ulBackfillAt", "ulBackfillCutover", "ulBackfillCount"}
+
+
+def test_rollup_dry_run_reports_how_much_a_repair_would_lower(world, capsys):
+    _rollup_world(world)
+    code, lines = world.reconcile(capsys, "download-rollups")
+    assert lines[-1]["lowered-total"] > 0
+    code, lines = world.reconcile(capsys, "database-favorite-counts")
+    assert lines[-1]["lowered-total"] == 5
 
 
 def test_orphan_metrics_keep_a_soft_deleted_database(world, capsys):
     world.database("dbsoft", deleted=True)
     world.database_metrics("dbsoft", dlCount=3)
-    world.reconcile(capsys, "orphan-metrics", "--include-databases", *APPLY)
+    world.reconcile(capsys, "orphan-metrics", "--include-databases", *APPLY, "--delete-orphans")
     assert world.get("D#dbsoft", "#D")
 
 
@@ -671,7 +731,7 @@ def test_apply_is_refused_when_the_asset_table_is_empty(world, capsys):
     world.asset_metrics("db1", "a1", dlCount=4)
     code, _ = world.reconcile(capsys, "orphan-metrics", *APPLY)
     assert code == 2 and world.get("A#db1#a1", "#A")
-    code, _ = world.reconcile(capsys, "orphan-metrics", "--allow-empty-asset-table", *APPLY)
+    code, _ = world.reconcile(capsys, "orphan-metrics", "--allow-empty-asset-table", *APPLY, "--delete-orphans")
     assert world.get("A#db1#a1", "#A") is None
 
 
@@ -797,7 +857,7 @@ def test_all_runs_every_repair_in_order(world, capsys):
     world.asset_metrics("db1", "a1", favCount=2, ulCount=3, wfCount=1, dlCount=4, dlFileCount=9)
     world.asset_metrics("db1", "a2", favCount=0, ulCount=2, dlCount=1, dlFileCount=1)
     world.asset_metrics("db1", "arch", favCount=1, ulCount=1, dlCount=2, dlFileCount=2)
-    code, lines = world.reconcile(capsys, "all", *APPLY, "--fix-rollups")
+    code, lines = world.reconcile(capsys, "all", *APPLY, "--fix-rollups", "--delete-orphans")
     assert code == 0
     assert [line["step"] for line in lines] == ["user-favorites", "orphan-metrics", "favorite-counts",
                                                  "database-favorite-counts", "database-rollups", "download-rollups"]
@@ -808,7 +868,7 @@ def test_all_runs_every_repair_in_order(world, capsys):
     assert world.num("D#db1", "#D", "ulCount") == 6
     assert world.num("D#db1", "#D", "dlCount") == 7
     again = world.snapshot()
-    code, lines = world.reconcile(capsys, "all", *APPLY, "--fix-rollups")
+    code, lines = world.reconcile(capsys, "all", *APPLY, "--fix-rollups", "--delete-orphans")
     assert code == 0 and world.snapshot() == again
 
 
@@ -883,16 +943,16 @@ def test_a_repair_with_live_adds_and_removes_between_every_request_ends_consiste
     args = RECONCILE.build_parser().parse_args(
         ["all", "--assets-table", "assets", "--metrics-table", "metrics", "--favorites-table", "favorites",
          "--databases-table", "databases", "--queue-url", world.queue_url, "--segments", "1",
-         "--checkpoint-file", str(world.tmp / "live-checkpoint.json"), *FAST, *APPLY])
+         "--checkpoint-file", str(world.tmp / "live-checkpoint.json"), *FAST, *APPLY, "--delete-orphans"])
     code = RECONCILE.run(args, session=world.session, limiter=limiter, sleep=lambda _s: None)
     capsys.readouterr()
     assert code == 0 and limiter.operations > 20 and limiter.negative == 0
     # Traffic stops; one more quiet run reaches the exact state, and a further run changes nothing.
     for _ in range(2):
-        code, _lines = world.reconcile(capsys, "all", *APPLY)
+        code, _lines = world.reconcile(capsys, "all", *APPLY, "--delete-orphans")
         assert code == 0
     settled = world.snapshot()
-    code, _lines = world.reconcile(capsys, "all", *APPLY)
+    code, _lines = world.reconcile(capsys, "all", *APPLY, "--delete-orphans")
     assert world.snapshot() == settled
     for user in limiter.users:
         rows = world.favorite_rows(user)

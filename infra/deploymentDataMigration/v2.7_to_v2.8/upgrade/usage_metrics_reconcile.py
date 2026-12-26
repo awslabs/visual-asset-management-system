@@ -388,7 +388,7 @@ def user_favorites(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dic
 
 def orphan_metrics(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dict[str, int]:
     counters = Counters(("rows-scanned", "orphan-asset-rows", "orphan-file-rows", "orphan-database-rows",
-                         "deleted", "errors"))
+                         "deleted", "recreated-skipped", "changed-during-run", "download-counts-removed", "errors"))
     include_databases = bool(getattr(ctx.args, "include_databases", False))
     databases_table = ctx.tables.databases()[1] if include_databases else None
 
@@ -399,11 +399,40 @@ def orphan_metrics(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dic
                 return True
         return False
 
-    def delete(item: dict) -> None:
-        ctx.limiter.acquire(1)
-        ctx.client.delete_item(TableName=ctx.metrics_name,
-                               Key=_metrics_key(item["pk"], item["sk"]))
-        counters.add("deleted")
+    def delete(item: dict, recheck: Optional[Tuple[str, str]]) -> None:
+        """Delete one row only if it is still exactly what was read: the row is read again (consistent), the
+        asset's existence is read again without the cache, and the delete names every counter attribute: equal to
+        the value read, or absent when it was absent. A live counter that appeared or moved fails the condition."""
+        key = _metrics_key(item["pk"], item["sk"])
+        ctx.limiter.acquire(2)
+        stored = ctx.client.get_item(TableName=ctx.metrics_name, Key=key, ConsistentRead=True).get("Item")
+        if not stored:
+            return
+        ctx.hook("orphan-before-recheck", key=key)
+        if recheck is not None and ctx.existence.check([recheck], use_cache=False)[recheck]:
+            counters.add("recreated-skipped")
+            return
+        names: Dict[str, str] = {}
+        values: Dict[str, Any] = {}
+        clauses: List[str] = []
+        for index, attribute in enumerate(sorted(set(common.ALL_COUNTER_ATTRIBUTES) | set(stored) - {"pk", "sk"})):
+            names[f"#a{index}"] = attribute
+            if attribute in stored:
+                values[f":v{index}"] = stored[attribute]
+                clauses.append(f"#a{index} = :v{index}")
+            else:
+                clauses.append(f"attribute_not_exists(#a{index})")
+        ctx.hook("before-orphan-delete", key=key)
+        try:
+            ctx.client.delete_item(TableName=ctx.metrics_name, Key=key, ConditionExpression=" AND ".join(clauses),
+                                   ExpressionAttributeNames=names,
+                                   **({"ExpressionAttributeValues": values} if values else {}))
+            counters.add("deleted")
+        except ClientError as error:
+            if not common.is_conditional_failure(error):
+                raise
+            counters.add("changed-during-run")
+            ctx.report.write(step="orphan-metrics", event="changed-during-run", key=item["pk"])
 
     def page(items: List[dict]) -> None:
         pairs = []
@@ -424,6 +453,7 @@ def orphan_metrics(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dic
                         continue
                     if sk == ASSET_SORT_KEY:
                         counters.add("orphan-asset-rows")
+                        counters.add("download-counts-removed", common.number(item, "dlCount"))
                     elif isinstance(sk, str) and sk.startswith(FILE_SORT_PREFIX):
                         counters.add("orphan-file-rows")
                     else:
@@ -431,7 +461,7 @@ def orphan_metrics(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dic
                     ctx.note_drift(counters, "orphan-metrics", event="orphan-row", databaseId=pair[0],
                                    assetId=pair[1], kind="asset" if sk == ASSET_SORT_KEY else "file")
                     if ctx.apply:
-                        delete(item)
+                        delete(item, pair)
                 elif include_databases and isinstance(pk, str) and pk.startswith(common.DATABASE_PARTITION_PREFIX) \
                         and sk == DATABASE_SORT_KEY:
                     database_id = pk[len(common.DATABASE_PARTITION_PREFIX):]
@@ -441,13 +471,13 @@ def orphan_metrics(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dic
                     ctx.note_drift(counters, "orphan-metrics", event="orphan-row", databaseId=database_id,
                                    kind="database")
                     if ctx.apply:
-                        delete(item)
+                        delete(item, None)
             except Exception as error:
                 counters.add("errors")
                 logger.error("orphan-metrics: a row failed (%s)", type(error).__name__)
 
     common.scan_segments(ctx.metrics, ctx.args.segments, checkpoint, page, ctx.limiter,
-                         ProjectionExpression="pk, sk")
+                         ProjectionExpression="pk, sk, dlCount")
     return counters.snapshot()
 
 
@@ -550,7 +580,7 @@ def rollups(ctx: Context, step: str, metric_ids: Tuple[str, ...], extra_attribut
             write_allowed: bool = True) -> Dict[str, int]:
     """Recompute database roll-ups from the asset rows. `write_allowed` False reports only."""
     counters = Counters(("databases-checked", "databases-drifted", "unstable-skipped", "would-fix", "fixed",
-                         "changed-during-run", "errors"))
+                         "changed-during-run", "lowered-total", "errors"))
     attributes: List[str] = list(extra_attributes)
     lasts: Dict[str, Optional[str]] = {}
     for metric_id in metric_ids:
@@ -573,9 +603,12 @@ def rollups(ctx: Context, step: str, metric_ids: Tuple[str, ...], extra_attribut
     counters.add("databases-drifted", len(drifted))
     for database_id, names in sorted(drifted.items()):
         for name in names:
+            stored = (first.database_values.get(database_id) or {}).get(name) or 0
+            assets = first.sums.get(database_id, {}).get(name, 0)
+            if assets < stored:
+                counters.add("lowered-total", stored - assets)
             ctx.note_drift(counters, step, event="rollup-drift", databaseId=database_id, attribute=name,
-                           stored=(first.database_values.get(database_id) or {}).get(name) or 0,
-                           assets=first.sums.get(database_id, {}).get(name, 0))
+                           stored=stored, assets=assets, change=assets - stored)
     if not (ctx.apply and write_allowed):
         counters.add("would-fix", sum(len(v) for v in drifted.values()))
         return counters.snapshot()
@@ -664,6 +697,9 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--fail-on-drift", dest="fail_on_drift", action="store_true",
                              help="exit 3 when drift was found (a dry run for a pipeline or a check)")
         if name in ("orphan-metrics", "all"):
+            command.add_argument("--delete-orphans", dest="delete_orphans", action="store_true",
+                                 help="needed beside --apply to delete orphan rows: their download counts are "
+                                      "removed for good (review the dry run first)")
             command.add_argument("--include-databases", dest="include_databases", action="store_true",
                                  help="also delete the database rows of databases that no longer exist (off by "
                                       "default: their download counts cannot be rebuilt)")
@@ -719,6 +755,11 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
             print("The asset table holds no row, so every asset would look deleted. Check --assets-table or "
                   "--resource-prefix, or give --allow-empty-asset-table.", file=sys.stderr)
             return common.EXIT_USAGE
+    if args.apply and args.command in ("orphan-metrics", "all") and not args.delete_orphans:
+        print("Deleting orphan rows removes the download counts of deleted assets for good, and no table can "
+              "rebuild them. Review the dry run (download-counts-removed), then add --delete-orphans.",
+              file=sys.stderr)
+        return common.EXIT_USAGE
     order = ("user-favorites", "orphan-metrics", "favorite-counts", "database-favorite-counts", "database-rollups",
              "download-rollups") if args.command == "all" else (args.command,)
     errors = 0
