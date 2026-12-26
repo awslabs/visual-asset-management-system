@@ -304,7 +304,7 @@ describe("the Cosmos cell builds every model at the longest deployable base name
     });
 });
 
-describe("the third API stack carries only the audit search service", () => {
+describe("the third API stack carries only the audit search and usage metrics services", () => {
     const s = (): SynthResult => synthCell(CELLS[0]);
 
     test("the audit log service Lambda is in ApiBuilder3 and not in ApiBuilder2", () => {
@@ -339,8 +339,11 @@ describe("the third API stack carries only the audit search service", () => {
         ]) {
             expect(in2).toContain(h);
         }
-        // ApiBuilder3 holds the audit search Lambda and nothing else.
-        expect(in3).toEqual(["handlers.audit.auditLogService.lambda_handler"]);
+        // ApiBuilder3 holds the audit search Lambda and the usage metrics read service, nothing else.
+        expect([...in3].sort()).toEqual([
+            "handlers.audit.auditLogService.lambda_handler",
+            "handlers.usageMetrics.usageMetricsService.lambda_handler",
+        ]);
     });
 
     test("the audit query table stays in the storage stack", () => {
