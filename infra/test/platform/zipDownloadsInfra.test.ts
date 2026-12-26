@@ -451,7 +451,9 @@ describe.each(ALL_TEMPLATES)("feature on (%s)", (name) => {
 
     test("the service may invoke exactly the execute, execution service and execution details functions", () => {
         const service = functionByHandler(synth, SERVICE_HANDLER);
-        const invoke = roleStatements(synth, service).filter((s) =>
+        // The role policy can overflow into a managed policy (the usage metrics send grant adds to it),
+        // so the statements of every policy attached to the role are read.
+        const invoke = attachedRoleStatements(synth, service).filter((s) =>
             actionsOf(s).includes("lambda:InvokeFunction")
         );
         expect(invoke).toHaveLength(1);

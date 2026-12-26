@@ -62,6 +62,7 @@ from common.usageMetricsRegistry import (
     PRODUCER_QUEUE,
     get_metric,
 )
+from models.usageMetrics import FAVORITE_METRIC_ID, ROLLUP_VARIANT
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
 from models.usageMetrics import UsageMetricMessage, format_event_time
@@ -167,7 +168,8 @@ def build_plan(events, entities: Iterable[str], exclude_records: FrozenSet[str] 
         if record_id in exclude_records:
             continue
         metric = get_metric(usage_event.metricId)
-        if metric is None or metric.producer != PRODUCER_QUEUE:
+        rollup_only = (usage_event.metricId == FAVORITE_METRIC_ID and usage_event.variant == ROLLUP_VARIANT)
+        if metric is None or (metric.producer != PRODUCER_QUEUE and not rollup_only):
             logger.info("Usage metrics event skipped: unknown or unqueued metric id")
             continue
         when = clamp_event_time(usage_event.time, now)
@@ -181,7 +183,9 @@ def build_plan(events, entities: Iterable[str], exclude_records: FrozenSet[str] 
             files_delivered = len(usage_event.filePaths or []) if usage_event.delta > 0 else 0
 
         level_keys = []
-        if ENTITY_ASSET in wanted and metric.carries(ENTITY_ASSET):
+        # The favorites roll-up event touches the database row only: the asset's count is written in the
+        # favorites transaction itself.
+        if ENTITY_ASSET in wanted and metric.carries(ENTITY_ASSET) and not rollup_only:
             level_keys.append((ENTITY_ASSET, asset_key(usage_event.databaseId, usage_event.assetId)))
         if ENTITY_DATABASE in wanted and metric.carries(ENTITY_DATABASE):
             level_keys.append((ENTITY_DATABASE, database_key(usage_event.databaseId)))

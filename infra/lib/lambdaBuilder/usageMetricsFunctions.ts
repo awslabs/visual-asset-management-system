@@ -22,6 +22,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagLambda,
     suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 
 /**
@@ -190,5 +191,97 @@ export function buildUsageMetricsAggregatorFunction(
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
+    return fun;
+}
+
+/**
+ * Makes one function a usage metrics producer (#3103): the switch and bounds it reads
+ * (`USAGE_METRICS_ENABLED`, `USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION`, the viewer dedupe window and
+ * row cap, from `app.usageMetrics`) and, with the switch on, `sqs:SendMessage` on the usage metrics
+ * queue (CDK adds the key grant when the queue uses the deployment key). Called only for the functions
+ * that record an event: the file download, the stream, the zip download and the asset export
+ * functions. With the switch off the function gets `USAGE_METRICS_ENABLED=false` and no queue grant,
+ * so it cannot send. The queue URL itself resolves from SSM like every resource name
+ * (`ResourceKeys.USAGE_METRICS_QUEUE`).
+ */
+export function grantUsageMetricsProducer(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config
+): void {
+    const settings = config.app.usageMetrics;
+    fun.addEnvironment("USAGE_METRICS_ENABLED", settings.enabled ? "true" : "false");
+    fun.addEnvironment(
+        "USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION",
+        String(settings.maxFileRowsPerAction)
+    );
+    fun.addEnvironment(
+        "USAGE_METRICS_VIEWER_DEDUPE_WINDOW_SECONDS",
+        String(settings.viewerDedupeWindowSeconds)
+    );
+    fun.addEnvironment(
+        "USAGE_METRICS_MAX_VIEWER_FILE_ROWS_PER_WINDOW",
+        String(settings.maxViewerFileRowsPerWindow)
+    );
+    if (settings.enabled) {
+        storageResources.sqs.usageMetricsQueue.grantSendMessages(fun);
+    }
+}
+
+/**
+ * Read access to the usage metrics table for a function that serves `includeMetrics` or the metrics
+ * routes: `dynamodb:GetItem`, `BatchGetItem` and `Query` on that one table (no write).
+ */
+export function grantUsageMetricsRead(
+    fun: lambda.Function,
+    storageResources: storageResources
+): void {
+    storageResources.dynamo.usageMetricsStorageTable.grant(
+        fun,
+        "dynamodb:GetItem",
+        "dynamodb:BatchGetItem",
+        "dynamodb:Query"
+    );
+}
+
+/**
+ * The usage metrics read service (`GET .../metrics` and `.../metrics/files`): reads the asset row
+ * for Tier 2 and the usage metrics table, and reads the paging token secret. It never writes.
+ */
+export function buildUsageMetricsServiceFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
+): lambda.Function {
+    const name = "usageMetricsService";
+    const fun = new lambda.Function(scope, name, {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: `handlers.usageMetrics.${name}.lambda_handler`,
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: Duration.minutes(2),
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        vpc:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? vpc
+                : undefined,
+        vpcSubnets:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? { subnets: subnets }
+                : undefined,
+        // Table names resolve from SSM (VAMS_RESOURCE_PARAM_PREFIX).
+        environment: {},
+    });
+    storageResources.dynamo.assetStorageTable.grantReadData(fun);
+    grantUsageMetricsRead(fun, storageResources);
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    suppressCdkNagErrorsByGrantReadWrite(scope);
     return fun;
 }

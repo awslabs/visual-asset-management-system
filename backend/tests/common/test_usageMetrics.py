@@ -239,3 +239,35 @@ class TestRecordEvent:
         usageMetrics.record_event("dl", "db1", "ast1", "u" * 1000)
         event = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
         assert len(event["userId"]) == 256
+
+
+@pytest.mark.unit
+class TestFavoriteRollupEvent:
+    """The favorites API's database roll-up: the one event that may count down."""
+
+    def _body(self, **event):
+        base = {"eventId": "e1", "metricId": "fav", "time": format_event_time(datetime(2026, 12, 25, 9, 30)),
+                "userId": "u1", "databaseId": "db1", "assetId": "ast1", "variant": "databaseRollup", "delta": -1}
+        base.update(event)
+        return {"version": 1, "events": [base]}
+
+    def test_the_favorite_rollup_may_be_negative(self):
+        assert UsageMetricMessage.parse_obj(self._body()).events[0].delta == -1
+
+    @pytest.mark.parametrize("change", [{"metricId": "dl"}, {"variant": None}, {"variant": "other"}, {"metricId": "ul"}])
+    def test_no_other_event_may_count_down(self, change):
+        with pytest.raises(ValidationError):
+            UsageMetricMessage.parse_obj(self._body(**change))
+
+    def test_the_sender_sends_a_signed_event_and_never_raises(self, sqs):
+        assert usageMetrics.record_favorite_rollup("db1", "ast1", "alice", -3) is True
+        sent = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
+        assert (sent["metricId"], sent["variant"], sent["delta"], sent["databaseId"]) == ("fav", "databaseRollup", -3, "db1")
+        sqs.send_message.side_effect = RuntimeError("down")
+        assert usageMetrics.record_favorite_rollup("db1", "ast1", "alice", 1) is False
+
+    def test_nothing_is_sent_with_the_switch_off_or_a_zero_delta(self, sqs, monkeypatch):
+        assert usageMetrics.record_favorite_rollup("db1", "ast1", "alice", 0) is False
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "false")
+        assert usageMetrics.record_favorite_rollup("db1", "ast1", "alice", 1) is False
+        sqs.send_message.assert_not_called()

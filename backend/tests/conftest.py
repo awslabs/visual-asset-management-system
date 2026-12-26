@@ -623,6 +623,16 @@ _sns_spec = _s3mk_importlib_util.spec_from_file_location(
 _sns_module = _s3mk_importlib_util.module_from_spec(_sns_spec)
 _sns_spec.loader.exec_module(_sns_module)
 sys.modules['common.snsTopicNames'] = _sns_module
+
+# The usage metrics producer and reader helpers (models.usageMetrics, common.usageMetricsRegistry,
+# usageMetrics, usageMetricsDownloads, usageMetricsRead). The download, stream, export, database and
+# file-list handlers import them at module level, so register the REAL modules by path (they build no
+# client at import). They must come after common.resourceNames and common.constants above.
+_umh_spec = _s3mk_importlib_util.spec_from_file_location(
+    'usageMetricsHarness', os.path.join(os.path.dirname(__file__), 'usageMetricsHarness.py'))
+_umh_module = _s3mk_importlib_util.module_from_spec(_umh_spec)
+_umh_spec.loader.exec_module(_umh_module)
+_umh_module.load_common()
 sys.modules['common'].snsTopicNames = _sns_module
 # The add-on resource-name keys (common/addonResourceNames.py, pure data over ResourceParamKey) are
 # imported by add-on handlers at module load; `common` is a MagicMock, so register the real module.

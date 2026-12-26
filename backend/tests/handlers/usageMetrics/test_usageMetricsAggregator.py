@@ -348,3 +348,31 @@ class TestFailures:
     def test_an_empty_batch_is_a_no_op(self, table):
         assert agg.lambda_handler({"Records": []}, CONTEXT) == {"batchItemFailures": []}
         assert agg.lambda_handler({}, CONTEXT) == {"batchItemFailures": []}
+
+
+@pytest.mark.unit
+class TestFavoriteRollup:
+    def _fav(self, event_id, delta, **kwargs):
+        body = _event(event_id, metric="fav", delta=delta, **kwargs)
+        body["variant"] = "databaseRollup"
+        return body
+
+    def test_the_rollup_event_touches_the_database_row_only(self, table):
+        _call(_record("m1", self._fav("e1", 1), self._fav("e2", 1, asset="ast2")))
+        assert _item(table, "D#db1", "#D")["favCount"] == 2
+        assert _item(table, "A#db1#ast1", "#A") is None and _item(table, "A#db1#ast2", "#A") is None
+
+    def test_adds_and_removes_in_one_batch_net_to_one_write(self, table):
+        result = _call(_record("m1", self._fav("e1", 1), self._fav("e2", 1), self._fav("e3", -1)))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "D#db1", "#D")["favCount"] == 1
+
+    def test_the_rollup_sets_no_last_time_or_actor(self, table):
+        _call(_record("m1", self._fav("e1", 1)))
+        row = _item(table, "D#db1", "#D")
+        assert "lastFavAt" not in row and "lastFavBy" not in row
+
+    def test_a_favorite_event_without_the_rollup_variant_is_still_not_a_queue_metric(self, table):
+        plain = _event("e1", metric="fav", delta=1)
+        _call(_record("m1", plain))
+        assert _item(table, "D#db1", "#D") is None and _item(table, "A#db1#ast1", "#A") is None

@@ -122,6 +122,8 @@ class GetDatabaseResponseModel(BaseModel, extra='ignore'):
     # are absent on a database with no binding.
     complianceSchemaName: Optional[str] = None
     complianceAutoEval: Optional[bool] = None
+    # Usage metrics of the database, present only when the list asked for them (includeMetrics=true).
+    metrics: Optional[Dict[str, Any]] = None
 
 class GetDatabasesRequestModel(BaseModel, extra='ignore'):
     """Request model for listing databases"""
@@ -129,6 +131,7 @@ class GetDatabasesRequestModel(BaseModel, extra='ignore'):
     pageSize: Optional[int] = Field(default=3000, ge=1, le=MAX_LIST_PAGE_SIZE)
     startingToken: Optional[str] = Field(default=None, max_length=MAX_PAGINATION_TOKEN_LENGTH)
     showDeleted: Optional[bool] = False
+    includeMetrics: Optional[bool] = False
 
 class GetDatabasesResponseModel(BaseModel, extra='ignore'):
     """Response model for listing databases"""

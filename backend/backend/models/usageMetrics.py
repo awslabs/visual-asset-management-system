@@ -13,9 +13,14 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel
-from pydantic import Field, validator
+from pydantic import Field, root_validator, validator
 
 MESSAGE_VERSION = 1
+
+# The favorites API writes the asset's `favCount` in its own transaction and sends the database roll-up as
+# one event of this metric and variant (delta +1 or -1), which the aggregator adds to the database row only.
+FAVORITE_METRIC_ID = "fav"
+ROLLUP_VARIANT = "databaseRollup"
 
 # Most events one message may carry, and the most file paths one event may carry. The producer
 # keeps messages far below both; the aggregator refuses larger ones as malformed.
@@ -56,7 +61,8 @@ class UsageMetricEvent(BaseModel):
     metricId: str = Field(..., min_length=1, max_length=16)
     time: str
     userId: str = Field(..., min_length=1, max_length=256)
-    delta: int = Field(1, ge=0, le=1000000)
+    # Negative only for the favorites database roll-up (a removed favorite); every other metric counts up.
+    delta: int = Field(1, ge=-1000000, le=1000000)
     databaseId: str
     assetId: str
     # File paths relative to the asset (at most the producer's per-action row cap), and the total
@@ -64,6 +70,13 @@ class UsageMetricEvent(BaseModel):
     filePaths: Optional[List[str]] = None
     fileCount: Optional[int] = Field(None, ge=0, le=100000000)
     variant: Optional[str] = Field(None, max_length=32)
+
+    @root_validator(skip_on_failure=True)
+    def _only_the_favorite_rollup_counts_down(cls, values):
+        if values.get("delta", 1) < 0 and not (
+                values.get("metricId") == FAVORITE_METRIC_ID and values.get("variant") == ROLLUP_VARIANT):
+            raise ValueError("delta must not be negative")
+        return values
 
     @validator("metricId")
     def _metric_id_shape(cls, value):
@@ -102,3 +115,47 @@ class UsageMetricMessage(BaseModel):
         if value != MESSAGE_VERSION:
             raise ValueError("unsupported message version")
         return value
+
+
+# ---------------------------------------------------------------------------
+# API models (the metrics read routes)
+# ---------------------------------------------------------------------------
+
+MAX_METRICS_FILES_PAGE = 1000
+DEFAULT_METRICS_FILES_PAGE = 100
+MAX_PREFIX_LENGTH = 1024
+MAX_STARTING_TOKEN_LENGTH = 8192
+
+
+class GetAssetMetricsFilesRequestModel(BaseModel, extra="ignore"):
+    """Query of GET .../metrics/files: a path prefix filter and the paging controls."""
+    prefix: Optional[str] = Field(None, max_length=MAX_PREFIX_LENGTH)
+    maxItems: int = Field(DEFAULT_METRICS_FILES_PAGE, ge=1, le=MAX_METRICS_FILES_PAGE)
+    pageSize: Optional[int] = Field(None, ge=1, le=MAX_METRICS_FILES_PAGE)
+    startingToken: Optional[str] = Field(None, max_length=MAX_STARTING_TOKEN_LENGTH)
+
+    @validator("prefix")
+    def _prefix_shape(cls, value):
+        if value is not None and "\x00" in value:
+            raise ValueError("invalid prefix")
+        return value
+
+
+class AssetMetricsResponseModel(BaseModel, extra="ignore"):
+    databaseId: str
+    assetId: str
+    metrics: dict
+
+
+class AssetFileMetricsItemModel(BaseModel, extra="ignore"):
+    # The asset-relative path; None for a row whose long path is stored as a hash (pathHash is then set).
+    filePath: Optional[str] = None
+    pathHash: Optional[str] = None
+    metrics: dict
+
+
+class AssetFileMetricsResponseModel(BaseModel, extra="ignore"):
+    databaseId: str
+    assetId: str
+    Items: List[AssetFileMetricsItemModel]
+    NextToken: Optional[str] = None
