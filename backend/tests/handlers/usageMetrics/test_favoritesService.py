@@ -376,6 +376,8 @@ class TestList:
         assert response["statusCode"] == 500 and "Items" not in body
 
     def test_asset_keys_left_unprocessed_are_retried_then_an_error(self, wired):
+        slept = []
+        wired.m.time.sleep = lambda seconds: slept.append(MagicMock(args=(seconds,)))
         self._setup(wired, [("db1", "asset1")])
         name = wired.m.asset_table_name
         wired.m.dynamodb.batch_get_item.side_effect = None
@@ -384,6 +386,7 @@ class TestList:
         response, _body = _call(wired, LIST, asset=False)
         assert response["statusCode"] == 500
         assert wired.m.dynamodb.batch_get_item.call_count == wired.m.BATCH_GET_RETRIES
+        assert [c.args[0] for c in slept] == [wired.m.BATCH_RETRY_SLEEP_SECONDS, 2 * wired.m.BATCH_RETRY_SLEEP_SECONDS]
 
     def test_the_cost_is_one_query_and_one_batch_read_per_page(self, wired):
         self._setup(wired, [("db1", f"asset{n:03d}") for n in range(100)])

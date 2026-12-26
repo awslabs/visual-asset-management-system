@@ -30,6 +30,7 @@ ascending. Cost follows the number of favorites (one Query page and one batch re
 of the deployment.
 """
 
+import time
 from typing import Any, Dict
 
 import boto3
@@ -94,6 +95,7 @@ ASSET_NOT_FOUND_MESSAGE = "Asset not found"
 BUSY_MESSAGE = "Favorites are busy. Try again in a moment."
 BUSY_RETRY_AFTER_SECONDS = "2"
 BATCH_GET_RETRIES = 3
+BATCH_RETRY_SLEEP_SECONDS = 0.05
 TOKEN_PURPOSE = "favorites"
 
 try:
@@ -161,9 +163,11 @@ def _batch_get_assets(pairs):
     unique = list(dict.fromkeys(pairs))
     for start in range(0, len(unique), 100):
         pending = [{"databaseId": db, "assetId": asset} for db, asset in unique[start:start + 100]]
-        for _ in range(BATCH_GET_RETRIES):
+        for attempt in range(BATCH_GET_RETRIES):
             if not pending:
                 break
+            if attempt:
+                time.sleep(BATCH_RETRY_SLEEP_SECONDS * attempt)
             response = dynamodb.batch_get_item(RequestItems={asset_table_name: {"Keys": pending}})
             for row in response.get("Responses", {}).get(asset_table_name, []):
                 found[(row["databaseId"], row["assetId"])] = row
