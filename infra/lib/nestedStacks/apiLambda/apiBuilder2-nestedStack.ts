@@ -72,7 +72,10 @@ import {
     buildComplianceWorkflowCallbackFunction,
 } from "../../lambdaBuilder/complianceFunctions";
 import { DynamoDbComplianceSchemaDefaultsConstruct } from "./constructs/dynamodb-complianceschema-defaults-construct";
-import { buildUsageMetricsAggregatorFunction } from "../../lambdaBuilder/usageMetricsFunctions";
+import {
+    buildUsageMetricsAggregatorFunction,
+    buildUsageMetricsServiceFunction,
+} from "../../lambdaBuilder/usageMetricsFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
@@ -1004,6 +1007,26 @@ export class ApiBuilder2NestedStack extends NestedStack {
             vpc,
             subnets
         );
+
+        // Usage metrics read API (#3103): the counters of one asset and of its files. Read only.
+        const usageMetricsService = buildUsageMetricsServiceFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
+        attachFunctionToApi(this, usageMetricsService, {
+            routePath: "/database/{databaseId}/assets/{assetId}/metrics",
+            method: apigateway.HttpMethod.GET,
+            registry: registry,
+        });
+        attachFunctionToApi(this, usageMetricsService, {
+            routePath: "/database/{databaseId}/assets/{assetId}/metrics/files",
+            method: apigateway.HttpMethod.GET,
+            registry: registry,
+        });
 
         if (config.app.compliance.autoLoadDefaultSchema) {
             new DynamoDbComplianceSchemaDefaultsConstruct(this, "ComplianceSchemaDefaults", {

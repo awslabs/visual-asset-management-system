@@ -20,6 +20,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
     grantPagingTokenSecretRead,
 } from "../helper/security";
+import { grantUsageMetricsRead } from "./usageMetricsFunctions";
 
 export function buildCreateDatabaseLambdaFunction(
     scope: Construct,
@@ -121,6 +122,7 @@ export function buildDatabaseService(
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsRead(fun, storageResources);
     suppressCdkNagLambda(fun);
 
     return fun;

@@ -175,9 +175,6 @@ const PENDING_ROUTE_CONSTANTS: Record<string, string> = {
         "usage metrics and favorites: handler and registration come with the favorites slice",
     API_ASSET_FAVORITE:
         "usage metrics and favorites: handler and registration come with the favorites slice",
-    API_ASSET_METRICS: "usage metrics: handler and registration come with the download-side slice",
-    API_ASSET_METRICS_FILES:
-        "usage metrics: handler and registration come with the download-side slice",
 };
 
 /** Public (non-internal) method+path pairs the backend recognises and serves. */
