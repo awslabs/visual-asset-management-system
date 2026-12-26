@@ -217,8 +217,8 @@ Issues a presigned Amazon S3 URL for a finished archive. The URL is issued only 
 
 **Query parameters:**
 
-| Parameter  | Type    | Required | Description |
-| ---------- | ------- | -------- | ----------- |
+| Parameter  | Type    | Required | Description                                                                                                                    |
+| ---------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `isResume` | boolean | No       | `true` when you ask for a new URL to continue an interrupted archive download; the request is not counted as another download. |
 
 **Response:**
