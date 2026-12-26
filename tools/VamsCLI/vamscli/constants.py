@@ -38,6 +38,22 @@ API_ARCHIVE_ASSET = "/database/{databaseId}/assets/{assetId}/archiveAsset"
 API_UNARCHIVE_ASSET = "/database/{databaseId}/assets/{assetId}/unarchiveAsset"
 API_DELETE_ASSET = "/database/{databaseId}/assets/{assetId}/deleteAsset"
 API_DOWNLOAD_ASSET = "/database/{databaseId}/assets/{assetId}/download"
+
+# Usage metrics and favorites (#3103). Metrics: the asset's counters and its per-file rows. Favorites: the
+# caller's own favorites only (add and remove are idempotent; the list is the caller's, across assets).
+API_ASSET_METRICS = "/database/{databaseId}/assets/{assetId}/metrics"
+API_ASSET_FILE_METRICS = "/database/{databaseId}/assets/{assetId}/metrics/files"
+API_ASSET_FAVORITE = "/database/{databaseId}/assets/{assetId}/favorite"
+API_FAVORITES = "/favorites"
+# downloadContext values the download route accepts (a statistics label, never an authorization input).
+# The default, standard, is left out of the request so an older API sees the request it always did.
+DOWNLOAD_CONTEXT_STANDARD = "standard"
+DOWNLOAD_CONTEXT_VIEWER = "viewer"
+DOWNLOAD_CONTEXT_PREVIEW = "preview"
+DOWNLOAD_CONTEXTS = (DOWNLOAD_CONTEXT_STANDARD, DOWNLOAD_CONTEXT_VIEWER, DOWNLOAD_CONTEXT_PREVIEW)
+# Page-size ceilings of the usage routes (backend models/usageMetrics.py and models/favorites.py).
+USAGE_METRICS_FILES_MAX_ITEMS = 1000
+FAVORITES_MAX_ITEMS = 100
 API_ASSET_EXPORT = "/database/{databaseId}/assets/{assetId}/export"
 API_GET_ASSET_HISTORY = "/database/{databaseId}/assets/{assetId}/assetHistory"
 
@@ -427,8 +443,13 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
 # Usage metrics and favorites (#3103); present in the deployment's feature list while app.usageMetrics.enabled
-# is true. No CLI command reads it yet.
+# is true. The `favorites` commands need it (the favorites routes answer 404 without it); the metrics read
+# routes deploy either way and read zero while it is off.
 FEATURE_USAGEMETRICS = "USAGEMETRICS"
+USAGE_METRICS_DISABLED_MESSAGE = (
+    "Favorites are not enabled on this deployment (the USAGEMETRICS feature switch is off). "
+    "Ask your VAMS administrator whether app.usageMetrics.enabled is set. If it was turned on after you "
+    "signed in, run 'vamscli auth login' to refresh the feature switches.")
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.

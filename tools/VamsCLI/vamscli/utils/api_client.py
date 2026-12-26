@@ -419,7 +419,8 @@ from ..constants import (
     API_CREATE_FOLDER, API_LIST_FILES, API_FILE_INFO, API_MOVE_FILE, API_COPY_FILE,
     API_ARCHIVE_FILE, API_UNARCHIVE_FILE, API_DELETE_ASSET_PREVIEW, 
     API_DELETE_AUXILIARY_PREVIEW, API_DELETE_FILE, API_REVERT_FILE_VERSION, API_SET_PRIMARY_FILE,
-    API_ARCHIVE_ASSET, API_UNARCHIVE_ASSET, API_DELETE_ASSET, API_DOWNLOAD_ASSET, API_ASSET_EXPORT, API_GET_ASSET_HISTORY, API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS,
+    API_ARCHIVE_ASSET, API_UNARCHIVE_ASSET, API_DELETE_ASSET, API_DOWNLOAD_ASSET, API_ASSET_METRICS, API_ASSET_FILE_METRICS, API_ASSET_FAVORITE, API_FAVORITES,
+    DOWNLOAD_CONTEXTS, DOWNLOAD_CONTEXT_STANDARD, API_ASSET_EXPORT, API_GET_ASSET_HISTORY, API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS,
     API_TAGS, API_TAG_DELETE, API_TAG_TYPES, API_TAG_TYPE_DELETE,
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION, API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION,
     API_ASSET_VERSION_BY_ID, API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
@@ -482,7 +483,8 @@ from .exceptions import (
     ZipDownloadExpiredError, ZipDownloadStateError, ZipDownloadTransferError,
     UploadStatusNotFoundError, RouteNotDeployedError,
     ComplianceSchemaNotFoundError, ComplianceCascadeNotFoundError, InvalidComplianceDataError,
-    AuditSearchError, AuditSearchNotSupportedError, InvalidAuditRequestError, AuditQueryNotFoundError
+    AuditSearchError, AuditSearchNotSupportedError, InvalidAuditRequestError, AuditQueryNotFoundError,
+    FavoriteLimitError
 )
 from .exceptions import GlobalInfrastructureError, InvalidRequestPathError
 from .profile import ProfileManager, read_active_profile_name
@@ -530,6 +532,20 @@ def _request_path(endpoint: str) -> str:
             raise InvalidRequestPathError(
                 "A request path may not have an empty, '.' or '..' segment: it would address another route")
     return path
+
+
+def _add_download_context(data: Dict[str, Any], download_context: Optional[str]) -> None:
+    """Put a non-default downloadContext on a download request body.
+
+    `standard` is the API's default, so it is left out and the request is the one an older API has always
+    received. Any other value must be one the API accepts; an unknown one is refused here rather than as a 400.
+    """
+    if download_context in (None, DOWNLOAD_CONTEXT_STANDARD):
+        return
+    if download_context not in DOWNLOAD_CONTEXTS:
+        raise APIError(
+            f"Invalid download context '{download_context}'. Must be one of: {', '.join(DOWNLOAD_CONTEXTS)}")
+    data["downloadContext"] = download_context
 
 
 class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
@@ -4079,10 +4095,161 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except Exception as e:
             raise APIError(f"Failed to delete metadata schema: {e}")
 
+    # Usage metrics and favorites API Methods (#3103)
+
+    def get_asset_metrics(self, database_id: str, asset_id: str) -> Dict[str, Any]:
+        """
+        Get the usage counters of one asset using the GET /database/{databaseId}/assets/{assetId}/metrics endpoint.
+
+        Returns:
+            {"databaseId", "assetId", "metrics": {metricId: {"count", "fileCount"?, "lastAt"?, "lastBy"?}}}.
+            `lastBy` is present only when the caller may also edit the asset.
+
+        Raises:
+            AssetNotFoundError: When the asset is missing or the caller cannot read it (one answer for both)
+            APIError: When the API call fails (a counter read that fails is a 500, never zeros)
+        """
+        try:
+            endpoint = route_path(API_ASSET_METRICS, databaseId=database_id, assetId=asset_id)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 404:
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
+            raise _generic_api_error(e, "Failed to get asset metrics: ")
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to get asset metrics: {e}")
+
+    def list_asset_file_metrics(self, database_id: str, asset_id: str,
+                                params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        List the per-file usage rows of one asset using the GET /database/{databaseId}/assets/{assetId}/metrics/files endpoint.
+
+        Args:
+            params: Optional `prefix`, `maxItems` (1-1000), `pageSize` and `startingToken`
+
+        Returns:
+            {"databaseId", "assetId", "Items": [{"filePath", "pathHash"?, "metrics"}], "NextToken"?}.
+            A row stays after its file is deleted or moved, so a listed path may no longer be in the asset.
+
+        Raises:
+            AssetNotFoundError: When the asset is missing or the caller cannot read it
+            APIError: When the API call fails or refuses a parameter or paging token (400)
+        """
+        try:
+            endpoint = route_path(API_ASSET_FILE_METRICS, databaseId=database_id, assetId=asset_id)
+            response = self.get(endpoint, include_auth=True, params=params or {}, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 404:
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
+            raise _generic_api_error(e, "Failed to list file metrics: ")
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to list file metrics: {e}")
+
+    def add_favorite(self, database_id: str, asset_id: str) -> Dict[str, Any]:
+        """
+        Add an asset to the caller's favorites using the PUT /database/{databaseId}/assets/{assetId}/favorite endpoint.
+        The call is idempotent: adding a favorite again changes nothing.
+
+        Returns:
+            {"databaseId", "assetId", "entityType", "isFavorite", "changed", "message"}
+
+        Raises:
+            AssetNotFoundError: When the asset is missing or the caller cannot read it (one answer for both),
+                or the deployment has favorites off (the route answers 404 then)
+            FavoriteLimitError: When the caller already has the maximum number of favorites (409)
+            APIError: When the API call fails
+        """
+        try:
+            endpoint = route_path(API_ASSET_FAVORITE, databaseId=database_id, assetId=asset_id)
+            response = self.put(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 404:
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
+            if e.response.status_code == 409:
+                raise _json_as_api_error(e, FavoriteLimitError(_api_error_message(e.response, "Favorites limit reached")))
+            raise _generic_api_error(e, "Failed to add favorite: ")
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to add favorite: {e}")
+
+    def remove_favorite(self, database_id: str, asset_id: str) -> Dict[str, Any]:
+        """
+        Remove an asset from the caller's favorites using the DELETE /database/{databaseId}/assets/{assetId}/favorite
+        endpoint. The call is idempotent and needs no read access to the asset, so a favorite of an asset the
+        caller can no longer read can still be removed.
+
+        Returns:
+            {"databaseId", "assetId", "entityType", "isFavorite", "changed", "message"}
+
+        Raises:
+            AssetNotFoundError: When the deployment has favorites off (the route answers 404 then)
+            APIError: When the API call fails
+        """
+        try:
+            endpoint = route_path(API_ASSET_FAVORITE, databaseId=database_id, assetId=asset_id)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 404:
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
+            raise _generic_api_error(e, "Failed to remove favorite: ")
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to remove favorite: {e}")
+
+    def list_favorites(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        List the caller's own favorites using the GET /favorites endpoint.
+
+        Args:
+            params: Optional `databaseId`, `maxItems` (1-100), `startingToken` and `includeMetrics`
+                ('true' adds each asset's `metrics`). Only assets are listed (`entityType` is asset).
+
+        Returns:
+            {"Items": [{"entityType", "databaseId", "assetId", "assetName"?, "addedAt"?, "metrics"?}], "NextToken"?}
+
+        Raises:
+            APIError: When the API call fails or refuses a parameter or paging token (400)
+        """
+        try:
+            response = self.get(API_FAVORITES, include_auth=True, params=params or {}, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            raise _generic_api_error(e, "Failed to list favorites: ")
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to list favorites: {e}")
+
     # Asset Download API Methods
 
     def download_asset_file(self, database_id: str, asset_id: str, file_key: Optional[str] = None, version_id: Optional[str] = None,
-                            asset_version_id: Optional[str] = None, asset_version_alias: Optional[str] = None) -> Dict[str, Any]:
+                            asset_version_id: Optional[str] = None, asset_version_alias: Optional[str] = None,
+                            download_context: Optional[str] = None) -> Dict[str, Any]:
         """
         Generate presigned URL for downloading asset files using the /database/{databaseId}/assets/{assetId}/download POST endpoint.
 
@@ -4093,6 +4260,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             version_id: Optional version ID for specific version
             asset_version_id: Optional asset version ID to download files from a specific asset version
             asset_version_alias: Optional asset version alias to download files from a specific asset version by alias
+            download_context: Optional statistics label for the usage counters: 'standard' (the default,
+                not sent), 'viewer' or 'preview' (a preview file fetch, not counted)
 
         Returns:
             API response data with download URL and metadata
@@ -4115,7 +4284,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 data["assetVersionId"] = asset_version_id
             if asset_version_alias:
                 data["assetVersionIdAlias"] = asset_version_alias
-                
+            _add_download_context(data, download_context)
+
             response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
@@ -4149,7 +4319,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
     def download_asset_files_bulk(self, database_id: str, asset_id: str, file_keys: List[Any],
                                   asset_version_id: Optional[str] = None,
-                                  asset_version_alias: Optional[str] = None) -> Dict[str, Any]:
+                                  asset_version_alias: Optional[str] = None,
+                                  download_context: Optional[str] = None) -> Dict[str, Any]:
         """
         Generate presigned URLs for multiple asset files in one request using the
         /database/{databaseId}/assets/{assetId}/download POST endpoint.
@@ -4164,6 +4335,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 asset_version_id/asset_version_alias.
             asset_version_id: Optional asset version ID to pin all files to
             asset_version_alias: Optional asset version alias to pin all files to
+            download_context: Optional statistics label for the usage counters ('standard' by default,
+                not sent; 'viewer' or 'preview')
 
         Returns:
             API response data with per-file entries under 'files'
@@ -4184,6 +4357,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 data["assetVersionId"] = asset_version_id
             if asset_version_alias:
                 data["assetVersionIdAlias"] = asset_version_alias
+            _add_download_context(data, download_context)
 
             response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
@@ -4207,13 +4381,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except Exception as e:
             raise APIError(f"Failed to generate bulk download URLs: {e}")
 
-    def download_asset_preview(self, database_id: str, asset_id: str) -> Dict[str, Any]:
+    def download_asset_preview(self, database_id: str, asset_id: str,
+                               download_context: Optional[str] = None) -> Dict[str, Any]:
         """
         Generate presigned URL for downloading asset preview using the /database/{databaseId}/assets/{assetId}/download POST endpoint.
         
         Args:
             database_id: Database ID
             asset_id: Asset ID
+            download_context: Optional statistics label for the usage counters ('standard' by default,
+                not sent; 'viewer' or 'preview'). An asset preview is never counted either way.
         
         Returns:
             API response data with download URL and metadata
@@ -4228,7 +4405,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             data = {
                 "downloadType": "assetPreview"
             }
-                
+            _add_download_context(data, download_context)
+
             response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             

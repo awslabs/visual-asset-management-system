@@ -967,3 +967,19 @@ class AuditSearchTimeoutError(AuditSearchError):
         super().__init__(message)
         self.json_fields = {"queryId": query_id} if query_id else {}
 
+
+
+# Favorites (usage metrics and favorites, #3103) business logic exceptions
+class FavoriteError(BusinessLogicError):
+    """Base class for favorites errors."""
+    pass
+
+
+class FavoriteLimitError(FavoriteError):
+    """Raised when adding a favorite would pass the per-user cap (HTTP 409)."""
+    pass
+
+
+class FavoritesDisabledError(FavoriteError):
+    """Raised when the deployment does not offer favorites (the USAGEMETRICS switch is off)."""
+    pass

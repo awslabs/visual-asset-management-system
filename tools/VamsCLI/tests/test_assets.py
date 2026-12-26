@@ -1528,7 +1528,7 @@ class TestAssetDownloadCommand:
             assert '✓ Download completed successfully!' in result.output
             
             # Verify API call
-            mocks['api_client'].download_asset_preview.assert_called_once_with('test-database', 'test-asset')
+            mocks['api_client'].download_asset_preview.assert_called_once_with('test-database', 'test-asset', download_context='preview')
     
     @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
     def test_download_with_file_previews(self, mock_asyncio_run, cli_runner, assets_command_mocks):

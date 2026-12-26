@@ -299,4 +299,10 @@ NOT_YET_EXPOSED = {
     "update_asset_link": "change an asset link's tags or alias",
     "update_asset_link_metadata_v2": "set an asset link's metadata",
     "delete_asset_link_metadata_v2": "delete an asset link's metadata keys",
+    # Usage metrics and favorites (#3103). Recorded as gaps: MCP tools follow in the MCP slice.
+    "get_asset_metrics": "read an asset's usage counters; MCP tools follow in the MCP slice",
+    "list_asset_file_metrics": "list an asset's per-file usage rows; MCP tools follow in the MCP slice",
+    "add_favorite": "add an asset to the caller's favorites; MCP tools follow in the MCP slice",
+    "remove_favorite": "remove an asset from the caller's favorites; MCP tools follow in the MCP slice",
+    "list_favorites": "list the caller's favorites; MCP tools follow in the MCP slice",
 }

@@ -28,6 +28,7 @@ from ..utils.file_processor import (
 )
 from ..utils.upload_manager import UploadManager, UploadProgress, failed_file_reasons, format_duration
 from ..utils.api_client import APIClient
+from .usage_metrics import format_metrics_lines
 from ..utils.profile import ProfileManager
 from ..constants import DEFAULT_PARALLEL_UPLOADS, DEFAULT_RETRY_ATTEMPTS, DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS
 
@@ -810,13 +811,14 @@ def create_folder(ctx: click.Context, database_id: str, asset_id: str, folder_pa
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
 @click.option('--asset-version-id', help='Filter files by a specific asset version')
+@click.option('--include-metrics', is_flag=True, help="Add each file's usage counters (downloads)")
 @click.option('--json-input', help='JSON input with all parameters')
 @click.option('--json-output', is_flag=True, help='Output API response as JSON')
 @click.pass_context
 @requires_setup_and_auth
 def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str, include_archived: bool,
                show_archived: bool, basic: bool, page_size: int, max_items: int, starting_token: str,
-               auto_paginate: bool, asset_version_id: str, json_input: str, json_output: bool):
+               auto_paginate: bool, asset_version_id: str, include_metrics: bool, json_input: str, json_output: bool):
     """List files in an asset.
 
     Examples:
@@ -847,6 +849,9 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
 
         # List an archived asset's files
         vamscli file list -d my-db -a my-asset --show-archived
+
+        # Show each file's usage counters
+        vamscli file list -d my-db -a my-asset --include-metrics
     """
     try:
         # Parse JSON input if provided
@@ -864,6 +869,7 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
         starting_token = json_data.get('starting_token', starting_token)
         auto_paginate = json_data.get('auto_paginate', auto_paginate)
         asset_version_id = json_data.get('asset_version_id', asset_version_id)
+        include_metrics = json_data.get('include_metrics', include_metrics)
 
         # Validate required arguments
         if not database_id:
@@ -917,6 +923,8 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
                     params['startingToken'] = next_token
                 if asset_version_id:
                     params['assetVersionId'] = asset_version_id
+                if include_metrics:
+                    params['includeMetrics'] = 'true'
 
                 # Note: maxItems is NOT passed to API - it's CLI-side limit only
 
@@ -973,6 +981,8 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
                 params['startingToken'] = starting_token
             if asset_version_id:
                 params['assetVersionId'] = asset_version_id
+            if include_metrics:
+                params['includeMetrics'] = 'true'
 
             # Note: maxItems is NOT passed to API in manual mode
 
@@ -1035,6 +1045,9 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
                         lines.append("      Version Mismatch: file version does not match the current asset version")
                     if item.get('isPermanentlyDeleted'):
                         lines.append("      Permanently Deleted: file no longer exists in storage")
+                    # Present only with --include-metrics; null when the counters could not be read.
+                    if item.get('metrics'):
+                        lines.extend(format_metrics_lines(item['metrics'], indent="      "))
             
             # Show nextToken for manual pagination
             if not data.get('autoPaginated') and data.get('NextToken'):

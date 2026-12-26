@@ -31,6 +31,8 @@ from .commands.user import user
 from .commands.roleUserConstraints import role
 from .commands.apiKey import api_key
 from .commands.zip_download import zip_download
+from .commands.favorites import favorites
+from .commands.usage_metrics import asset_metrics, file_metrics
 from .commands.compliance import compliance
 from .commands.audit import audit
 from .commands.addon import ADDON_COMMANDS
@@ -227,6 +229,10 @@ cli.add_command(api_key)
 cli.add_command(zip_download)
 cli.add_command(compliance)
 cli.add_command(audit)
+cli.add_command(favorites)
+# Usage metrics read commands live in their own module and join the groups they belong to.
+assets.add_command(asset_metrics)
+file.add_command(file_metrics)
 
 
 @cli.command()

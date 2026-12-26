@@ -7,6 +7,7 @@ from typing import Dict, Any, Optional, List
 from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
+from .usage_metrics import format_metrics_lines
 from ..utils.json_output import output_status, output_result, output_error
 from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
@@ -158,11 +159,12 @@ def database():
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
+@click.option('--include-metrics', is_flag=True, help="Add each database's usage counters")
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_items: Optional[int],
-         starting_token: Optional[str], auto_paginate: bool, json_output: bool):
+         starting_token: Optional[str], auto_paginate: bool, include_metrics: bool, json_output: bool):
     """
     List all databases.
     
@@ -189,6 +191,9 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
         # Only the deleted databases (active ones are not listed)
         vamscli database list --show-deleted
         vamscli database list --json-output
+
+        # Show each database's usage counters
+        vamscli database list --include-metrics
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -226,6 +231,8 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
                 params['pageSize'] = page_size  # Pass pageSize to API
             if next_token:
                 params['startingToken'] = next_token
+            if include_metrics:
+                params['includeMetrics'] = 'true'
             
             # Note: maxItems is NOT passed to API - it's CLI-side limit only
             
@@ -272,6 +279,8 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
             params['pageSize'] = page_size  # Pass pageSize to API
         if starting_token:
             params['startingToken'] = starting_token
+        if include_metrics:
+            params['includeMetrics'] = 'true'
         
         # Note: maxItems is NOT passed to API in manual mode
         
@@ -317,6 +326,11 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
                 lines.append(f"Restrict File Uploads To Extensions: {file_extensions}")
             else:
                 lines.append(f"Restrict File Uploads To Extensions: (none)")
+
+            # Present only with --include-metrics; null when the counters could not be read.
+            if database.get('metrics'):
+                lines.append("Usage Metrics:")
+                lines.extend(format_metrics_lines(database['metrics']))
             
             lines.append("-" * 80)
         
