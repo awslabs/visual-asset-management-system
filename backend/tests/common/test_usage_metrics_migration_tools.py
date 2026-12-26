@@ -903,12 +903,62 @@ def test_the_history_index_and_key_names_match_the_storage_stack():
     assert f'name: "{COMMON.HISTORY_BY_ASSET_PK}"' in source
 
 
-def test_the_favorites_names_match_the_backend_when_the_favorites_code_is_present():
-    path = REPO_ROOT / "backend" / "backend" / "common" / "favorites.py"
-    if not path.exists():
-        pytest.skip("the favorites backend (slice 3) is not in this branch; its names are pinned when it merges")
-    text = path.read_text()
-    for literal in (f'"{COMMON.FAV_COUNTER_SORT_KEY}"', f'"{COMMON.FAV_COUNTER_ATTRIBUTE}"',
-                    f'"{COMMON.FAV_ASSET_PREFIX}"', f'"{COMMON.FAV_INDEX_NAME}"'):
-        assert literal in text
-    assert f"`{COMMON.FAV_INDEX_PK}`" in text and f"`{RECONCILE.FAV_INDEX_SK}`" in text
+def _plain(typed):
+    from boto3.dynamodb.types import TypeDeserializer
+    deserializer = TypeDeserializer()
+    return {name: deserializer.deserialize(value) for name, value in typed.items()}
+
+
+def test_the_favorites_names_match_the_favorites_code(world, monkeypatch):
+    """Pins the symbols and attribute names the reconcile tool mirrors to the real favorites code: a rename in
+    common/favorites.py or common/favoritesCleanup.py fails here. Nothing is read from docstrings."""
+    modules = harness.load()
+    favorites = modules["common.favorites"]
+    cleanup = modules["common.favoritesCleanup"]
+    monkeypatch.setattr(favorites, "favorites_table_name", lambda: "favorites")
+    monkeypatch.setattr(favorites, "metrics_table_name", lambda: "metrics")
+    # constants
+    assert COMMON.FAV_COUNTER_SORT_KEY == favorites.COUNTER_SORT_KEY
+    assert COMMON.FAV_COUNTER_ATTRIBUTE == favorites.COUNTER_ATTRIBUTE
+    assert COMMON.FAV_ASSET_PREFIX == favorites.ASSET_PREFIX
+    assert COMMON.FAV_FILE_PREFIX == favorites.FILE_PREFIX
+    assert COMMON.FAV_COUNT == favorites.COUNT_ATTRIBUTE
+    assert COMMON.FAV_INDEX_NAME == cleanup.INDEX_NAME
+    # key builders
+    assert COMMON.asset_scope("db1", "a1") == favorites.scope_key("db1", "a1")
+    sort_key = favorites.favorite_sort_key("db1", "a1")
+    assert sort_key == COMMON.FAV_ASSET_PREFIX + "db1#a1"
+    assert favorites.entity_user(sort_key, "alice").startswith(COMMON.FAV_ASSET_PREFIX)
+    # the rows and counter an add writes
+    items = favorites.build_add_transaction("alice", "db1", "a1", cap=5, added_at="2026-12-01T00:00:00.000Z")
+    row = _plain(items[0]["Put"]["Item"])
+    assert row[COMMON.FAV_TABLE_PK] == "alice" and row[COMMON.FAV_TABLE_SK] == sort_key
+    assert row["databaseId"] == "db1" and row["assetId"] == "a1"
+    assert row[COMMON.FAV_INDEX_PK] == COMMON.asset_scope("db1", "a1")
+    assert row[RECONCILE.FAV_INDEX_SK] == favorites.entity_user(sort_key, "alice")
+    assert set(row) >= {COMMON.FAV_TABLE_PK, COMMON.FAV_TABLE_SK, "databaseId", "assetId", COMMON.FAV_INDEX_PK,
+                        RECONCILE.FAV_INDEX_SK}
+    counter = items[1]["Update"]
+    assert _plain(counter["Key"]) == {COMMON.FAV_TABLE_PK: "alice", COMMON.FAV_TABLE_SK: COMMON.FAV_COUNTER_SORT_KEY}
+    assert list(counter["ExpressionAttributeNames"].values()) == [COMMON.FAV_COUNTER_ATTRIBUTE]
+    asset_update = items[2]["Update"]
+    assert _plain(asset_update["Key"]) == {"pk": "A#db1#a1", "sk": COMMON.ASSET_SORT_KEY}
+    assert list(asset_update["ExpressionAttributeNames"].values()) == [COMMON.FAV_COUNT]
+
+
+def test_the_favorites_index_names_match_the_storage_stack():
+    source = (REPO_ROOT / "infra" / "lib" / "nestedStacks" / "storage" / "storageBuilder-nestedStack.ts").read_text()
+    assert f'USER_FAVORITES_BY_ENTITY_INDEX = "{COMMON.FAV_INDEX_NAME}"' in source
+    assert f'partitionKey: {{ name: "{COMMON.FAV_INDEX_PK}"' in source
+    assert f'sortKey: {{ name: "{RECONCILE.FAV_INDEX_SK}"' in source
+
+
+def test_the_test_fixture_writes_favorites_the_way_the_api_does(world, monkeypatch):
+    modules = harness.load()
+    favorites = modules["common.favorites"]
+    monkeypatch.setattr(favorites, "favorites_table_name", lambda: "favorites")
+    monkeypatch.setattr(favorites, "metrics_table_name", lambda: "metrics")
+    row = _plain(favorites.build_add_transaction("alice", "db1", "a1", cap=5)[0]["Put"]["Item"])
+    world.favorite("alice", "db1", "a1")
+    stored = world.ddb.get_item(TableName="favorites", Key={"userId": {"S": "alice"}, "fav": {"S": "A#db1#a1"}})["Item"]
+    assert set(stored) == set(row) - {"addedAt", "entityType"}
