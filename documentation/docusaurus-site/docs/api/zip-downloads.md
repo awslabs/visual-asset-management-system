@@ -215,6 +215,12 @@ Returns one of the caller's jobs with its current status and progress.
 
 Issues a presigned Amazon S3 URL for a finished archive. The URL is issued only when the job is `SUCCEEDED`, the caller still holds asset `GET` permission, the asset is still distributable and not archived, the archive is within its retention, and every file in the archive is still present, not archived, and not a blocked type at the time of the request. For another user's job on this asset, the caller must also be allowed to download from the asset (`POST /database/{databaseId}/assets/{assetId}/download`, the file download route). Each URL issued for another user's archive is audited with both user IDs. The URL downloads the archive as an attachment under its `archiveFileName`. It is valid for `expiresIn` seconds and is never written to the logs; request a new URL for each download.
 
+**Query parameters:**
+
+| Parameter  | Type    | Required | Description |
+| ---------- | ------- | -------- | ----------- |
+| `isResume` | boolean | No       | `true` when you ask for a new URL to continue an interrupted archive download; the request is not counted as another download. |
+
 **Response:**
 
 ```json

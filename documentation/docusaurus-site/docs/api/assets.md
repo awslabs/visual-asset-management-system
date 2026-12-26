@@ -896,6 +896,10 @@ A download action is one request that delivers at least one file; a file deliver
 -   A request with `isResume` set is not counted. The web app does not send it, so a retried browser download counts again.
 -   Tools that read file by file (such as the Isaac Sim storage adapter) count each file read as one download of one file.
 -   An action counts at most `app.usageMetrics.maxFileRowsPerAction` per-file rows; the asset and database file counts still add the full number.
+-   **Per-file rows use one path.** A file is counted by its path in the asset with one leading `/` (the `relativePath` of the file list), whether the request named it as `/scans/pump.glb`, `scans/pump.glb` or its full key (`<asset prefix>/scans/pump.glb`), and a file named twice in one bulk request counts once.
+-   **The viewer label depends on the client.** The server tells viewer reads from standard downloads only when the client sends `downloadContext`. A client that sends none (older web builds, scripts) is counted as standard downloads, and every tile a viewer fetches through the download route counts as a download. Deploy the server change and the web app that sends the label in the same release.
+-   **A failed counter read is an error, not zero.** `GET .../metrics` and `.../metrics/files` answer `500` when the counters cannot be read. A list asked for with `includeMetrics=true` leaves the `metrics` object out (`null`) of the items it could not read, and an item with no recorded activity shows counts of `0`.
+-   **Rows are history.** A per-file row stays after its file is deleted, archived, moved or renamed, because the counters record what was downloaded and no file operation rewrites them. `GET .../metrics/files` therefore can list a path that is no longer in the asset; it names only a file someone with read access to the asset could already download. Counters of an asset stay when the asset is archived and return when it is restored.
 
 The label is a statistic, not a permission: a client can mislabel its own downloads and skew the viewer count for them, and nothing else.
 
