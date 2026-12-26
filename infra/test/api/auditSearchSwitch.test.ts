@@ -45,7 +45,9 @@ describe.each(PARTITIONS)("audit log search switched off (%s)", (template) => {
     const s = synth(template, false);
 
     test("nothing of the search deployment exists", () => {
-        expect(hasApiBuilder3(s)).toBe(false);
+        // ApiBuilder3 is always built (it holds the usage metrics read service); the audit service,
+        // routes and IAM are what the switch removes.
+        expect(hasApiBuilder3(s)).toBe(true);
         expect(auditFunctions(s)).toHaveLength(0);
         // The handle table stays, so an off/on cycle reuses it.
         expect(queryTables(s)).toHaveLength(1);

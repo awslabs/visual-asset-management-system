@@ -72,6 +72,9 @@ from common.apiRoutes import (
 from common.validators import validate, exceeds_s3_object_key_limit, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.dynamodb import validate_pagination_info, query_all_items, get_asset_record, asset_authorization_object
+from common.usageMetrics import file_key
+from common.usageMetricsRead import batch_get_rows, serialize_entity_metrics
+from common.usageMetricsRegistry import ENTITY_FILE
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
@@ -5956,6 +5959,26 @@ def handle_set_primary_file(event, context) -> APIGatewayProxyResponseV2:
 LIST_FILES_TOO_LARGE_MESSAGE = "File list too large; request a smaller pageSize"
 
 
+def attach_file_metrics(response, database_id, asset_id, claims_and_roles, show_archived=False):
+    """Set `metrics` (the download counters) on each file of a listing page. Missing rows read zero.
+    The last actor is included only for a caller who may also edit the asset (PUT), decided here.
+    Best effort: a failed read leaves the files without metrics and never fails the listing."""
+    try:
+        files = [item for item in response.items if not item.isFolder]
+        if not files:
+            return
+        asset = get_asset_record(asset_table, database_id, asset_id, include_archived=show_archived)
+        actors = bool(CasbinEnforcer(claims_and_roles).enforce(
+            asset_authorization_object(asset, database_id, asset_id), "PUT"))
+        keys = {item.relativePath: file_key(database_id, asset_id, item.relativePath) for item in files}
+        rows = batch_get_rows(keys.values())
+        for item in files:
+            item.metrics = serialize_entity_metrics(rows.get(keys[item.relativePath]), ENTITY_FILE,
+                                                    include_actors=actors)
+    except Exception as error:
+        logger.warning(f"Usage metrics not attached to the file list ({type(error).__name__})")
+
+
 def list_files_response_bytes(response) -> int:
     """The size of a file list response as the Lambda proxy sends it: the JSON body, escaped once more
     inside the proxy envelope (non-ASCII characters of a key cost six bytes each as \\uXXXX escapes)."""
@@ -6043,6 +6066,11 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
             show_archived=show_archived
         )
         
+        # Usage metrics (includeMetrics=true): one batched read of the page's file rows, only when asked.
+        if str(query_params.get('includeMetrics', 'false')).lower() == 'true':
+            attach_file_metrics(response, path_params['databaseId'], path_params['assetId'],
+                                claims_and_roles, show_archived)
+
         # Long non-ASCII keys can push a full page over the Lambda response limit, which API Gateway
         # reports as an opaque 502. Refuse with a 400 the caller can act on, as bulk download does.
         if list_files_response_bytes(response) > MAX_DOWNLOAD_RESPONSE_BYTES:

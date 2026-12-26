@@ -31,6 +31,8 @@ from common.compliance.quarantineGuard import (
 )
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
+from common.usageMetricsDownloads import DOWNLOAD_CONTEXTS, CONTEXT_STANDARD, count_download
+from common.downloadEligibility import asset_relative_key
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from handlers.assets.assetVersions import (
     resolve_file_version_from_asset_version,
@@ -159,6 +161,29 @@ def held_by_nested_asset(asset_bucket, asset_base_key, object_key) -> bool:
     nested = nested_locations_of_asset(asset_table, buckets_table, None, asset_bucket, asset_base_key,
                                        asset_table_name=asset_storage_table_name)
     return nested.holder(object_key) is not None
+
+
+def _stream_context(query_parameters):
+    """The `downloadContext` query parameter (default standard), or None when its value is unknown."""
+    value = query_parameters.get('downloadContext') or CONTEXT_STANDARD
+    return value if value in DOWNLOAD_CONTEXTS else None
+
+
+def _stream_is_resume(query_parameters):
+    return str(query_parameters.get('isResume') or '').strip().lower() == 'true'
+
+
+def _count_stream(database_id, asset_id, resolved_key, asset_base_key, query_parameters):
+    """Usage metrics: a stream GET that issued its redirect or its body is one file delivery. The
+    stream signs without a Range, so each range request is a new redirect and the read is deduplicated
+    per user, file and window. HEAD never reaches this. Best effort, never raises."""
+    tokens = claims_and_roles.get("tokens") or []
+    if not tokens:
+        return
+    count_download(database_id, asset_id, tokens[0],
+                   file_paths=[asset_relative_key(resolved_key, asset_base_key)],
+                   context=_stream_context(query_parameters) or CONTEXT_STANDARD,
+                   is_resume=_stream_is_resume(query_parameters), dedupe=True)
 
 
 def handle_head_request(event, claims_and_roles):
@@ -399,6 +424,19 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         asset_version_id = query_parameters.get('assetVersionId')
         asset_version_id_alias = query_parameters.get('assetVersionIdAlias')
 
+        # The usage metrics label is a statistics value, never an authorization input; an unknown
+        # value is refused before anything else.
+        if _stream_context(query_parameters) is None:
+            message = "downloadContext must be one of standard, viewer or preview"
+            logger.error(message)
+            error_response = validation_error(body={'message': message}, event=event)
+            error_response['headers'].update({
+                'Access-Control-Allow-Headers': 'Range',
+                'Access-Control-Allow-Origin': '*',
+                'Cache-Control': 'no-cache, no-store',
+            })
+            return error_response
+
         # Validate mutual exclusion of version parameters
         version_params = [p for p in [version_id, asset_version_id, asset_version_id_alias] if p]
         if len(version_params) > 1:
@@ -636,6 +674,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                         }
                     )
                     
+                    _count_stream(databaseId, assetId, object_key, asset_base_key, query_parameters)
+
                     # Return 307 redirect to presigned URL
                     return {
                         'statusCode': 307,
@@ -665,6 +705,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     }
                 )
                 
+                _count_stream(databaseId, assetId, object_key, asset_base_key, query_parameters)
+
                 # Extract the file data
                 file_data = s3_response['Body'].read()
 

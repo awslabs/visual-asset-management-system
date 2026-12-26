@@ -21,14 +21,25 @@ _MODULES = (
     ("models.usageMetrics", "models/usageMetrics.py"),
     ("common.usageMetricsRegistry", "common/usageMetricsRegistry.py"),
     ("common.usageMetrics", "common/usageMetrics.py"),
+    ("common.usageMetricsDownloads", "common/usageMetricsDownloads.py"),
+    ("common.usageMetricsRead", "common/usageMetricsRead.py"),
     ("handlers.usageMetrics.usageMetricsAggregator", "handlers/usageMetrics/usageMetricsAggregator.py"),
 )
 
 
-def load():
+def load_common():
+    """Register only the producer and reader modules the handlers import (no aggregator, which builds
+    AWS clients at import). The root conftest calls this so every handler test that imports a
+    download, stream, export, database or file-listing module resolves the real helpers."""
+    return load(only=tuple(name for name, _ in _MODULES if not name.startswith("handlers.")))
+
+
+def load(only=None):
     """Register and return the real modules, keyed by their dotted names."""
     loaded = {}
     for name, relative in _MODULES:
+        if only is not None and name not in only:
+            continue
         existing = sys.modules.get(name)
         if existing is not None and getattr(existing, "__vams_usage_metrics_real__", False):
             loaded[name] = existing

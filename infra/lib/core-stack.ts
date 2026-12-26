@@ -299,25 +299,27 @@ export class CoreVAMSStack extends cdk.Stack {
             apiBuilder2NestedStack.addStackDependency(resourceNamesNestedStack);
             apiBuilder2NestedStack.addStackDependency(apiBuilderNestedStack);
 
-            //Deploy Backend API framework - third stack (nested stack), only when audit log search is on
-            //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template).
-            //Holds the audit log search Lambda and its /audit routes (kept out of ApiBuilder2 to leave
-            //that template headroom under the 1,000,000 byte limit). It needs only the storage tables
-            //and the resource-name parameters, not the other API stacks. With the switch off the stack,
-            //its Lambda, routes and IAM, and the handle table in the storage stack, are not built.
+            //Deploy Backend API framework - third stack (nested stack), always built.
+            //Holds the usage metrics read service and its two /metrics routes (kept out of ApiBuilder2,
+            //whose worst-case template is the one nearest the 1,000,000 byte limit once the pending
+            //stacks land) and, when audit log search is on (app.auditLogging.search.enabled, default
+            //true; false in the EU Sovereign template), the audit log search Lambda and its /audit
+            //routes. It needs only the storage tables, the paging token secret and the resource-name
+            //parameters, not the other API stacks. With the audit switch off the audit Lambda, routes
+            //and IAM, and the handle table in the storage stack, are not built; the metrics service
+            //stays, as its routes and table deploy whatever app.usageMetrics.enabled says.
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
-            let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
+            const apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
+                config: props.config,
+                registry: apiRouteRegistry,
+                storageResources: storageResourcesNestedStack.storageResources,
+                lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
+                vpc: this.vpc,
+                subnets: this.subnetsIsolated,
+            });
+            apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
             if (auditSearchEnabled) {
-                apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
-                    config: props.config,
-                    registry: apiRouteRegistry,
-                    storageResources: storageResourcesNestedStack.storageResources,
-                    lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
-                    vpc: this.vpc,
-                    subnets: this.subnetsIsolated,
-                });
-                apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
-                apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
                 this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
             }
 
@@ -505,9 +507,7 @@ export class CoreVAMSStack extends cdk.Stack {
             apiNestedStack.addStackDependency(authBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilder2NestedStack);
-            if (apiBuilder3NestedStack) {
-                apiNestedStack.addStackDependency(apiBuilder3NestedStack);
-            }
+            apiNestedStack.addStackDependency(apiBuilder3NestedStack);
             apiNestedStack.addStackDependency(searchBuilderNestedStack);
             apiNestedStack.addStackDependency(addonBuilderNestedStack);
             apiNestedStack.addStackDependency(customBuilderNestedStack);

@@ -29,6 +29,8 @@ GET /database
 | `startingToken` | string | No       | `null`  | Pagination token from previous response                       |
 | `showDeleted`   | string | No       | `false` | List only soft-deleted databases (active ones are not listed) |
 
+`includeMetrics=true` (default `false`) adds a `metrics` object to each database: the usage counters by metric id with one batched read for the page; absent counters read zero, and `lastBy` appears only for a caller who may also edit the database. See [Usage Metrics](assets.md#usage-metrics).
+
 ### Response
 
 ```json

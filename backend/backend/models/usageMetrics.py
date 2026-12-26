@@ -102,3 +102,47 @@ class UsageMetricMessage(BaseModel):
         if value != MESSAGE_VERSION:
             raise ValueError("unsupported message version")
         return value
+
+
+# ---------------------------------------------------------------------------
+# API models (the metrics read routes)
+# ---------------------------------------------------------------------------
+
+MAX_METRICS_FILES_PAGE = 1000
+DEFAULT_METRICS_FILES_PAGE = 100
+MAX_PREFIX_LENGTH = 1024
+MAX_STARTING_TOKEN_LENGTH = 8192
+
+
+class GetAssetMetricsFilesRequestModel(BaseModel, extra="ignore"):
+    """Query of GET .../metrics/files: a path prefix filter and the paging controls."""
+    prefix: Optional[str] = Field(None, max_length=MAX_PREFIX_LENGTH)
+    maxItems: int = Field(DEFAULT_METRICS_FILES_PAGE, ge=1, le=MAX_METRICS_FILES_PAGE)
+    pageSize: Optional[int] = Field(None, ge=1, le=MAX_METRICS_FILES_PAGE)
+    startingToken: Optional[str] = Field(None, max_length=MAX_STARTING_TOKEN_LENGTH)
+
+    @validator("prefix")
+    def _prefix_shape(cls, value):
+        if value is not None and "\x00" in value:
+            raise ValueError("invalid prefix")
+        return value
+
+
+class AssetMetricsResponseModel(BaseModel, extra="ignore"):
+    databaseId: str
+    assetId: str
+    metrics: dict
+
+
+class AssetFileMetricsItemModel(BaseModel, extra="ignore"):
+    # The asset-relative path; None for a row whose long path is stored as a hash (pathHash is then set).
+    filePath: Optional[str] = None
+    pathHash: Optional[str] = None
+    metrics: dict
+
+
+class AssetFileMetricsResponseModel(BaseModel, extra="ignore"):
+    databaseId: str
+    assetId: str
+    Items: List[AssetFileMetricsItemModel]
+    NextToken: Optional[str] = None

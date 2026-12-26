@@ -256,18 +256,25 @@ describe("seeded basicReadOnly asset export grant", () => {
         // The seed custom resource ids are index-based; the add-on items follow the core items, and
         // each core item is appended after the one added before it.
         const ids = constraints.map((c) => c.id);
-        expect(ids.slice(-3)).toEqual([
+        expect(ids.slice(-5)).toEqual([
             "allow_export_api",
             "allow_all_buckets",
             "allow_unsubscribe_api",
+            "allow_favorites_api",
+            "allow_favorite_api",
         ]);
     });
 });
 
 describe("seeded basicReadOnly bucket read (#1978)", () => {
-    it("is followed only by the later unsubscribe item and reads every registration", () => {
+    it("is followed only by the later items and reads every registration", () => {
         const ids = constraints.map((c) => c.id);
-        expect(ids.slice(-2)).toEqual(["allow_all_buckets", "allow_unsubscribe_api"]);
+        expect(ids.slice(-4)).toEqual([
+            "allow_all_buckets",
+            "allow_unsubscribe_api",
+            "allow_favorites_api",
+            "allow_favorite_api",
+        ]);
         const bucketRead = SOURCE.slice(
             SOURCE.indexOf("initial_${roleNameIDClean}_allow_all_buckets")
         );
@@ -277,6 +284,29 @@ describe("seeded basicReadOnly bucket read (#1978)", () => {
         expect(bucketRead.slice(0, bucketRead.indexOf('S: "bucket"'))).not.toMatch(
             /S: "(PUT|POST|DELETE)"/
         );
+    });
+});
+
+describe("seeded basicReadOnly favorites grants", () => {
+    it("lists the caller's favorites with GET on /favorites alone", () => {
+        const constraint = byId("allow_favorites_api");
+        expect(constraint.permissions).toEqual([{ permission: "GET", permissionType: "allow" }]);
+        expect(constraint.routeCriteriaAnd).toEqual([{ operator: "equals", value: "/favorites" }]);
+        expect(constraint.routeValuesOr).toEqual([]);
+    });
+
+    it("marks and unmarks a favorite on the one asset route only", () => {
+        // A favorite is the caller's own preference and changes no asset data; the handler also
+        // needs GET on the asset.
+        const constraint = byId("allow_favorite_api");
+        expect(constraint.permissions).toEqual([
+            { permission: "PUT", permissionType: "allow" },
+            { permission: "DELETE", permissionType: "allow" },
+        ]);
+        expect(constraint.routeCriteriaAnd).toEqual([
+            { operator: "equals", value: "/database/[^/]+/assets/[^/]+/favorite" },
+        ]);
+        expect(constraint.routeValuesOr).toEqual([]);
     });
 });
 

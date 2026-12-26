@@ -1716,6 +1716,13 @@ paths:
                     maximum: 10000
                     default: 10000
               - $ref: "#/components/parameters/startingTokenParam"
+              - name: includeMetrics
+                in: query
+                required: false
+                schema:
+                    type: boolean
+                    default: false
+                description: "true adds a metrics object (usage counters by metric id, the last actor only for a caller who may edit) to each database. One batched read per page; absent counters read zero."
             security:
               - DefaultCognitoAuthorizer: []
     /database/{databaseId}:
@@ -2106,6 +2113,15 @@ paths:
                                 assetVersionIdAlias:
                                     type: string
                                     description: "Optional asset version alias name. Resolves the alias to an asset version ID, then resolves the S3 versionId from the asset version snapshot. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified."
+                                downloadContext:
+                                    type: string
+                                    enum: [standard, viewer, preview]
+                                    default: standard
+                                    description: "A statistics label for the usage metrics, never an authorization input. viewer marks a read a web viewer makes (counted as a viewer download, once per user and file in a window). preview marks a thumbnail or preview fetch (not counted); a key that is a preview companion file (contains .previewFile.) is never counted whatever the label. An unknown value answers 400."
+                                isResume:
+                                    type: boolean
+                                    default: false
+                                    description: "Set by a client that asks for a new URL to continue an interrupted download; the request is not counted as another download."
             responses:
                 "200":
                     description: Presigned url(s) for asset download generated. Single-file requests populate downloadUrl/versionId; bulk requests (keys) additionally populate files with one entry per requested key (downloadUrl carries the first successful URL for compatibility).
@@ -2420,6 +2436,14 @@ paths:
         post:
             summary: "Issue a short-lived download URL for a finished zip download."
             description: "Returns a presigned Amazon S3 URL for the job's archive, with a Content-Disposition of attachment and the archive's file name. The URL is issued only when the caller still holds asset GET permission, the asset is still distributable and not archived, the job is SUCCEEDED and within its retention, the archive object exists, and every file in the archive is still present, not archived and not a blocked type at the time of the request (otherwise 400, 'A file in this archive has since been archived or deleted. Restore it, or create a new zip download without it.'). An archive of up to 2,000 files has each file checked; a larger one is checked from listings of its own file keys, current objects only: about one call per 1,000 files, plus at most one more for each stretch of other files in the asset that sorts between the archive's files (such as an unselected folder between two selected ones), whatever its folders or version history. When the check cannot finish within its time bound (15 seconds by default), nothing is signed and the route answers 503 'The files in this archive could not be checked right now. Try again in a moment.'; request the URL again. Another user's job on this asset is signed only when the caller may also download from the asset (the role grants POST /database/{databaseId}/assets/{assetId}/download, the file download route); otherwise it answers 404. Each URL issued for another user's archive is audited with both user IDs. The URL is short-lived (expiresIn seconds) and is never written to the logs; request a new one for each download. Answers 404 when Download as Zip is not enabled for the deployment."
+            parameters:
+                - name: isResume
+                  in: query
+                  required: false
+                  schema:
+                      type: boolean
+                      default: false
+                  description: "true when the client asks for a new URL to continue an interrupted archive download; the request is not counted as another download in the usage counters. Each URL issued without it counts as one download action."
             responses:
                 "200":
                     description: "A download URL for the archive."
@@ -2813,6 +2837,111 @@ paths:
                       $ref: '#/components/schemas/asset_id_regex'
             security:
                 - DefaultCognitoAuthorizer: []
+    /database/{databaseId}/assets/{assetId}/metrics:
+        get:
+            summary: "Get the usage metrics of an asset."
+            description: "Returns the usage counters of the asset keyed by metric id (dl downloads, dlViewer viewer downloads, ul uploads, wf workflow runs, fav favorites). Each entry has count, an optional second count (fileCount: files delivered), lastAt and, only for a caller who may also edit the asset, lastBy. An asset with no counters reads zero. Requires API access to the route and GET on the asset; an asset the caller cannot read answers the same 404 as a missing asset."
+            parameters:
+                - name: databaseId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: assetId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The asset's metrics.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    databaseId:
+                                        type: string
+                                    assetId:
+                                        type: string
+                                    metrics:
+                                        type: object
+                                        additionalProperties:
+                                            type: object
+                "403":
+                    description: Not authorized for the route.
+                "404":
+                    description: Asset not found, or not readable by the caller.
+                "500":
+                    description: The counters could not be read. The response never carries zeros in place of a failed read.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+    /database/{databaseId}/assets/{assetId}/metrics/files:
+        get:
+            summary: "List the usage metrics of an asset's files."
+            description: "Returns one row per file that has counters, paginated with a sealed paging token. A row has filePath (null with pathHash set for a very long path) and metrics keyed by metric id (dl, dlViewer). lastBy is returned only to a caller who may also edit the asset."
+            parameters:
+                - name: databaseId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: assetId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: prefix
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+                  description: "Only files whose path starts with this prefix."
+                - name: maxItems
+                  in: query
+                  required: false
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 1000
+                      default: 100
+                - name: startingToken
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: One page of file metrics. NextToken is present when more rows follow.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    databaseId:
+                                        type: string
+                                    assetId:
+                                        type: string
+                                    Items:
+                                        type: array
+                                        items:
+                                            type: object
+                                    NextToken:
+                                        type: string
+                "400":
+                    description: Invalid parameter or paging token.
+                "403":
+                    description: Not authorized for the route.
+                "404":
+                    description: Asset not found, or not readable by the caller.
+                "500":
+                    description: The counter rows could not be read. The response never carries an empty page in place of a failed read.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
     /database/{databaseId}/assets/{assetId}/assetHistory:
         get:
             summary: "Get asset lifecycle history records."
@@ -3039,6 +3168,20 @@ paths:
                   required: false
                   schema:
                       type: string
+                - name: downloadContext
+                  in: query
+                  required: false
+                  schema:
+                      type: string
+                      enum: [standard, viewer, preview]
+                      default: standard
+                  description: "Usage metrics label (statistics only, never an authorization input). viewer counts the read as a viewer download; preview is not counted. Each GET counts once per user and file in the dedupe window (default 10 minutes, app.usageMetrics.viewerDedupeWindowSeconds). HEAD is never counted. An unknown value answers 400."
+                - name: isResume
+                  in: query
+                  required: false
+                  schema:
+                      type: boolean
+                  description: "true when the client asks again to continue an interrupted download; not counted again."
             security:
                 - DefaultCognitoAuthorizer: []
         head:
@@ -3468,6 +3611,14 @@ paths:
                     type: string
                 description: Optional asset version ID. When provided, returns files from the specified version snapshot instead of current state.
               - $ref: "#/components/parameters/showArchivedAssetParam"
+              - name: includeMetrics
+                in: query
+                required: false
+                schema:
+                    type: boolean
+                    default: false
+                description: "true adds a metrics object (usage counters by metric id, the last actor only for a caller who may edit) to each file (folders have none). One batched read per page; absent counters read zero."
+
     /database/{databaseId}/assets/{assetId}/fileInfo:
         get:
             summary: "Get detailed information about a specific file."

@@ -65,6 +65,7 @@ from aws_lambda_powertools.utilities.parser import ValidationError, parse
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from common import zipDownloads as zd
+from common.usageMetricsDownloads import count_download
 from common.apiRoutes import (
     API_ZIP_DOWNLOADS_ASSET,
     API_ZIP_DOWNLOADS_ASSET_ALL_USERS,
@@ -1397,7 +1398,7 @@ def _all_true_within(check, items, deadline) -> bool:
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def _recheck_members(asset, row) -> bool:
+def _recheck_members(asset, row, members_out=None) -> bool:
     """Download eligibility of a finished archive at request time, the requester's own or another
     user's: every member file must still be present, not archived and not a blocked type in the asset,
     as a file download applies them. False when a member fails, or when the archive's member record
@@ -1411,6 +1412,9 @@ def _recheck_members(asset, row) -> bool:
     members = _read_resolved_members(row)
     if not members:
         return False
+    if members_out is not None:
+        # The member list the archive holds, for the usage metrics count at URL issuance.
+        members_out.extend(members)
     try:
         location = require_distributable_asset(asset)
         bucket = _bucket_details(asset.get("bucketId"))["bucketName"]
@@ -1446,6 +1450,13 @@ def get_job(event, database_id, asset_id, request_id):
     return success(body=item)
 
 
+def _is_resume(event) -> bool:
+    """`isResume=true` in the query string: a client that asks for a new URL to continue an interrupted
+    archive download. Not counted again."""
+    query = event.get("queryStringParameters") or {}
+    return str(query.get("isResume") or "").strip().lower() == "true"
+
+
 def job_url(event, database_id, asset_id, request_id):
     """A short-lived download URL for a finished archive: the caller's own job, or (shared view)
     another user's job on this asset when the caller may download from the asset."""
@@ -1474,8 +1485,9 @@ def job_url(event, database_id, asset_id, request_id):
     row = _reconcile(row)
     if row.get("status") != zd.STATUS_SUCCEEDED:
         return general_error(status_code=409, body={"message": zd.MSG_NOT_READY}, event=event)
+    members = []
     try:
-        members_ok = _recheck_members(asset, row)
+        members_ok = _recheck_members(asset, row, members)
     except BucketNotConnectedError as e:
         # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
         log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
@@ -1509,6 +1521,11 @@ def job_url(event, database_id, asset_id, request_id):
     # AUDIT LOG: a download URL was issued (the URL itself is never logged).
     log_action(event, "zipDownloadUrl", database_id=database_id, asset_id=asset_id,
                entity_id=request_id, bytes=size, details=users)
+    # USAGE METRICS: one download action per URL issued (the requester's or another user's), every
+    # member a file delivery. Job creation counts nothing. Best effort; never raises.
+    counted = [rel if rel.startswith("/") else "/" + rel for rel in members]
+    count_download(database_id, asset_id, caller, file_paths=counted, file_count=len(members),
+                   is_resume=_is_resume(event))
     return success(body={"url": url, "expiresIn": PRESIGNED_URL_TIMEOUT_SECONDS,
                          "archiveFileName": file_name, "archiveSizeBytes": size})
 
