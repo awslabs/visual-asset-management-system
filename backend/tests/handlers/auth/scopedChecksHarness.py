@@ -587,7 +587,6 @@ REFUSAL_STATUS = {
     "GET /database/{databaseId}/assets/{assetId}/metrics": 404,
     "GET /database/{databaseId}/assets/{assetId}/metrics/files": 404,
     "PUT /database/{databaseId}/assets/{assetId}/favorite": 404,
-    "DELETE /database/{databaseId}/assets/{assetId}/favorite": 404,
 }
 
 

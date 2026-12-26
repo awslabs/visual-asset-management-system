@@ -46,6 +46,9 @@ ADDON_FEATURE_MIRIS_UPLOAD = "MIRIS_UPLOAD"
 # ``VAMS_APP_FEATURES.VECTORSEARCH`` (both in infra/common/vamsAppFeatures.ts).
 CORE_FEATURE_AUDIT_LOG_SEARCH = "AUDITLOGSEARCH"
 CORE_FEATURE_VECTOR_SEARCH = "VECTORSEARCH"
+# Usage metrics and favorites (``app.usageMetrics.enabled``, default on), mirrored by ``VAMS_APP_FEATURES.USAGEMETRICS``.
+# Only the favorites routes carry it: they answer 404 with the switch off, so the listings leave them out.
+CORE_FEATURE_USAGE_METRICS = "USAGEMETRICS"
 
 ADDON_FEATURES = (
     ADDON_FEATURE_PHYSNA,

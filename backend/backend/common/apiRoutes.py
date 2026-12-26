@@ -45,6 +45,7 @@ from common.addonApiRoutes import *  # noqa: F401,F403
 from common.addonApiRoutes import ADDON_ROUTES
 from common.addonFeatures import (
     CORE_FEATURE_AUDIT_LOG_SEARCH,
+    CORE_FEATURE_USAGE_METRICS,
     CORE_FEATURE_VECTOR_SEARCH,
     addon_feature_deployed,
 )
@@ -670,9 +671,10 @@ AUDIT_ROUTES: Tuple[ApiRoute, ...] = (
 # Favoriting is a personal preference of the caller, so the favorite routes follow the asset read
 # permission. The metrics routes are reads of the asset's usage counters.
 # ---------------------------------------------------------------------------
-API_FAVORITES = ApiRoute("/favorites", (GET,), "favorites")
+API_FAVORITES = ApiRoute("/favorites", (GET,), "favorites", addon_feature=CORE_FEATURE_USAGE_METRICS)
 API_ASSET_FAVORITE = ApiRoute(
-    "/database/{databaseId}/assets/{assetId}/favorite", (PUT, DELETE), "favorites"
+    "/database/{databaseId}/assets/{assetId}/favorite", (PUT, DELETE), "favorites",
+    addon_feature=CORE_FEATURE_USAGE_METRICS
 )
 API_ASSET_METRICS = ApiRoute("/database/{databaseId}/assets/{assetId}/metrics", (GET,), "metrics")
 API_ASSET_METRICS_FILES = ApiRoute(

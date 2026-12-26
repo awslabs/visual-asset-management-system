@@ -13,16 +13,20 @@ UserFavoritesStorageTable (partition key `userId`, sort key `fav`, a typed entit
 FavoritesByEntityIndex (keys only): partition key `scopeKey`, sort key `entityUser`.
 
 Counters (UsageMetricsStorageTable, metric `fav`, attribute `favCount`): the asset row `A#<db>#<asset>/#A`
-and the database row `D#<db>/#D`. The asset count is the number of users who favorited the asset; the
-database count is the sum over its assets.
+(exact: the number of users who favorited the asset) and the database row `D#<db>/#D` (the sum over its
+assets, best effort).
 
-Add is one `TransactWriteItems` of four items (the favorite row `attribute_not_exists`, the user's counter
-with the cap condition, the asset and database counters). A repeat changes nothing and answers success; a
-user at the cap gets `FavoriteCapReached`. Remove is the mirror (the row `attribute_exists`, the three
-counters decremented only while above zero, so a counter never goes below zero). When a counter is already
-zero for a row that exists (drift), the remove runs again without that decrement, so a favorite can always
-be removed. Both are idempotent and exact under concurrent calls: every count change is in the same
-transaction as the row change that causes it.
+Add is one `TransactWriteItems` of three items (the favorite row `attribute_not_exists`, the user's counter
+with the cap condition, the asset's counter). A repeat changes nothing and answers success; a user at the cap
+gets `FavoriteCapReached`. Remove is the mirror (the row `attribute_exists`, the two counters decremented only
+while above zero, so a counter never goes below zero). When a counter is already zero for a row that exists
+(drift), the remove runs again without that decrement, so a favorite can always be removed. The row, the
+user's count and the asset's count are exact under concurrent calls: each changes in the transaction of the
+row that causes it. The database row is the one hot row every favorite of every asset of a database would
+write, and a transaction that conflicts on it is cancelled, so it stays out of the transaction: after a
+committed add or remove the API sends one `fav` roll-up event (`common.usageMetrics.record_favorite_rollup`)
+that the usage metrics aggregator adds to the database row, one write per key per batch. A lost event leaves
+the database count off by one until the reconcile tool recomputes it; the reader never shows a negative.
 
 The user id is always the authenticated caller's, taken by the handler from the verified claims.
 """
@@ -40,7 +44,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
-from common.usageMetrics import asset_key, database_key
+from common.usageMetrics import asset_key, record_favorite_rollup
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -55,7 +59,9 @@ COUNTER_ATTRIBUTE = "favTotal"
 COUNT_ATTRIBUTE = "favCount"
 ENTITY_TYPE_ASSET = "asset"
 BATCH_LIMIT = 100
-TRANSACTION_ATTEMPTS = 5
+TRANSACTION_ATTEMPTS = 8
+BATCH_READ_ATTEMPTS = 3
+BATCH_RETRY_SLEEP_SECONDS = 0.1
 
 _ID_PATTERN = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
 
@@ -71,8 +77,12 @@ class FavoriteCapReached(Exception):
 
 
 class FavoriteWriteError(Exception):
-    """The transaction could not be applied (conflict or throttling that outlasted the retries, or a
-    failure of the service). Nothing was changed."""
+    """The transaction could not be applied (a failure of the service). Nothing was changed."""
+
+
+class FavoriteBusy(FavoriteWriteError):
+    """Conflicts or throttling outlasted the retries. Nothing was changed and the same call can be made again
+    shortly; the API answers 429 with Retry-After."""
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +176,7 @@ def _metric_key(key: Tuple[str, str]) -> Dict[str, Any]:
 
 def build_add_transaction(user_id: str, database_id: str, asset_id: str, cap: int,
                           added_at: Optional[str] = None) -> List[Dict[str, Any]]:
-    """The four items of an add, in the order `classify_add_cancellation` reads the cancellation reasons."""
+    """The three items of an add, in the order `classify_add_cancellation` reads the cancellation reasons."""
     sort_key = favorite_sort_key(database_id, asset_id)
     row = {
         "userId": user_id, "fav": sort_key, "addedAt": added_at or _now(), "entityType": ENTITY_TYPE_ASSET,
@@ -185,10 +195,6 @@ def build_add_transaction(user_id: str, database_id: str, asset_id: str, cap: in
                     "UpdateExpression": "ADD #count :one",
                     "ExpressionAttributeNames": {"#count": COUNT_ATTRIBUTE},
                     "ExpressionAttributeValues": _typed({":one": 1})}},
-        {"Update": {"TableName": metrics_table_name(), "Key": _metric_key(database_key(database_id)),
-                    "UpdateExpression": "ADD #count :one",
-                    "ExpressionAttributeNames": {"#count": COUNT_ATTRIBUTE},
-                    "ExpressionAttributeValues": _typed({":one": 1})}},
     ]
 
 
@@ -202,7 +208,7 @@ def _decrement(table_name: str, key: Dict[str, Any], attribute: str) -> Dict[str
 
 def build_remove_transaction(user_id: str, database_id: str, asset_id: str,
                              skip: Iterable[int] = ()) -> Tuple[List[Dict[str, Any]], List[int]]:
-    """The items of a remove and, for each, its index in the full four-item shape (items in `skip` are
+    """The items of a remove and, for each, its index in the full three-item shape (items in `skip` are
     left out: a counter that is already zero)."""
     sort_key = favorite_sort_key(database_id, asset_id)
     full = [
@@ -211,7 +217,6 @@ def build_remove_transaction(user_id: str, database_id: str, asset_id: str,
                     "ConditionExpression": "attribute_exists(fav)"}},
         _decrement(favorites_table_name(), _counter_key(user_id), COUNTER_ATTRIBUTE),
         _decrement(metrics_table_name(), _metric_key(asset_key(database_id, asset_id)), COUNT_ATTRIBUTE),
-        _decrement(metrics_table_name(), _metric_key(database_key(database_id)), COUNT_ATTRIBUTE),
     ]
     skipped = set(skip)
     indexes = [i for i in range(len(full)) if i not in skipped]
@@ -229,11 +234,13 @@ def _is_canceled(error: ClientError) -> bool:
     return error.response.get("Error", {}).get("Code") == "TransactionCanceledException"
 
 
-_RETRYABLE = {"TransactionConflict", "ThrottlingError", "ProvisionedThroughputExceeded"}
+_RETRYABLE = {"TransactionConflict", "ThrottlingError", "ThrottlingException", "ProvisionedThroughputExceeded",
+              "ProvisionedThroughputExceededException", "RequestLimitExceeded"}
 
 
 def _sleep_before_retry(attempt: int) -> None:
-    time.sleep(min(0.4, 0.02 * (2 ** attempt)) * (0.5 + random.random()))
+    """Exponential backoff with jitter, at most about 1.5 s a wait; eight attempts wait about 3 s in all."""
+    time.sleep(min(1.0, 0.04 * (2 ** attempt)) * (0.5 + random.random()))
 
 
 def _transact(items: List[Dict[str, Any]]) -> None:
@@ -249,6 +256,7 @@ def add_favorite(user_id: str, database_id: str, asset_id: str, cap: Optional[in
     for attempt in range(TRANSACTION_ATTEMPTS):
         try:
             _transact(items)
+            record_favorite_rollup(database_id, asset_id, user_id, 1)
             return True
         except ClientError as error:
             code = error.response.get("Error", {}).get("Code")
@@ -268,17 +276,20 @@ def add_favorite(user_id: str, database_id: str, asset_id: str, cap: Optional[in
                 continue
             logger.warning(f"Favorite add failed ({code})")
             raise FavoriteWriteError("favorite add failed") from error
-    raise FavoriteWriteError("favorite add did not settle")
+    raise FavoriteBusy("favorite add did not settle")
 
 
-def remove_favorite(user_id: str, database_id: str, asset_id: str) -> bool:
+def remove_favorite(user_id: str, database_id: str, asset_id: str, rollup: bool = True) -> bool:
     """Remove the favorite. Returns True when this call removed it, False when there was none. A counter
-    that is already zero for a row that exists is left alone (never below zero) and the row is removed."""
+    that is already zero for a row that exists is left alone (never below zero) and the row is removed.
+    `rollup=False` leaves the database roll-up event to the caller (the cleanup sends one per page)."""
     skip: Set[int] = set()
     for attempt in range(TRANSACTION_ATTEMPTS + 3):
         items, indexes = build_remove_transaction(user_id, database_id, asset_id, skip)
         try:
             _transact(items)
+            if rollup:
+                record_favorite_rollup(database_id, asset_id, user_id, -1)
             return True
         except ClientError as error:
             code = error.response.get("Error", {}).get("Code")
@@ -302,7 +313,7 @@ def remove_favorite(user_id: str, database_id: str, asset_id: str) -> bool:
                 continue
             logger.warning(f"Favorite remove failed ({code})")
             raise FavoriteWriteError("favorite remove failed") from error
-    raise FavoriteWriteError("favorite remove did not settle")
+    raise FavoriteBusy("favorite remove did not settle")
 
 
 # ---------------------------------------------------------------------------
@@ -321,9 +332,11 @@ def get_favorite_flags(user_id: str, assets: Sequence[Tuple[str, str]]) -> Dict[
         return flags
     name = favorites_table_name()
     pending = [{"userId": user_id, "fav": favorite_sort_key(db, asset)} for db, asset in pairs]
-    for _ in range(3):
+    for attempt in range(BATCH_READ_ATTEMPTS):
         if not pending:
             break
+        if attempt:
+            time.sleep(BATCH_RETRY_SLEEP_SECONDS * attempt)
         response = dynamodb_resource().batch_get_item(
             RequestItems={name: {"Keys": pending, "ProjectionExpression": "userId, fav"}})
         for row in response.get("Responses", {}).get(name, []):

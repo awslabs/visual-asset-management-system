@@ -9,12 +9,18 @@
 
 The user is always the authenticated caller (`claims_and_roles["tokens"][0]`); no request field names a
 user, so a caller can read and change only their own favorites. Authorization: Tier 1 is the route
-(`enforceAPI`, 403). Tier 2 is GET on the asset, the check the asset GET makes; a caller who may not read
-the asset gets the same 404 as for a missing asset, so the answer never confirms that an asset exists.
-A remove is the exception to the missing-asset answer: the verdict is reached on the request's ids, as for
-every asset route, and when it allows the caller the caller's own favorite row is removed whether or not the
-asset still has a live row, so a favorite of an archived or deleted asset (hidden from the list but counted
-against the cap) can always be removed. Both writes are idempotent.
+(`enforceAPI`, 403). An add also needs Tier 2, GET on the asset, the check the asset GET makes; a caller who
+may not read the asset gets the same 404 as for a missing asset, so the answer never confirms that an asset
+exists. A remove needs only Tier 1: it deletes the caller's own row and its counts and reads nothing of the
+asset, so it answers the same 200 for a readable, an unreadable, an archived, a deleted and a made-up asset
+id. A favorite the caller can no longer see (the asset was archived or deleted, or the caller lost read
+access) still counts against the cap, so it must stay removable. Both writes are idempotent.
+
+With `app.usageMetrics.enabled` off (`USAGE_METRICS_ENABLED` is not `true`) the three routes answer 404, as
+other switched features do; the tables stay deployed and keep their rows.
+
+Contention: a conflicting transaction is retried with jittered backoff (eight attempts, about 3 s in all);
+when that is exhausted nothing was changed and the answer is 429 with `Retry-After`.
 
 The list omits, without naming them, favorites whose asset is archived, deleted (permanently, or by the
 soft delete of its database) or not readable by the caller. A page is therefore at most `maxItems` rows and
@@ -36,6 +42,7 @@ from common.apiRoutes import API_ASSET_FAVORITE, API_FAVORITES
 from common.dynamodb import asset_authorization_object
 from common.favorites import (
     ASSET_PREFIX,
+    FavoriteBusy,
     FavoriteCapReached,
     FavoriteWriteError,
     add_favorite,
@@ -52,6 +59,7 @@ from common.pagingToken import (
     read_token,
 )
 from common.resourceNames import ResourceKeys, get_table_name
+from common.usageMetrics import usage_metrics_enabled
 from common.usageMetricsRead import UsageMetricsReadError, asset_metrics_for
 from common.validators import validate
 from customLogging.auditLogging import audited_handler, log_action
@@ -83,6 +91,8 @@ dynamodb = boto3.resource("dynamodb", config=retry_config)
 claims_and_roles: Dict[str, Any] = {}
 
 ASSET_NOT_FOUND_MESSAGE = "Asset not found"
+BUSY_MESSAGE = "Favorites are busy. Try again in a moment."
+BUSY_RETRY_AFTER_SECONDS = "2"
 BATCH_GET_RETRIES = 3
 TOKEN_PURPOSE = "favorites"
 
@@ -133,10 +143,8 @@ def put_favorite(event, enforcer, database_id, asset_id):
     return success(body=body.dict())
 
 
-def delete_favorite(event, enforcer, database_id, asset_id):
-    asset = _get_asset(database_id, asset_id)
-    if not _allowed(enforcer, asset, database_id, asset_id):
-        return _not_found(event)
+def delete_favorite(event, database_id, asset_id):
+    """Remove the caller's own favorite. No asset read and no asset check: see the module docstring."""
     changed = remove_favorite(_user_id(), database_id, asset_id)
     log_action(event, "favoriteRemove", database_id=database_id, asset_id=asset_id,
                details={"changed": changed})
@@ -229,6 +237,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     try:
         if len(claims_and_roles["tokens"]) == 0:
             return authorization_error()
+        if not usage_metrics_enabled():
+            return general_error(status_code=404, body={"message": "Not found"}, event=event)
         enforcer = CasbinEnforcer(claims_and_roles)
         if not enforcer.enforceAPI(event):
             return authorization_error()
@@ -256,7 +266,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             if method == "PUT":
                 return put_favorite(event, enforcer, database_id, asset_id)
             if method == "DELETE":
-                return delete_favorite(event, enforcer, database_id, asset_id)
+                return delete_favorite(event, database_id, asset_id)
             return validation_error(body={"message": "Method not allowed"}, event=event)
         return validation_error(body={"message": "Route not found"}, event=event)
     except ValidationError as v:
@@ -270,6 +280,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         logger.exception(f"VAMS error: {v}")
         return general_error(status_code=getattr(v, "status_code", 400), body={"message": str(v)},
                              event=event)
+    except FavoriteBusy:
+        logger.warning("Favorites transaction busy; the caller is asked to retry")
+        response = general_error(status_code=429, body={"message": BUSY_MESSAGE}, event=event)
+        response["headers"] = {**response.get("headers", {}), "Retry-After": BUSY_RETRY_AFTER_SECONDS}
+        return response
     except (FavoriteWriteError, UsageMetricsReadError) as e:
         logger.exception(f"Favorites request failed: {type(e).__name__}")
         return internal_error(event=event)

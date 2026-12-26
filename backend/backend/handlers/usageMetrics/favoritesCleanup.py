@@ -13,8 +13,11 @@ a row and change nothing, so archived assets keep their favorites and counts and
 Then `common/favoritesCleanup.cleanup_asset` removes the asset's favorites (each in the transaction that
 keeps the per-user counter and the favorite counts exact) and its usage counter rows. The work is bounded by
 that asset's own rows, repeats safely, and a run that reaches the Lambda's time budget reports its record as
-failed so the queue delivers it again (rows already removed are not touched twice). After the receive limit
-the record waits in the dead-letter queue, which has an alarm, and can be redriven.
+failed after shortening that message's visibility to a few seconds (`ChangeMessageVisibility`), so the next run
+starts almost at once instead of after the queue's visibility timeout. Rows already removed are not touched
+twice, so each run makes progress: an asset with 50,000 favoriting users takes about five runs, well under the
+queue's 25 receives. After the receive limit the record waits in the dead-letter queue, which has an alarm, and
+can be redriven.
 
 A record that is not an asset-table REMOVE (it cannot reach this queue through the filter, but the handler
 does not rely on the filter) is dropped, and a record whose message cannot be read is dropped with a log
@@ -22,6 +25,7 @@ line, not retried.
 """
 
 import json
+import os
 import time
 from typing import Any, Dict, Optional, Tuple
 
@@ -36,9 +40,13 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service_name="FavoritesCleanup")
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.resource("dynamodb", config=retry_config)
+sqs_client = boto3.client("sqs", config=retry_config)
 
 ARCHIVED_SUFFIX = "#deleted"
 DEADLINE_MARGIN_SECONDS = 20
+# How soon a run that ran out of time is delivered again.
+CONTINUE_VISIBILITY_SECONDS = 5
+ENV_QUEUE_URL = "FAVORITES_CLEANUP_QUEUE_URL"
 # Keys that name another table's stream record (metadata, links, file attributes).
 OTHER_TABLE_KEYS = ("metadataKey", "assetLinkId", "attributeKey")
 
@@ -91,6 +99,20 @@ def asset_is_gone(database_id: str, asset_id: str) -> bool:
                 or _row_exists(f"{database_id}{ARCHIVED_SUFFIX}", asset_id))
 
 
+def expedite(record) -> None:
+    """Make a record visible again within seconds. Best effort: if it fails the queue's visibility timeout
+    delivers the record later, which only slows the cleanup."""
+    queue_url = os.environ.get(ENV_QUEUE_URL)
+    handle = record.get("receiptHandle") if isinstance(record, dict) else None
+    if not queue_url or not handle:
+        return
+    try:
+        sqs_client.change_message_visibility(QueueUrl=queue_url, ReceiptHandle=handle,
+                                             VisibilityTimeout=CONTINUE_VISIBILITY_SECONDS)
+    except Exception as error:
+        logger.warning(f"Cleanup record visibility not shortened ({type(error).__name__})")
+
+
 def _deadline(context) -> float:
     try:
         remaining = context.get_remaining_time_in_millis() / 1000
@@ -122,7 +144,8 @@ def lambda_handler(event, context):
             logger.info(f"Asset cleanup finished: favoritesRemoved={counts['favoritesRemoved']} "
                         f"counterRowsDeleted={counts['counterRowsDeleted']}")
         except OutOfTime:
-            logger.warning("Asset cleanup ran out of time; the record is delivered again")
+            logger.warning("Asset cleanup ran out of time; the record is delivered again shortly")
+            expedite(record)
             failures.append({"itemIdentifier": record_id})
         except Exception as error:
             # Only the type: an error text can carry key values.

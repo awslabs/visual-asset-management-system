@@ -35,6 +35,7 @@ def _favorites(monkeypatch):
     monkeypatch.setattr(module, "add_favorite", lambda *args, **kwargs: True)
     monkeypatch.setattr(module, "remove_favorite", lambda *args, **kwargs: True)
     monkeypatch.setattr(module, "max_favorites_per_user", lambda: 5000)
+    monkeypatch.setattr(module, "usage_metrics_enabled", lambda: True)
     monkeypatch.setattr(module, "_get_asset", lambda database_id, asset_id: stored_reader(database_id, asset_id))
     return module
 

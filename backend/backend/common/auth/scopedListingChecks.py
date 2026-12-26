@@ -120,7 +120,8 @@ SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     # Usage metrics and favorites: the handlers check GET on the asset. A favorite is the caller's own
     # preference, so marking and unmarking need no write on the asset.
     (_ASSET + "/favorite", "PUT"): (_asset("GET"),),
-    (_ASSET + "/favorite", "DELETE"): (_asset("GET"),),
+    # A remove deletes the caller's own row and reads nothing of the asset, so it has no Tier 2 check.
+    (_ASSET + "/favorite", "DELETE"): (),
     (_ASSET + "/metrics", "GET"): (_asset("GET"),),
     (_ASSET + "/metrics/files", "GET"): (_asset("GET"),),
     # assets/assetFiles.py

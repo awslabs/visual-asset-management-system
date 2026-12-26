@@ -84,6 +84,7 @@ def wired():
     m.add_favorite = MagicMock(return_value=True)
     m.remove_favorite = MagicMock(return_value=True)
     m.max_favorites_per_user = MagicMock(return_value=5000)
+    m.usage_metrics_enabled = MagicMock(return_value=True)
     m.favorites_table = MagicMock(return_value=favorites_table)
     m.log_action = MagicMock()
     m.issue_token = MagicMock(side_effect=lambda cursor, purpose="list": f"{purpose}|{json.dumps(cursor)}")
@@ -211,11 +212,31 @@ class TestRemove:
         response, body = _call(wired, FAVORITE, method="DELETE")
         assert response["statusCode"] == 200 and body["changed"] is False and body["message"] == "Not a favorite"
 
-    def test_an_unreadable_asset_is_the_404(self, wired):
+    def test_a_caller_who_lost_read_access_can_still_remove_their_own_favorite(self, wired):
         _deny_asset(wired)
         response, body = _call(wired, FAVORITE, method="DELETE")
-        assert response["statusCode"] == 404 and body == {"message": "Asset not found"}
-        wired.m.remove_favorite.assert_not_called()
+        assert response["statusCode"] == 200 and body["isFavorite"] is False and body["changed"] is True
+        assert wired.m.remove_favorite.call_args.args == ("test-user", DB, ASSET)
+
+    def test_a_remove_reads_nothing_of_the_asset_and_makes_no_tier_two_check(self, wired):
+        _call(wired, FAVORITE, method="DELETE")
+        wired.m._get_asset.assert_not_called()
+        wired.enforcer.return_value.enforce.assert_not_called()
+
+    def test_the_answer_does_not_depend_on_the_asset_existing_or_being_readable(self, wired):
+        answers = []
+        for asset, readable in ((dict(ASSET_ROW), True), (dict(ASSET_ROW), False), (None, True)):
+            wired.asset = asset
+            wired.enforcer.return_value.enforce.return_value = readable
+            wired.m.remove_favorite.return_value = False
+            response, body = _call(wired, FAVORITE, method="DELETE")
+            answers.append((response["statusCode"], body))
+        assert answers[0] == answers[1] == answers[2] and answers[0][0] == 200
+
+    def test_only_the_callers_own_row_is_named(self, wired):
+        wired.user = "carol"
+        _call(wired, FAVORITE, method="DELETE")
+        assert wired.m.remove_favorite.call_args.args[0] == "carol"
 
     def test_a_favorite_of_an_archived_or_deleted_asset_can_be_removed(self, wired):
         wired.asset = None  # no live row, the verdict (allowed on the request's ids) still applies
@@ -446,3 +467,42 @@ class TestRealPagingToken:
         foreign = pagingToken.issue_token({"userId": "test-user", "fav": "A#db1#asset1"}, purpose="metricsFiles")
         response, _body = _call(sealed, LIST, {"startingToken": foreign}, asset=False)
         assert response["statusCode"] == 400
+
+
+@pytest.mark.unit
+class TestSwitchAndBusy:
+    def test_with_the_switch_off_every_route_answers_404_and_reads_nothing(self, wired):
+        wired.m.usage_metrics_enabled.return_value = False
+        for path, method, asset in ((FAVORITE, "PUT", True), (FAVORITE, "DELETE", True), (LIST, "GET", False)):
+            response, body = _call(wired, path, method=method, asset=asset)
+            assert response["statusCode"] == 404 and body == {"message": "Not found"}, (path, method)
+        wired.m.add_favorite.assert_not_called()
+        wired.m.remove_favorite.assert_not_called()
+        wired.table.query.assert_not_called()
+        wired.enforcer.return_value.enforce.assert_not_called()
+
+    def test_with_the_switch_off_a_denied_and_a_missing_asset_still_look_the_same(self, wired):
+        wired.m.usage_metrics_enabled.return_value = False
+        _deny_asset(wired)
+        denied, _b = _call(wired, FAVORITE, method="PUT")
+        wired.asset = None
+        missing, _b = _call(wired, FAVORITE, method="PUT")
+        assert denied["statusCode"] == missing["statusCode"] == 404
+
+    def test_a_busy_add_is_429_with_retry_after_and_is_not_audited(self, wired):
+        wired.m.add_favorite.side_effect = wired.m.FavoriteBusy("conflict")
+        response, body = _call(wired, FAVORITE, method="PUT")
+        assert response["statusCode"] == 429
+        assert response["headers"]["Retry-After"] == wired.m.BUSY_RETRY_AFTER_SECONDS == "2"
+        assert "Try again" in body["message"]
+        wired.m.log_action.assert_not_called()
+
+    def test_a_busy_remove_is_429_too(self, wired):
+        wired.m.remove_favorite.side_effect = wired.m.FavoriteBusy("conflict")
+        response, _body = _call(wired, FAVORITE, method="DELETE")
+        assert response["statusCode"] == 429 and response["headers"]["Retry-After"] == "2"
+
+    def test_a_failed_write_that_is_not_busy_stays_a_500(self, wired):
+        wired.m.add_favorite.side_effect = wired.m.FavoriteWriteError("denied")
+        response, _body = _call(wired, FAVORITE, method="PUT")
+        assert response["statusCode"] == 500 and "Retry-After" not in response["headers"]

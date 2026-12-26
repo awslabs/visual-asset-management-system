@@ -144,3 +144,40 @@ class TestFailures:
         assert calls[0].kwargs["Key"] == {"databaseId": "db1", "assetId": "asset1"}
         assert calls[1].kwargs["Key"] == {"databaseId": "db1#deleted", "assetId": "asset1"}
         assert calls[0].kwargs["ConsistentRead"] is True and calls[1].kwargs["ConsistentRead"] is True
+
+
+@pytest.mark.unit
+class TestContinuation:
+    def test_a_run_out_of_time_shortens_the_visibility_of_its_own_message(self, mod, monkeypatch):
+        def out_of_time(db, asset, deadline):
+            raise mod.m.OutOfTime()
+        monkeypatch.setattr(mod.m, "cleanup_asset", out_of_time)
+        client = MagicMock()
+        monkeypatch.setattr(mod.m, "sqs_client", client)
+        monkeypatch.setenv("FAVORITES_CLEANUP_QUEUE_URL", "https://queue.example/cleanup")
+        record = _record(_stream())
+        record["receiptHandle"] = "handle-1"
+        assert _run(mod, record) == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+        kwargs = client.change_message_visibility.call_args.kwargs
+        assert kwargs["ReceiptHandle"] == "handle-1" and kwargs["VisibilityTimeout"] == mod.m.CONTINUE_VISIBILITY_SECONDS <= 10
+
+    def test_a_failed_visibility_change_still_reports_the_record(self, mod, monkeypatch):
+        def out_of_time(db, asset, deadline):
+            raise mod.m.OutOfTime()
+        monkeypatch.setattr(mod.m, "cleanup_asset", out_of_time)
+        client = MagicMock()
+        client.change_message_visibility.side_effect = RuntimeError("expired handle")
+        monkeypatch.setattr(mod.m, "sqs_client", client)
+        monkeypatch.setenv("FAVORITES_CLEANUP_QUEUE_URL", "https://queue.example/cleanup")
+        record = _record(_stream())
+        record["receiptHandle"] = "handle-1"
+        assert _run(mod, record) == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+
+    def test_a_record_that_did_not_run_out_of_time_keeps_its_visibility(self, mod, monkeypatch):
+        client = MagicMock()
+        monkeypatch.setattr(mod.m, "sqs_client", client)
+        monkeypatch.setenv("FAVORITES_CLEANUP_QUEUE_URL", "https://queue.example/cleanup")
+        record = _record(_stream())
+        record["receiptHandle"] = "handle-1"
+        _run(mod, record)
+        client.change_message_visibility.assert_not_called()

@@ -57,10 +57,10 @@ def metrics_table():
 
 
 def _int(value: Any) -> int:
-    if isinstance(value, Decimal):
-        return int(value)
+    """A counter as a non-negative int. The database favorites roll-up is a best-effort sum of +1 and -1
+    events, so drift can leave it below zero; it reads as zero until the reconcile tool recomputes it."""
     try:
-        return int(value)
+        return max(0, int(value))
     except (TypeError, ValueError):
         return 0
 

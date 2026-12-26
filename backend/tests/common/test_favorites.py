@@ -17,12 +17,21 @@ favorites, cleanup, usage = fx.load()
 DB, ASSET = "db1", "asset1"
 
 
+ROLLUPS = []
+
+
 @pytest.fixture
 def tables(monkeypatch):
     with fx.mock_aws():
         resource = fx.create_tables()
         fx.reset_module_clients(favorites, cleanup)
         monkeypatch.setattr(favorites.time, "sleep", lambda seconds: None)
+        # The database roll-up is an event for the aggregator, not part of the transaction: record it.
+        ROLLUPS.clear()
+        monkeypatch.setattr(favorites, "record_favorite_rollup",
+                            lambda db, asset, user, delta: ROLLUPS.append((db, asset, delta)) or True)
+        monkeypatch.setattr(cleanup, "record_favorite_rollup",
+                            lambda db, asset, user, delta: ROLLUPS.append((db, asset, delta)) or True)
         yield resource
         fx.reset_module_clients(favorites, cleanup)
 
@@ -36,7 +45,8 @@ def _fav_count(resource, db=DB, asset=ASSET):
 
 
 def _db_count(resource, db=DB):
-    return int(_metric(resource, usage.database_key(db)).get("favCount", 0))
+    """The database roll-up the aggregator would hold: the sum of the roll-up events sent for the database."""
+    return sum(delta for event_db, _asset, delta in ROLLUPS if event_db == db)
 
 
 def _total(resource, user):
@@ -81,9 +91,9 @@ class TestKeys:
 class TestTransactionShape:
     """The items, their order and their conditions are the contract the failure mapping reads."""
 
-    def test_add_is_four_items_in_order(self, tables):
+    def test_add_is_three_items_in_order(self, tables):
         items = favorites.build_add_transaction("alice", DB, ASSET, 5000, added_at="2026-12-26T00:00:00.000Z")
-        assert [next(iter(i)) for i in items] == ["Put", "Update", "Update", "Update"]
+        assert [next(iter(i)) for i in items] == ["Put", "Update", "Update"]
         put = items[0]["Put"]
         assert "attribute_not_exists" in put["ConditionExpression"]
         assert put["Item"]["fav"] == {"S": "A#db1#asset1"}
@@ -95,14 +105,15 @@ class TestTransactionShape:
         assert ":cap" in counter["ConditionExpression"]
         assert counter["ExpressionAttributeValues"][":cap"] == {"N": "5000"}
         assert items[2]["Update"]["Key"] == {"pk": {"S": "A#db1#asset1"}, "sk": {"S": "#A"}}
-        assert items[3]["Update"]["Key"] == {"pk": {"S": "D#db1"}, "sk": {"S": "#D"}}
+        # the database roll-up is not in the transaction (the hot row): no item touches it
+        assert all("D#db1" not in str(item) for item in items)
         for item in items[2:]:
             assert item["Update"]["UpdateExpression"].startswith("ADD")
             assert "ConditionExpression" not in item["Update"]
 
-    def test_remove_is_four_items_guarded_against_going_below_zero(self, tables):
+    def test_remove_is_three_items_guarded_against_going_below_zero(self, tables):
         items, indexes = favorites.build_remove_transaction("alice", DB, ASSET)
-        assert indexes == [0, 1, 2, 3]
+        assert indexes == [0, 1, 2]
         assert next(iter(items[0])) == "Delete"
         assert "attribute_exists" in items[0]["Delete"]["ConditionExpression"]
         for item in items[1:]:
@@ -112,7 +123,7 @@ class TestTransactionShape:
             assert update["ExpressionAttributeValues"][":minus"] == {"N": "-1"}
 
     def test_remove_leaves_out_the_skipped_counters(self, tables):
-        items, indexes = favorites.build_remove_transaction("alice", DB, ASSET, skip={1, 3})
+        items, indexes = favorites.build_remove_transaction("alice", DB, ASSET, skip={1})
         assert indexes == [0, 2] and len(items) == 2
 
     def test_the_file_prefix_is_reserved_and_never_written(self, tables):
@@ -188,7 +199,7 @@ class TestAddAndRemove:
         # drift: every counter is already zero for a row that exists
         tables.Table(fx.FAVORITES_TABLE).update_item(
             Key={"userId": "alice", "fav": "#META"}, UpdateExpression="SET favTotal = :z", ExpressionAttributeValues={":z": 0})
-        for key in (usage.asset_key(DB, ASSET), usage.database_key(DB)):
+        for key in (usage.asset_key(DB, ASSET),):
             tables.Table(fx.METRICS_TABLE).update_item(
                 Key={"pk": key[0], "sk": key[1]}, UpdateExpression="SET favCount = :z", ExpressionAttributeValues={":z": 0})
         assert favorites.remove_favorite("alice", DB, ASSET) is True
@@ -286,37 +297,46 @@ class TestFailureMapping:
 
     def test_item_zero_failing_is_an_existing_favorite(self, client):
         client.transact_write_items.side_effect = _client_error(
-            "TransactionCanceledException", ["ConditionalCheckFailed", "None", "None", "None"])
+            "TransactionCanceledException", ["ConditionalCheckFailed", "None", "None"])
         assert favorites.add_favorite("alice", DB, ASSET, 5) is False
 
     def test_item_zero_wins_when_both_fail(self, client):
         client.transact_write_items.side_effect = _client_error(
-            "TransactionCanceledException", ["ConditionalCheckFailed", "ConditionalCheckFailed", "None", "None"])
+            "TransactionCanceledException", ["ConditionalCheckFailed", "ConditionalCheckFailed", "None"])
         assert favorites.add_favorite("alice", DB, ASSET, 5) is False
 
     def test_item_one_failing_is_the_cap(self, client):
         client.transact_write_items.side_effect = _client_error(
-            "TransactionCanceledException", ["None", "ConditionalCheckFailed", "None", "None"])
+            "TransactionCanceledException", ["None", "ConditionalCheckFailed", "None"])
         with pytest.raises(favorites.FavoriteCapReached):
             favorites.add_favorite("alice", DB, ASSET, 5)
 
     def test_a_conflict_is_retried_then_succeeds(self, client):
         client.transact_write_items.side_effect = [
-            _client_error("TransactionCanceledException", ["TransactionConflict", "None", "None", "None"]),
-            _client_error("TransactionCanceledException", ["None", "TransactionConflict", "None", "None"]), {}]
+            _client_error("TransactionCanceledException", ["TransactionConflict", "None", "None"]),
+            _client_error("TransactionCanceledException", ["None", "TransactionConflict", "None"]), {}]
         assert favorites.add_favorite("alice", DB, ASSET, 5) is True
         assert client.transact_write_items.call_count == 3
 
-    def test_a_conflict_that_never_clears_is_an_error(self, client):
+    def test_a_conflict_that_never_clears_is_busy_not_a_failure(self, client):
         client.transact_write_items.side_effect = _client_error(
-            "TransactionCanceledException", ["TransactionConflict", "None", "None", "None"])
-        with pytest.raises(favorites.FavoriteWriteError):
+            "TransactionCanceledException", ["TransactionConflict", "None", "None"])
+        with pytest.raises(favorites.FavoriteBusy):
             favorites.add_favorite("alice", DB, ASSET, 5)
-        assert client.transact_write_items.call_count == favorites.TRANSACTION_ATTEMPTS
+        assert client.transact_write_items.call_count == favorites.TRANSACTION_ATTEMPTS == 8
+        client.transact_write_items.reset_mock()
+        with pytest.raises(favorites.FavoriteBusy):
+            favorites.remove_favorite("alice", DB, ASSET)
+        assert favorites.FavoriteBusy.__mro__[1] is favorites.FavoriteWriteError
+
+    def test_throttling_is_busy_too(self, client):
+        client.transact_write_items.side_effect = _client_error("ThrottlingException")
+        with pytest.raises(favorites.FavoriteBusy):
+            favorites.add_favorite("alice", DB, ASSET, 5)
 
     def test_any_other_cancellation_or_error_is_an_error(self, client):
         client.transact_write_items.side_effect = _client_error(
-            "TransactionCanceledException", ["ValidationError", "None", "None", "None"])
+            "TransactionCanceledException", ["ValidationError", "None", "None"])
         with pytest.raises(favorites.FavoriteWriteError):
             favorites.add_favorite("alice", DB, ASSET, 5)
         client.transact_write_items.side_effect = _client_error("AccessDeniedException")
@@ -325,15 +345,15 @@ class TestFailureMapping:
 
     def test_remove_with_a_missing_row_is_false(self, client):
         client.transact_write_items.side_effect = _client_error(
-            "TransactionCanceledException", ["ConditionalCheckFailed", "None", "None", "None"])
+            "TransactionCanceledException", ["ConditionalCheckFailed", "None", "None"])
         assert favorites.remove_favorite("alice", DB, ASSET) is False
 
     def test_remove_retries_without_the_counter_that_failed_its_guard(self, client):
         client.transact_write_items.side_effect = [
-            _client_error("TransactionCanceledException", ["None", "ConditionalCheckFailed", "None", "None"]), {}]
+            _client_error("TransactionCanceledException", ["None", "ConditionalCheckFailed", "None"]), {}]
         assert favorites.remove_favorite("alice", DB, ASSET) is True
         second = client.transact_write_items.call_args_list[1].kwargs["TransactItems"]
-        assert len(second) == 3 and next(iter(second[0])) == "Delete"
+        assert len(second) == 2 and next(iter(second[0])) == "Delete"
 
 
 @pytest.mark.unit
@@ -376,3 +396,54 @@ class TestFlags:
         resource.batch_get_item.side_effect = RuntimeError("throttled")
         with pytest.raises(RuntimeError):
             favorites.get_favorite_flags("alice", [(DB, "asset1")])
+
+
+@pytest.mark.unit
+class TestDatabaseRollupEvent:
+    """The database roll-up leaves the transaction and travels as one event per committed change."""
+
+    def test_an_add_sends_plus_one_and_a_repeat_sends_nothing(self, tables):
+        favorites.add_favorite("alice", DB, ASSET, 10)
+        favorites.add_favorite("alice", DB, ASSET, 10)
+        assert ROLLUPS == [(DB, ASSET, 1)]
+
+    def test_a_remove_sends_minus_one_and_a_repeat_sends_nothing(self, tables):
+        favorites.add_favorite("alice", DB, ASSET, 10)
+        ROLLUPS.clear()
+        favorites.remove_favorite("alice", DB, ASSET)
+        favorites.remove_favorite("alice", DB, ASSET)
+        assert ROLLUPS == [(DB, ASSET, -1)]
+
+    def test_a_refused_add_at_the_cap_sends_nothing(self, tables):
+        favorites.add_favorite("alice", DB, "asset1", 1)
+        ROLLUPS.clear()
+        with pytest.raises(favorites.FavoriteCapReached):
+            favorites.add_favorite("alice", DB, "asset2", 1)
+        assert ROLLUPS == []
+
+    def test_a_remove_that_leaves_the_event_to_the_caller_sends_none(self, tables):
+        favorites.add_favorite("alice", DB, ASSET, 10)
+        ROLLUPS.clear()
+        favorites.remove_favorite("alice", DB, ASSET, rollup=False)
+        assert ROLLUPS == []
+
+    def test_the_transaction_never_names_the_database_row(self, tables, monkeypatch):
+        seen = []
+        real = favorites._transact
+        monkeypatch.setattr(favorites, "_transact", lambda items: seen.append(items) or real(items))
+        favorites.add_favorite("alice", DB, ASSET, 10)
+        favorites.remove_favorite("alice", DB, ASSET)
+        assert len(seen) == 2 and all(len(items) == 3 for items in seen)
+        assert all("D#db1" not in str(items) for items in seen)
+
+    def test_a_hot_asset_burst_keeps_the_asset_count_exact(self, serialized):
+        tables = serialized
+        users = [f"user{n:02d}" for n in range(20)]
+        calls = [("add", users[i % 20]) for i in range(100)] + [("remove", users[i % 20]) for i in range(0, 100, 2)]
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            list(pool.map(lambda c: favorites.add_favorite(c[1], DB, ASSET, 5000) if c[0] == "add"
+                          else favorites.remove_favorite(c[1], DB, ASSET), calls))
+        rows = _rows(tables)
+        assert _fav_count(tables) == len(rows)
+        assert _db_count(tables) == len(rows)
+        assert sum(delta for _db, _asset, delta in ROLLUPS) == len(rows)

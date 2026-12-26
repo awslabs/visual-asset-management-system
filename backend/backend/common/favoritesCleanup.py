@@ -6,10 +6,12 @@
 `cleanup_asset(databaseId, assetId, deadline)` removes, for an asset that has no row left (live or
 archived):
 
-  1. every user's favorite of the asset, found through FavoritesByEntityIndex on the asset's scope key.
-     Each removal is the same transaction as a user's remove (`common.favorites.remove_favorite`): the
-     favorite row, the user's counter and the asset and database `favCount` change together, so the
-     per-user cap and the database roll-up stay exact however often the cleanup is retried;
+  1. every user's favorite of the asset, found through FavoritesByEntityIndex on the asset's scope key,
+     a page at a time. Each removal is the same transaction as a user's remove
+     (`common.favorites.remove_favorite`): the favorite row, the user's counter and the asset's `favCount`
+     change together, so the per-user cap stays exact however often the cleanup is retried. The database
+     roll-up is one event per page (`record_favorite_rollup`, delta minus the rows the page removed), not
+     one per row;
   2. the asset's counter rows in the usage metrics table: every file row, then the asset row. The asset
      row is deleted with `ReturnValues=ALL_OLD`, and only the call that deleted it subtracts its counts
      from the database row (clamped at zero), so a retry never subtracts twice. If the cleanup stops
@@ -18,8 +20,10 @@ archived):
 
 Safe to repeat: every step is conditional or idempotent, and a run that finds nothing does nothing. The cost
 is bounded by the asset's own favorites and file rows, never by the deployment's size. `deadline` (a
-`time.monotonic()` value) ends a run between two writes; the caller then reports the message failed and the
-queue delivers it again, continuing where the deleted rows left off.
+`time.monotonic()` value) ends a run between two writes; the caller then asks for the message again within
+seconds and the next run continues where the deleted rows left off (it starts from the index again, which no
+longer lists the rows already removed). Progress is the rows themselves, so no cursor is stored and a
+repeated run never removes or counts a row twice.
 
 An asset created again with the same id after the cleanup starts at zero. The consumer
 (`handlers/usageMetrics/favoritesCleanup.py`) cleans only an asset that has no row, live or archived, when it
@@ -40,7 +44,7 @@ from common.favorites import (
     remove_favorite,
     scope_key,
 )
-from common.usageMetrics import asset_key, database_key
+from common.usageMetrics import asset_key, database_key, record_favorite_rollup
 from common.usageMetricsRegistry import ENTITY_ASSET, ENTITY_DATABASE, USAGE_METRICS
 from customLogging.logger import safeLogger
 
@@ -49,6 +53,8 @@ logger = safeLogger()
 INDEX_NAME = "FavoritesByEntityIndex"
 QUERY_PAGE = 100
 FILE_ROW_PREFIX = "F#"
+# The label of the roll-up event; it names no user (the roll-up has no last actor).
+ROLLUP_USER_LABEL = "favoritesCleanup"
 
 
 class OutOfTime(Exception):
@@ -76,15 +82,22 @@ def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[flo
     while True:
         _check(deadline)
         response = table.query(**query_kwargs)
-        for row in response.get("Items", []):
-            _check(deadline)
-            user_id, sort_key = row.get("userId"), row.get("fav")
-            if not user_id or not sort_key or sort_key != f"A#{database_id}#{asset_id}":
-                # A file favorite (future) of this asset: its row is removed by the file-favorite code that
-                # writes it; nothing writes one today.
-                continue
-            if remove_favorite(user_id, database_id, asset_id):
-                removed += 1
+        page_removed = 0
+        try:
+            for row in response.get("Items", []):
+                _check(deadline)
+                user_id, sort_key = row.get("userId"), row.get("fav")
+                if not user_id or not sort_key or sort_key != f"A#{database_id}#{asset_id}":
+                    # A file favorite (future) of this asset: its row is removed by the file-favorite code
+                    # that writes it; nothing writes one today.
+                    continue
+                if remove_favorite(user_id, database_id, asset_id, rollup=False):
+                    page_removed += 1
+        finally:
+            # One roll-up event for what this page removed, also when the page was cut short.
+            if page_removed:
+                record_favorite_rollup(database_id, asset_id, ROLLUP_USER_LABEL, -page_removed)
+            removed += page_removed
         if "LastEvaluatedKey" not in response:
             return removed
         query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
