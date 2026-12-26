@@ -1531,6 +1531,13 @@ rotation rather than zero. For PLY-space data the display rotation belongs in th
 pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
 would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
+### 8.13 Walking in the PlayCanvas Gaussian Splat Viewer
+
+The viewer's keyboard walk (`PlayCanvasGaussianSplatViewerPlugin/walkControls.ts`) moves the orbit target and
+the camera together, so the orbit, pan and zoom controls keep working from the new place. A splat file states
+no scale: the pace follows the orbit distance, with a floor taken from the opening distance. The keys are
+ignored while another control has the focus, and with Ctrl, Alt or Meta held.
+
 ---
 
 ## 9. Configuration System

@@ -13,8 +13,9 @@ import PlayCanvasPanel from "./PlayCanvasPanel";
 import { VIEWER_LAYER } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { PLY_SPACE_EULER_DEGREES } from "./splatOrientation";
+import { WALK_MAX_FRAME_SECONDS, isWalkKey, walkDirection, walkSpeed } from "./walkControls";
 
-// Simplified camera controls using direct mouse/touch handling
+// Simplified camera controls using direct mouse/touch handling and keys to walk
 // Accepts an optional initial distance; if not provided, defaults to 10
 const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 10) => {
     let isMouseDown = false;
@@ -22,6 +23,7 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
     let lastMouseX = 0;
     let lastMouseY = 0;
     let cameraDistance = initialDistance;
+    let openingDistance = initialDistance;
     let cameraYaw = 0;
     let cameraPitch = 0.3;
     const target = new pc.Vec3(0, 0, 0);
@@ -36,8 +38,56 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
         camera.lookAt(target.x, target.y, target.z);
     };
 
+    // Keyboard controls: walk while a key is held
+    const pressed = new Set<string>();
+    let fast = false;
+    let walkFrame: number | null = null;
+    let lastStep = 0;
+
+    const stopWalking = () => {
+        pressed.clear();
+        if (walkFrame !== null) cancelAnimationFrame(walkFrame);
+        walkFrame = null;
+    };
+
+    const walk = (now: number) => {
+        const direction = walkDirection(pressed, cameraYaw);
+        if (direction) {
+            const seconds = Math.min(Math.max(now - lastStep, 0) / 1000, WALK_MAX_FRAME_SECONDS);
+            const length = walkSpeed(cameraDistance, openingDistance, fast) * seconds;
+            target.set(
+                target.x + direction[0] * length,
+                target.y + direction[1] * length,
+                target.z + direction[2] * length
+            );
+            updateCameraPosition();
+        }
+        lastStep = now;
+        walkFrame = pressed.size > 0 ? requestAnimationFrame(walk) : null;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+        fast = e.shiftKey;
+        if (!isWalkKey(e.code) || e.ctrlKey || e.metaKey || e.altKey) return;
+        // Keys belong to whatever else on the page has the focus
+        const focused = document.activeElement;
+        if (focused && focused !== document.body && focused !== canvas) return;
+        e.preventDefault();
+        pressed.add(e.code);
+        if (walkFrame === null) {
+            lastStep = performance.now();
+            walkFrame = requestAnimationFrame(walk);
+        }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+        fast = e.shiftKey;
+        pressed.delete(e.code);
+    };
+
     // Mouse controls
     const onMouseDown = (e: MouseEvent) => {
+        canvas.focus({ preventScroll: true });
         isMouseDown = true;
         isPanning = e.button === 2; // Right mouse button for panning
         lastMouseX = e.clientX;
@@ -160,6 +210,9 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("touchstart", onTouchStart, { passive: false });
     canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", stopWalking);
 
     // Initialize camera position
     updateCameraPosition();
@@ -172,6 +225,13 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
             canvas.removeEventListener("wheel", onWheel);
             canvas.removeEventListener("touchstart", onTouchStart);
             canvas.removeEventListener("touchmove", onTouchMove);
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("keyup", onKeyUp);
+            window.removeEventListener("blur", stopWalking);
+            stopWalking();
+        },
+        setOpeningDistance: (distance: number) => {
+            openingDistance = distance;
         },
         setTarget: (x: number, y: number, z: number, distance: number) => {
             target.set(x, y, z);
@@ -192,6 +252,7 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
     const initializationRef = useRef(false);
     const cameraControlsRef = useRef<{
         destroy: () => void;
+        setOpeningDistance: (distance: number) => void;
         setTarget: (x: number, y: number, z: number, distance: number) => void;
     } | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -257,6 +318,7 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                 canvas.style.display = "block";
                 canvas.style.backgroundColor = "#1a1a1a";
                 canvas.style.touchAction = "none";
+                canvas.tabIndex = 0; // takes the focus, so the walking keys reach it
 
                 // Prevent context menu and wheel scrolling
                 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -467,6 +529,9 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                                             { center, radius, fitDistance }
                                         );
                                         if (cameraControlsRef.current) {
+                                            cameraControlsRef.current.setOpeningDistance(
+                                                fitDistance
+                                            );
                                             cameraControlsRef.current.setTarget(
                                                 center.x,
                                                 center.y,
@@ -711,6 +776,9 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                     </div>
                     <div style={{ fontSize: "0.9em", opacity: 0.9 }}>
                         Mouse: Rotate | Wheel: Zoom | Right-click: Pan
+                    </div>
+                    <div style={{ fontSize: "0.9em", opacity: 0.9 }}>
+                        WASD / Arrows: Walk | Q, E: Down, Up | Shift: Faster
                     </div>
                     {fileName && (
                         <div
