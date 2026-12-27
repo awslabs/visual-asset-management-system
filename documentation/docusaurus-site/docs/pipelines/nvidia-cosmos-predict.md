@@ -1,5 +1,9 @@
 # NVIDIA Cosmos Predict Pipeline
 
+:::warning[Deprecated in v2.8.0]
+The NVIDIA Cosmos Predict 2.5 pipelines (Text2World and Video2World, 2B and 14B) are deprecated in VAMS v2.8.0, and their removal is planned for v2.9.0. NVIDIA has moved the upstream Cosmos-Predict2.5 code to limited maintenance and points users to Cosmos 3. The pipeline still deploys and runs; each enabled model key prints a deprecation warning at synthesis. The replacement is Edge or Nano Text-to-Video, Edge Image-to-Video and Nano Video-to-Video: [Migrating from Cosmos 2.x to Cosmos 3](migrating-cosmos-2x-to-cosmos-3.md) maps each model and lists what changes.
+:::
+
 The NVIDIA Cosmos Predict pipeline uses NVIDIA's Cosmos world foundation models to generate videos from text prompts (Text2World) or from images and videos with optional text guidance (Video2World). The pipeline runs on GPU-accelerated AWS Batch instances and stores generated videos back to VAMS assets.
 
 :::info[Cosmos Predict Model Families]

@@ -86,6 +86,12 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Unused execute parameters named** — A workflow execute whose `pipelineExecutionParameters` holds a key that names no pipeline of the workflow still starts, and the response `warnings` name the key, so a mistyped pipeline ID or the workflow ID in its place is no longer silently dropped. (issue #2667)
 -   **Archive marker rows say why they cannot be downloaded** — In a file's version history, the row that marks the file as archived holds no content, so its Download and View are disabled with a reason ("This row marks the file as archived and has no content to download." / "... to view."). Download stays gated on its route and on the asset's distribution, whose reasons come first. (issue #3097)
 -   **Audit alarm and uninstall list wording** — The audit logging guide's failure-monitoring section also advises an alarm on `AuditWriteUnconfirmed`. The uninstall guide's state machine and topic lists select only resources of the account the AWS CLI uses, and say that in a cross-Region A/B deployment the other Region's stack must be checked by hand before shared state machines or topics are deleted.
+-   **NVIDIA Cosmos 3 Edge tier** — Cosmos3-Edge (4B) runs on one GPU (`useNvidiaCosmos3.modelsOmni.edge4B`, pipeline `nvidia-cosmos3-edge`, off by default) with Text-to-Video, Text-to-Image, Image-to-Video and Reasoning templates (issue #3169)
+-   **NVIDIA Cosmos 3 reasoning mode** — Video or image in, text out on Edge and Nano: a Reasoning template on both and the reasoning-first pipelines `nvidia-cosmos3-edge-reason` (`edgeReason4B`) and `nvidia-cosmos3-nano-reason` (`nanoReason16B`), which write the Cosmos Reason JSON output (issue #3169)
+
+**Deprecated:**
+
+-   **NVIDIA Cosmos Predict 2.5, Transfer 2.5 and Reason 2** — Deprecated in v2.8.0, removal planned for v2.9.0; they still deploy and run, and each enabled key prints a warning naming its Cosmos 3 replacement (issue #3169)
 
 **Key fixes:**
 

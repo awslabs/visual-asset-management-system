@@ -1047,6 +1047,12 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 -   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
 -   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
 
+### v2.8.0 and later: NVIDIA Cosmos Predict 2.5, Transfer 2.5 and Reason 2 deprecated; Cosmos 3 Edge and reasoning
+
+-   **Deprecation, no change in behaviour.** Every enabled key under `app.pipelines.useNvidiaCosmos.modelsPredict`, `modelsTransfer` and `modelsReason` keeps deploying and running in v2.8.0, and `cdk synth` and `cdk deploy` print one warning for each, naming its Cosmos 3 replacement. Their removal is planned for v2.9.0. [Migrating from Cosmos 2.x to Cosmos 3](../pipelines/migrating-cosmos-2x-to-cosmos-3.md) maps each model to its replacement and lists the workflow, trigger and prompt changes.
+-   **New keys, all off.** `app.pipelines.useNvidiaCosmos3.modelsOmni` gains `edge4B`, `edgeReason4B` and `nanoReason16B`. A `config.json` written for an earlier version that has no entry for them deploys as before: they are filled in disabled.
+-   **Enabling `nanoReason16B` on a deployment that runs `nano16B`** adds its pipeline to the existing Nano compute environment. When its `instanceTypes` equal `nano16B`'s the environment is unchanged; a narrower list updates the environment in place, which AWS Batch refuses while a job runs on it. Let running Cosmos 3 jobs finish, or abort them, before that deploy.
+
 ### v2.6 to v2.7
 
 :::info[What this release changes for an existing deployment]

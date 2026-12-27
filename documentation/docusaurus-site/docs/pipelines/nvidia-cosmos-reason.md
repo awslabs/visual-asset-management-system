@@ -1,5 +1,9 @@
 # NVIDIA Cosmos Reason Pipeline
 
+:::warning[Deprecated in v2.8.0]
+The NVIDIA Cosmos Reason 2 pipelines (2B and 8B) are deprecated in VAMS v2.8.0, and their removal is planned for v2.9.0. NVIDIA has moved the upstream Cosmos-Reason2 code to limited maintenance and points users to Cosmos 3. The pipeline still deploys and runs; each enabled model key prints a deprecation warning at synthesis. The replacement is Cosmos 3 Edge Reason and Nano Reason, which write the same JSON output: [Migrating from Cosmos 2.x to Cosmos 3](migrating-cosmos-2x-to-cosmos-3.md) maps each model and lists what changes.
+:::
+
 The NVIDIA Cosmos Reason pipeline is a Vision Language Model (VLM) that analyzes video content to generate text-based analysis, captions, descriptions, and structured reasoning. Unlike video generation models, Cosmos Reason reads visual content and produces detailed text output.
 
 :::note[Video input only]
