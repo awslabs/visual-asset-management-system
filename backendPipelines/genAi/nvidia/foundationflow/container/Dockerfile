@@ -71,9 +71,10 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation /opt/FoundationFlo
 
 # The build fails here, not at run time, when the kernel is missing or lacks an architecture: upstream falls
 # back to a slower pure-PyTorch lookup when the extension cannot be imported, which would hide a broken build
-# as a slow pipeline. pip check fails on a missing or conflicting dependency.
+# as a slow pipeline. The extension links torch's own libraries (libc10.so), so torch is imported before it
+# in every check. pip check fails on a missing or conflicting dependency.
 RUN python -c "import torch, foundationflow, foundationflow_correlation; print('torch', torch.__version__, 'cuda', torch.version.cuda)" && \
-    KERNEL="$(python -c 'import foundationflow_correlation as m; print(m.__file__)')" && \
+    KERNEL="$(python -c 'import torch, foundationflow_correlation as m; print(m.__file__)')" && \
     for arch in sm_80 sm_86 sm_89 sm_90; do \
         cuobjdump --list-elf "$KERNEL" | grep -q "$arch" || { echo "correlation kernel lacks $arch"; exit 1; }; \
     done && \
