@@ -137,7 +137,7 @@ A run names the robot with one of two settings:
     | `so101_mask`     | `examples/mask-guided-background-suppression/so101_config.py` | SO-101 arm with segmentation-mask videos for background suppression |
     | `rebot_b601_dm`  | `examples/rebot-arm-dm/rebot_config.py`                       | Seeed reBot Arm B601 DM, front and side cameras                     |
 
--   **`embodimentTag`** -- a GR00T N1.7 embodiment tag, by name or value, in any case (for example `NEW_EMBODIMENT` or `new_embodiment`). With `new_embodiment` a `modalityConfig` is required. A tag upstream registers a configuration for (`oxe_droid_relative_eef_relative_joint`, `libero_sim`, `simpler_env_widowx`, `simpler_env_google`, `unitree_g1_sonic`, `unitree_g1_full_body_with_waist_height_nav_cmd`, `robocasa_panda_omron`, `robocasa_gr1_tabletop`) runs with `modalityConfig` empty; naming a built-in configuration with such a tag fails the run. An N1.5 tag such as `gr1` fails the run with the accepted list.
+-   **`embodimentTag`** -- a GR00T N1.7 embodiment tag, by name or value, in any case (for example `NEW_EMBODIMENT` or `new_embodiment`). With `new_embodiment` a `modalityConfig` is required. A tag upstream registers a configuration for (`oxe_droid_relative_eef_relative_joint`, `libero_sim`, `simpler_env_widowx`, `simpler_env_google`, `unitree_g1_sonic`, `unitree_g1_full_body_with_waist_height_nav_cmd`, `robocasa_panda_omron`, `robocasa_gr1_tabletop`) runs with `modalityConfig` empty; naming a built-in configuration with such a tag fails the run. An N1.5 tag such as `gr1` fails the run before the GPU job is queued, with a message that points to `new_embodiment` and to this list.
 
 A robot that none of the built-in configurations describes is not supported yet.
 

@@ -115,26 +115,42 @@ def model_version():
     return MODEL_VERSION_N1_7 if value == MODEL_VERSION_N1_7 else MODEL_VERSION_N1_5
 
 
+# The longest part of a refused value a refusal message repeats. The failure cause sent to Step Functions is cut at
+# 256 characters (the handler's except block), so the value must not push the guidance out of it.
+_SHOWN_VALUE_CHARS = 40
+
+
+def _shown(value):
+    text = str(value)
+    return text if len(text) <= _SHOWN_VALUE_CHARS else text[:_SHOWN_VALUE_CHARS] + "..."
+
+
 def validate_n1_7_config(groot_config):
     """Refuse, before an AWS Batch job is queued, the merged values an N1.7 run cannot use; normalize the embodiment
-    tag to its value. The container repeats every check after it merges the asset's own gr00t_config.json."""
+    tag to its value. The container repeats every check after it merges the asset's own gr00t_config.json.
+
+    Each message fits the 256-character failure cause the execution record shows. The accepted embodiment tags do
+    not, so that message names new_embodiment, the tag for a robot of one's own, and the full list goes to the log."""
     lora_rank = groot_config.get("loraRank")
     if lora_rank is not None and str(lora_rank).strip() not in ("", "0", "0.0"):
         raise Exception(
-            f"Gr00t loraRank '{lora_rank}' is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank "
-            "to 0 or leave it empty, or run the GR00T N1.5 pipeline.")
+            f"Gr00t loraRank '{_shown(lora_rank)}' is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set "
+            "loraRank to 0 or leave it empty, or run the GR00T N1.5 pipeline.")
     if "embodimentTag" in groot_config and str(groot_config["embodimentTag"] or "").strip():
         text = str(groot_config["embodimentTag"]).strip().lower()
         tag = next((value for name, value in N1_7_EMBODIMENT_TAGS if text in (name.lower(), value)), None)
         if tag is None:
+            logger.warning("Accepted GR00T N1.7 embodiment tags: "
+                           + ", ".join(value for _, value in N1_7_EMBODIMENT_TAGS))
             raise Exception(
-                f"Gr00t embodimentTag '{groot_config['embodimentTag']}' is not a GR00T N1.7 embodiment tag. "
-                f"Accepted: {', '.join(value for _, value in N1_7_EMBODIMENT_TAGS)}.")
+                f"Gr00t embodimentTag '{_shown(groot_config['embodimentTag'])}' is not a GR00T N1.7 embodiment "
+                "tag. Use new_embodiment with a modalityConfig for your own robot, or a tag GR00T N1.7 registers "
+                "(the GR00T fine-tuning pipeline documentation lists them).")
         groot_config["embodimentTag"] = tag
     modality = str(groot_config.get("modalityConfig") or "").strip()
     if modality and modality.lower() != "none" and modality.lower() not in N1_7_MODALITY_CONFIG_NAMES:
         raise Exception(
-            f"Gr00t modalityConfig '{modality}' is not one of: {', '.join(N1_7_MODALITY_CONFIG_NAMES)}.")
+            f"Gr00t modalityConfig '{_shown(modality)}' is not one of: {', '.join(N1_7_MODALITY_CONFIG_NAMES)}.")
     return groot_config
 
 

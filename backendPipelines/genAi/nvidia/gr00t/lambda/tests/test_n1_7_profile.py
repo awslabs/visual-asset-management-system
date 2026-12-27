@@ -63,6 +63,21 @@ class TestValidateN17Config:
     def test_known_or_empty_modality_config_passes(self, name):
         lam.validate_n1_7_config({"modalityConfig": name})
 
+    # The failure cause the execution record shows is cut at 256 characters: each refusal keeps its guidance inside
+    # it, even for a long refused value.
+    @pytest.mark.parametrize("config, guidance", [
+        ({"embodimentTag": "gr1"}, "Use new_embodiment with a modalityConfig"),
+        ({"embodimentTag": "x" * 500}, "Use new_embodiment with a modalityConfig"),
+        ({"modalityConfig": "y" * 500}, "rebot_b601_dm, so100, so101_mask."),
+        ({"loraRank": "9" * 500}, "run the GR00T N1.5 pipeline."),
+    ])
+    def test_the_refusal_fits_the_failure_cause(self, config, guidance):
+        with pytest.raises(Exception) as raised:
+            lam.validate_n1_7_config(config)
+        cause = str(raised.value)
+        assert len(cause) <= 256
+        assert guidance in cause
+
 
 @pytest.mark.unit
 class TestTheN17RunIsRefusedBeforeLaunch(_Harness):
