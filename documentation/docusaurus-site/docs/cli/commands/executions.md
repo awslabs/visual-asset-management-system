@@ -486,6 +486,8 @@ DynamoDB. Abort a running execution before attempting to permanently delete it.
 
 Show the workflow execution queue (`app.workflows.executionQueue`): for each lane (`user` and `system`), the runs in flight and the cap, the runs waiting and the most that may wait, and how long the oldest has waited. The figures name no execution. On a deployment without the queue the command says it is not enabled. It reads `GET /workflows/executions/queue`, which the database-scoped permission templates deny.
 
+The caps are per lane, not per user. A run waits behind every run queued before it in its lane, whoever launched it, so a run queued behind N others starts after about N divided by the lane's drain rate (at most the in-flight cap divided by the typical run duration). System runs have their own lane and do not wait behind user runs.
+
 | Option          | Description              |
 | --------------- | ------------------------ |
 | `--json-output` | Output raw JSON response |
