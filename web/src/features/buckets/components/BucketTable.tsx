@@ -422,7 +422,7 @@ const BucketTable: React.FC<BucketTableProps> = ({
                     // once (its history says when it was removed); a compact table says it in the Bucket
                     // cell, since this column is as narrow as the pill there.
                     return !readOnly && !compact && removedConfigurationRow(row) ? (
-                        <div className="min-w-[8rem] max-w-[16rem] space-y-1">
+                        <div className="min-w-[8rem] max-w-[12rem] space-y-1">
                             <TonePill tone={display.tone} label={display.label} />
                             <div className={cellSecondary} data-testid="bucket-configuration-note">
                                 {configurationNote(row)}
