@@ -416,7 +416,7 @@ export function buildUploadSessionService(
     );
     // Tier 2 reads the stored asset; registration reads the database's extension rule and the bucket
     // registration (the Region-routing S3 client also resolves a bucket's Region through that table).
-    grantTableActions(fun, storageResources.dynamo.assetStorageTable, ["GetItem"], false);
+    grantTableActions(fun, storageResources.dynamo.assetStorageTable, ["GetItem", "Query"], true);
     grantTableActions(fun, storageResources.dynamo.databaseStorageTable, ["GetItem"], false);
     grantTableActions(
         fun,
