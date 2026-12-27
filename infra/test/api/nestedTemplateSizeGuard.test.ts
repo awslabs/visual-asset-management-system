@@ -372,10 +372,13 @@ describe("the third API stack carries only the audit search and usage metrics se
                 .filter((r: any) => r.Type === "AWS::Lambda::Function")
                 .map((r: any) => String(r.Properties?.Handler))
                 .sort();
-            // The usage metrics read service is built whatever the switch says (its routes answer
-            // 404 when off); the audit service only with audit search on.
+            // The usage metrics read service, the favorites service and the favorites cleanup
+            // consumer are built whatever the switches say (the routes answer 404 when usage metrics
+            // are off); the audit service only with audit search on.
             const expected = [
                 ...(audit ? ["handlers.audit.auditLogService.lambda_handler"] : []),
+                "handlers.usageMetrics.favoritesCleanup.lambda_handler",
+                "handlers.usageMetrics.favoritesService.lambda_handler",
                 "handlers.usageMetrics.usageMetricsService.lambda_handler",
             ];
             expect(handlers).toEqual(expected);
