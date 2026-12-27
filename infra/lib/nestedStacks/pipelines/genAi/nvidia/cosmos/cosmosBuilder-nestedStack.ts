@@ -16,6 +16,7 @@ import { CosmosTransferConstruct } from "./constructs/cosmosTransfer-construct";
 import { CosmosReasonConstruct } from "./constructs/cosmosReason-construct";
 import { CosmosCodeBuildConstruct } from "./constructs/cosmosCodeBuild-construct";
 import { Cosmos3Construct } from "./constructs/cosmos3-construct";
+import { FoundationFlowConstruct } from "./constructs/foundationFlow-construct";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as Config from "../../../../../../config/config";
 
@@ -45,6 +46,8 @@ const defaultProps: Partial<CosmosBuilderNestedStackProps> = {};
  * - Predict (Text2World, Video2World)
  * - Transfer (style/content transfer with control signals)
  * - Reason (Vision Language Model for video analysis)
+ * - FoundationFlow scene flow (`modelsSceneFlow`): an NVIDIA Isaac research model, not a Cosmos
+ *   model, hosted here because it shares the block's token, image build and model cache
  *
  * Future model types (will be added here):
  * - Tokenize
@@ -57,6 +60,7 @@ export class CosmosBuilderNestedStack extends NestedStack {
     public pipelineTransfer2BVamsLambdaFunctionName?: string;
     public pipelineReason2BVamsLambdaFunctionName?: string;
     public pipelineReason8BVamsLambdaFunctionName?: string;
+    public pipelineFoundationFlowV1VamsLambdaFunctionName?: string;
     public pipelineCosmos3Nano16BVamsLambdaFunctionName?: string;
     public pipelineCosmos3Super64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName?: string;
@@ -99,8 +103,21 @@ export class CosmosBuilderNestedStack extends NestedStack {
             });
         }
 
-        // Create Predict pipeline (conditional on useNvidiaCosmos.enabled)
-        if (props.config.app.pipelines.useNvidiaCosmos.enabled) {
+        // Create Predict pipeline (conditional on useNvidiaCosmos.enabled and a Predict, Transfer or
+        // Reason model). Every configuration that enabled one of those before FoundationFlow existed
+        // keeps its Predict resources, so its template is unchanged. A block whose only model is
+        // FoundationFlow gets none: no idle Predict compute environment, and no warm instances from
+        // useWarmInstances.
+        const predictModels = props.config.app.pipelines.useNvidiaCosmos.modelsPredict;
+        const predictHostsAModel =
+            !!predictModels?.text2world2B_v2?.enabled ||
+            !!predictModels?.video2world2B_v2?.enabled ||
+            !!predictModels?.text2world14B_v2?.enabled ||
+            !!predictModels?.video2world14B_v2?.enabled ||
+            !!props.config.app.pipelines.useNvidiaCosmos.modelsTransfer?.transfer2B?.enabled ||
+            !!props.config.app.pipelines.useNvidiaCosmos.modelsReason?.reason2B?.enabled ||
+            !!props.config.app.pipelines.useNvidiaCosmos.modelsReason?.reason8B?.enabled;
+        if (props.config.app.pipelines.useNvidiaCosmos.enabled && predictHostsAModel) {
             const cosmosPredictConstruct = new CosmosPredictConstruct(
                 this,
                 "CosmosPredictPipeline",
@@ -198,6 +215,37 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmosReasonConstruct.pipelineReason2BVamsLambdaFunctionName;
             this.pipelineReason8BVamsLambdaFunctionName =
                 cosmosReasonConstruct.pipelineReason8BVamsLambdaFunctionName;
+        }
+
+        // Create FoundationFlow scene-flow pipeline (conditional on useNvidiaCosmos.enabled and
+        // modelsSceneFlow.foundationFlowV1)
+        if (
+            props.config.app.pipelines.useNvidiaCosmos.enabled &&
+            props.config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1?.enabled
+        ) {
+            const foundationFlowConstruct = new FoundationFlowConstruct(
+                this,
+                "FoundationFlowPipeline",
+                {
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    pipelineSubnets: props.pipelineSubnets,
+                    pipelineSecurityGroups: props.pipelineSecurityGroups,
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    importGlobalPipelineWorkflowV2FunctionName:
+                        props.importGlobalPipelineWorkflowV2FunctionName,
+                    modelCacheBucket: cosmosCommon.modelCacheBucket,
+                    efsFileSystem: cosmosCommon.efsFileSystem,
+                    efsSecurityGroup: cosmosCommon.efsSecurityGroup,
+                    ...(codeBuildConstruct?.foundationFlowRepo
+                        ? { codeBuildImageUri: codeBuildConstruct.foundationFlowRepo.imageUri }
+                        : {}),
+                }
+            );
+
+            this.pipelineFoundationFlowV1VamsLambdaFunctionName =
+                foundationFlowConstruct.pipelineFoundationFlowV1VamsLambdaFunctionName;
         }
 
         // Create Cosmos 3 (omni) pipeline (conditional on useNvidiaCosmos3)

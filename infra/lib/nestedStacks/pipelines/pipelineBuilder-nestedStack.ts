@@ -196,6 +196,11 @@ export class PipelineBuilderNestedStack extends NestedStack {
                     cosmosBuilderNestedStack.pipelineReason8BVamsLambdaFunctionName
                 );
             }
+            if (cosmosBuilderNestedStack.pipelineFoundationFlowV1VamsLambdaFunctionName) {
+                this.pipelineVamsLambdaFunctionNames.push(
+                    cosmosBuilderNestedStack.pipelineFoundationFlowV1VamsLambdaFunctionName
+                );
+            }
             if (
                 props.config.app.pipelines.useNvidiaCosmos3.modelsOmni?.nano16B?.enabled &&
                 cosmosBuilderNestedStack.pipelineCosmos3Nano16BVamsLambdaFunctionName
