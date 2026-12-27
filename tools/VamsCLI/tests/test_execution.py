@@ -1156,6 +1156,31 @@ class TestExecutionAbort:
             assert result.exit_code == 0
             assert mocks['api_client'].abort_execution.call_args.kwargs['group_id'] == 'grp1'
 
+    def test_abort_group_shows_the_counts_of_a_bounded_answer(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].abort_execution.return_value = {
+                'message': {'groupId': 'grp1', 'results': [{'executionId': 'e9', 'status': 'aborted'}],
+                            'abortedThisCall': 1, 'alreadyTerminalCount': 400, 'moreRemaining': True,
+                            'remainingCount': 700}}
+            result = cli_runner.invoke(cli, ['execution', 'abort', 'e1', '--group-id', 'grp1', '--yes'])
+            assert result.exit_code == 0, result.output
+            assert 'Already finished: 400' in result.output
+            assert '(700 not reached by this call)' in result.output
+            json_result = cli_runner.invoke(
+                cli, ['execution', 'abort', 'e1', '--group-id', 'grp1', '--yes', '--json-output'])
+            assert '"alreadyTerminalCount": 400' in json_result.output
+
+    def test_abort_group_reads_an_older_answer_without_the_counts(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].abort_execution.return_value = {
+                'message': {'groupId': 'grp1', 'moreRemaining': True,
+                            'results': [{'executionId': 'e1', 'status': 'skipped-terminal'}]}}
+            result = cli_runner.invoke(cli, ['execution', 'abort', 'e1', '--group-id', 'grp1', '--yes'])
+            assert result.exit_code == 0, result.output
+            assert 'e1: skipped-terminal' in result.output
+            assert 'Already finished' not in result.output
+            assert 'More executions remain; run again' in result.output
+
     def test_abort_group_displays_member_warnings(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('execution') as mocks:
             mocks['api_client'].abort_execution.return_value = {
