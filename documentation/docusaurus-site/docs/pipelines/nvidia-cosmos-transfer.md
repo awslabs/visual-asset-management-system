@@ -449,6 +449,7 @@ The container image installs the Ubuntu `ffmpeg` package at image build time as 
 
 -   [NVIDIA Cosmos Predict](nvidia-cosmos-predict.md)
 -   [NVIDIA Cosmos Reason](nvidia-cosmos-reason.md)
+-   [NVIDIA FoundationFlow](nvidia-foundationflow.md)
 -   [Pipeline overview](overview.md)
 -   [Custom pipelines](custom-pipelines.md)
 -   [Deployment configuration](../deployment/configuration-reference.md)

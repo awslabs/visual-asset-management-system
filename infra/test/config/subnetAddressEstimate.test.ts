@@ -211,6 +211,21 @@ describe("estimateSubnetAddresses: single options and switches", () => {
         expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 3);
     });
 
+    it("counts the FoundationFlow environment and its functions in the private subnets", () => {
+        const ff = (maxVCpus: number) => ({
+            useNvidiaCosmos: {
+                enabled: true,
+                modelsSceneFlow: { foundationFlowV1: { enabled: true, maxVCpus } },
+            },
+        });
+        // 8 instances per zone, 1 EFS mount target, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).private.low).toBe(8 + 1 + 1);
+        expect(estimateSubnetAddresses(config({}, {}, ff(64))).private.low).toBe(16 + 1 + 1);
+        // with useForAllLambdas: the shared pairing and 2 for the model
+        const all = config({ useForAllLambdas: true }, {}, ff(32));
+        expect(estimateSubnetAddresses(all).private.low).toBe(8 + 1 + 1 + 1 + 2);
+    });
+
     it("always gives the high-end as twice the low-end", () => {
         const c = config({ useForAllLambdas: true }, privateServerless, fargatePipelines);
         for (const g of Object.values(estimateSubnetAddresses(c))) expect(g.high).toBe(g.low * 2);

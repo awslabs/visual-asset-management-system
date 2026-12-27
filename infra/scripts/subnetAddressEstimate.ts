@@ -242,6 +242,12 @@ function buildOptions(config: any): Option[] {
         cosmosModelCount += enabledModels(cosmos.modelsPredict);
         cosmosModelCount += enabledModels(cosmos.modelsReason);
         cosmosModelCount += transfer ? 1 : 0;
+        // FoundationFlow: 64 vCPU environment (maxVCpus 32 x 2), g6e.xlarge (4 vCPU) smallest default type
+        const foundationFlow = cosmos.modelsSceneFlow?.foundationFlowV1;
+        if (foundationFlow?.enabled === true) {
+            add("private", scaled(8, foundationFlow.maxVCpus, 32), "spread");
+            cosmosModelCount += 1;
+        }
     }
     if (on(cosmos3)) {
         const omni = cosmos3.modelsOmni ?? {};

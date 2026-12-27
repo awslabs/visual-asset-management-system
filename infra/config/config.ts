@@ -876,82 +876,6 @@ export const RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES: Readonly<
     "aws-eusc": ["g6.2xlarge", "g6.4xlarge"],
 };
 
-/** FoundationFlow's default instance types in a partition. */
-export function defaultFoundationFlowInstanceTypes(partition: string | undefined): string[] {
-    return [
-        ...(RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES[partition ?? ""] ??
-            FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES),
-    ];
-}
-
-/**
- * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`)
- * when it is enabled: the licence acknowledgement, the instance types (non-empty, strings, one GPU or more,
- * no Turing or Volta family) and maxVCpus. Warns in the AWS GovCloud (US) and AWS European Sovereign Cloud
- * partitions, where the DINOv3 License's trade-control terms need the operator's attention.
- */
-export function validateFoundationFlowConfig(model: unknown, partition: string): void {
-    const path = "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1";
-    const m = (model ?? {}) as Record<string, unknown>;
-    if (m.acceptNvidiaNonCommercialLicense !== true) {
-        throw new Error(
-            `Configuration Error: ${path} is enabled, but ${path}.acceptNvidiaNonCommercialLicense is ` +
-                "not true. FoundationFlow code and weights are licensed under the NVIDIA License for " +
-                "non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 " +
-                "weights under the DINOv3 License. Read both licences, then set " +
-                `${path}.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use ` +
-                "complies, or set the model's enabled flag to false."
-        );
-    }
-    const instanceTypes = m.instanceTypes;
-    if (
-        !Array.isArray(instanceTypes) ||
-        instanceTypes.length === 0 ||
-        instanceTypes.some((t) => typeof t !== "string" || t.trim() === "")
-    ) {
-        throw new Error(
-            `Configuration Error: ${path}.instanceTypes must be a non-empty list of EC2 instance type ` +
-                "names (for example g6.2xlarge). AWS Batch cannot run the FoundationFlow job without one."
-        );
-    }
-    for (const instanceType of instanceTypes as string[]) {
-        const gpu = FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[instanceType.split(".")[0]];
-        if (gpu !== undefined) {
-            throw new Error(
-                `Configuration Error: ${path}.instanceTypes includes ${instanceType}, whose ${gpu} GPU ` +
-                    "FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper " +
-                    "GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 " +
-                    "type (for example g6.2xlarge)."
-            );
-        }
-    }
-    validateInstanceTypeGpuCount(instanceTypes as string[], 1, `${path}.instanceTypes`);
-    if (typeof m.maxVCpus !== "number" || !Number.isInteger(m.maxVCpus) || m.maxVCpus < 1) {
-        throw new Error(
-            `Configuration Error: ${path}.maxVCpus must be a positive whole number (the default is 32).`
-        );
-    }
-    if (
-        m.autoTriggerOnFileExtensionsUpload !== undefined &&
-        typeof m.autoTriggerOnFileExtensionsUpload !== "string"
-    ) {
-        throw new Error(
-            `Configuration Error: ${path}.autoTriggerOnFileExtensionsUpload must be a string ` +
-                '(empty for no upload trigger, for example ".zip").'
-        );
-    }
-    if (partition === "aws-us-gov" || partition === "aws-eusc") {
-        console.warn(
-            `Configuration Warning: ${path} is enabled in the ${
-                PARTITION_LABELS[partition] ?? partition
-            }. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use ` +
-                "that is subject to the International Traffic in Arms Regulations (ITAR) and military, " +
-                "warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload " +
-                "is outside those terms before you run the pipeline."
-        );
-    }
-}
-
 // The GPU instance families (a type name's part before the dot) AWS offers in the Regions of the AWS GovCloud
 // (US) and AWS European Sovereign Cloud partitions, for checkGpuInstanceTypeOfferings(). GovCloud: the Amazon
 // EC2 instance type offerings of each Region, every G and P type, read 2026-12-24 (neither Region offers G5,
@@ -1058,6 +982,82 @@ export const ZIP_DOWNLOADS_BOUNDS: Record<
  * (`isFargateCpuMemory`): 4 vCPU 8-30 GiB, 8 vCPU 16-60 GiB in 4 GiB steps, 16 vCPU 32-120 GiB in
  * 8 GiB steps. */
 export const ZIP_DOWNLOADS_COMPUTE_VCPUS: readonly number[] = [4, 8, 16];
+
+/** FoundationFlow's default instance types in a partition. */
+export function defaultFoundationFlowInstanceTypes(partition: string | undefined): string[] {
+    return [
+        ...(RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES[partition ?? ""] ??
+            FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES),
+    ];
+}
+
+/**
+ * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`)
+ * when it is enabled: the licence acknowledgement, the instance types (non-empty, strings, one GPU or more,
+ * no Turing or Volta family) and maxVCpus. Warns in the AWS GovCloud (US) and AWS European Sovereign Cloud
+ * partitions, where the DINOv3 License's trade-control terms need the operator's attention.
+ */
+export function validateFoundationFlowConfig(model: unknown, partition: string): void {
+    const path = "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1";
+    const m = (model ?? {}) as Record<string, unknown>;
+    if (m.acceptNvidiaNonCommercialLicense !== true) {
+        throw new Error(
+            `Configuration Error: ${path} is enabled, but ${path}.acceptNvidiaNonCommercialLicense is ` +
+                "not true. FoundationFlow code and weights are licensed under the NVIDIA License for " +
+                "non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 " +
+                "weights under the DINOv3 License. Read both licences, then set " +
+                `${path}.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use ` +
+                "complies, or set the model's enabled flag to false."
+        );
+    }
+    const instanceTypes = m.instanceTypes;
+    if (
+        !Array.isArray(instanceTypes) ||
+        instanceTypes.length === 0 ||
+        instanceTypes.some((t) => typeof t !== "string" || t.trim() === "")
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.instanceTypes must be a non-empty list of EC2 instance type ` +
+                "names (for example g6.2xlarge). AWS Batch cannot run the FoundationFlow job without one."
+        );
+    }
+    for (const instanceType of instanceTypes as string[]) {
+        const gpu = FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[instanceType.split(".")[0]];
+        if (gpu !== undefined) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType}, whose ${gpu} GPU ` +
+                    "FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper " +
+                    "GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 " +
+                    "type (for example g6.2xlarge)."
+            );
+        }
+    }
+    validateInstanceTypeGpuCount(instanceTypes as string[], 1, `${path}.instanceTypes`);
+    if (typeof m.maxVCpus !== "number" || !Number.isInteger(m.maxVCpus) || m.maxVCpus < 1) {
+        throw new Error(
+            `Configuration Error: ${path}.maxVCpus must be a positive whole number (the default is 32).`
+        );
+    }
+    if (
+        m.autoTriggerOnFileExtensionsUpload !== undefined &&
+        typeof m.autoTriggerOnFileExtensionsUpload !== "string"
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.autoTriggerOnFileExtensionsUpload must be a string ` +
+                '(empty for no upload trigger, for example ".zip").'
+        );
+    }
+    if (partition === "aws-us-gov" || partition === "aws-eusc") {
+        console.warn(
+            `Configuration Warning: ${path} is enabled in the ${
+                PARTITION_LABELS[partition] ?? partition
+            }. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use ` +
+                "that is subject to the International Traffic in Arms Regulations (ITAR) and military, " +
+                "warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload " +
+                "is outside those terms before you run the pipeline."
+        );
+    }
+}
 
 /** One embedding model family the backend's embedding adapter serves. */
 export interface EmbeddingModelFamily {

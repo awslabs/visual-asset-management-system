@@ -114,6 +114,10 @@ function enableTier(c: any, pipeline: string, tier: string, region: string, alon
     }
     const [group, model] = tier.split(".");
     block[group][model].enabled = true;
+    // FoundationFlow deploys only with its licence acknowledgement.
+    if ("acceptNvidiaNonCommercialLicense" in block[group][model]) {
+        block[group][model].acceptNvidiaNonCommercialLicense = true;
+    }
 }
 
 const listOf = (region: string, pipeline: string, tier: string): string[] => {
@@ -174,6 +178,7 @@ const TIERS: Array<[string, string, string, string[], string[]]> = [
     ],
     ["useNvidiaCosmos", "modelsReason.reason2B", "G6e and G5", ALL_RESTRICTED, []],
     ["useNvidiaCosmos", "modelsReason.reason8B", "G6e", ALL_RESTRICTED, []],
+    ["useNvidiaCosmos", "modelsSceneFlow.foundationFlowV1", "G6, G5 and G6e", [], ALL_RESTRICTED],
     ["useNvidiaCosmos3", "modelsOmni.nano16B", "G6e", ALL_RESTRICTED, []],
     [
         "useNvidiaCosmos3",
@@ -463,6 +468,7 @@ describe("getConfig() checks GPU instance type lists against the Region's offeri
     test("every GPU list is checked, and each model tier names the families it is sized for", () => {
         const sized: Record<string, string[]> = {
             "G6e and G5": ["g6e", "g5"],
+            "G6, G5 and G6e": ["g6", "g5", "g6e"],
             "G6e and P5": ["g6e", "p5"],
             G6e: ["g6e"],
             "P5, P5e and P4de": ["p5", "p5e", "p4de"],
