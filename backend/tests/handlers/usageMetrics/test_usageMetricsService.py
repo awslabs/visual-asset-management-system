@@ -80,6 +80,10 @@ def wired():
     m.request_to_claims = MagicMock(return_value={"tokens": ["test-user"], "roles": []})
     m.bind_request = MagicMock()
     m.metrics_table = MagicMock(return_value=table)
+    favorites = MagicMock()
+    favorites.get_item.return_value = {}
+    state.favorites = favorites
+    m.favorites_table = MagicMock(return_value=favorites)
     m._get_asset = MagicMock(side_effect=lambda db, asset: state.asset)
     m.log_action = MagicMock()
     m.issue_token = MagicMock(side_effect=lambda cursor, purpose="list": f"{purpose}:{json.dumps(cursor)}")
@@ -170,6 +174,42 @@ class TestAssetMetrics:
     def test_another_method_is_refused(self, wired):
         response, _b = _call(wired, METRICS, method="POST")
         assert response["statusCode"] == 400
+
+    def test_is_favorite_is_false_without_a_row_of_the_caller(self, wired):
+        wired.table.get_item.return_value = {}
+        _r, body = _call(wired, METRICS)
+        assert body["isFavorite"] is False
+
+    def test_is_favorite_is_true_for_the_callers_own_row_only(self, wired):
+        wired.table.get_item.return_value = {}
+        wired.favorites.get_item.return_value = {"Item": {"userId": "test-user", "fav": "A#db1#asset1"}}
+        _r, body = _call(wired, METRICS)
+        assert body["isFavorite"] is True
+        # One read, keyed by the caller's own id and this asset: another user's row is never read.
+        assert wired.favorites.get_item.call_count == 1
+        assert wired.favorites.get_item.call_args.kwargs["Key"] == {"userId": "test-user", "fav": "A#db1#asset1"}
+        wired.favorites.query.assert_not_called()
+
+    def test_the_flag_never_names_another_user_or_the_favorite_count_source(self, wired):
+        wired.table.get_item.return_value = {"Item": {"favCount": 9}}
+        wired.favorites.get_item.return_value = {"Item": {"userId": "test-user", "fav": "A#db1#asset1"}}
+        response, body = _call(wired, METRICS)
+        assert set(body) == {"databaseId", "assetId", "metrics", "isFavorite"}
+        assert body["metrics"]["fav"]["count"] == 9
+
+    def test_an_unreadable_asset_reads_no_favorite_and_has_the_same_404(self, wired):
+        wired.asset = dict(ASSET_ROW)
+        _allow(wired, tier2_get=False)
+        response, body = _call(wired, METRICS)
+        assert response["statusCode"] == 404 and body == {"message": "Asset not found"}
+        wired.favorites.get_item.assert_not_called()
+
+    def test_a_failed_favorite_read_is_an_error_not_false(self, wired):
+        wired.table.get_item.return_value = {}
+        wired.favorites.get_item.side_effect = RuntimeError("favorites unavailable")
+        response, body = _call(wired, METRICS)
+        assert response["statusCode"] == 500
+        assert "isFavorite" not in body
 
     def test_the_asset_row_key_is_the_one_the_aggregator_writes(self, wired):
         wired.table.get_item.return_value = {}

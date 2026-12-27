@@ -145,6 +145,8 @@ class AssetMetricsResponseModel(BaseModel, extra="ignore"):
     databaseId: str
     assetId: str
     metrics: dict
+    # The caller's own favorite flag (one read of the caller's own row; never another user's).
+    isFavorite: bool = False
 
 
 class AssetFileMetricsItemModel(BaseModel, extra="ignore"):

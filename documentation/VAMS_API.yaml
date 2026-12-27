@@ -2868,12 +2868,15 @@ paths:
                                         type: object
                                         additionalProperties:
                                             type: object
+                                    isFavorite:
+                                        type: boolean
+                                        description: "Whether the caller has favorited the asset. Read from the caller's own favorite row only; never another user's."
                 "403":
                     description: Not authorized for the route.
                 "404":
                     description: Asset not found, or not readable by the caller.
                 "500":
-                    description: The counters could not be read. The response never carries zeros in place of a failed read.
+                    description: The counters or the caller's favorite flag could not be read. The response never carries zeros in place of a failed read.
                     content:
                         application/json:
                             schema:

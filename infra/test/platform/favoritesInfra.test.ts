@@ -141,6 +141,18 @@ describe("favorites service", () => {
     });
 });
 
+describe("metrics service reads the caller's own favorite flag", () => {
+    const METRICS_SERVICE = "handlers.usageMetrics.usageMetricsService.lambda_handler";
+
+    test.each(ALL_TEMPLATES)("%s: GetItem on the favorites table and nothing else", (name) => {
+        const s = synthTemplate(name);
+        const [fn] = byHandler(s, METRICS_SERVICE);
+        expect(sorted(dynamoActions(statementsOf(s, fn), "UserFavoritesStorageTable"))).toEqual([
+            "dynamodb:GetItem",
+        ]);
+    });
+});
+
 describe("favorites cleanup consumer", () => {
     test.each(ALL_TEMPLATES)("%s: one function reading only its own queue", (name) => {
         const s = synthTemplate(name);

@@ -27,6 +27,7 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from common.apiRoutes import API_ASSET_METRICS, API_ASSET_METRICS_FILES
 from common.dynamodb import asset_authorization_object
+from common.favorites import favorite_sort_key, favorites_table
 from common.pagingToken import (
     InvalidPagingTokenError,
     PagingTokenUnavailableError,
@@ -99,6 +100,15 @@ def _may_see_actors(enforcer, asset, database_id, asset_id) -> bool:
     return bool(enforcer.enforce(asset_authorization_object(asset, database_id, asset_id), "PUT"))
 
 
+def _is_favorite(database_id: str, asset_id: str) -> bool:
+    """Whether the CALLER favorited the asset: one GetItem on the caller's own favorites row, so no other
+    user's favorite is read or implied. A failed read raises (it is never reported as 'not a favorite')."""
+    row = favorites_table().get_item(
+        Key={"userId": claims_and_roles["tokens"][0], "fav": favorite_sort_key(database_id, asset_id)},
+        ProjectionExpression="userId, fav").get("Item")
+    return bool(row)
+
+
 def get_asset_metrics(event, enforcer, database_id, asset_id):
     asset = _get_asset(database_id, asset_id)
     denied = _authorize_asset(event, enforcer, asset, database_id, asset_id)
@@ -109,7 +119,8 @@ def get_asset_metrics(event, enforcer, database_id, asset_id):
     actors = _may_see_actors(enforcer, asset, database_id, asset_id)
     body = AssetMetricsResponseModel(
         databaseId=database_id, assetId=asset_id,
-        metrics=serialize_entity_metrics(item, ENTITY_ASSET, include_actors=actors))
+        metrics=serialize_entity_metrics(item, ENTITY_ASSET, include_actors=actors),
+        isFavorite=_is_favorite(database_id, asset_id))
     log_action(event, "metricsRead", database_id=database_id, asset_id=asset_id, item_count=1)
     return success(body=body.dict())
 

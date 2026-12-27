@@ -872,9 +872,12 @@ Returns the usage counters of one asset, keyed by metric id: `dl` (downloads), `
         "ul": { "count": 2, "lastAt": "2026-12-20T08:00:00.000Z" },
         "wf": { "count": 1, "lastAt": "2026-12-20T08:05:00.000Z" },
         "fav": { "count": 0 }
-    }
+    },
+    "isFavorite": false
 }
 ```
+
+`isFavorite` tells whether the calling user has favorited the asset. It comes from the caller's own favorite row only and never reveals who else favorited the asset (only the `fav` count does). A failed read of that row answers `500`, never `false`.
 
 `GET /database/{databaseId}/assets/{assetId}/metrics/files` lists the per-file rows (`dl` and `dlViewer`), one page at a time.
 

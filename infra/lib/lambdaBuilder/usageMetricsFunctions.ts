@@ -246,7 +246,8 @@ export function grantUsageMetricsRead(
 
 /**
  * The usage metrics read service (`GET .../metrics` and `.../metrics/files`): reads the asset row
- * for Tier 2 and the usage metrics table, and reads the paging token secret. It never writes.
+ * for Tier 2 and the usage metrics table, reads the caller's own favorites row (GetItem only, for the
+ * `isFavorite` flag) and reads the paging token secret. It never writes.
  */
 export function buildUsageMetricsServiceFunction(
     scope: Construct,
@@ -277,6 +278,8 @@ export function buildUsageMetricsServiceFunction(
     });
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
     grantUsageMetricsRead(fun, storageResources);
+    // The caller's own favorite flag on the asset metrics response: one GetItem, no write.
+    storageResources.dynamo.userFavoritesStorageTable.grant(fun, "dynamodb:GetItem");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);

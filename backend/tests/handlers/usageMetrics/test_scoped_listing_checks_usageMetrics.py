@@ -24,6 +24,10 @@ def _service(monkeypatch):
     table.get_item.return_value = {}
     table.query.return_value = {"Items": []}
     monkeypatch.setattr(module, "metrics_table", lambda: table)
+    # The caller's own favorites row: the harness refuses every real AWS call.
+    favorites = MagicMock()
+    favorites.get_item.return_value = {}
+    monkeypatch.setattr(module, "favorites_table", lambda: favorites)
     # The harness's stored record, in the pass's record form, for the ids the handler asks for.
     monkeypatch.setattr(module, "_get_asset", lambda database_id, asset_id: stored_reader(database_id, asset_id))
     return module
