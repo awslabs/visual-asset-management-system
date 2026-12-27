@@ -197,7 +197,8 @@ original name, category, specified pipelines, and triggers intact.
 Manage a workflow's triggers. A `fileUpload` trigger fires the workflow automatically when a matching
 file is uploaded. An `uploadSession` trigger fires it once when an [upload session](upload-sessions.md)
 completes, with the files that landed. The `uploadSession` trigger exists only on a deployment with
-upload sessions enabled.
+upload sessions enabled: with `app.uploadSessions.enabled` off, `trigger set -t uploadSession` is refused with a
+message that names the setting. A trigger stored earlier can still be listed, shown and deleted.
 
 ```bash
 # List / get

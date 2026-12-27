@@ -1136,6 +1136,19 @@ class TestSystemWorkflowSurface:
         assert message in result.output
         assert self.TRIGGER_HINT not in result.output
 
+    def test_trigger_set_shows_the_refusal_of_an_upload_session_trigger_while_sessions_are_off(
+            self, cli_runner, generic_command_mocks):
+        message = ("The uploadSession trigger needs upload sessions, which are turned off on this deployment "
+                   "(app.uploadSessions.enabled is false).")
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.side_effect = (
+                InvalidWorkflowTriggerDataError(message))
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'db1', '-w', 'wf1', '-t', 'uploadSession', '--enable'])
+        assert result.exit_code != 0
+        assert "app.uploadSessions.enabled" in " ".join(result.output.split())
+        assert self.TRIGGER_HINT not in result.output
+
     def test_trigger_set_on_an_archived_workflow_shows_the_refusal_without_the_hint(
             self, cli_runner, generic_command_mocks):
         message = "Workflow is archived and cannot have a trigger set. Restore the workflow first."
