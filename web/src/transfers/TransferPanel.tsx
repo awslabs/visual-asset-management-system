@@ -17,7 +17,7 @@ import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
 import { StorageBlockedNotice } from "./StorageNotice";
 import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
 import { DOWNLOAD_STATE_COPY, useDownloadSnapshot, type DownloadSnapshot } from "./downloads";
-import { useTransferSnapshot, useTransfersLoadState } from "./index";
+import { refreshRemoteSessions, useTransferSnapshot, useTransfersLoadState } from "./index";
 import { TransferSnapshot } from "./types";
 
 /**
@@ -124,6 +124,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
         };
         document.addEventListener("keydown", onKey);
         ref.current?.focus();
+        void refreshRemoteSessions();
         return () => document.removeEventListener("keydown", onKey);
     }, [open, onClose]);
 
@@ -147,8 +148,11 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     const rateLine = [
         `${aggregate.percent}%`,
         `${formatBytes(aggregate.done)} of ${formatBytes(aggregate.total)}`,
-        aggregate.speed ? formatRate(aggregate.speed) : null,
-        aggregate.etaSeconds !== null ? `${formatEta(aggregate.etaSeconds)} left` : null,
+        aggregate.offline ? PANEL_COPY.offlineRate : null,
+        !aggregate.offline && aggregate.speed ? formatRate(aggregate.speed) : null,
+        !aggregate.offline && aggregate.etaSeconds !== null
+            ? `${formatEta(aggregate.etaSeconds)} left`
+            : null,
     ]
         .filter(Boolean)
         .join(" · ");

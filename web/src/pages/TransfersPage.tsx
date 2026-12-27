@@ -22,6 +22,7 @@ import { StorageBlockedNotice } from "../transfers/StorageNotice";
 import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import {
     initTransfers,
+    refreshRemoteSessions,
     uploadSessionsEnabled,
     useTransferSnapshot,
     useTransfersLoadState,
@@ -55,7 +56,9 @@ function UploadsSegment() {
     const snapshot = useTransferSnapshot();
     const loadState = useTransfersLoadState();
     useEffect(() => {
-        void initTransfers().catch(() => undefined);
+        void initTransfers()
+            .then(() => refreshRemoteSessions())
+            .catch(() => undefined);
     }, []);
     return (
         <div className="flex flex-col gap-3">

@@ -26,6 +26,8 @@ const mockEngine = {
     reselect: jest.fn(),
     finishWithoutFailed: jest.fn(),
     uploadAgain: jest.fn(),
+    startAgain: jest.fn().mockResolvedValue("queued"),
+    adoptRemote: jest.fn(),
 };
 const mockHandleStore = {
     get: jest.fn(async () => undefined as any),
@@ -38,6 +40,7 @@ jest.mock("./index", () => {
     const { StreamScheduler: Scheduler } = jest.requireActual("./scheduler");
     const sharedScheduler = new Scheduler(2);
     return {
+        refreshRemoteSessions: jest.fn().mockResolvedValue(undefined),
         getTransferEngine: () => mockEngine,
         useTransferSnapshot: () => mockSnapshot,
         getHandleStore: () => mockHandleStore,
@@ -240,6 +243,41 @@ describe("TransferPanel", () => {
         mockSnapshot = buildSnapshot([item("active")]);
         render(<TransferPanel open={false} onClose={() => undefined} />);
         expect(screen.queryByTestId("transfer-panel")).toBeNull();
+    });
+});
+
+describe("TransferPanel rate while offline", () => {
+    afterEach(() => jest.useRealTimers());
+
+    it("shows Offline and no speed or time left while an upload waits for the connection", () => {
+        jest.useFakeTimers();
+        const at = (done: number, state: TransferState) => {
+            mockSnapshot = buildSnapshot([
+                item(state, {
+                    files: [
+                        {
+                            relativeKey: "a.bin",
+                            sizeBytes: 100_000_000,
+                            lastModified: 1,
+                            state: "uploading",
+                            partsDone: 0,
+                            bytesDone: done,
+                        },
+                    ],
+                }),
+            ]);
+        };
+        at(10_000_000, "active");
+        const view = render(<TransferPanel open onClose={() => undefined} />);
+        jest.advanceTimersByTime(3000);
+        at(40_000_000, "active");
+        view.rerender(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-aggregate").textContent).toMatch(/left/);
+        at(40_000_000, "offline");
+        view.rerender(<TransferPanel open onClose={() => undefined} />);
+        const text = screen.getByTestId("transfer-aggregate").textContent!;
+        expect(text).toContain("Offline");
+        expect(text).not.toMatch(/left|\/s/);
     });
 });
 
@@ -678,5 +716,89 @@ describe("downloads in the panel and the Transfers button (#2938)", () => {
         start("x.bin");
         rerender(<TransferPanel open onClose={() => undefined} />);
         await waitFor(() => expect(screen.queryByTestId("transfer-empty")).toBeNull());
+    });
+});
+
+describe("TransferPanel session started elsewhere (S2-M2)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        sessionStorage.clear();
+        __resetDownloadQueueForTests();
+    });
+
+    const remoteItem = (over: Partial<TransferItem> = {}) =>
+        item("needsFiles", {
+            id: "remote-s9",
+            files: [],
+            expiresAt: Date.parse("2027-01-02T10:00:00Z"),
+            remote: { fileCount: 5, filesDone: 2, totalBytes: 2048 },
+            ...over,
+        });
+
+    it("reads Started on another device, with counts and expiry, and offers Choose files to continue", () => {
+        mockSnapshot = buildSnapshot([remoteItem()]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const row = document.querySelector('[data-transfer-state="needsFiles"]')!;
+        expect(row.textContent).toContain("Started on another device");
+        expect(row.textContent).toContain("5 files");
+        expect(row.textContent).toContain("2 of 5 files on the server");
+        expect(row.textContent).toContain("Expires");
+        expect(
+            within(row as HTMLElement).getByRole("button", { name: "Choose files to continue" })
+        ).toBeEnabled();
+    });
+
+    it("turns the choice off from the API's canResume and leaves Cancel to canAbort", async () => {
+        mockSnapshot = buildSnapshot([remoteItem({ canResume: false, canAbort: true })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const choose = screen.getByRole("button", { name: "Choose files to continue" });
+        expect(isDisabled(choose)).toBe(true);
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Cancel" }));
+        expect(mockEngine.cancel).toHaveBeenCalledWith("remote-s9");
+    });
+
+    it("reads the session's files, then matches the chosen file by its path", async () => {
+        const row = remoteItem();
+        mockSnapshot = buildSnapshot([row]);
+        mockEngine.adoptRemote.mockResolvedValue({
+            ...row,
+            remote: undefined,
+            files: [
+                {
+                    relativeKey: "dir/b.bin",
+                    sizeBytes: 3,
+                    lastModified: 0,
+                    state: "pending",
+                    partsDone: 0,
+                    bytesDone: 0,
+                },
+            ],
+        });
+        const { container } = render(<TransferPanel open onClose={() => undefined} />);
+        const input = container.querySelector('input[type="file"]:not([webkitdirectory])')!;
+        const file = new File(["abc"], "b.bin");
+        Object.defineProperty(file, "webkitRelativePath", { value: "dir/b.bin" });
+        fireEvent.change(input, { target: { files: [file] } });
+        await waitFor(() => expect(mockEngine.reselect).toHaveBeenCalled());
+        const [id, sources] = mockEngine.reselect.mock.calls[0];
+        expect(id).toBe("remote-s9");
+        expect(sources.map((s: any) => s.relativeKey)).toEqual(["dir/b.bin"]);
+    });
+});
+
+describe("TransferPanel expired row (S2-L10)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        sessionStorage.clear();
+        __resetDownloadQueueForTests();
+    });
+
+    it("offers Start again and Dismiss", async () => {
+        mockSnapshot = buildSnapshot([item("expired", { canResume: false, canAbort: false })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+        expect(mockEngine.startAgain).toHaveBeenCalledWith("i-expired");
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
     });
 });

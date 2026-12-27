@@ -23,6 +23,8 @@ export interface AggregateProgress {
     speed: number | null;
     /** Seconds left at that speed, or null. */
     etaSeconds: number | null;
+    /** True while an unfinished upload waits for the connection: no speed or time left is shown. */
+    offline: boolean;
 }
 
 /** Totals over the unfinished transfers, with a speed and time left averaged over a short window. */
@@ -33,8 +35,10 @@ export function useAggregateProgress(
     const totals = useMemo(() => {
         let done = 0;
         let total = 0;
+        let offline = false;
         for (const item of snapshot.items) {
             if (TERMINAL_STATES.includes(item.state)) continue;
+            if (item.state === "offline") offline = true;
             const bytes = itemBytes(item);
             done += bytes.done;
             total += bytes.total;
@@ -42,7 +46,7 @@ export function useAggregateProgress(
         // The downloads the queue tracks count in the same total (#2938).
         done += downloads?.openBytesDone ?? 0;
         total += downloads?.openBytesTotal ?? 0;
-        return { done, total };
+        return { done, total, offline };
     }, [snapshot, downloads]);
     const samples = useRef<{ at: number; done: number }[]>([]);
     const [rate, setRate] = useState<{ speed: number | null; etaSeconds: number | null }>({
@@ -53,6 +57,12 @@ export function useAggregateProgress(
     useEffect(() => {
         const now = Date.now();
         const list = samples.current;
+        // Offline: the old rate is stale. Show none and start the window over when the link returns.
+        if (totals.offline) {
+            list.length = 0;
+            setRate({ speed: null, etaSeconds: null });
+            return;
+        }
         // A drop means a transfer left the unfinished set or restarted: start the window over.
         if (list.length && totals.done < list[list.length - 1].done) list.length = 0;
         list.push({ at: now, done: totals.done });
