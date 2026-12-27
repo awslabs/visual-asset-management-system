@@ -165,6 +165,18 @@ export const PANEL_COPY = {
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",
     noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
+    remote: {
+        label: "Started on another device",
+        detail:
+            "This upload was started in the command line or in another browser. Choose the same files or folder to continue it; only the files the server is missing are sent.",
+        choose: "Choose files to continue",
+        chooseFolder: "Choose a folder to continue",
+        expires: (when: string) => `Expires ${when}`,
+        filesSent: (done: number, total: number) => `${done} of ${total} files on the server`,
+        unreadable: "The files of this upload could not be read. Try again.",
+    },
+    startAgain: "Start again",
+    chooseFiles: "Choose files",
     toast: {
         succeeded: "Upload complete",
         failed: "Upload failed",

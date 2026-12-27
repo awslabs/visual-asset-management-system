@@ -11,7 +11,7 @@ import UploadsList from "../features/transfers/components/UploadsList";
 import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
 import { StorageBlockedNotice } from "./StorageNotice";
 import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
-import { useTransferSnapshot, useTransfersLoadState } from "./index";
+import { refreshRemoteSessions, useTransferSnapshot, useTransfersLoadState } from "./index";
 import { TransferSnapshot } from "./types";
 
 /**
@@ -96,6 +96,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
         };
         document.addEventListener("keydown", onKey);
         ref.current?.focus();
+        void refreshRemoteSessions();
         return () => document.removeEventListener("keydown", onKey);
     }, [open, onClose]);
 
