@@ -753,7 +753,7 @@ export default function QueryBuilder({
                 </Box>
             )}
 
-            <div>
+            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <Button
                     variant="primary"
                     onClick={() => onSubmit(formToRequest(form, tables, Date.now()).request)}
@@ -762,7 +762,13 @@ export default function QueryBuilder({
                 >
                     Run
                 </Button>
-            </div>
+                {/* The reason Run is greyed, in view as well as in the button's tooltip. */}
+                {runReason !== undefined && !running && (
+                    <Box color="text-body-secondary" data-testid="data-catalog-run-reason">
+                        {runReason}
+                    </Box>
+                )}
+            </SpaceBetween>
         </SpaceBetween>
     );
 }
