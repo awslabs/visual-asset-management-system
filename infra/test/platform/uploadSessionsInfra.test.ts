@@ -250,6 +250,36 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
         );
     });
 
+    test("the finaliser queue name stays within 80 characters for any base stack name and is stable", () => {
+        const nameFor = (base: string) =>
+            uploadSessionFinaliserQueueName(
+                buildTemplateConfig(name, (c) => {
+                    c.app.baseStackName = base;
+                })
+            );
+        const shortest = nameFor("a");
+        const longA = nameFor("x".repeat(60) + "-a");
+        const longB = nameFor("x".repeat(60) + "-b");
+        for (const queueName of [shortest, longA, longB]) {
+            expect(queueName.length).toBeLessThanOrEqual(80);
+            expect(queueName).toMatch(/^[A-Za-z0-9_-]+-uploadSessionFinaliser$/);
+        }
+        // Two long names that share the readable prefix still differ (the hash covers the full name).
+        expect(longA).not.toBe(longB);
+        expect(nameFor("x".repeat(60) + "-a")).toBe(longA);
+    });
+
+    test("a very long baseStackName synthesizes a finaliser queue with a bounded name", () => {
+        const longSynth = synthTemplate(name, {
+            mutate: (c) => {
+                c.app.baseStackName = "long-base-stack-name-".repeat(4) + "end";
+            },
+            mutateKey: "upload-sessions-long-base-name",
+        });
+        const main = queuesByLogicalPrefix(longSynth, "UploadSessionFinaliserQueue")[0];
+        expect(main.properties.QueueName.length).toBeLessThanOrEqual(80);
+    });
+
     test("the finaliser queue, its dead-letter queue and the cleanup dead-letter queue exist", () => {
         const [main, dlq, cleanupDlq] = QUEUE_PREFIXES.map((p) => queuesByLogicalPrefix(synth, p));
         expect([main.length, dlq.length, cleanupDlq.length]).toEqual([1, 1, 1]);
