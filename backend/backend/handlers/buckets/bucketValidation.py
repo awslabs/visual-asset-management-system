@@ -11,10 +11,12 @@ run being this one: a newer run requested meanwhile wins, and an older run's res
 Enabling the registration (``PUT /buckets/{bucketId}`` ``status active``) needs ``state passed`` for the
 row's current settings (``settingsHash``) within 24 hours.
 
-Every check is ``{check, result: pass|fail|warn, reason}`` with a fixed, generic reason: no bucket policy,
+Every check is ``{check, result: pass|fail|warn|notRun, reason}`` with a fixed, generic reason: no bucket policy,
 key policy, CORS or object content and no S3 error text is ever written or logged. A reason for a call the
 bucket policy refused names the statements of the registration's access policy that allow it and where to
-find that policy (``_refused``); any other error answers ``RETRY``. A ``warn`` does not fail the run. Every Amazon S3 call sends ``ExpectedBucketOwner`` = the deployment account, so a bucket of
+find that policy (``_refused``); any other error answers ``RETRY``. A ``warn`` does not fail the run, and a
+check that did not run because an earlier one failed answers ``notRun`` (reason ``NOT_RUN``); only ``fail``
+fails the run or counts as a failure. Every Amazon S3 call sends ``ExpectedBucketOwner`` = the deployment account, so a bucket of
 another account is refused by Amazon S3 itself.
 
 Checks (spec 6), in order:
@@ -53,8 +55,11 @@ Checks (spec 6), in order:
                          aside), read with ``s3:GetBucketPolicy``, which the generated statements give this
                          function's role. A warning, never a failure.
 
-A test object is written only when ``ownerAndRegion``, ``layout`` and ``location`` passed; the checks
-that need it are otherwise failed as not run. Access: this function holds no Amazon S3 permission of its
+A test object is written only when ``ownerAndRegion``, ``layout`` and ``location`` passed and the bucket's
+Object Lock configuration sets no default retention (with one, ``probeReadWrite`` fails with
+``PROBE_OBJECT_LOCK`` and nothing is written); the checks that need it otherwise answer ``notRun``. An
+``encryption`` default that is a customer managed key the registration does not name fails
+(``ENCRYPTION_UNNAMED_KEY``): the access policy would have no key-policy statements. Access: this function holds no Amazon S3 permission of its
 own; it reaches a bucket only through the bucket policy that admits the deployment's access tags (on its
 role) and its role ARN (the bucket inspect actions). The result is audited as ``bucketValidationRun``
 (system action, on behalf of the user who requested the run).
@@ -131,6 +136,9 @@ _BUCKET_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA
 PASS = "pass"
 FAIL = "fail"
 WARN = "warn"
+# A check that did not run because an earlier check failed (reason NOT_RUN). Only FAIL fails a run or counts as
+# a failure; a check answers NOT_RUN_RESULT only after a FAIL, so a run's outcome is the same as with FAIL.
+NOT_RUN_RESULT = "notRun"
 STATE_RUNNING = "running"
 STATE_PASSED = "passed"
 STATE_FAILED = "failed"
@@ -190,6 +198,10 @@ VERSIONING_DENIED = _refused("The bucket policy does not let this deployment rea
 ENCRYPTION_PASS = "Default encryption is set"
 ENCRYPTION_NONE = "The bucket has no default encryption"
 ENCRYPTION_KEY = "The bucket's default encryption does not use the KMS key the registration names"
+# The bucket encrypts with a customer managed key and the registration names none, so the access policy has no
+# key-policy statements and every write would be refused. `{key}` is the key id (or alias) only, never an ARN.
+ENCRYPTION_UNNAMED_KEY = ("The bucket encrypts with KMS key {key}. Add it as the registration's KMS key (Edit "
+                          "settings) so the access policy includes the key-policy statements.")
 ENCRYPTION_DENIED = _refused("The bucket policy does not let this deployment read the encryption setting",
                              INSPECT_STATEMENT)
 PUBLIC_PASS = "The bucket policy does not make the bucket public"
@@ -205,11 +217,16 @@ LAYOUT_DENIED = _refused("The bucket policy does not let this deployment list ob
                          "its VamsList statement in the bucket policy")
 PROBE_PASS = "A test object was written, read, listed and removed"
 PROBE_WRITE = _refused("This deployment could not write a test object under the prefix",
-                       "its VamsWriteObjects and VamsList statements in the bucket policy and, when the registration "
-                       "names a KMS key, its VamsKeyWrite statement in the key policy")
+                       "its VamsWriteObjects and VamsList statements in the bucket policy and, when the bucket's "
+                       "default encryption is a customer managed key, its VamsKeyWrite statement in that key's "
+                       "policy (the access policy has it when the registration names the key)")
 PROBE_READ = _refused("This deployment could not read the test object back",
-                      "its VamsReadObjects statement in the bucket policy and, when the registration names a KMS "
-                      "key, its VamsKeyRead statement in the key policy")
+                      "its VamsReadObjects statement in the bucket policy and, when the bucket's default "
+                      "encryption is a customer managed key, its VamsKeyRead statement in that key's policy (the "
+                      "access policy has it when the registration names the key)")
+# A default retention would keep the test object (and every later run's) until it ends; nothing is written.
+PROBE_OBJECT_LOCK = ("Object Lock default retention is on; VAMS cannot remove its test object, so this bucket "
+                     "cannot be validated")
 PROBE_MISMATCH = "The test object read back differs from the one written"
 PROBE_LIST = _refused("This deployment could not list the test object under the prefix",
                       "its VamsList statement in the bucket policy")
@@ -410,6 +427,23 @@ def _key_matches(configured: str, declared_arn: str) -> bool:
     return configured == declared_arn or (bool(configured) and declared_arn.endswith(":key/" + configured))
 
 
+# The AWS managed key of Amazon S3 as a default encryption names it (or names no key at all).
+_AWS_MANAGED_S3_KEY = re.compile(r"^(arn:[a-z-]+:kms:[a-z0-9-]+:\d{12}:)?alias/aws/s3$")
+_KEY_ID_SHOWN = re.compile(r"^[A-Za-z0-9/_-]{1,256}$")
+
+
+def _customer_managed_key_id(configured: Any) -> Optional[str]:
+    """The key id (or alias name) of a default encryption key that is not the AWS managed `aws/s3` key; None
+    for no key or the AWS managed one. An ARN is shown as its key part only, so no account id is answered."""
+    configured = str(configured or "").strip()
+    if not configured or _AWS_MANAGED_S3_KEY.match(configured):
+        return None
+    shown = configured.split(":", 5)[5] if configured.startswith("arn:") and configured.count(":") >= 5 \
+        else configured
+    shown = shown[len("key/"):] if shown.startswith("key/") else shown
+    return shown if _KEY_ID_SHOWN.match(shown) else "(not shown)"
+
+
 def check_encryption(s3, bucket: str, declared_key_arn: str) -> Dict[str, str]:
     try:
         response = s3.get_bucket_encryption(Bucket=bucket, ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
@@ -422,11 +456,17 @@ def check_encryption(s3, bucket: str, declared_key_arn: str) -> Dict[str, str]:
     defaults = [default for default in defaults if default.get("SSEAlgorithm")]
     if not defaults:
         return _entry(CHECK_ENCRYPTION, FAIL, ENCRYPTION_NONE)
+    default = defaults[0]
     if declared_key_arn:
-        default = defaults[0]
         if not str(default.get("SSEAlgorithm")).startswith("aws:kms") \
                 or not _key_matches(default.get("KMSMasterKeyID"), declared_key_arn):
             return _entry(CHECK_ENCRYPTION, FAIL, ENCRYPTION_KEY)
+    elif str(default.get("SSEAlgorithm")).startswith("aws:kms"):
+        # A customer managed key the registration does not name: the access policy has no key-policy
+        # statements for it, so the deployment's writes would be refused.
+        key_id = _customer_managed_key_id(default.get("KMSMasterKeyID"))
+        if key_id is not None:
+            return _entry(CHECK_ENCRYPTION, FAIL, ENCRYPTION_UNNAMED_KEY.format(key=key_id))
     return _entry(CHECK_ENCRYPTION, PASS, ENCRYPTION_PASS)
 
 
@@ -479,6 +519,21 @@ def check_layout(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
     if first is not None:
         return _entry(CHECK_LAYOUT, FAIL, LAYOUT_NOT_EMPTY)
     return _entry(CHECK_LAYOUT, PASS, LAYOUT_EMPTY)
+
+
+def object_lock_default_retention(s3, bucket: str) -> bool:
+    """Whether the bucket's Object Lock configuration sets a default retention (governance or compliance): a
+    test object written there could not be removed until the retention ends. No configuration, a refused read
+    or any other error answers False, so the run goes on as without the read."""
+    try:
+        response = s3.get_object_lock_configuration(Bucket=bucket, ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
+    except ClientError as error:
+        if _error_code(error) != "ObjectLockConfigurationNotFoundError":
+            logger.info(f"The Object Lock configuration could not be read ({_error_code(error) or 'error'})")
+        return False
+    configuration = response.get("ObjectLockConfiguration") or {}
+    retention = (configuration.get("Rule") or {}).get("DefaultRetention") or {}
+    return configuration.get("ObjectLockEnabled") == "Enabled" and bool(retention.get("Mode"))
 
 
 def write_probe(s3, bucket: str, probe_key: str) -> Tuple[Dict[str, str], bool]:
@@ -761,12 +816,11 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
     if results[CHECK_OWNER]["result"] != PASS:
         # Every other check but `location` (the table only) reads or writes the bucket, and none can tell
         # anything while the bucket is missing, belongs to another account, is in another Region or
-        # refuses this deployment: each says it was not run, never "try again". The advisory checks keep
-        # their `warn`, which never fails a run.
+        # refuses this deployment: each answers `notRun` (the advisory checks too), never "try again".
         results[CHECK_LOCATION] = check_location(row, bucket_rows)
         for check in CHECK_ORDER:
             if check not in results:
-                results[check] = _entry(check, WARN if check in ADVISORY_CHECKS else FAIL, NOT_RUN)
+                results[check] = _entry(check, NOT_RUN_RESULT, NOT_RUN)
         return [results[check] for check in CHECK_ORDER]
     results[CHECK_VERSIONING] = check_versioning(s3, bucket)
     results[CHECK_ENCRYPTION] = check_encryption(s3, bucket, str(row.get("bucketKmsKeyArn") or ""))
@@ -779,22 +833,24 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
     probe_written = False
     canary_attempted = False
     try:
-        if may_write:
+        if may_write and object_lock_default_retention(s3, bucket):
+            results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, PROBE_OBJECT_LOCK)
+        elif may_write:
             probe_attempted = True
             results[CHECK_PROBE], probe_written = write_probe(s3, bucket, probe_key)
         else:
-            results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, NOT_RUN)
+            results[CHECK_PROBE] = _entry(CHECK_PROBE, NOT_RUN_RESULT, NOT_RUN)
         probe_present = results[CHECK_PROBE]["result"] == PASS
         results[CHECK_PREFIX_SCOPE] = (check_prefix_scope(s3, bucket, row) if results[CHECK_OWNER]["result"] == PASS
-                                       else _entry(CHECK_PREFIX_SCOPE, FAIL, NOT_RUN))
+                                       else _entry(CHECK_PREFIX_SCOPE, NOT_RUN_RESULT, NOT_RUN))
         canary_attempted = probe_present
         results[CHECK_CANARY] = (check_canary(bucket, region, probe_key, run_id, canary_key) if probe_present
-                                 else _entry(CHECK_CANARY, FAIL, NOT_RUN))
+                                 else _entry(CHECK_CANARY, NOT_RUN_RESULT, NOT_RUN))
         eventbridge, refusal = _eventbridge_on(s3, bucket)
         if refusal is not None:
             results[CHECK_EVENTS] = refusal
         elif not probe_present:
-            results[CHECK_EVENTS] = _entry(CHECK_EVENTS, FAIL, NOT_RUN)
+            results[CHECK_EVENTS] = _entry(CHECK_EVENTS, NOT_RUN_RESULT, NOT_RUN)
         elif wait_for_probe_event(members, run_id):
             results[CHECK_EVENTS] = _entry(CHECK_EVENTS, PASS, EVENTS_PASS)
         else:

@@ -100,6 +100,8 @@ class FakeS3:
         self.logging = settings.get("logging", {"LoggingEnabled": {"TargetBucket": "logs", "TargetPrefix": "x/"}})
         # The bucket policy text: by default the statements VAMS generates for the registration, and more.
         self.policy = settings.get("policy", generated_policy_text())
+        # The Object Lock configuration (GetObjectLockConfiguration's ObjectLockConfiguration); None: none set.
+        self.object_lock = settings.get("object_lock")
         self.errors = dict(settings.get("errors", {}))
         self.on_put = settings.get("on_put")
         self.versions = {}  # key -> [{"VersionId", "Body", "marker"}]
@@ -156,6 +158,12 @@ class FakeS3:
     def get_bucket_logging(self, **kw):
         self._call("get_bucket_logging", kw)
         return dict(self.logging)
+
+    def get_object_lock_configuration(self, **kw):
+        self._call("get_object_lock_configuration", kw)
+        if self.object_lock is None:
+            raise _client_error("ObjectLockConfigurationNotFoundError", 404)
+        return {"ObjectLockConfiguration": self.object_lock}
 
     def get_bucket_policy(self, **kw):
         self._call("get_bucket_policy", kw)
@@ -581,7 +589,8 @@ class TestLayoutAndOrder:
     def test_every_check_that_needs_the_bucket_is_not_run_after_the_owner_check_fails(self, settings,
                                                                                        owner_reason):
         """A missing bucket, another owner or another Region: no check tells the user to try again
-        something that cannot pass; each says it was not run, and the bucket is not called again."""
+        something that cannot pass; each answers notRun (the advisory checks too, never counted as a
+        failure), and the bucket is not called again."""
         with run_world(FakeS3(**settings)) as (run, table, s3, canary, audit, clock):
             _ready(table)
             answer = run()
@@ -592,9 +601,11 @@ class TestLayoutAndOrder:
         for check in validation.CHECK_ORDER:
             if check in ("ownerAndRegion", "location"):
                 continue
-            expected = "warn" if check in ("accessLogging", "bucketPolicy") else "fail"
-            assert checks[check] == {"check": check, "result": expected, "reason": validation.NOT_RUN}, check
+            assert checks[check] == {"check": check, "result": "notRun", "reason": validation.NOT_RUN}, check
         assert s3.ops() == ["get_bucket_location"] and canary.calls == []
+        # Only the real failure counts, in the stored result and in the audit record.
+        assert [c["check"] for c in checks.values() if c["result"] == "fail"] == ["ownerAndRegion"]
+        assert audit.call_args.kwargs["details"]["failedChecks"] == ["ownerAndRegion"]
 
 
 @pytest.mark.unit
@@ -1278,13 +1289,15 @@ class TestARefusedCallNamesTheStatementItNeeds:
         assert validation.PROBE_WRITE == (
             "This deployment could not write a test object under the prefix; apply the registration's access "
             "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsWriteObjects "
-            "and VamsList statements in the bucket policy and, when the registration names a KMS key, its "
-            "VamsKeyWrite statement in the key policy")
+            "and VamsList statements in the bucket policy and, when the bucket's default encryption is a customer "
+            "managed key, its VamsKeyWrite statement in that key's policy (the access policy has it when the "
+            "registration names the key)")
         assert validation.PROBE_READ == (
             "This deployment could not read the test object back; apply the registration's access policy "
             "(Access policy in Bucket Management, or vamscli bucket access-policy): its VamsReadObjects statement "
-            "in the bucket policy and, when the registration names a KMS key, its VamsKeyRead statement in the "
-            "key policy")
+            "in the bucket policy and, when the bucket's default encryption is a customer managed key, its "
+            "VamsKeyRead statement in that key's policy (the access policy has it when the registration names "
+            "the key)")
         assert validation.PROBE_LIST == (
             "This deployment could not list the test object under the prefix; apply the registration's access "
             "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsList statement "
@@ -1336,3 +1349,143 @@ class TestBucketPolicyAdvisory:
     def test_the_reason_never_carries_the_policy(self):
         _answer, check, _s3 = self._run(policy=json.dumps({"Statement": [{"Sid": "SecretSid", "Effect": "Deny"}]}))
         assert "SecretSid" not in json.dumps(check)
+
+
+@pytest.mark.unit
+class TestNotRunIsNotAFailure:
+    """A check that did not run because an earlier check failed answers `notRun` with the NOT_RUN reason; only
+    `fail` counts as a failure (the run's state, `failedChecks` in the audit record)."""
+
+    def test_a_refused_write_leaves_the_checks_that_need_the_test_object_not_run(self):
+        with run_world(FakeS3(errors={"put_object": DENIED})) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        assert answer["state"] == "failed"
+        assert checks["probeReadWrite"]["result"] == "fail"
+        for check in ("canaryDenied", "events"):
+            assert checks[check] == {"check": check, "result": "notRun", "reason": validation.NOT_RUN}
+        assert [c["check"] for c in checks.values() if c["result"] == "fail"] == ["probeReadWrite"]
+        assert audit.call_args.kwargs["details"]["failedChecks"] == ["probeReadWrite"]
+
+    def test_a_failed_layout_leaves_the_test_object_not_run(self):
+        s3 = FakeS3()
+        s3.seed(PREFIX + "asset-1/model.glb")
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        assert answer["state"] == "failed" and checks["layout"]["result"] == "fail"
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "notRun",
+                                            "reason": validation.NOT_RUN}
+        assert "put_object" not in s3.ops()
+        assert audit.call_args.kwargs["details"]["failedChecks"] == ["layout"]
+
+    def test_not_run_is_never_written_without_a_failure_before_it(self):
+        """The run's outcome does not change: every notRun follows a fail."""
+        for settings in ({}, {"errors": {"put_object": DENIED}}, {"location": "eu-west-1"}):
+            with run_world(FakeS3(**settings)) as (run, table, s3, canary, audit, clock):
+                _ready(table)
+                answer = run()
+                checks = list(_checks(_stored(table)).values())
+            if any(c["result"] == "notRun" for c in checks):
+                assert answer["state"] == "failed"
+                first_not_run = next(i for i, c in enumerate(checks) if c["result"] == "notRun")
+                assert any(c["result"] == "fail" for c in checks[:first_not_run]) or \
+                    checks[0]["result"] == "fail"
+            assert {c["result"] for c in checks} <= {"pass", "fail", "warn", "notRun"}
+
+
+def _kms_default(key_id=None, algorithm="aws:kms"):
+    default = {"SSEAlgorithm": algorithm}
+    if key_id is not None:
+        default["KMSMasterKeyID"] = key_id
+    return [{"ApplyServerSideEncryptionByDefault": default}]
+
+
+@pytest.mark.unit
+class TestACustomerManagedKeyTheRegistrationDoesNotName:
+    KEY_ID = "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+
+    def _encryption(self, encryption, **attributes):
+        with run_world(FakeS3(encryption=encryption)) as (run, table, s3, canary, audit, clock):
+            _ready(table, **attributes)
+            answer = run()
+            checks = _checks(_stored(table))
+        return answer, checks["encryption"]
+
+    @pytest.mark.parametrize("configured", [KMS_KEY, "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab",
+                                            "key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"])
+    @pytest.mark.parametrize("algorithm", ["aws:kms", "aws:kms:dsse"])
+    def test_fails_encryption_and_names_the_key_id_only(self, configured, algorithm):
+        answer, check = self._encryption(_kms_default(configured, algorithm))
+        assert answer["state"] == "failed"
+        assert check == {"check": "encryption", "result": "fail",
+                         "reason": validation.ENCRYPTION_UNNAMED_KEY.format(key=self.KEY_ID)}
+        assert DEPLOYMENT_ACCOUNT not in check["reason"] and "arn:" not in check["reason"]
+        assert check["reason"] == (
+            f"The bucket encrypts with KMS key {self.KEY_ID}. Add it as the registration's KMS key (Edit settings) "
+            "so the access policy includes the key-policy statements.")
+
+    def test_an_alias_is_named_without_its_arn(self):
+        _answer, check = self._encryption(_kms_default(f"arn:aws:kms:us-east-1:{DEPLOYMENT_ACCOUNT}:alias/team"))
+        assert check["reason"] == validation.ENCRYPTION_UNNAMED_KEY.format(key="alias/team")
+
+    def test_a_key_text_that_is_not_a_key_id_is_not_shown(self):
+        _answer, check = self._encryption(_kms_default("key with spaces <b>"))
+        assert check["reason"] == validation.ENCRYPTION_UNNAMED_KEY.format(key="(not shown)")
+
+    @pytest.mark.parametrize("encryption", [
+        _kms_default(None), _kms_default("alias/aws/s3"),
+        _kms_default(f"arn:aws:kms:us-east-1:{DEPLOYMENT_ACCOUNT}:alias/aws/s3"),
+        [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]])
+    def test_the_aws_managed_key_and_sse_s3_pass(self, encryption):
+        _answer, check = self._encryption(encryption)
+        assert check == {"check": "encryption", "result": "pass", "reason": validation.ENCRYPTION_PASS}
+
+    def test_the_named_key_passes_as_before(self):
+        _answer, check = self._encryption(_kms_default(KMS_KEY), bucketKmsKeyArn=KMS_KEY)
+        assert check["result"] == "pass"
+
+
+@pytest.mark.unit
+class TestObjectLockDefaultRetention:
+    LOCKED = {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 1}}}
+
+    def _run(self, s3):
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        return answer, checks, s3
+
+    @pytest.mark.parametrize("mode", ["GOVERNANCE", "COMPLIANCE"])
+    def test_a_default_retention_fails_the_probe_and_writes_nothing(self, mode):
+        lock = {"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": mode, "Years": 1}}}
+        answer, checks, s3 = self._run(FakeS3(object_lock=lock))
+        assert answer["state"] == "failed"
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "fail",
+                                            "reason": validation.PROBE_OBJECT_LOCK}
+        assert validation.PROBE_OBJECT_LOCK == ("Object Lock default retention is on; VAMS cannot remove its test "
+                                                "object, so this bucket cannot be validated")
+        assert not {"put_object", "delete_object"} & set(s3.ops())
+        assert checks["canaryDenied"]["result"] == checks["events"]["result"] == "notRun"
+        # The read names the bucket owner, as every call does.
+        [(_op, kwargs)] = [c for c in s3.calls if c[0] == "get_object_lock_configuration"]
+        assert kwargs == {"Bucket": BUCKET, "ExpectedBucketOwner": DEPLOYMENT_ACCOUNT}
+
+    @pytest.mark.parametrize("settings", [
+        {"object_lock": {"ObjectLockEnabled": "Enabled"}},
+        {"object_lock": None},
+        {"errors": {"get_object_lock_configuration": DENIED}},
+        {"errors": {"get_object_lock_configuration": _client_error("SlowDown", 503)}},
+    ])
+    def test_without_a_default_retention_or_a_readable_configuration_the_run_is_as_before(self, settings):
+        answer, checks, s3 = self._run(FakeS3(**settings))
+        assert answer["state"] == "passed"
+        assert checks["probeReadWrite"]["result"] == "pass" and "put_object" in s3.ops()
+
+    def test_the_read_is_allowed_by_the_inspect_statement(self):
+        assert "s3:GetBucketObjectLockConfiguration" in bap.VALIDATION_INSPECT_ACTIONS
+        inspect = [st for st in generated_statements() if st["Sid"].startswith("VamsValidationInspect")]
+        assert inspect and all("s3:GetBucketObjectLockConfiguration" in st["Action"] for st in inspect)

@@ -87,10 +87,11 @@ OBJECT_READ_ACTIONS = ("s3:GetObject", "s3:GetObjectTagging", "s3:GetObjectVersi
 OBJECT_WRITE_ACTIONS = ("s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion",
                         "s3:ListMultipartUploadParts", "s3:PutObject", "s3:PutObjectTagging",
                         "s3:PutObjectVersionTagging")
-# What the validation function reads of the bucket (spec checks 1, 2, 3, 4, 9, 10 and 12).
+# What the validation function reads of the bucket (spec checks 1, 2, 3, 4, 9, 10 and 12, and the Object Lock
+# configuration it reads before the test object is written).
 VALIDATION_INSPECT_ACTIONS = ("s3:GetBucketCORS", "s3:GetBucketLocation", "s3:GetBucketLogging",
-                              "s3:GetBucketNotification", "s3:GetBucketPolicy", "s3:GetBucketPolicyStatus",
-                              "s3:GetBucketVersioning", "s3:GetEncryptionConfiguration")
+                              "s3:GetBucketNotification", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy",
+                              "s3:GetBucketPolicyStatus", "s3:GetBucketVersioning", "s3:GetEncryptionConfiguration")
 # What the hourly rules reconcile reads: whether the bucket still sends events to EventBridge.
 RULES_INSPECT_ACTIONS = ("s3:GetBucketNotification",)
 KMS_READ_ACTIONS = ("kms:Decrypt",)

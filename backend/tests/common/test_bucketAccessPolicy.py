@@ -432,6 +432,7 @@ SUPPORTED_SERVICE_KEYS = {
     "s3:GetBucketCORS": S3_COMMON,
     "s3:GetBucketLogging": S3_COMMON,
     "s3:GetBucketNotification": S3_COMMON,
+    "s3:GetBucketObjectLockConfiguration": S3_COMMON,
     "s3:GetBucketPolicy": S3_COMMON,
     "s3:GetBucketPolicyStatus": S3_COMMON,
     "s3:GetBucketVersioning": S3_COMMON,
