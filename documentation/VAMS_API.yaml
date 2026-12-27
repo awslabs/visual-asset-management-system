@@ -16847,12 +16847,19 @@ components:
                     nullable: true
                     enum:
                         - dataFilesAtAssetRoot
-                    description: "Set only when the catalog is `ready`, no table beyond `file_index` formed and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`) sit directly at the asset root. A file at the asset root never forms a table; put data files in a sub-folder."
+                        - dataFilesSkipped
+                        - noLiveFiles
+                    description: "Set only when the catalog is `ready` and no table beyond `file_index` formed, from the first 1,000 objects of the asset's folder. `dataFilesAtAssetRoot`: data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`) sit directly at the asset root, where a file never forms a table; put them in a folder under the asset. `dataFilesSkipped`: data files sit in folders the catalog reads, but the last run skipped them (an empty, truncated, unreadable or unsupported file); the catalog report of the run in `lastCatalogExecutionId` names each file and its reason. `noLiveFiles`: the asset has no live file outside `catalog/`, for example when every file is archived. Null otherwise."
                 rootDataFileCount:
                     type: integer
                     nullable: true
                     maximum: 1000
-                    description: "The number of data files directly at the asset root when `noTableReason` is set (counted in the first 1,000 root entries); otherwise null."
+                    description: "The number of data files directly at the asset root when `noTableReason` is `dataFilesAtAssetRoot` (counted in the first 1,000 objects of the asset's folder); otherwise null."
+                folderDataFileCount:
+                    type: integer
+                    nullable: true
+                    maximum: 1000
+                    description: "The number of data files in folders the catalog reads (not `catalog/` and not a folder whose name starts with `_` or `.`) when `noTableReason` is `dataFilesAtAssetRoot` or `dataFilesSkipped` (counted in the first 1,000 objects of the asset's folder); otherwise null."
         DataCatalogColumn:
             type: object
             properties:
