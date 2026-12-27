@@ -37,6 +37,19 @@ The details pane is the top section and displays the asset's core properties alo
 | **Version selector**     | A dropdown showing all versions. Select a version to view the asset at that point in time. When viewing a historical version, file operations become read-only. |
 | **Database**             | Shown in the breadcrumb trail.                                                                                                                                  |
 
+### Usage and Favorites
+
+With usage metrics on (`app.usageMetrics.enabled`, on by default), the details pane also shows how the asset is used and lets you mark it as a favorite. Nothing in this section shows, and the page asks for none of it, when the deployment turns usage metrics off.
+
+<!-- SCREENSHOT TO ADD: /img/asset_usage_favorites_<date>.png - asset detail page, details pane with the star beside Delete and the Usage block under the property columns -->
+
+| Element         | Description                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Star**        | A toggle button beside **Delete** that adds the asset to, or removes it from, your own favorites, with the number of people who favorited the asset beside it. The star fills when the asset is your favorite and the button name says so (for example "Remove Widget from your favorites"). The star changes at once and returns if the change is refused.                                                   |
+| **Usage block** | **Downloads** (with the number of files delivered), **Viewer downloads**, **Uploads**, **Workflow runs**, **Favorites**, and the dates of the **Last download**, **Last viewed**, **Last upload** and **Last workflow run**. A date that has not happened shows a dash. The name of the user who acted last appears only when the API returns it for your role, which is a role that may also edit the asset. |
+
+**Last viewed** is the last time a viewer read one of the asset's files. A viewer read counts once as a viewer download for each user and file in a short window, and a thumbnail or preview never counts. If the usage cannot be read, the block says usage metrics are not available instead of showing zeros. If the star cannot be changed, a message says why: you reached the limit of favorites (5000 by default), many people changed favorites at once and you should try again in a moment, or favorites are turned off on this deployment. Archived assets show neither the star nor the usage block.
+
 ### Action Buttons
 
 The buttons follow what your role may do. **Edit**, **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. They are decided for this asset and its database, so a role allowed to update the assets of one database only is offered **Edit** there. A rule on the asset's name, type or tags cannot be decided that way: for a role with such a rule, **Edit** follows the role's route permissions alone, so it can be disabled for an asset the role may update, or enabled for one it may not. When the API refuses a save, the update asset modal stays open and shows the reason. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
@@ -199,6 +212,12 @@ The left panel displays a hierarchical directory tree:
 
 ![File Manager tab showing the tab strip, directory tree and File Operations menu](/img/file_manager_operations_20261207_v2.7.png)
 
+### File Usage in the File Tree
+
+With usage metrics on, each file in the tree has a small information button after its name. Select it, or focus it and press Enter, to open a popover with the file's downloads, viewer downloads, last download and last viewed. The tree itself shows no counts, so a long list stays readable, and selecting the button does not select the file.
+
+<!-- SCREENSHOT TO ADD: /img/file_manager_usage_popover_<date>.png - file manager with the usage popover open on a file -->
+
 ### File Details Panel
 
 **Automation > Execute Workflow** is disabled, with the reason, when your role may not run workflows. When the asset's details cannot be loaded, the panel shows an error and hides the export actions, because it cannot tell whether the asset is distributable. The **Show archived files** and **Filter for non-included** toggles under the file tree wrap onto two lines in a narrow panel.
@@ -215,6 +234,7 @@ When you select a file in the tree, the right panel displays:
 | **Last modified**  | The date and time the file was last modified.                                                                                                                                                                                                                                                                                                                                                               |
 | **Archive status** | Whether the file is currently archived.                                                                                                                                                                                                                                                                                                                                                                     |
 | **Change source**  | How the current version was created (for example **Upload**, **Workflow Execution**, or **File Copy**) and the user it is attributed to. When a workflow execution wrote the version, a **View execution** link opens that execution's quick view beside the page; its **Open full details** link leads to the execution detail page. The link appears only when you are allowed to view execution details. |
+| **Usage**          | With usage metrics on, the file's **Downloads**, **Viewer downloads**, **Last download** and **Last viewed** (the last time a viewer read the file), and who acted last when the API returns it for your role. A dash with the label "Usage not available" shows when none were returned.                                                                                                                   |
 | **Preview**        | If the file has a preview image, it is displayed inline.                                                                                                                                                                                                                                                                                                                                                    |
 | **Actions**        | Contextual action buttons based on the file state.                                                                                                                                                                                                                                                                                                                                                          |
 

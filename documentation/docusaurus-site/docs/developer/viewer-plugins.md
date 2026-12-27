@@ -105,6 +105,8 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
                     versionId: versionId || "",
                     assetVersionId,
                     downloadType: "assetFile",
+                    // Required: a viewer read is counted as a viewer download, never as a normal one.
+                    downloadContext: "viewer",
                 });
                 if (response !== false && Array.isArray(response) && response[0] !== false) {
                     // Use response[1] as the presigned URL
@@ -131,6 +133,8 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
 
 export default MyViewerComponent;
 ```
+
+A viewer names why it reads a file. `downloadContext` is a required field of `downloadAsset`: a viewer sends `"viewer"`, which the usage metrics count as a viewer download (once per user and file in a short window) and never as a normal download. Viewers that stream build the URL with `buildFileStreamUrl` or read through `fetchPresignedFile` (`visualizerPlugin/core/presignedFetch.ts`), which send it. Thumbnails and previews send `"preview"` (never counted), and only a real download action sends `"standard"`. A call without the field does not compile, and a test fails on one that bypasses the type.
 
 ### Step 2: Add to the Manifest
 

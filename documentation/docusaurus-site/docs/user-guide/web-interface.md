@@ -62,11 +62,19 @@ The **Default Bucket and Prefix** field lists the buckets the API returns for th
 
 Each database record displays the following information:
 
-| Column                | Description                                                                    |
-| --------------------- | ------------------------------------------------------------------------------ |
-| **Database Name**     | The unique identifier for the database.                                        |
-| **Description**       | A human-readable description of the database's purpose.                        |
-| **Total Asset Count** | The number of active assets in the database, including assets you cannot open. |
+| Column                                                                    | Description                                                                                                                                                 |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Database Name**                                                         | The unique identifier for the database.                                                                                                                     |
+| **Description**                                                           | A human-readable description of the database's purpose.                                                                                                     |
+| **Total Asset Count**                                                     | The number of active assets in the database, including assets you cannot open.                                                                              |
+| **Downloads**                                                             | With usage metrics on: how many downloads were made from the database. Shown by default.                                                                    |
+| **Uploads**                                                               | With usage metrics on: how many uploads were made to the database. Shown by default.                                                                        |
+| **Favorites**                                                             | With usage metrics on: how many favorites the database's assets hold in total. Shown by default.                                                            |
+| **Viewer downloads**, **Last download**, **Last viewed**, **Last upload** | With usage metrics on: offered in the column preferences, not shown by default. **Last viewed** is the last time a viewer read one of the database's files. |
+
+A database whose usage could not be read shows a dash, with the label "Usage not available", never a zero. Each usage column sorts like the others. With the usage columns on, the table may scroll inside its own box on a narrow screen; use the column preferences to hide columns you do not need.
+
+<!-- SCREENSHOT TO RETAKE: /img/database_page_20261109_v2.7.png - the database list now has Downloads, Uploads and Favorites columns when usage metrics are on -->
 
 ---
 
@@ -123,18 +131,19 @@ A breadcrumb trail at the top of the page shows your current location in the hie
 
 The details pane displays the asset's core properties and provides action buttons.
 
-| Element                           | Description                                                                                                                                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Asset Name**                    | The display name of the asset, shown as the container header.                                                                               |
-| **Preview thumbnail**             | If a preview image exists, a clickable thumbnail is displayed. Select it to open a larger preview modal.                                    |
-| **Asset Id**                      | The unique identifier assigned to the asset.                                                                                                |
-| **Description**                   | The asset's description text.                                                                                                               |
-| **Type / Distributable**          | The asset type (file extension or "folder" for multi-file assets) and whether downloads are enabled. An info tooltip explains these fields. |
-| **Tags**                          | Any tags applied to the asset.                                                                                                              |
-| **Version selector**              | A dropdown to switch between asset versions. The current (latest) version is selected by default.                                           |
-| **Delete button**                 | Opens the asset deletion dialog (archive or permanent delete).                                                                              |
-| **Edit button**                   | Opens the update asset modal to modify name, description, type, distributable status, and tags.                                             |
-| **Subscribe / Subscribed button** | Toggle notification subscription for this asset's version change events.                                                                    |
+| Element                           | Description                                                                                                                                                                                                                                                |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Asset Name**                    | The display name of the asset, shown as the container header.                                                                                                                                                                                              |
+| **Preview thumbnail**             | If a preview image exists, a clickable thumbnail is displayed. Select it to open a larger preview modal.                                                                                                                                                   |
+| **Asset Id**                      | The unique identifier assigned to the asset.                                                                                                                                                                                                               |
+| **Description**                   | The asset's description text.                                                                                                                                                                                                                              |
+| **Type / Distributable**          | The asset type (file extension or "folder" for multi-file assets) and whether downloads are enabled. An info tooltip explains these fields.                                                                                                                |
+| **Tags**                          | Any tags applied to the asset.                                                                                                                                                                                                                             |
+| **Version selector**              | A dropdown to switch between asset versions. The current (latest) version is selected by default.                                                                                                                                                          |
+| **Star and usage**                | With usage metrics on: a star that adds or removes the asset from your favorites, and counts of downloads, viewer downloads, uploads, workflow runs and favorites with the last dates. See [Usage and Favorites](asset-management.md#usage-and-favorites). |
+| **Delete button**                 | Opens the asset deletion dialog (archive or permanent delete).                                                                                                                                                                                             |
+| **Edit button**                   | Opens the update asset modal to modify name, description, type, distributable status, and tags.                                                                                                                                                            |
+| **Subscribe / Subscribed button** | Toggle notification subscription for this asset's version change events.                                                                                                                                                                                   |
 
 ### Tabbed Container
 
