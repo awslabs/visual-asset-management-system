@@ -17,6 +17,7 @@ from tests.handlers.auth.scopedChecksHarness import assert_case, cases_for, stor
 
 
 def _service(monkeypatch):
+    monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
     module = service_tests._load()
     # The counters table answers "no row"; the harness refuses every real AWS call.
     table = MagicMock()

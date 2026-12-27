@@ -51,6 +51,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Added:**
 
 -   **Download counters** — The file download, bulk download, stream, zip archive URL and asset export with URLs add to per-file, asset and database download counters when a URL is issued; thumbnails, previews, HEAD requests, failed requests, workflow reads and resumed requests are not counted, and viewer and stream reads count once per user and file in a 10-minute window (issue #3103)
+-   **Older clients and usage counters** — A web app tab opened before the upgrade and a VAMS CLI older than this release send no `downloadContext`, so their preview, thumbnail and viewer fetches count as standard downloads until the page is reloaded and the CLI is updated. (issue #3103)
 
 -   **Usage metrics API** — `GET /database/{databaseId}/assets/{assetId}/metrics` and `.../metrics/files` return an asset's usage counters and per-file counters, and `includeMetrics=true` on `GET /database` and the asset file list adds them to each item (issue #3103)
 

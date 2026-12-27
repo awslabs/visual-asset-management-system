@@ -6081,7 +6081,10 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
         log_action(event, "fileList", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
                    item_count=len(response.items),
                    request_parameters={**query_params, "showArchived": show_archived})
-        return success(body=response.dict())
+        if str(query_params.get('includeMetrics', 'false')).lower() == 'true':
+            return success(body=response.dict())
+        # No `metrics` key on file items unless the listing asked for them (null means unreadable).
+        return success(body=response.dict(exclude={'items': {'__all__': {'metrics'}}}))
     
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")

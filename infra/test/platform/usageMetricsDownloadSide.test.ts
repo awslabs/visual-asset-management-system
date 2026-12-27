@@ -174,3 +174,19 @@ describe("routes", () => {
         expect(pairs.has("GET /favorites")).toBe(false);
     });
 });
+
+describe("the metrics read service follows the switch", () => {
+    test.each([true, false])("switch %s: the service env says so", (enabled) => {
+        const s = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                c.app.usageMetrics.enabled = enabled;
+            },
+            mutateKey: `metrics-service-switch-${enabled}`,
+        });
+        const found = byHandler(s, SERVICE_HANDLER);
+        expect(found).toHaveLength(1);
+        expect(found[0].properties.Environment.Variables.USAGE_METRICS_ENABLED).toBe(
+            enabled ? "true" : "false"
+        );
+    });
+});

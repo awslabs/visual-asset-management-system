@@ -297,7 +297,10 @@ export function buildUsageMetricsServiceFunction(
                 ? { subnets: subnets }
                 : undefined,
         // Table names resolve from SSM (VAMS_RESOURCE_PARAM_PREFIX).
-        environment: {},
+        environment: {
+            // With the switch off the routes answer 404 (backend `usage_metrics_enabled()`).
+            USAGE_METRICS_ENABLED: config.app.usageMetrics.enabled ? "true" : "false",
+        },
     });
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
     grantUsageMetricsRead(fun, storageResources);
