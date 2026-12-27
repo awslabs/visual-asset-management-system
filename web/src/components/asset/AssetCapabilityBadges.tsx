@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import React from "react";
 import Badge from "@cloudscape-design/components/badge";
 import Box from "@cloudscape-design/components/box";
 import Popover from "@cloudscape-design/components/popover";
@@ -12,6 +13,20 @@ import { CAPABILITY_NOT_AVAILABLE_TEXT } from "./AssetCapabilitiesControl";
 
 /** How many capability badges show beside the asset name before the rest fold into "+N". */
 export const MAX_INLINE_CAPABILITY_BADGES = 2;
+
+// Text a screen reader reads but the page does not show. An aria-label on a plain span is not announced
+// reliably (a span has no role), so the word "Capability" is real text, hidden from view.
+const VISUALLY_HIDDEN: React.CSSProperties = {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    padding: 0,
+    margin: -1,
+    overflow: "hidden",
+    clip: "rect(0, 0, 0, 0)",
+    whiteSpace: "nowrap",
+    border: 0,
+};
 
 export interface AssetCapabilityBadgesProps {
     /** The registry the API returned in /secure-config. */
@@ -45,7 +60,8 @@ export const AssetCapabilityBadges = ({ registry, selected }: AssetCapabilityBad
                 {inline.map((id) => (
                     <span key={id} data-testid={`capability-readonly-${id}`}>
                         <Badge color="blue">
-                            <span aria-label={`Capability: ${badgeText(id)}`}>{badgeText(id)}</span>
+                            <span style={VISUALLY_HIDDEN}>Capability: </span>
+                            {badgeText(id)}
                         </Badge>
                     </span>
                 ))}
