@@ -25,6 +25,8 @@ import {
     runtimeBucketRuleArn,
     runtimeBucketRuleNames,
     runtimeBucketRuleGroups,
+    runtimeBucketRuleNamePatterns,
+    runtimeBucketRulesEnvironment,
     runtimeBucketSentinelPattern,
 } from "../../helper/runtimeBucketRules";
 import { buildSqsBucketSyncFunction } from "../../lambdaBuilder/indexingFunctions";
@@ -238,24 +240,28 @@ export function buildRuntimeBucketIngest(
         });
     }
 
-    // The rules reconcile: rewrites every rule's pattern from the bucket table.
-    const groups = runtimeBucketRuleGroups(config);
-    const ruleArns = groups.flatMap((group) =>
-        [...group.created, ...group.deleted].map((name) =>
-            runtimeBucketRuleArn(stack, group.region, name)
+    // The rules reconcile: rewrites every rule's pattern from the bucket table. Its rule grant names, per
+    // Region, the pattern that matches exactly the deployment's rule names (runtimeBucketRuleNamePatterns),
+    // not one ARN per rule: at maxBuckets 250 with a few other Regions the per-rule list passed IAM's
+    // policy size limits.
+    const ruleArns = runtimeBucketRuleGroups(config).flatMap((group) =>
+        runtimeBucketRuleNamePatterns(config).map((pattern) =>
+            runtimeBucketRuleArn(stack, group.region, pattern)
         )
     );
+    // The function rebuilds the groups (every rule name) from the inputs the names are built from, so its
+    // environment stays small whatever maxBuckets and the number of Regions are.
     const rulesFunction = buildRuntimeBucketRulesFunction(
         scope,
         props.lambdaCommonBaseLayer,
         props.storageResources,
         config,
-        JSON.stringify(groups),
+        JSON.stringify(runtimeBucketRulesEnvironment(config)),
         ruleArns
     );
-    // The hourly run also reports active run-time buckets whose EventBridge setting is off; it reads each
-    // bucket's notification configuration through the bucket policy that admits the read tag.
-    tagRuntimeBucketAccess(rulesFunction.role, "read", config);
+    // No access tag: the hourly run reads each active bucket's notification configuration through the
+    // generated bucket policy's VamsRulesInspect statement, which names this function's role by its ARN
+    // (backend common/bucketAccessPolicy.py); it reads no object.
     // Its name under the deployment's resource-name prefix, for callers that do not take it as an
     // environment variable. Created here, as the reindexer names are in the search stack, because this
     // stack builds before the resource-name stack materializes the registry.

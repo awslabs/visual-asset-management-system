@@ -397,9 +397,14 @@ export const RUNTIME_BUCKET_RULES_FUNCTION_ENV = "RUNTIME_BUCKET_RULES_FUNCTION_
  *
  * - Reserved concurrency 1: runs are serialized, so two rebuilds never interleave (each reads the table
  *   again, so the last one wins), and an invoke storm cannot take the account's concurrency.
- * - `events:DescribeRule` and `events:PutRule` on the fixed rule ARNs of every Region only; `dynamodb:Scan`
- *   on the bucket table only. No grant on any bucket: it reads a bucket's notification configuration
- *   through the bucket policy that admits the deployment's read tag (the caller tags the role).
+ * - `events:DescribeRule` and `events:PutRule` on the deployment's rules of every Region only (one ARN per
+ *   Region whose rule-name pattern matches exactly those rule names, so the grant does not grow with
+ *   maxBuckets); `dynamodb:Scan`
+ *   on the bucket table only. No grant on any bucket and no access tag: it reads a bucket's notification
+ *   configuration through the generated bucket policy's `VamsRulesInspect` statement, which names this
+ *   role by its ARN, and reads no object.
+ * - `RUNTIME_BUCKET_RULES` carries the inputs of the rule names and the Regions
+ *   (`runtimeBucketRulesEnvironment`), not the names: the function rebuilds them.
  * - Outside the VPC whatever useForAllLambdas says (an exception to the Lambda builder rule, listed in
  *   infra/CLAUDE.md): it calls the EventBridge API in every Region of
  *   app.assetBuckets.runtimeRegistration.regions, and the VPC builder creates an EventBridge interface

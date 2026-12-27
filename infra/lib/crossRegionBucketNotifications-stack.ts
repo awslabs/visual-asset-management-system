@@ -27,6 +27,7 @@ import {
     RuntimeBucketRuleKind,
     runtimeBucketOtherRegions,
     runtimeBucketRuleArn,
+    runtimeBucketRuleNamePatterns,
     runtimeBucketRuleNames,
     runtimeBucketSentinelPattern,
 } from "./helper/runtimeBucketRules";
@@ -268,7 +269,8 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
      * writes the bucket names), each sending its events to the deployment Region's default event bus. There
      * the deployment Region's rules, which also list this Region's buckets, send them to the run-time
      * queues. The forwarding role trusts only the EventBridge service acting for these rules of this
-     * account (aws:SourceAccount, aws:SourceArn) and may only put events on that one bus.
+     * account (aws:SourceAccount, and aws:SourceArn matching exactly the deployment's rule names in this
+     * Region) and may only put events on that one bus.
      */
     private buildRuntimeBucketRules(config: Config.Config): void {
         const busArn = this.formatArn({
@@ -285,11 +287,14 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
         const role = new iam.Role(this, "RuntimeBucketEventsForwardRole", {
             description:
                 "VAMS: forwards the Amazon S3 events of buckets registered at run time in this Region to the deployment Region's default event bus",
+            // One ArnLike value that matches exactly this deployment's rule names in this Region and
+            // account (runtimeBucketRuleNamePatterns), not one ARN per rule: at maxBuckets 250 the
+            // per-rule list passed IAM's 2,048-character trust policy limit.
             assumedBy: new iam.PrincipalWithConditions(Service("EVENTS").Principal, {
                 StringEquals: { "aws:SourceAccount": this.account },
-                ArnEquals: {
-                    "aws:SourceArn": ruleNames.map(({ name }) =>
-                        runtimeBucketRuleArn(this, this.region, name)
+                ArnLike: {
+                    "aws:SourceArn": runtimeBucketRuleNamePatterns(config).map((pattern) =>
+                        runtimeBucketRuleArn(this, this.region, pattern)
                     ),
                 },
             }),

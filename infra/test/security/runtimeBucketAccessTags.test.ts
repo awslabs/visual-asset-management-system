@@ -68,8 +68,10 @@ const WRITERS: Array<[RegExp, string]> = [
 const RUNTIME_FUNCTIONS: Array<[RegExp, "read" | "readWrite"]> = [
     [/^bucketValidationServiceRole$/, "readWrite"],
     [/^sqsBucketSync(created|deleted)runtimeServiceRole$/, "readWrite"],
-    [/^runtimeBucketRulesServiceRole$/, "read"],
 ];
+/** The rules reconcile reads a bucket's notification setting through the bucket policy's VamsRulesInspect
+ * statement, which names its role by ARN; it reads no object, so it carries no access tag. */
+const RULES_RECONCILE_ROLE = /^runtimeBucketRulesServiceRole$/;
 
 /** Roles that reach a configured asset bucket and get no access tag on purpose. */
 const EXEMPT: Array<[RegExp, string]> = [
@@ -354,6 +356,16 @@ describe.each(CELLS.filter((c) => c.on))("switch on: $name", (cell) => {
                 ]);
             }
         }
+    });
+
+    test("the rules reconcile carries no access tag", () => {
+        const found = rows.filter((r) => RULES_RECONCILE_ROLE.test(r.stem));
+        expect(found).toHaveLength(1);
+        expect([found[0].tags[READ], found[0].tags[WRITE], found[0].reaches]).toEqual([
+            undefined,
+            undefined,
+            false,
+        ]);
     });
 
     if (cell.everything) {

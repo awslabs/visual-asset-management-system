@@ -20,19 +20,22 @@ on the function), so two rebuilds never interleave; each reads the table again, 
 hourly run (an EventBridge `Scheduled Event`, or `{"checkNotifications": true}`) also reports each active
 run-time row whose bucket no longer sends events to EventBridge (`GetBucketNotificationConfiguration` with
 `ExpectedBucketOwner`): a log line and a count, no write. This function reaches a run-time bucket only
-through the bucket policy that admits the deployment's read tag (no identity grant on every bucket), so a
-refused read (`AccessDenied`) is its own outcome: counted as `notificationUnreadable` and logged as a
-bucket policy that does not admit the deployment, never reported as a missing EventBridge setting.
+through the generated bucket policy's `VamsRulesInspect` statement, which names this function's role by its
+ARN (no identity grant on any bucket, no access tag, no object read), so a refused read (`AccessDenied`) is
+its own outcome: counted as `notificationUnreadable` and logged as a bucket policy that does not admit the
+deployment, never reported as a missing EventBridge setting.
 
 Environment:
-- `RUNTIME_BUCKET_RULES`: JSON list of rule groups, one per Region that holds rules:
-  `[{"region": "<rules' Region>", "bucketRegions": ["<Region of the buckets listed>", ...],
-     "created": ["<rule name>", ...], "deleted": ["<rule name>", ...]}]` (`created` and `deleted` of equal
-  length, rule pair i listing the i-th group of RULE_BUCKET_LIMIT names).
+- `RUNTIME_BUCKET_RULES`: JSON object with the inputs the rule names are built from and the Regions that
+  hold rules: `{"ruleNameBase": "<name>-<baseStackName>", "pairs": <rule pairs per Region>,
+  "regions": ["<deployment Region>", "<other Region>", ...]}`. `rule_groups` rebuilds every rule name with
+  `rule_name`, the twin of the CDK's `runtimeBucketRuleName` (infra/lib/helper/runtimeBucketRules.ts; both
+  are pinned against one list of names), so the variable does not grow with the number of rules.
 - `DEPLOYMENT_ACCOUNT_ID`: the bucket owner every S3 call names.
 - the S3 asset buckets table name (common.resourceNames).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -87,41 +90,56 @@ ACCESS_DENIED_CODES = ("AccessDenied", "AccessDeniedException", "403")
 
 # An AWS Region name, the shape models/buckets.py REGION_PATTERN accepts.
 _REGION = re.compile(r"^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$")
+RULE_NAME_MAX = 64
 _RULE_NAME = re.compile(r"^[\.\-_A-Za-z0-9]{1,64}$")
+# The kind words of the rule names (both seven characters, so the names of one pair have one length).
+RULE_KIND_WORDS = {"created": "Created", "deleted": "Deleted"}
+# maxBuckets is at most 250 (infra RUNTIME_BUCKETS_MAX_LIMIT), so at most 10 pairs of RULE_BUCKET_LIMIT.
+MAX_RULE_PAIRS = 10
 
 
 class RulesConfigurationError(Exception):
     """RUNTIME_BUCKET_RULES is missing or not the documented shape."""
 
 
+def rule_name(rule_name_base: str, kind: str, index: int) -> str:
+    """The name of rule pair `index` of one kind (`created` or `deleted`): `<base>-rtBucketsCreated-<i>`; a
+    name past RULE_NAME_MAX characters keeps a hash of the base in its place. The twin of the CDK's
+    `runtimeBucketRuleNameFromBase`."""
+    suffix = f"-rtBuckets{RULE_KIND_WORDS[kind]}-{index}"
+    base = rule_name_base
+    if len(base) + len(suffix) > RULE_NAME_MAX:
+        digest = hashlib.sha256(base.encode("utf-8")).hexdigest()[:8]
+        base = f"{base[:RULE_NAME_MAX - len(suffix) - len(digest) - 1]}-{digest}"
+    return f"{base}{suffix}"
+
+
 def rule_groups(environ=None) -> List[Dict[str, Any]]:
-    """The rule groups of RUNTIME_BUCKET_RULES, checked. Raises RulesConfigurationError."""
+    """The rule groups RUNTIME_BUCKET_RULES stands for, rebuilt and checked: the deployment Region's group
+    (listing the buckets of every Region) first, then one per other Region (listing its own), each with
+    `pairs` names of each kind. Raises RulesConfigurationError."""
     environ = os.environ if environ is None else environ
     try:
-        groups = json.loads(environ.get("RUNTIME_BUCKET_RULES") or "")
+        value = json.loads(environ.get("RUNTIME_BUCKET_RULES") or "")
     except ValueError:
         raise RulesConfigurationError("RUNTIME_BUCKET_RULES is not JSON")
-    if not isinstance(groups, list) or not groups:
-        raise RulesConfigurationError("RUNTIME_BUCKET_RULES names no rule group")
-    checked = []
-    for group in groups:
-        if not isinstance(group, dict):
-            raise RulesConfigurationError("a rule group is not an object")
-        region = group.get("region")
-        bucket_regions = group.get("bucketRegions")
-        created, deleted = group.get("created"), group.get("deleted")
-        if not isinstance(region, str) or not _REGION.match(region):
-            raise RulesConfigurationError("a rule group names no valid Region")
-        if not isinstance(bucket_regions, list) or not bucket_regions or not all(
-                isinstance(r, str) and _REGION.match(r) for r in bucket_regions):
-            raise RulesConfigurationError(f"rule group {region} names no valid bucket Regions")
-        if not isinstance(created, list) or not isinstance(deleted, list) or not created \
-                or len(created) != len(deleted) or not all(
-                    isinstance(n, str) and _RULE_NAME.match(n) for n in created + deleted):
-            raise RulesConfigurationError(f"rule group {region} needs equal lists of valid rule names")
-        checked.append({"region": region, "bucketRegions": list(bucket_regions),
-                        "created": list(created), "deleted": list(deleted)})
-    return checked
+    if not isinstance(value, dict):
+        raise RulesConfigurationError("RUNTIME_BUCKET_RULES is not an object")
+    base, pairs, regions = value.get("ruleNameBase"), value.get("pairs"), value.get("regions")
+    if not isinstance(base, str) or not base:
+        raise RulesConfigurationError("RUNTIME_BUCKET_RULES names no rule name base")
+    if isinstance(pairs, bool) or not isinstance(pairs, int) or not 1 <= pairs <= MAX_RULE_PAIRS:
+        raise RulesConfigurationError(f"RUNTIME_BUCKET_RULES needs 1 to {MAX_RULE_PAIRS} rule pairs")
+    if not isinstance(regions, list) or not regions or not all(
+            isinstance(r, str) and _REGION.match(r) for r in regions) or len(set(regions)) != len(regions):
+        raise RulesConfigurationError("RUNTIME_BUCKET_RULES names no valid list of Regions")
+    names = {kind: [rule_name(base, kind, index) for index in range(pairs)] for kind in RULE_KIND_WORDS}
+    if not all(_RULE_NAME.match(name) for kind in names for name in names[kind]):
+        raise RulesConfigurationError("RUNTIME_BUCKET_RULES gives rule names that are not valid")
+    deployment_region, others = regions[0], regions[1:]
+    return [{"region": region, "bucketRegions": list(bucket_regions),
+             "created": list(names["created"]), "deleted": list(names["deleted"])}
+            for region, bucket_regions in [(deployment_region, regions)] + [(r, [r]) for r in others]]
 
 
 def event_pattern(detail_type: str, bucket_names: List[str]) -> Dict[str, Any]:
@@ -269,9 +287,9 @@ def buckets_without_events(rows: List[Dict[str, Any]], account_id: str) -> Tuple
             except ClientError as error:
                 code = error.response.get("Error", {}).get("Code")
                 if code in ACCESS_DENIED_CODES:
-                    # This function reaches a run-time bucket only through the bucket policy that admits
-                    # the deployment's read tag, so a refusal says that policy is missing or changed; it
-                    # says nothing about the bucket's EventBridge setting.
+                    # This function reaches a run-time bucket only through the bucket policy's
+                    # VamsRulesInspect statement, which names its role, so a refusal says that policy is
+                    # missing or changed; it says nothing about the bucket's EventBridge setting.
                     logger.warning(f"The event settings of a run-time bucket (registration {row.get('bucketId')}) "
                                    f"cannot be read: {code}. The bucket policy does not let this deployment "
                                    "read them; apply the registration's generated bucket policy again")

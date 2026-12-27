@@ -19,6 +19,7 @@ The buckets table, the rules and the buckets are moto resources (the table from 
 """
 
 import json
+import pathlib
 import re
 from unittest.mock import MagicMock, patch
 
@@ -36,12 +37,16 @@ HOME = "us-east-1"
 OTHER = "us-west-2"
 TABLE = "rules-buckets-table"
 SORT = "bucketName:baseAssetsPrefix"
+# The rules function's environment as the CDK writes it (runtimeBucketRulesEnvironment): the rule names are
+# rebuilt from the base and the pair count. Option (a) of the platform inventory: the deployment Region's
+# rules list every run-time bucket (the other Region's events are forwarded to its default bus); the other
+# Region's rules list its own.
+RULES_ENVIRONMENT = {"ruleNameBase": "rt", "pairs": 2, "regions": [HOME, OTHER]}
+C0, C1 = "rt-rtBucketsCreated-0", "rt-rtBucketsCreated-1"
+D0, D1 = "rt-rtBucketsDeleted-0", "rt-rtBucketsDeleted-1"
 GROUPS = [
-    # Option (a) of the platform inventory: the deployment Region's rules list every run-time bucket (the
-    # other Region's events are forwarded to its default bus); the other Region's rules list its own.
-    {"region": HOME, "bucketRegions": [HOME, OTHER], "created": ["rt-created-0", "rt-created-1"],
-     "deleted": ["rt-deleted-0", "rt-deleted-1"]},
-    {"region": OTHER, "bucketRegions": [OTHER], "created": ["rt-created-0"], "deleted": ["rt-deleted-0"]},
+    {"region": HOME, "bucketRegions": [HOME, OTHER], "created": [C0, C1], "deleted": [D0, D1]},
+    {"region": OTHER, "bucketRegions": [OTHER], "created": [C0, C1], "deleted": [D0, D1]},
 ]
 _BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]$")
 
@@ -83,7 +88,7 @@ def aws(monkeypatch):
                 client.put_rule(Name=name, EventPattern=json.dumps({"source": ["aws.s3"]}), State="ENABLED",
                                 Description="VAMS run-time bucket ingest")
             spies[group["region"]] = _Spy(client)
-        monkeypatch.setenv("RUNTIME_BUCKET_RULES", json.dumps(GROUPS))
+        monkeypatch.setenv("RUNTIME_BUCKET_RULES", json.dumps(RULES_ENVIRONMENT))
         monkeypatch.setenv("DEPLOYMENT_ACCOUNT_ID", ACCOUNT)
         monkeypatch.setenv("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", TABLE)
         with patch.object(rules, "dynamodb", resource), patch.object(rules, "_events_clients", spies), \
@@ -119,16 +124,16 @@ class TestThePatternsComeFromTheTable:
 
         summary = rules.lambda_handler({"reason": "register"}, None)
 
-        assert _names(spies, HOME, "rt-created-0") == ["rt-active", "rt-disabled", "rt-pending", "rt-west"]
-        assert _names(spies, HOME, "rt-deleted-0") == ["rt-active", "rt-disabled", "rt-pending", "rt-west"]
-        assert _pattern(spies, HOME, "rt-created-0") == {
+        assert _names(spies, HOME, C0) == ["rt-active", "rt-disabled", "rt-pending", "rt-west"]
+        assert _names(spies, HOME, D0) == ["rt-active", "rt-disabled", "rt-pending", "rt-west"]
+        assert _pattern(spies, HOME, C0) == {
             "source": ["aws.s3"], "detail-type": ["Object Created"],
             "detail": {"bucket": {"name": ["rt-active", "rt-disabled", "rt-pending", "rt-west"]}}}
-        assert _pattern(spies, HOME, "rt-deleted-0")["detail-type"] == ["Object Deleted"]
-        assert _names(spies, OTHER, "rt-created-0") == ["rt-west"]
+        assert _pattern(spies, HOME, D0)["detail-type"] == ["Object Deleted"]
+        assert _names(spies, OTHER, C0) == ["rt-west"]
         # The second pair of the deployment Region holds no bucket.
-        assert _names(spies, HOME, "rt-created-1") == [rules.SENTINEL_BUCKET_NAME]
-        assert summary["rules"] == 6 and summary["updated"] == 6
+        assert _names(spies, HOME, C1) == [rules.SENTINEL_BUCKET_NAME]
+        assert summary["rules"] == 8 and summary["updated"] == 8
 
     def test_an_empty_table_leaves_the_sentinel_in_every_rule(self, aws):
         _, spies = aws
@@ -149,13 +154,13 @@ class TestThePatternsComeFromTheTable:
         _put(table, _runtime("a", "rt-active", "disabled"))
         rules.lambda_handler({}, None)
         # Disabling changes no pattern, so no rule is written.
-        assert _names(spies, HOME, "rt-created-0") == ["rt-active"]
-        assert _names(spies, HOME, "rt-deleted-0") == ["rt-active"]
+        assert _names(spies, HOME, C0) == ["rt-active"]
+        assert _names(spies, HOME, D0) == ["rt-active"]
         assert sum(len(spy.puts) for spy in spies.values()) == writes
         # [control] Deleted (retired) leaves the patterns.
         _put(table, _runtime("a", "rt-active", "disabled", retired=True))
         rules.lambda_handler({}, None)
-        assert _names(spies, HOME, "rt-created-0") == [rules.SENTINEL_BUCKET_NAME]
+        assert _names(spies, HOME, C0) == [rules.SENTINEL_BUCKET_NAME]
 
     def test_the_listed_states_are_the_ones_bucket_sync_drops_or_processes(self):
         from common.bucketRegistrations import STATE_ACTIVE, STATE_DISABLED, STATE_PENDING
@@ -165,7 +170,7 @@ class TestThePatternsComeFromTheTable:
         _, spies = aws
         rules.lambda_handler({"reason": "register", "bucketName": "injected-bucket",
                               "detail": {"bucket": {"name": ["injected-bucket"]}}}, None)
-        assert _names(spies, HOME, "rt-created-0") == [rules.SENTINEL_BUCKET_NAME]
+        assert _names(spies, HOME, C0) == [rules.SENTINEL_BUCKET_NAME]
 
 
 @pytest.mark.unit
@@ -174,10 +179,10 @@ class TestCapacity:
         table, spies = aws
         _put(table, *[_runtime(f"id-{i:02d}", f"bucket-{i:02d}", "active") for i in range(30)])
         rules.lambda_handler({}, None)
-        first, second = _names(spies, HOME, "rt-created-0"), _names(spies, HOME, "rt-created-1")
+        first, second = _names(spies, HOME, C0), _names(spies, HOME, C1)
         assert len(first) == 25 and len(second) == 5
         assert sorted(first + second) == [f"bucket-{i:02d}" for i in range(30)]
-        assert _names(spies, HOME, "rt-deleted-1") == second
+        assert _names(spies, HOME, D1) == second
 
     def test_buckets_past_the_capacity_are_reported(self, aws, capsys):
         table, spies = aws
@@ -185,7 +190,7 @@ class TestCapacity:
         summary = rules.lambda_handler({}, None)
         assert summary[rules.REASON_OVER_CAPACITY] == 3
         assert '"Reason": "overCapacity"' in capsys.readouterr().out
-        assert len(_names(spies, HOME, "rt-created-1")) == 25
+        assert len(_names(spies, HOME, C1)) == 25
 
     def test_a_region_no_group_serves_is_reported(self, aws):
         table, _ = aws
@@ -200,12 +205,12 @@ class TestCapacity:
         _put(table, *[_runtime(f"id-{i:02d}", f"bucket-{i:02d}", "disabled" if i % 2 else "active")
                       for i in range(25)])
         summary = rules.lambda_handler({}, None)
-        names = _names(spies, HOME, "rt-created-0")
+        names = _names(spies, HOME, C0)
         assert names == [f"bucket-{i:02d}" for i in range(25)]
         assert summary.get(rules.REASON_OVER_CAPACITY, 0) == 0
-        assert _names(spies, HOME, "rt-created-1") == [rules.SENTINEL_BUCKET_NAME]
+        assert _names(spies, HOME, C1) == [rules.SENTINEL_BUCKET_NAME]
         same = rules.pattern_text(rules.event_pattern("Object Created", [f"bucket-{i:02d}" for i in range(25)]))
-        assert json.loads(spies[HOME].client.describe_rule(Name="rt-created-0")["EventPattern"]) == json.loads(same)
+        assert json.loads(spies[HOME].client.describe_rule(Name=C0)["EventPattern"]) == json.loads(same)
         assert len(same) <= rules.EVENT_PATTERN_MAX_CHARS
 
     def test_the_longest_legal_names_fit_the_pattern_limit(self):
@@ -231,23 +236,23 @@ class TestTheRulesAreWrittenOnlyWhenTheyChange:
 
     def test_a_write_keeps_the_rules_state_description_and_bus(self, aws):
         table, spies = aws
-        spies[HOME].client.disable_rule(Name="rt-created-0")
+        spies[HOME].client.disable_rule(Name=C0)
         _put(table, _runtime("a", "rt-active", "active"))
         rules.lambda_handler({}, None)
-        [put] = [p for p in spies[HOME].puts if p["Name"] == "rt-created-0"]
+        [put] = [p for p in spies[HOME].puts if p["Name"] == C0]
         assert (put["State"], put["Description"], put["EventBusName"]) == (
             "DISABLED", "VAMS run-time bucket ingest", "default")
-        assert spies[HOME].client.describe_rule(Name="rt-created-0")["State"] == "DISABLED"
+        assert spies[HOME].client.describe_rule(Name=C0)["State"] == "DISABLED"
 
     def test_a_missing_rule_is_reported_and_not_created(self, aws):
         table, spies = aws
-        spies[OTHER].client.delete_rule(Name="rt-deleted-0")
+        spies[OTHER].client.delete_rule(Name=D0)
         _put(table, _runtime("w", "rt-west", "active", region=OTHER))
         summary = rules.lambda_handler({}, None)
         assert summary["missing"] == 1
-        assert [p["Name"] for p in spies[OTHER].puts] == ["rt-created-0"]
+        assert [p["Name"] for p in spies[OTHER].puts] == [C0, C1, D1]
         with pytest.raises(ClientError):
-            spies[OTHER].client.describe_rule(Name="rt-deleted-0")
+            spies[OTHER].client.describe_rule(Name=D0)
 
 
 @pytest.mark.unit
@@ -330,10 +335,17 @@ class TestTheHourlyRun:
 class TestTheRuleConfiguration:
     @pytest.mark.parametrize("value", [
         "", "not json", "[]", "{}",
-        json.dumps([{"region": "us-east-1", "bucketRegions": ["us-east-1"], "created": ["a"], "deleted": []}]),
-        json.dumps([{"region": "US-EAST-1", "bucketRegions": ["us-east-1"], "created": ["a"], "deleted": ["b"]}]),
-        json.dumps([{"region": "us-east-1", "bucketRegions": [], "created": ["a"], "deleted": ["b"]}]),
-        json.dumps([{"region": "us-east-1", "bucketRegions": ["us-east-1"], "created": ["a b"], "deleted": ["b"]}]),
+        # The shape before the variable carried the inputs of the names (a list of groups).
+        json.dumps([{"region": "us-east-1", "bucketRegions": ["us-east-1"], "created": ["a"], "deleted": ["b"]}]),
+        json.dumps({"ruleNameBase": "", "pairs": 1, "regions": ["us-east-1"]}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": 0, "regions": ["us-east-1"]}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": 11, "regions": ["us-east-1"]}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": True, "regions": ["us-east-1"]}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": "2", "regions": ["us-east-1"]}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": 1, "regions": []}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": 1, "regions": ["US-EAST-1"]}),
+        json.dumps({"ruleNameBase": "vams-x", "pairs": 1, "regions": ["us-east-1", "us-east-1"]}),
+        json.dumps({"ruleNameBase": "vams x", "pairs": 1, "regions": ["us-east-1"]}),
     ])
     def test_a_configuration_that_is_not_the_documented_shape_is_refused(self, value):
         with pytest.raises(rules.RulesConfigurationError):
@@ -342,8 +354,42 @@ class TestTheRuleConfiguration:
     @pytest.mark.parametrize("region", ["us-gov-west-1", "eusc-de-east-1", "ap-southeast-5"])
     def test_every_partitions_region_names_are_accepted(self, region):
         groups = rules.rule_groups({"RUNTIME_BUCKET_RULES": json.dumps(
-            [{"region": region, "bucketRegions": [region], "created": ["c"], "deleted": ["d"]}])})
+            {"ruleNameBase": "vams-x", "pairs": 1, "regions": [region]})})
         assert groups[0]["region"] == region
+
+    def test_the_groups_are_rebuilt_from_the_base_the_pair_count_and_the_regions(self):
+        groups = rules.rule_groups({"RUNTIME_BUCKET_RULES": json.dumps(
+            {"ruleNameBase": "vams-prod-us-east-1", "pairs": 2, "regions": ["us-east-1", "us-west-2", "eu-west-1"]})})
+        created = ["vams-prod-us-east-1-rtBucketsCreated-0", "vams-prod-us-east-1-rtBucketsCreated-1"]
+        deleted = ["vams-prod-us-east-1-rtBucketsDeleted-0", "vams-prod-us-east-1-rtBucketsDeleted-1"]
+        assert groups == [
+            {"region": "us-east-1", "bucketRegions": ["us-east-1", "us-west-2", "eu-west-1"],
+             "created": created, "deleted": deleted},
+            {"region": "us-west-2", "bucketRegions": ["us-west-2"], "created": created, "deleted": deleted},
+            {"region": "eu-west-1", "bucketRegions": ["eu-west-1"], "created": created, "deleted": deleted},
+        ]
+
+    def test_the_rule_names_are_the_cdks(self):
+        """One list of names pins this function and the CDK's runtimeBucketRuleNameFromBase (the infra test
+        reads the same file), long names that keep a hash of the base included."""
+        cases = json.loads((pathlib.Path(__file__).parent / "fixtures" / "runtime_bucket_rule_names.json")
+                           .read_text())["names"]
+        assert any(len(case["ruleNameBase"]) + 19 > rules.RULE_NAME_MAX for case in cases)
+        for case in cases:
+            name = rules.rule_name(case["ruleNameBase"], case["kind"], case["index"])
+            assert name == case["name"]
+            assert len(name) <= rules.RULE_NAME_MAX
+
+    def test_the_largest_configuration_rebuilds_every_name_and_keeps_the_variable_small(self):
+        """maxBuckets 250 (10 pairs) and a long base give 20 names in every Region, all within 64
+        characters; the variable carries only the inputs."""
+        value = json.dumps({"ruleNameBase": "vams-" + "p" * 60 + "-ap-southeast-2", "pairs": rules.MAX_RULE_PAIRS,
+                            "regions": ["ap-southeast-2", "us-east-1", "us-west-2", "eu-west-1", "eu-central-1"]})
+        groups = rules.rule_groups({"RUNTIME_BUCKET_RULES": value})
+        assert len(value) < 300
+        assert [len(g["created"]) for g in groups] == [10] * 5
+        names = {name for g in groups for name in g["created"] + g["deleted"]}
+        assert len(names) == 20 and all(len(name) <= 64 for name in names)
 
 
 @pytest.mark.unit

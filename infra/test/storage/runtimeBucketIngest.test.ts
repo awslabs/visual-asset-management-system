@@ -15,14 +15,17 @@
  *   reconcile writes for an empty list, targeting the queues, each depending on its queue's policy;
  * - the two shared bucket sync functions (no bucket in their environment, no grant on any bucket, both
  *   access tags, the probe write limited by dynamodb:Attributes);
- * - the rules reconcile: reserved concurrency 1, hourly, rule writes on the fixed rule ARNs of every Region
- *   only, a Scan of the bucket table only, the read tag only, its name published;
+ * - the rules reconcile: reserved concurrency 1, hourly, rule writes on the deployment's rules of every
+ *   Region only (one exact rule-name pattern per Region), a Scan of the bucket table only, no access tag (it
+ *   reads a bucket's notification setting through the bucket policy statement that names its role), the
+ *   inputs of the rule names in its environment, its name published;
  * - the callers: the bucket service and the table populator invoke that one function and are given its
  *   name; the populator runs after the rules; createAsset sends to the run-time created queue;
  * - every bucket sync function is told the switch is on, and the static ones carry both access tags;
  * - per other Region of `regions`: the cross-Region stack holds that Region's rule pairs, sent to the
  *   deployment Region's default bus through a role that trusts only EventBridge acting for those rules of
  *   this account; the VPC's cross-Region S3 endpoints include the Region (WP1.6).
+ * The limits at the largest configuration are in runtimeBucketRuleLimits.test.ts.
  */
 
 import * as fs from "fs";
@@ -103,6 +106,9 @@ const ruleArn = (region: string, name: string): string =>
     `arn:\${AWS::Partition}:events:${region}:${ACCOUNT}:rule/${name}`;
 const names = (kind: "Created" | "Deleted", pairs: number): string[] =>
     Array.from({ length: pairs }, (_, i) => `vams-t1-commercial-rtBuckets${kind}-${i}`);
+/** The rule-name pattern that matches exactly the template's rule names (one digit of pair index). */
+const namePattern = (template: string = "commercial"): string =>
+    `vams-t1-${template}-rtBuckets???????-?`;
 
 describe.each(ALL_TEMPLATES)("switch off: nothing of the run-time ingest (%s)", (name) => {
     let s: SynthResult;
@@ -297,19 +303,17 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
         }
     });
 
-    test("the rules reconcile: concurrency 1, hourly, fixed rule ARNs, a table scan, the read tag", () => {
+    test("the rules reconcile: concurrency 1, hourly, its rules only, a table scan, no access tag", () => {
         const fn = lambdaByHandler(s, RULES_HANDLER);
         expect(fn.properties.ReservedConcurrentExecutions).toBe(1);
         expect(fn.properties.VpcConfig).toBeUndefined();
         const vars = env(fn);
-        expect(JSON.parse(vars.RUNTIME_BUCKET_RULES)).toEqual([
-            {
-                region: s.region,
-                bucketRegions: [s.region],
-                created: names("Created", 2).map((n) => n.replace("commercial", name)),
-                deleted: names("Deleted", 2).map((n) => n.replace("commercial", name)),
-            },
-        ]);
+        // The inputs of the rule names: the function rebuilds the names (backend rule_name).
+        expect(JSON.parse(vars.RUNTIME_BUCKET_RULES)).toEqual({
+            ruleNameBase: `vams-t1-${name}`,
+            pairs: 2,
+            regions: [s.region],
+        });
         expect(vars.DEPLOYMENT_ACCOUNT_ID).toBe(ACCOUNT);
         expect(flat(vars.S3_ASSET_BUCKETS_STORAGE_TABLE_NAME)).toMatch(
             /^\$\{S3AssetBucketsStorageTable[0-9A-F]+\}$/
@@ -320,11 +324,7 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
         );
         expect(events).toHaveLength(1);
         expect(actionsOf(events[0]).sort()).toEqual(["events:DescribeRule", "events:PutRule"]);
-        expect(resourcesOf(events[0]).sort()).toEqual(
-            [...names("Created", 2), ...names("Deleted", 2)]
-                .map((n) => ruleArn(s.region, n.replace("commercial", name)))
-                .sort()
-        );
+        expect(resourcesOf(events[0])).toEqual([ruleArn(s.region, namePattern(name))]);
         const bucketTable = statements.filter((st) =>
             resourcesOf(st).some((r) => /S3AssetBucketsStorageTable/.test(r))
         );
@@ -336,8 +336,10 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
         expect(statements.filter((st) => actionsOf(st).some((a) => a.startsWith("s3:")))).toEqual(
             []
         );
+        // No access tag: its one Amazon S3 read (the notification setting) is granted by the bucket
+        // policy's VamsRulesInspect statement, which names this role by its ARN.
         const tags = tagsOf(roleOf(s, fn));
-        expect(tags["vams:assetBucketsRead"]).toBe("true");
+        expect(tags["vams:assetBucketsRead"]).toBeUndefined();
         expect(tags["vams:assetBucketsWrite"]).toBeUndefined();
 
         const [hourly] = storageOf(s, "RuntimeBucketRulesHourly", "AWS::Events::Rule");
@@ -492,9 +494,10 @@ describe("regions cell: two other Regions, VPC on", () => {
             expect(trust[0].Principal).toEqual({ Service: "events.amazonaws.com" });
             expect(trust[0].Action).toBe("sts:AssumeRole");
             expect(trust[0].Condition.StringEquals).toEqual({ "aws:SourceAccount": ACCOUNT });
-            expect(trust[0].Condition.ArnEquals["aws:SourceArn"].map(flat)).toEqual(
-                [...names("Created", 2), ...names("Deleted", 2)].map((n) => ruleArn(region, n))
-            );
+            expect(trust[0].Condition.ArnEquals).toBeUndefined();
+            expect(trust[0].Condition.ArnLike["aws:SourceArn"].map(flat)).toEqual([
+                ruleArn(region, namePattern()),
+            ]);
             const policies = s.where(
                 "AWS::IAM::Policy",
                 (p) =>
@@ -512,19 +515,15 @@ describe("regions cell: two other Regions, VPC on", () => {
 
     test("the reconcile rewrites every Region's rules; the deployment Region's group lists them all", () => {
         const fn = lambdaByHandler(s, RULES_HANDLER);
-        const groups = JSON.parse(env(fn).RUNTIME_BUCKET_RULES);
-        expect(groups.map((g: any) => [g.region, g.bucketRegions])).toEqual([
-            [s.region, [s.region, ...OTHERS]],
-            ["us-west-2", ["us-west-2"]],
-            ["eu-west-1", ["eu-west-1"]],
-        ]);
+        // The deployment Region first: the backend rebuilds its group to list every Region's buckets.
+        expect(JSON.parse(env(fn).RUNTIME_BUCKET_RULES)).toEqual({
+            ruleNameBase: "vams-t1-commercial",
+            pairs: 2,
+            regions: [s.region, ...OTHERS],
+        });
         const events = statementsOf(s, fn).filter((st) => actionsOf(st).includes("events:PutRule"));
         expect(resourcesOf(events[0]).sort()).toEqual(
-            [s.region, ...OTHERS]
-                .flatMap((region) =>
-                    [...names("Created", 2), ...names("Deleted", 2)].map((n) => ruleArn(region, n))
-                )
-                .sort()
+            [s.region, ...OTHERS].map((region) => ruleArn(region, namePattern())).sort()
         );
     });
 

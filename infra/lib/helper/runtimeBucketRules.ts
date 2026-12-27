@@ -39,12 +39,25 @@ export const RUNTIME_BUCKET_RULE_DETAIL_TYPES: Record<RuntimeBucketRuleKind, str
     deleted: "Object Deleted",
 };
 
-/** One rule group of the reconcile's RUNTIME_BUCKET_RULES environment variable. */
+/** One rule group the rules reconcile rewrites (it rebuilds the groups from RUNTIME_BUCKET_RULES). */
 export interface RuntimeBucketRuleGroup {
     region: string;
     bucketRegions: string[];
     created: string[];
     deleted: string[];
+}
+
+/**
+ * The reconcile's RUNTIME_BUCKET_RULES environment variable: the inputs the rule names are built from
+ * (`ruleNameBase`, `pairs`) and the Regions that hold rules, the deployment Region first. The function
+ * rebuilds every name with the backend twin of runtimeBucketRuleName
+ * (backend/backend/handlers/buckets/runtimeBucketRules.py `rule_name`), so the variable stays the same
+ * small size whatever maxBuckets and the number of Regions are (Lambda allows 4 KB for all variables).
+ */
+export interface RuntimeBucketRulesEnvironment {
+    ruleNameBase: string;
+    pairs: number;
+    regions: string[];
 }
 
 /** Rule pairs per Region: enough for app.assetBuckets.runtimeRegistration.maxBuckets in one Region. */
@@ -53,6 +66,36 @@ export function runtimeBucketRulePairCount(config: Config.Config): number {
         config.app.assetBuckets.runtimeRegistration?.maxBuckets ??
         Config.RUNTIME_BUCKETS_DEFAULT_MAX;
     return Math.ceil(maxBuckets / RUNTIME_BUCKET_RULE_BUCKET_LIMIT);
+}
+
+/** What every rule name of the deployment starts from: `<name>-<baseStackName>`. */
+export function runtimeBucketRuleNameBase(config: Config.Config): string {
+    return `${config.name}-${config.app.baseStackName}`;
+}
+
+/** The kind word of a rule name. Both are seven characters, so the names of one pair have one length. */
+const RULE_KIND_WORD: Record<RuntimeBucketRuleKind, string> = {
+    created: "Created",
+    deleted: "Deleted",
+};
+
+/**
+ * The name of rule pair `index` of one kind, from the deployment's rule name base: `<base>-rtBucketsCreated-<i>`.
+ * A name past 64 characters keeps a hash of the base in its place. The backend's `rule_name` is the same
+ * function; test/storage/runtimeBucketIngest.test.ts pins both against one list of names.
+ */
+export function runtimeBucketRuleNameFromBase(
+    ruleNameBase: string,
+    kind: RuntimeBucketRuleKind,
+    index: number
+): string {
+    const suffix = `-rtBuckets${RULE_KIND_WORD[kind]}-${index}`;
+    let base = ruleNameBase;
+    if (base.length + suffix.length > RULE_NAME_MAX) {
+        const hash = crypto.createHash("sha256").update(base).digest("hex").slice(0, 8);
+        base = `${base.slice(0, RULE_NAME_MAX - suffix.length - hash.length - 1)}-${hash}`;
+    }
+    return `${base}${suffix}`;
 }
 
 /**
@@ -65,13 +108,31 @@ export function runtimeBucketRuleName(
     kind: RuntimeBucketRuleKind,
     index: number
 ): string {
-    const suffix = `-rtBuckets${kind === "created" ? "Created" : "Deleted"}-${index}`;
-    let base = `${config.name}-${config.app.baseStackName}`;
-    if (base.length + suffix.length > RULE_NAME_MAX) {
-        const hash = crypto.createHash("sha256").update(base).digest("hex").slice(0, 8);
-        base = `${base.slice(0, RULE_NAME_MAX - suffix.length - hash.length - 1)}-${hash}`;
+    return runtimeBucketRuleNameFromBase(runtimeBucketRuleNameBase(config), kind, index);
+}
+
+/**
+ * The rule-name patterns that match exactly the deployment's rule names, for an `ArnLike` condition: each
+ * name with its kind word and its pair index replaced by one `?` per character
+ * (`<base>-rtBuckets???????-?`). No `*`: a pattern matches only names of its own length that start with the
+ * deployment's base, so another deployment's rules (whose base is another string, longer or shorter, such as
+ * `vams-dev` beside `vams`, or a base that itself continues with `-rtBuckets...`) never match. One pattern
+ * while the pair indexes are one digit (maxBuckets at most 250, so at most 10 pairs).
+ */
+export function runtimeBucketRuleNamePatterns(config: Config.Config): string[] {
+    const patterns = new Set<string>();
+    for (const kind of ["created", "deleted"] as RuntimeBucketRuleKind[]) {
+        for (const name of runtimeBucketRuleNames(config, kind)) {
+            patterns.add(
+                name.replace(
+                    /-rtBuckets(Created|Deleted)-(\d+)$/,
+                    (_match, word: string, index: string) =>
+                        `-rtBuckets${"?".repeat(word.length)}-${"?".repeat(index.length)}`
+                )
+            );
+        }
     }
-    return `${base}${suffix}`;
+    return [...patterns];
 }
 
 /** Every rule name of one kind, in pair order (the same in every Region). */
@@ -110,6 +171,18 @@ export function runtimeBucketRuleGroups(config: Config.Config): RuntimeBucketRul
         },
         ...others.map((region) => ({ region, bucketRegions: [region], created, deleted })),
     ];
+}
+
+/** The value of the reconcile's RUNTIME_BUCKET_RULES variable (see RuntimeBucketRulesEnvironment). The
+ * reconcile rebuilds runtimeBucketRuleGroups(config) from it. */
+export function runtimeBucketRulesEnvironment(
+    config: Config.Config
+): RuntimeBucketRulesEnvironment {
+    return {
+        ruleNameBase: runtimeBucketRuleNameBase(config),
+        pairs: runtimeBucketRulePairCount(config),
+        regions: [config.env.region, ...runtimeBucketOtherRegions(config)],
+    };
 }
 
 /** The ARN of a rule on the default bus of `region`, built from its fixed name in `scope`'s partition and

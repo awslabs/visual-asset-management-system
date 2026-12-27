@@ -184,7 +184,7 @@ describe("switch on, pre-created roles", () => {
         }
     });
 
-    test("pins: create writes, download reads, validation writes, the canary carries no tag", () => {
+    test("pins: create writes, download reads, validation writes, the canary and the rules reconcile carry no tag", () => {
         const byPath = (re: RegExp) => {
             const found = discovery.roles.filter((r) => re.test(r.path));
             expect([re.source, found.length]).toEqual([re.source, 1]);
@@ -195,6 +195,8 @@ describe("switch on, pre-created roles", () => {
         expect([download.tags?.[READ], download.tags?.[WRITE]]).toEqual(["true", undefined]);
         expect(byPath(/\/bucketValidation\/ServiceRole$/).tags?.[WRITE]).toBe("true");
         expect(byPath(/\/bucketValidationCanaryRole$/).tags).toBeUndefined();
+        // Its one Amazon S3 read is granted by the bucket policy statement that names its role.
+        expect(byPath(/\/runtimeBucketRules\/ServiceRole$/).tags).toBeUndefined();
     });
 
     /** The tool's plan of one step: it exits 0 and puts the bundle's tags on the same roles. */
