@@ -128,7 +128,7 @@ const systemGenAi = (c: ConfigShape) =>
 function makeModelFields(
     basePath: string,
     label: string,
-    opts: { hasAutoTrigger: boolean }
+    opts: { hasAutoTrigger: boolean; help?: string }
 ): FieldMeta[] {
     const fields: FieldMeta[] = [
         {
@@ -137,6 +137,7 @@ function makeModelFields(
             input: "boolean",
             section: "pipelines-gpu",
             advanced: true,
+            ...(opts.help ? { help: opts.help } : {}),
         },
         {
             path: `${basePath}.autoRegisterWithVAMS`,
@@ -181,27 +182,46 @@ const COSMOS3 = "app.pipelines.useNvidiaCosmos3";
 const GR00T = "app.pipelines.useNvidiaGr00t";
 const IMAGETO3D = "app.pipelines.useImageTo3d";
 
+/** The enable-field help of a Cosmos 2.x model deprecated in v2.8.0, naming its replacement. */
+function cosmos2Deprecated(replacement: string): string {
+    return (
+        "Deprecated in v2.8.0, planned for removal in v2.9.0; still deploys and runs. " +
+        `Use ${replacement} instead (see Migrating from Cosmos 2.x to Cosmos 3).`
+    );
+}
+
 const cosmosModelFields: FieldMeta[] = [
     ...makeModelFields(`${COSMOS}.modelsPredict.text2world2B_v2`, "Cosmos Text2World 2B", {
         hasAutoTrigger: false,
+        help: cosmos2Deprecated("Cosmos 3 Edge 4B (or Nano 16B)"),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.video2world2B_v2`, "Cosmos Video2World 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated(
+            "the Image-to-Video template of Cosmos 3 Edge 4B or the Video-to-Video template of Nano 16B"
+        ),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.text2world14B_v2`, "Cosmos Text2World 14B", {
         hasAutoTrigger: false,
+        help: cosmos2Deprecated("Cosmos 3 Nano 16B (or Super 64B)"),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.video2world14B_v2`, "Cosmos Video2World 14B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated(
+            "the Video-to-Video template of Cosmos 3 Nano 16B (or Super Image2Video 64B)"
+        ),
     }),
     ...makeModelFields(`${COSMOS}.modelsTransfer.transfer2B`, "Cosmos Transfer 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("the Control-Signal Transfer template of Cosmos 3 Nano 16B"),
     }),
     ...makeModelFields(`${COSMOS}.modelsReason.reason2B`, "Cosmos Reason 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("Cosmos 3 Edge Reason 4B"),
     }),
     ...makeModelFields(`${COSMOS}.modelsReason.reason8B`, "Cosmos Reason 8B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("Cosmos 3 Nano Reason 16B"),
     }),
 ];
 
@@ -226,6 +246,18 @@ const cosmos3ModelFields: FieldMeta[] = [
             hasAutoTrigger: true,
         }
     ),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.edge4B`, "Cosmos 3 Edge 4B", {
+        hasAutoTrigger: true,
+        help: "One-GPU Cosmos 3 tier (L40S or A10G): text-to-video, text-to-image, image-to-video and reasoning.",
+    }),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.edgeReason4B`, "Cosmos 3 Edge Reason 4B", {
+        hasAutoTrigger: true,
+        help: "Reasoning (video or image in, text out) on one GPU, with a built-in workflow that takes one file. Shares the Edge 4B compute environment.",
+    }),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.nanoReason16B`, "Cosmos 3 Nano Reason 16B", {
+        hasAutoTrigger: true,
+        help: "Reasoning (video or image in, text out) on four GPUs, with a built-in workflow that takes one file. Shares the Nano 16B compute environment.",
+    }),
 ];
 
 /**
