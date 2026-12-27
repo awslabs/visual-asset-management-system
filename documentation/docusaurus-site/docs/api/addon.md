@@ -1359,11 +1359,18 @@ Needs `GET` on the asset. Always answers `200` for such a caller, including when
     "tables": [{ "table": "file_index", "source": "extract" }],
     "failureReason": null,
     "noTableReason": "dataFilesAtAssetRoot",
-    "rootDataFileCount": 2
+    "rootDataFileCount": 2,
+    "folderDataFileCount": null
 }
 ```
 
-`noTableReason` and `rootDataFileCount` are `null` unless the status is `ready`, the asset has no table beyond `file_index` and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`, `.db3.zstd`) sit directly at the asset root. A file at the asset root never forms a table, so the fix is to put the data files in a sub-folder of the asset. `rootDataFileCount` counts the first 1,000 entries at the root. The route reads this from one root-level listing of the asset's bucket; a listing that fails leaves both fields `null` and the status unchanged.
+`noTableReason`, `rootDataFileCount` and `folderDataFileCount` are `null` unless the status is `ready` and the asset has no table beyond `file_index`. The route then reads one listing of the first 1,000 objects of the asset's folder and sets `noTableReason` to the first that applies:
+
+-   `dataFilesAtAssetRoot`: data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`, `.db3.zstd`) sit directly at the asset root. A file at the asset root never forms a table, so put the data files in a folder under the asset. `rootDataFileCount` counts them.
+-   `dataFilesSkipped`: data files sit in folders the catalog reads (not `catalog/`, and not a folder whose name starts with `_` or `.`), but the last run skipped them, for example an empty, truncated or unreadable file. The catalog report in the results of the run named by `lastCatalogExecutionId` lists each skipped file and its reason. `folderDataFileCount` counts them.
+-   `noLiveFiles`: the asset has no live file outside `catalog/`, for example when every file is archived (an asset unarchived without its files). Unarchive the files and reprocess the asset.
+
+A listing that fails leaves the three fields `null` and the status unchanged.
 
 `catalogStatus` is the first match of: no catalog record, `notEnabled`; a `deregistering` or `deregistered` record, `deregistered`; a `failureReason`, `failed`; an `enabling` record, or an `enabled` one with an open run or a pending run, `building`; otherwise `ready`. Poll with a back-off (1, 2 and 4 seconds, then every 10) while the status is `building`.
 

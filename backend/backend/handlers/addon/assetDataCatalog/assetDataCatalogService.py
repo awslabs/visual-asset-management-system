@@ -198,34 +198,70 @@ def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]
 # test ties the two). A file with one of them directly at the asset root forms no table.
 ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag", ".db3", ".db3.zstd")
 NO_TABLE_REASON_ROOT_FILES = "dataFilesAtAssetRoot"
+# Data files sit in folders the catalog reads, yet no table formed: the last run skipped them (an empty, truncated,
+# unreadable or unsupported file); the run's catalog report names each file and its reason.
+NO_TABLE_REASON_FILES_SKIPPED = "dataFilesSkipped"
+# The asset has no live file outside its catalog/ folder (every file archived or deleted).
+NO_TABLE_REASON_NO_LIVE_FILES = "noLiveFiles"
 ROOT_DATA_FILE_COUNT_CAP = 1000
 
 
-def _root_data_file_count(row: Dict[str, Any]) -> int:
-    """How many data files (by extension) sit directly at the asset root, from one ``ListObjectsV2`` page with the
-    ``/`` delimiter (so a folder is never walked), at most ``ROOT_DATA_FILE_COUNT_CAP``. ``0`` when the asset's
-    location is not a folder, nothing is there, or the listing fails: the hint is advisory, so a failure never fails
-    the status read."""
+def _is_data_file(name: str) -> bool:
+    """A file the catalog reads as table data, by extension; ``.db3.zstd`` is a two-part extension."""
+    dot = name.rfind(".")
+    lowered = name.lower()
+    return bool(name) and dot > 0 and (lowered[dot:] in ROOT_DATA_FILE_EXTENSIONS
+                                       or (lowered.endswith(".db3.zstd") and len(name) > len(".db3.zstd")))
+
+
+def _in_read_folder(folders: List[str]) -> bool:
+    """Whether a file under these folders (relative to the asset root) is one the catalog reads: not under the
+    asset's own ``catalog/`` folder and not under a folder whose name starts with ``_`` or ``.``."""
+    if folders and folders[0] == "catalog":
+        return False
+    return not any(folder.startswith(("_", ".")) for folder in folders)
+
+
+def _no_table_reason(row: Dict[str, Any]) -> Tuple[Optional[str], int, int]:
+    """``(reason, root data file count, folder data file count)`` for a ready catalog with no table beyond
+    ``file_index``, from one ``ListObjectsV2`` page of the asset's folder (at most ``ROOT_DATA_FILE_COUNT_CAP``
+    objects, so a large asset is never walked). Data files at the root come first (``dataFilesAtAssetRoot``), then
+    data files in folders the catalog reads (``dataFilesSkipped``), then an asset with no live file outside
+    ``catalog/`` (``noLiveFiles``, only when the page is complete). ``(None, 0, 0)`` when the asset's location is not a
+    folder, none applies, or the listing fails: the hint is advisory, so a failure never fails the status read."""
     try:
         details = asset_bucket_details(row, buckets_table=buckets_table)
         if location_state(row) != LOCATION_FOLDER:
-            return 0
+            return None, 0, 0
         root = asset_root_key(row, details).strip("/")
         prefix = f"{root}/" if root else ""
         page = s3_client_for_bucket(details).list_objects_v2(
-            Bucket=details["bucketName"], Prefix=prefix, Delimiter="/", MaxKeys=ROOT_DATA_FILE_COUNT_CAP)
+            Bucket=details["bucketName"], Prefix=prefix, MaxKeys=ROOT_DATA_FILE_COUNT_CAP)
     except Exception as error:  # noqa: BLE001 - advisory only
-        logger.warning(f"The asset root could not be listed for the status: {exception_log_summary(error)}")
-        return 0
-    count = 0
+        logger.warning(f"The asset folder could not be listed for the status: {exception_log_summary(error)}")
+        return None, 0, 0
+    root_count = folder_count = live = 0
     for item in page.get("Contents") or []:
-        name = str(item.get("Key", ""))[len(prefix):]
-        dot = name.rfind(".")
-        lowered = name.lower()
-        if name and dot > 0 and (lowered[dot:] in ROOT_DATA_FILE_EXTENSIONS
-                                 or (lowered.endswith(".db3.zstd") and len(name) > len(".db3.zstd"))):
-            count += 1
-    return count
+        relative = str(item.get("Key", ""))[len(prefix):]
+        if not relative or relative.endswith("/"):
+            continue
+        *folders, name = relative.split("/")
+        if folders and folders[0] == "catalog":
+            continue
+        live += 1
+        if not _is_data_file(name):
+            continue
+        if not folders:
+            root_count += 1
+        elif _in_read_folder(folders):
+            folder_count += 1
+    if root_count:
+        return NO_TABLE_REASON_ROOT_FILES, root_count, folder_count
+    if folder_count:
+        return NO_TABLE_REASON_FILES_SKIPPED, 0, folder_count
+    if not live and not page.get("IsTruncated"):
+        return NO_TABLE_REASON_NO_LIVE_FILES, 0, 0
+    return None, 0, 0
 
 
 _DATABASE_CACHE_SECONDS = 60
@@ -269,9 +305,10 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
     tables = (_table_summaries(query_table_records(catalog_state_table, database_id, asset_id))
               if record and tables_are_registered(record) else [])
     generation = (record or {}).get("generation")
-    root_files = (_root_data_file_count(row)
-                  if status == STATUS_READY and capability and tables and all(t["table"] == FILE_INDEX_TABLE for t in tables)
-                  else 0)
+    no_table_reason, root_files, folder_files = (
+        _no_table_reason(row)
+        if status == STATUS_READY and capability and tables and all(t["table"] == FILE_INDEX_TABLE for t in tables)
+        else (None, 0, 0))
     body = DataCatalogAssetStatusResponseModel(
         databaseId=database_id, assetId=asset_id, capabilityEnabled=capability, catalogStatus=status,
         generation=int(generation) if generation is not None else None,
@@ -279,8 +316,9 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
         lastCatalogExecutionId=(record or {}).get("lastCatalogExecutionId"),
         lastCatalogCompletedAt=(record or {}).get("lastCatalogCompletedAt"),
         tables=tables, failureReason=failure_reason,
-        noTableReason=NO_TABLE_REASON_ROOT_FILES if root_files else None,
-        rootDataFileCount=root_files if root_files else None)
+        noTableReason=no_table_reason,
+        rootDataFileCount=root_files if root_files else None,
+        folderDataFileCount=folder_files if folder_files else None)
     log_action(event, "assetDataCatalogStatusGet", entity_id=asset_id, database_id=database_id, asset_id=asset_id)
     return success(body=body.dict())
 
