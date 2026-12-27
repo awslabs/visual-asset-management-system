@@ -651,7 +651,8 @@ paginated request per hit, so its `size` is clamped to 25; use
 `list_buckets` hides disconnected buckets (registrations that left the configuration) unless
 `show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `show_inactive`
 lists every registration the role may read whatever its `status`, also the run-time registrations
-that are `pending` or `disabled`. Each row carries
+that are `pending` or `disabled`; it also sends `showDisconnected`, so a deployment of an earlier
+version, which ignores `showInactive`, still lists the disconnected ones. Each row carries
 `bucketRegion`, `bucketAccountId` for another account's bucket, and `isAccelerated`: `true` when
 S3 Transfer Acceleration is on for the bucket, and a row without the field is not accelerated (the
 `Accelerated` line of `vamscli database list-buckets`). `get_database` and
@@ -663,9 +664,14 @@ configuration, `runtime` registered at run time), `status`, settings (`bucketKms
 validation checks the bucket's encryption against, included; `duplicateOfBucketId` on a second row of
 the same location) and `validation`, the latest
 validation run (`state` `running`, `passed` or `failed`, each check with its result and reason,
-and `current`, false once the settings changed after the run). It needs run-time bucket
+and `current`, false once the settings changed after the run). A check's `result` is `pass`, `fail`,
+`warn` (advisory) or `notRun` (it did not run because an earlier check failed; a deployment of an
+earlier version answers it as `fail` with the reason `Not run because an earlier check failed`):
+only `fail` is a failure. It needs run-time bucket
 registration on the deployment (the `RUNTIMEBUCKETS` feature switch; without it the tool answers
-that the feature is off and sends nothing). `Bucket not found` also means the role may not read it.
+that the feature is off and sends nothing; when the switch was turned off after the sign-in, it
+answers `Run-time bucket registration is not available on this deployment. Sign in again to refresh
+the feature list.`). `Bucket not found` also means the role may not read it.
 
 `get_bucket_access_policy` reads what a run-time registration's bucket needs so the deployment's roles
 reach it (`GET /buckets/{bucketId}/accessPolicy`): the generated bucket policy (statement ids start with
@@ -951,7 +957,10 @@ Asset bucket registrations (with the `RUNTIMEBUCKETS` feature switch): `register
 `update_bucket`, `validate_bucket`, `delete_bucket`. They change which Amazon S3 locations VAMS
 reads, writes and syncs, so all four are in this tier. `register_bucket` adds a bucket and prefix
 of the deployment account as `pending` (or brings back a deleted one with its `bucketId`:
-`revived`); `validate_bucket` starts a validation run, which writes and removes a test object in
+`revived`). Its `default_sync_database_id` is the base name of the database bucket sync creates on
+the registration for direct writes whose folder names no database, `<id>-<8 hex characters>` (a new
+registration has no database of its own; a database the role may read on another bucket is
+refused); on `update_bucket` it may also name a database on this registration; `validate_bucket` starts a validation run, which writes and removes a test object in
 the bucket and takes up to about two minutes (poll `get_bucket` until `validation.state` is
 `passed` or `failed`); `update_bucket` changes the settings, and with `status` `active` (after a
 passed run of the current settings) or `disabled` turns the registration on or off;

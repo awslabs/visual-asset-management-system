@@ -205,7 +205,7 @@ vamscli database list-buckets [OPTIONS]
 
 By default only active registrations are listed. A registration that left the configuration is `disconnected`: its databases and assets answer `409` to file and workflow actions until the bucket is registered again. `--show-disconnected` lists those registrations too, each under the same per-bucket permission check, and the `Status` line (`status` in `--json-output`) shows `disconnected`. The web app does not list them.
 
-`--show-inactive` lists every registration your role may read whatever its `status`: `active`, `disconnected`, and the buckets registered at run time that are `pending` (not enabled yet) or `disabled`. It includes everything `--show-disconnected` adds. The output keeps the same shape; [`vamscli bucket list`](bucket.md#bucket-list) shows the same rows with the run-time registration fields.
+`--show-inactive` lists every registration your role may read whatever its `status`: `active`, `disconnected`, and the buckets registered at run time that are `pending` (not enabled yet) or `disabled`. It includes everything `--show-disconnected` adds, and sends `showDisconnected` with `showInactive`, so a deployment of an earlier version, which reads only `showDisconnected`, still lists the disconnected ones. The output keeps the same shape; [`vamscli bucket list`](bucket.md#bucket-list) shows the same rows with the run-time registration fields.
 
 `database get` and `assets get` print a `Bucket Status` line when the bucket of the database or asset is not `active`; `--json-output` always carries `bucketStatus` when the API returns it.
 

@@ -783,6 +783,13 @@ def test_api_key_tool_docstrings_state_the_exposure_and_the_reversible_alternati
 BUCKET_ID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 
 
+def test_register_bucket_says_what_the_fallback_database_names(gated):
+    """A new registration has no database, so the name is the base of the one bucket sync creates on it."""
+    server, _ = gated
+    assert "default_sync_database_id: base name of a new database <id>-<8 hex>" in " ".join(
+        server.register_bucket.__doc__.split())
+
+
 def test_register_bucket_sends_the_required_fields_and_only_the_options_given(gated):
     server, client = gated
     server.register_bucket("site-scans", "us-east-1", "scans")

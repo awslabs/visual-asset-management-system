@@ -433,7 +433,7 @@ def _redirect_target_response_summary(response) -> str:
         f"; Amazon S3 error code {code})" if code else ")")
 
 from ..constants import (
-    AUDIT_SEARCH_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
+    AUDIT_SEARCH_UNAVAILABLE_MESSAGE, RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
     API_VERSION, API_AMPLIFY_CONFIG, DEFAULT_TIMEOUT, DEFAULT_READ_TIMEOUT, MAX_AUTH_RETRIES,
     MINIMUM_API_VERSION,
     API_LOGIN_PROFILE, API_SECURE_CONFIG, API_ASSETS, API_DATABASE_ASSETS, API_DATABASE_ASSET,
@@ -486,6 +486,7 @@ from .exceptions import (
     DatabaseNotFoundError, DatabaseAlreadyExistsError, DatabaseDeletionError,
     BucketNotFoundError, InvalidDatabaseDataError, InvalidAssetDataError, FileUploadError,
     BucketRegistrationNotFoundError, InvalidBucketRegistrationError, BucketRegistrationConflictError,
+    BucketRegistrationUnavailableError,
     AssetAlreadyArchivedError, AssetNotArchivedError, AssetDeletionError, TagNotFoundError, TagAlreadyExistsError,
     TagTypeNotFoundError, TagTypeAlreadyExistsError, TagTypeInUseError, 
     InvalidTagDataError, InvalidTagTypeDataError, AssetVersionError, AssetVersionNotFoundError,
@@ -2342,6 +2343,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise mapped
             raise _generic_api_error(e, "Failed to get bucket registration: ")
 
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
         except GlobalInfrastructureError:
             raise
 
@@ -2375,6 +2379,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if mapped is not None:
                 raise mapped
             raise _generic_api_error(e, "Failed to register bucket: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
 
         except GlobalInfrastructureError:
             raise
@@ -2412,6 +2419,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise mapped
             raise _generic_api_error(e, "Failed to update bucket registration: ")
 
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
         except GlobalInfrastructureError:
             raise
 
@@ -2446,6 +2456,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if mapped is not None:
                 raise mapped
             raise _generic_api_error(e, "Failed to start bucket validation: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
 
         except GlobalInfrastructureError:
             raise
@@ -2482,6 +2495,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise mapped
             raise _generic_api_error(e, "Failed to get the bucket access policy: ")
 
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
         except GlobalInfrastructureError:
             raise
 
@@ -2515,6 +2531,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if mapped is not None:
                 raise mapped
             raise _generic_api_error(e, "Failed to delete bucket registration: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
 
         except GlobalInfrastructureError:
             raise

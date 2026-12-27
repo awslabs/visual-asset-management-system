@@ -988,7 +988,9 @@ def list_buckets(
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
-        if show_disconnected:
+        # show_inactive also sends showDisconnected: a server from before showInactive ignores it and would
+        # otherwise answer the active rows alone (this version reads showInactive as a superset).
+        if show_disconnected or show_inactive:
             params = {**params, BUCKET_QUERY_SHOW_DISCONNECTED: "true"}
         if show_inactive:
             params = {**params, BUCKET_QUERY_SHOW_INACTIVE: "true"}
@@ -1004,8 +1006,8 @@ def list_buckets(
 @mcp.tool(title="Get asset bucket", annotations=READ)
 @tool_result
 def get_bucket(bucket_id: str) -> Dict[str, Any]:
-    """Use to read one bucket registration: status, settings and `validation` (latest run's `state`,
-    `checks`)."""
+    """Use to read one bucket registration: status, settings, `validation` (`state`, `checks`; a check
+    `notRun` is no failure)."""
     _require_runtime_buckets()
     return CLIENT.api.get_bucket(bucket_id)
 
@@ -3799,8 +3801,8 @@ if CONFIG.enable_destructive:
         tag_synced_objects: Optional[bool] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Use only when asked to register an S3 bucket; it starts `pending`. Then validate_bucket and
-        update_bucket(status="active")."""
+        """Use only when asked to register an S3 bucket; starts `pending`, then validate_bucket and
+        update_bucket(status="active"). default_sync_database_id: base name of a new database <id>-<8 hex>."""
         _require_runtime_buckets()
         body: Dict[str, Any] = {
             "bucketName": bucket_name,

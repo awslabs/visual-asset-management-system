@@ -104,6 +104,37 @@ BUCKET_DELETE_ACTION_DISCONNECTED = "disconnected"
 RUNTIME_BUCKETS_DISABLED_MESSAGE = (
     "Run-time bucket registration is not enabled on this deployment "
     "(app.assetBuckets.runtimeRegistration.enabled is false)")
+# The `/secure-config` field a deployment of VAMS 2.8.0 or later answers whether or not the switch is on (the
+# Regions a run-time bucket may be in, [] with the switch off). The sign-in records whether the answer had it,
+# so a `bucket` command tells a deployment of an earlier version from one with the switch off.
+SECURE_CONFIG_RUNTIME_BUCKET_REGIONS = "runtimeBucketRegions"
+# The `bucket` commands' text when the deployment's /secure-config answer had no run-time bucket field.
+RUNTIME_BUCKETS_UNSUPPORTED_MESSAGE = (
+    "Run-time bucket registration is not available on this deployment: its VAMS version does not support it "
+    "(run-time registration needs VAMS 2.8.0 or later)")
+# The `bucket` commands' text when the profile was signed in by a CLI that did not record that field.
+RUNTIME_BUCKETS_DISABLED_OR_UNSUPPORTED_MESSAGE = (
+    "Run-time bucket registration is not enabled on this deployment: "
+    "app.assetBuckets.runtimeRegistration.enabled is false, or its VAMS version is earlier than 2.8.0. "
+    "Sign in again so the CLI can tell which.")
+# A bucket registration route answered as one the deployment does not have, although the profile's feature
+# list named RUNTIMEBUCKETS: the switch was turned off (or the deployment changed) after the sign-in.
+RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE = (
+    "Run-time bucket registration is not available on this deployment. Sign in again to refresh the "
+    "feature list.")
+# Fragments of the API's fixed 409 reasons (backend handlers/buckets/bucketService.py MSG_NOT_VALIDATED and
+# MSG_DELETE_ACTIVE) that add a next-step hint to `bucket enable` and `bucket delete`, matched in lower case.
+# backend/tests/handlers/buckets/test_cli_refusal_fragments.py holds each to the backend's message.
+BUCKET_NOT_VALIDATED_FRAGMENT = "validate this registration"
+BUCKET_DELETE_ACTIVE_FRAGMENT = "disable this registration before deleting it"
+# The `result` of a validation check (GET /buckets/{bucketId} `validation.checks`). A check that did not run
+# because an earlier check failed answers `notRun`; a server from before that value answers it as `fail` with
+# the fixed reason below, which the CLI reads as not run too. Only `fail` fails a run.
+BUCKET_CHECK_PASS = "pass"
+BUCKET_CHECK_FAIL = "fail"
+BUCKET_CHECK_WARN = "warn"
+BUCKET_CHECK_NOT_RUN = "notRun"
+BUCKET_CHECK_NOT_RUN_REASON = "Not run because an earlier check failed"
 
 # Tag Management API Endpoints
 API_TAGS = "/tags"
