@@ -521,7 +521,10 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 ],
             };
 
-            // NVIDIA driver and NCCL environment variables
+            // NVIDIA driver and NCCL environment variables. NCCL_SOCKET_IFNAME is left unset, as in the
+            // other NVIDIA job definitions, so NCCL picks the host interface: AWS Batch runs EC2 jobs in
+            // host network mode, and the ECS_AL2023_NVIDIA AMI has no interface named eth0, so a fixed
+            // name leaves NCCL's bootstrap with no interface.
             containerProperties.environment.push(
                 {
                     name: "LD_LIBRARY_PATH",
@@ -535,10 +538,6 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 {
                     name: "NCCL_DEBUG",
                     value: "WARN",
-                },
-                {
-                    name: "NCCL_SOCKET_IFNAME",
-                    value: "eth0",
                 }
             );
 
