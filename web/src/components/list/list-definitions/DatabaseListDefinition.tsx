@@ -306,7 +306,18 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         wrapLines: true,
         // Eight columns do not fit a 1280 px page beside the navigation. The prefix is set once at
         // create time and the bucket name already says where files live, so it starts hidden.
-        hiddenColumns: ["baseAssetsPrefix", ...(showUsageMetrics ? USAGE_HIDDEN_COLUMN_IDS : [])],
+        // With the usage columns on, the two Restrict columns start hidden as well (they stay in the
+        // preferences), so the default view is eight columns and still fits a 1280 px page.
+        hiddenColumns: [
+            "baseAssetsPrefix",
+            ...(showUsageMetrics
+                ? [
+                      ...USAGE_HIDDEN_COLUMN_IDS,
+                      "restrictMetadataOutsideSchemas",
+                      "restrictFileUploadsToExtensions",
+                  ]
+                : []),
+        ],
     });
 };
 

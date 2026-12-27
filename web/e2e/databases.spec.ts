@@ -104,18 +104,22 @@ test.describe("Databases list — width, navigation open", () => {
                 await expect(
                     page.getByRole("columnheader", { name: /Base Bucket Prefix/ })
                 ).toHaveCount(0);
+                // With the usage columns on, the Restrict columns start hidden too.
+                if ((await page.getByRole("columnheader", { name: /^Downloads/ }).count()) > 0) {
+                    await expect(
+                        page.getByRole("columnheader", { name: /^Restrict / })
+                    ).toHaveCount(0);
+                }
                 await expectNoPageOverflowX(page, "databases list");
                 // A deployment with map thumbnails adds a fixed-width Map column the seven-column
                 // budget does not cover; there the table may scroll inside its box, so only the
                 // page overflow above is asserted.
                 const hasMapColumn =
                     (await page.getByRole("columnheader", { name: /^Map\b/ }).count()) > 0;
-                // With Usage metrics on (#3103) the list adds Downloads, Uploads and Favorites
-                // beside the seven; the page must still not widen, and the table is held to its box
-                // only on a deployment with the switch off.
-                const hasUsageColumns =
-                    (await page.getByRole("columnheader", { name: /^Downloads/ }).count()) > 0;
-                if (!hasMapColumn && !hasUsageColumns) {
+                // With Usage metrics on (#3103) the list shows Downloads, Uploads and Favorites and
+                // starts with both Restrict columns hidden, so it is still eight default columns and
+                // the table is held to its box.
+                if (!hasMapColumn) {
                     expect(await tableOverflowX(page), "table wider than its container").toBe(0);
                 }
             });
