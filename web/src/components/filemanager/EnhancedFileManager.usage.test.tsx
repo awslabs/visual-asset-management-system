@@ -9,7 +9,8 @@
  */
 
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { EnhancedFileManager } from "./EnhancedFileManager";
 import { AssetDetailContext } from "../../context/AssetDetailContext";
@@ -96,5 +97,52 @@ describe("includeMetrics on the file listing", () => {
         for (const [args] of fetchAssetS3FilesStreaming.mock.calls) {
             expect(args.includeMetrics).toBe(false);
         }
+    });
+});
+
+describe("the file tree usage popover", () => {
+    const withMetrics = { ...file, metrics: { dl: { count: 7 }, dlViewer: { count: 2 } } };
+    const listing = (items: any[]) =>
+        (fetchAssetS3FilesStreaming as jest.Mock).mockImplementation(async function* () {
+            yield {
+                success: true,
+                items,
+                nextToken: null,
+                error: null,
+                pageNumber: 1,
+                isLastPage: true,
+            };
+        });
+
+    it("shows a button named for the file that opens by keyboard, once, without selecting the row", async () => {
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        listing([withMetrics]);
+        const { container } = renderManager();
+        const button = await screen.findByRole("button", { name: "Usage of a.txt" });
+        const selectedBefore = container.querySelector(
+            ".tree-item-content.selected .tree-item-name"
+        )?.textContent;
+        button.focus();
+        await userEvent.keyboard("{Enter}");
+        await waitFor(() => expect(screen.getByText("Viewer downloads")).toBeInTheDocument());
+        // One key press opens it and leaves it open: the native button and the popover do not both toggle.
+        expect(screen.getAllByText("Viewer downloads")).toHaveLength(1);
+        expect(
+            container.querySelector(".tree-item-content.selected .tree-item-name")?.textContent
+        ).toBe(selectedBefore);
+    });
+
+    it("shows no button with the switch off, for a file without metrics, or for a folder", async () => {
+        appCache.setItem("config", { featuresEnabled: [] });
+        listing([withMetrics]);
+        const off = renderManager();
+        await screen.findByText("a.txt");
+        expect(screen.queryByTestId("file-usage-button")).toBeNull();
+        off.unmount();
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        listing([file, { ...file, fileName: "b.txt", relativePath: "/b.txt", metrics: null }]);
+        renderManager();
+        await screen.findByText("a.txt");
+        expect(screen.queryByTestId("file-usage-button")).toBeNull();
     });
 });
