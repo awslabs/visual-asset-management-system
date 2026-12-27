@@ -847,6 +847,111 @@ export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     p3: "NVIDIA V100, 16 GB",
 };
 
+// The instance families NVIDIA FoundationFlow cannot run on, with their GPU. Its model card supports
+// the Ampere, Ada Lovelace and Hopper architectures only, and the image compiles its correlation
+// kernel for those (compute capability 8.0 to 9.0), so a Turing or Volta GPU would leave the job
+// without its kernel and without bf16. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
+    g4dn: "NVIDIA T4 (Turing)",
+    p3: "NVIDIA V100 (Volta)",
+    p3dn: "NVIDIA V100 (Volta)",
+};
+
+// FoundationFlow's shipped instance types, in preference order: one 24 GB L4, one 24 GB A10G, one
+// 48 GB L40S. A pair job reserves one GPU, 4 vCPUs and 16 GiB.
+export const FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES: readonly string[] = [
+    "g6.2xlarge",
+    "g5.2xlarge",
+    "g6e.xlarge",
+];
+
+// FoundationFlow's instance types when the config names none in the AWS GovCloud (US) and AWS European
+// Sovereign Cloud partitions, the lists their templates ship: G6 only, the accelerated family both offer
+// (neither offers G5 or G6e).
+export const RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES: Readonly<
+    Record<string, readonly string[]>
+> = {
+    "aws-us-gov": ["g6.2xlarge", "g6.4xlarge"],
+    "aws-eusc": ["g6.2xlarge", "g6.4xlarge"],
+};
+
+/** FoundationFlow's default instance types in a partition. */
+export function defaultFoundationFlowInstanceTypes(partition: string | undefined): string[] {
+    return [
+        ...(RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES[partition ?? ""] ??
+            FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES),
+    ];
+}
+
+/**
+ * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`)
+ * when it is enabled: the licence acknowledgement, the instance types (non-empty, strings, one GPU or more,
+ * no Turing or Volta family) and maxVCpus. Warns in the AWS GovCloud (US) and AWS European Sovereign Cloud
+ * partitions, where the DINOv3 License's trade-control terms need the operator's attention.
+ */
+export function validateFoundationFlowConfig(model: unknown, partition: string): void {
+    const path = "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1";
+    const m = (model ?? {}) as Record<string, unknown>;
+    if (m.acceptNvidiaNonCommercialLicense !== true) {
+        throw new Error(
+            `Configuration Error: ${path} is enabled, but ${path}.acceptNvidiaNonCommercialLicense is ` +
+                "not true. FoundationFlow code and weights are licensed under the NVIDIA License for " +
+                "non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 " +
+                "weights under the DINOv3 License. Read both licences, then set " +
+                `${path}.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use ` +
+                "complies, or set the model's enabled flag to false."
+        );
+    }
+    const instanceTypes = m.instanceTypes;
+    if (
+        !Array.isArray(instanceTypes) ||
+        instanceTypes.length === 0 ||
+        instanceTypes.some((t) => typeof t !== "string" || t.trim() === "")
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.instanceTypes must be a non-empty list of EC2 instance type ` +
+                "names (for example g6.2xlarge). AWS Batch cannot run the FoundationFlow job without one."
+        );
+    }
+    for (const instanceType of instanceTypes as string[]) {
+        const gpu = FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[instanceType.split(".")[0]];
+        if (gpu !== undefined) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType}, whose ${gpu} GPU ` +
+                    "FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper " +
+                    "GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 " +
+                    "type (for example g6.2xlarge)."
+            );
+        }
+    }
+    validateInstanceTypeGpuCount(instanceTypes as string[], 1, `${path}.instanceTypes`);
+    if (typeof m.maxVCpus !== "number" || !Number.isInteger(m.maxVCpus) || m.maxVCpus < 1) {
+        throw new Error(
+            `Configuration Error: ${path}.maxVCpus must be a positive whole number (the default is 32).`
+        );
+    }
+    if (
+        m.autoTriggerOnFileExtensionsUpload !== undefined &&
+        typeof m.autoTriggerOnFileExtensionsUpload !== "string"
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.autoTriggerOnFileExtensionsUpload must be a string ` +
+                '(empty for no upload trigger, for example ".zip").'
+        );
+    }
+    if (partition === "aws-us-gov" || partition === "aws-eusc") {
+        console.warn(
+            `Configuration Warning: ${path} is enabled in the ${
+                PARTITION_LABELS[partition] ?? partition
+            }. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use ` +
+                "that is subject to the International Traffic in Arms Regulations (ITAR) and military, " +
+                "warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload " +
+                "is outside those terms before you run the pipeline."
+        );
+    }
+}
+
 // The GPU instance families (a type name's part before the dot) AWS offers in the Regions of the AWS GovCloud
 // (US) and AWS European Sovereign Cloud partitions, for checkGpuInstanceTypeOfferings(). GovCloud: the Amazon
 // EC2 instance type offerings of each Region, every G and P type, read 2026-12-24 (neither Region offers G5,
@@ -889,6 +994,7 @@ export const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
             ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
             ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
+            ["useNvidiaCosmos", "modelsSceneFlow.foundationFlowV1", ["g6", "g5", "g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
@@ -3021,6 +3127,40 @@ export function getConfig(app: cdk.App): Config {
     if (config.app.pipelines.useNvidiaCosmos.enabled == undefined) {
         config.app.pipelines.useNvidiaCosmos.enabled = false;
     }
+    // FoundationFlow arrived after the rest of the block, so a config written before it has no
+    // modelsSceneFlow group: it is added with the model off, and missing keys get their defaults.
+    if (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow == undefined) {
+        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow = {
+            foundationFlowV1: {
+                enabled: false,
+                acceptNvidiaNonCommercialLicense: false,
+                autoRegisterWithVAMS: true,
+                autoTriggerOnFileExtensionsUpload: "",
+                instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
+                maxVCpus: 32,
+            },
+        };
+    } else if (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 == undefined) {
+        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 = {
+            enabled: false,
+            acceptNvidiaNonCommercialLicense: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
+            maxVCpus: 32,
+        };
+    } else {
+        const foundationFlow =
+            config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1;
+        if (foundationFlow.enabled == undefined) foundationFlow.enabled = false;
+        if (foundationFlow.acceptNvidiaNonCommercialLicense == undefined)
+            foundationFlow.acceptNvidiaNonCommercialLicense = false;
+        if (foundationFlow.autoTriggerOnFileExtensionsUpload == undefined)
+            foundationFlow.autoTriggerOnFileExtensionsUpload = "";
+        if (foundationFlow.instanceTypes == undefined)
+            foundationFlow.instanceTypes = defaultFoundationFlowInstanceTypes(config.env.partition);
+        if (foundationFlow.maxVCpus == undefined) foundationFlow.maxVCpus = 32;
+    }
 
     // Cosmos 3 (omni) defaults
     if (config.app.pipelines.useNvidiaCosmos3 == undefined) {
@@ -3409,6 +3549,9 @@ export function getConfig(app: cdk.App): Config {
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsReason?.reason2B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsReason?.reason8B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsTransfer?.transfer2B);
+    defaultAutoRegisterFlags(
+        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1
+    );
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.nano16B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.super64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superText2Image64B);
@@ -4111,12 +4254,14 @@ export function getConfig(app: cdk.App): Config {
             cosmosModels.video2world14B_v2.enabled ||
             (cosmosTransferModels?.transfer2B?.enabled ?? false) ||
             (cosmosReasonModels?.reason2B?.enabled ?? false) ||
-            (cosmosReasonModels?.reason8B?.enabled ?? false);
+            (cosmosReasonModels?.reason8B?.enabled ?? false) ||
+            (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1?.enabled ??
+                false);
 
         if (!anyModelEnabled) {
             throw new Error(
                 "Configuration Error: useNvidiaCosmos is enabled but no model types are enabled. " +
-                    "Enable at least one model in useNvidiaCosmos.modelsPredict, modelsTransfer, or modelsReason."
+                    "Enable at least one model in useNvidiaCosmos.modelsPredict, modelsTransfer, modelsReason, or modelsSceneFlow."
             );
         }
 
@@ -4125,6 +4270,13 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useNvidiaCosmos,
             true
         );
+
+        if (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1?.enabled) {
+            validateFoundationFlowConfig(
+                config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1,
+                config.env.partition ?? ""
+            );
+        }
 
         if (
             cosmosModels.text2world2B_v2.enabled &&
@@ -7712,6 +7864,22 @@ export interface ConfigPublic {
                     };
                     reason8B: {
                         enabled: boolean;
+                        autoRegisterWithVAMS: boolean;
+                        autoTriggerOnFileExtensionsUpload: string;
+                        instanceTypes: string[];
+                        maxVCpus: number;
+                    };
+                };
+                /**
+                 * NVIDIA FoundationFlow scene flow (an NVIDIA Isaac research model, not a Cosmos model). It
+                 * shares this block's token, image build and model cache. Its code and weights are licensed
+                 * for non-commercial research or evaluation use only, so enabling it requires
+                 * `acceptNvidiaNonCommercialLicense: true`.
+                 */
+                modelsSceneFlow?: {
+                    foundationFlowV1: {
+                        enabled: boolean;
+                        acceptNvidiaNonCommercialLicense: boolean;
                         autoRegisterWithVAMS: boolean;
                         autoTriggerOnFileExtensionsUpload: string;
                         instanceTypes: string[];

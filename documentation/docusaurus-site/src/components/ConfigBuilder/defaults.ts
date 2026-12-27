@@ -86,7 +86,21 @@ const COSMOS_DEFAULT = {
             maxVCpus: 192,
         },
     },
+    modelsSceneFlow: {
+        foundationFlowV1: {
+            enabled: false,
+            acceptNvidiaNonCommercialLicense: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
+            maxVCpus: 32,
+        },
+    },
 };
+
+/** FoundationFlow's instance types in GovCloud and the EU Sovereign Cloud, mirroring config.ts
+ * RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES: G6 only, the family both offer. */
+const RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES = ["g6.2xlarge", "g6.4xlarge"];
 
 const GR00T_DEFAULT = {
     enabled: false,
@@ -656,6 +670,9 @@ function buildGovCloud(): ConfigShape {
         "p5.48xlarge",
     ];
     cfg.app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.instanceTypes = ["p5.48xlarge"];
+    cfg.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.instanceTypes = [
+        ...RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES,
+    ];
     cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.super64B.instanceTypes = ["p5.48xlarge"];
     cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.superText2Image64B.instanceTypes = [
         "p5.48xlarge",
@@ -713,6 +730,9 @@ function buildEuSovereign(): ConfigShape {
         "g6.16xlarge",
     ];
     cfg.app.pipelines.useNvidiaCosmos = cloneConfig(COSMOS_DEFAULT);
+    cfg.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.instanceTypes = [
+        ...RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES,
+    ];
     cfg.app.pipelines.useNvidiaCosmos3 = cloneConfig(COSMOS3_DEFAULT);
     return cfg;
 }

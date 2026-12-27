@@ -105,6 +105,7 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
             ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
             ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
+            ["useNvidiaCosmos", "modelsSceneFlow.foundationFlowV1", ["g6", "g5", "g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
@@ -436,7 +437,36 @@ function anyCosmosModelEnabled(cfg: ConfigShape): boolean {
         !!g(cfg, `${p}.modelsPredict.video2world14B_v2.enabled`) ||
         !!g(cfg, `${p}.modelsTransfer.transfer2B.enabled`) ||
         !!g(cfg, `${p}.modelsReason.reason2B.enabled`) ||
-        !!g(cfg, `${p}.modelsReason.reason8B.enabled`)
+        !!g(cfg, `${p}.modelsReason.reason8B.enabled`) ||
+        !!g(cfg, `${p}.modelsSceneFlow.foundationFlowV1.enabled`)
+    );
+}
+
+// The families NVIDIA FoundationFlow cannot run on, with their GPU, mirroring
+// FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES in infra/config/config.ts (Ampere, Ada Lovelace and Hopper
+// only; the image builds its correlation kernel for those).
+const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
+    g4dn: "NVIDIA T4 (Turing)",
+    p3: "NVIDIA V100 (Volta)",
+    p3dn: "NVIDIA V100 (Volta)",
+};
+const FOUNDATIONFLOW = "app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1";
+
+/** True when FoundationFlow is enabled and its block is on (config.ts validateFoundationFlowConfig). */
+function foundationFlowEnabled(cfg: ConfigShape): boolean {
+    return (
+        !!g(cfg, "app.pipelines.useNvidiaCosmos.enabled") && !!g(cfg, `${FOUNDATIONFLOW}.enabled`)
+    );
+}
+
+/** FoundationFlow's instanceTypes entries on a family it does not support. */
+function foundationFlowUnsupportedTypes(cfg: ConfigShape): string[] {
+    const types = g(cfg, `${FOUNDATIONFLOW}.instanceTypes`);
+    if (!Array.isArray(types)) return [];
+    return types.filter(
+        (t) =>
+            typeof t === "string" &&
+            FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[t.split(".")[0]] !== undefined
     );
 }
 
@@ -1758,7 +1788,7 @@ const CORE_RULES: Rule[] = [
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos.enabled") && !anyCosmosModelEnabled(c),
         message:
-            "useNvidiaCosmos is enabled but no model is enabled. Enable at least one model in modelsPredict, modelsTransfer, or modelsReason.",
+            "useNvidiaCosmos is enabled but no model is enabled. Enable at least one model in modelsPredict, modelsTransfer, modelsReason, or modelsSceneFlow.",
     },
     {
         id: "cosmos-hf-token",
@@ -1883,6 +1913,70 @@ const CORE_RULES: Rule[] = [
             g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
             modelInstanceTypesEmpty(c, "app.pipelines.useNvidiaCosmos.modelsReason.reason8B"),
         message: "useNvidiaCosmos.modelsReason.reason8B.instanceTypes must be a non-empty array.",
+    },
+
+    // ----- NVIDIA FoundationFlow (config.ts: validateFoundationFlowConfig) -----
+    {
+        id: "foundationflow-licence",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            g(c, `${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`) !== true,
+        message:
+            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 is enabled, but acceptNvidiaNonCommercialLicense is not true. FoundationFlow code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Read both licences, then set acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use complies, or set the model's enabled flag to false.",
+    },
+    {
+        id: "foundationflow-instancetypes",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) => {
+            if (!foundationFlowEnabled(c)) return false;
+            const types = g(c, `${FOUNDATIONFLOW}.instanceTypes`);
+            return (
+                !Array.isArray(types) ||
+                types.length === 0 ||
+                types.some((t) => typeof t !== "string" || t.trim() === "")
+            );
+        },
+        message:
+            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.instanceTypes must be a non-empty list of EC2 instance type names (for example g6.2xlarge).",
+    },
+    {
+        id: "foundationflow-instancetypes-gpu-architecture",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) && foundationFlowUnsupportedTypes(c).length > 0,
+        message:
+            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.instanceTypes includes a g4dn (NVIDIA T4, Turing), p3 or p3dn (NVIDIA V100, Volta) instance type, which FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 type (for example g6.2xlarge).",
+    },
+    {
+        id: "foundationflow-maxvcpus",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.maxVCpus`],
+        appliesWhen: (c) => {
+            if (!foundationFlowEnabled(c)) return false;
+            const value = g(c, `${FOUNDATIONFLOW}.maxVCpus`);
+            return (
+                value !== undefined &&
+                (typeof value !== "number" || !Number.isInteger(value) || value < 1)
+            );
+        },
+        message:
+            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.maxVCpus must be a positive whole number (the default is 32).",
+    },
+    {
+        id: "foundationflow-restricted-partition-licence-terms",
+        severity: "warning",
+        fieldPaths: [`${FOUNDATIONFLOW}.enabled`, "env.region"],
+        appliesWhen: (c) => {
+            if (!foundationFlowEnabled(c)) return false;
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return partition === "aws-us-gov" || partition === "aws-eusc";
+        },
+        message:
+            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 is enabled in the AWS GovCloud (US) or AWS European Sovereign Cloud partition. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use that is subject to the International Traffic in Arms Regulations (ITAR) and military, warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload is outside those terms before you run the pipeline.",
     },
 
     // ----- NVIDIA Gr00t (config.ts: "Gr00t Fine-Tuning validation") -----

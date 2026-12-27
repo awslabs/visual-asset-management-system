@@ -203,6 +203,19 @@ const cosmosModelFields: FieldMeta[] = [
     ...makeModelFields(`${COSMOS}.modelsReason.reason8B`, "Cosmos Reason 8B", {
         hasAutoTrigger: true,
     }),
+    // NVIDIA FoundationFlow (an NVIDIA Isaac research model, not a Cosmos model) shares this block's
+    // token, image build and model cache.
+    ...makeModelFields(`${COSMOS}.modelsSceneFlow.foundationFlowV1`, "FoundationFlow scene flow", {
+        hasAutoTrigger: true,
+    }),
+    {
+        path: `${COSMOS}.modelsSceneFlow.foundationFlowV1.acceptNvidiaNonCommercialLicense`,
+        label: "FoundationFlow scene flow — accept the NVIDIA non-commercial licence",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Required to enable FoundationFlow. Its code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Set to true only where this deployment's use complies with both.",
+    },
 ];
 
 const cosmos3ModelFields: FieldMeta[] = [
@@ -2166,11 +2179,11 @@ const CORE_FIELDS: FieldMeta[] = [
     // NVIDIA Cosmos shared settings + models
     {
         path: `${COSMOS}.enabled`,
-        label: "NVIDIA Cosmos",
+        label: "NVIDIA Cosmos and FoundationFlow",
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "World foundation models (Predict/Reason/Transfer). Requires VPC + GPU + internet.",
+        help: "NVIDIA physical-AI GPU models that share one model cache, token and image build: the Cosmos world foundation models (Predict/Reason/Transfer) and FoundationFlow scene flow (an NVIDIA Isaac research model under its own non-commercial licence). Requires VPC + GPU + internet.",
     },
     {
         path: `${COSMOS}.huggingFaceToken`,

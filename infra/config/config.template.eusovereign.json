@@ -329,6 +329,16 @@
                         "instanceTypes": ["g6e.12xlarge", "g6e.24xlarge"],
                         "maxVCpus": 192
                     }
+                },
+                "modelsSceneFlow": {
+                    "foundationFlowV1": {
+                        "enabled": false,
+                        "acceptNvidiaNonCommercialLicense": false,
+                        "autoRegisterWithVAMS": true,
+                        "autoTriggerOnFileExtensionsUpload": "",
+                        "instanceTypes": ["g6.2xlarge", "g6.4xlarge"],
+                        "maxVCpus": 32
+                    }
                 }
             },
             "useNvidiaCosmos3": {
