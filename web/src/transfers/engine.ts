@@ -1157,7 +1157,10 @@ export class TransferEngine {
                 release();
             }
             const delay = fullJitterDelay(attempt + 1, this.random);
-            item.message = `${RETRY_NOTE} Trying again in ${Math.max(1, Math.round(delay / 1000))} s.`;
+            item.message = `${RETRY_NOTE} Trying again in ${Math.max(
+                1,
+                Math.round(delay / 1000)
+            )} s.`;
             if (item.state === "active") this.setState(item, "retrying");
             else this.deps.store.changed();
             await this.sleep(delay, signal);
