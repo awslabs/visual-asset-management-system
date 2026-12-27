@@ -63,7 +63,7 @@ describe.each(PARTITIONS)("audit log search off with upload sessions on (%s)", (
             s.where("AWS::Lambda::Function", (r) =>
                 /uploadSession/.test(String(r.properties.Handler))
             )
-        ).toHaveLength(2);
+        ).toHaveLength(3);
         expect(apiPaths(s).filter((p) => p.startsWith("/audit"))).toEqual([]);
         expect(allText(s)).not.toContain("AUDITLOGSEARCH");
     });
