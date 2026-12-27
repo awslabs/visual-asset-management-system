@@ -19,6 +19,12 @@ export function isAssetDataCatalogFeatureEnabled(): boolean {
 /** The id of the asset capability the add-on registers (backend `DATA_CATALOG_INDEXABLE_CAPABILITY_ID`). */
 export const DATA_CATALOG_CAPABILITY_ID = "dataCatalogued";
 
+/** One line above the database page's Query view: what a query there searches. */
+export const DATABASE_QUERY_SCOPE_TEXT = `A query here searches the file index of the ${Synonyms.assets} you may read in this ${Synonyms.database}, not the data tables inside their files.`;
+
+/** The database Data Catalog page, when the database's allowed capabilities (from the API) lack Data Catalog. */
+export const DATABASE_NOT_ALLOWED_MESSAGE = `No ${Synonyms.asset} here can be catalogued until an administrator adds Data Catalog to the ${Synonyms.database}'s allowed capabilities (edit the ${Synonyms.database}). Then turn it on for each ${Synonyms.asset}. ${Synonyms.Assets} catalogued before it was removed stay searchable here.`;
+
 export const DATABASE_PAGE_TITLE = "Data Catalog";
 
 /**
