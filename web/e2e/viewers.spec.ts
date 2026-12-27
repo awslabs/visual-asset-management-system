@@ -1126,21 +1126,57 @@ test.describe("viewer render proof (seeded samples)", () => {
                     `${fileName}: an annotation label lets the browser context menu open`
                 ).toBe(true);
                 // AnnotationTool supplies a position but no camera view. A title click must
-                // still dispatch the annotation event without trying to move the camera.
-                const titleClicked = await page.evaluate(() => {
+                // still dispatch the annotation event without trying to move the camera. The label
+                // sits where Potree puts annotations added after the scene is set (#3093), and
+                // is clicked with the mouse at its position, so the canvas cannot take the click.
+                const titleBox = await page.evaluate(() => {
                     const annotation = new (window as any).Potree.Annotation({
                         position: [1, 2, 3],
                         title: "Annotation Title",
                         description: "Annotation Description",
                     });
-                    let clicked = false;
+                    (window as any).__e2eTitleClicked = false;
                     annotation.addEventListener("click", () => {
-                        clicked = true;
+                        (window as any).__e2eTitleClicked = true;
                     });
-                    annotation.elTitle.trigger("click");
-                    return clicked;
+                    annotation.display = true;
+                    const label = annotation.domElement[0] as HTMLElement;
+                    label.style.left = "50%";
+                    label.style.top = "50%";
+                    document.querySelector("#potree_annotation_container")!.appendChild(label);
+                    const box = (annotation.elTitle[0] as HTMLElement).getBoundingClientRect();
+                    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
                 });
-                expect(titleClicked).toBe(true);
+                await page.mouse.click(titleBox.x, titleBox.y);
+                expect(
+                    await page.evaluate(() => (window as any).__e2eTitleClicked),
+                    `${fileName}: a mouse click on an annotation title did not reach it`
+                ).toBe(true);
+                // The menu toggle opens Potree's sidebar under a mouse click: the render area
+                // moves aside and the sidebar's tools are what the mouse then finds. The version
+                // notice is what covered the toggle (#3093), so the log says whether it was shown.
+                const noticeShown = await page
+                    .getByText(/does not support loading files from specific asset versions/i)
+                    .isVisible();
+                console.log(`[viewers] ${c.sample} potree version notice shown: ${noticeShown}`);
+                const toggle = page.locator("#potree_quick_buttons .potree_menu_toggle");
+                await toggle.click();
+                await expect
+                    .poll(() =>
+                        page.evaluate(
+                            () =>
+                                getComputedStyle(document.querySelector("#potree_render_area")!)
+                                    .left
+                        )
+                    )
+                    .not.toBe("0px");
+                const sidebarHit = await page.evaluate(() => {
+                    const sidebar = document.querySelector("#potree_sidebar_container")!;
+                    const box = sidebar.getBoundingClientRect();
+                    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + 60);
+                    return !!hit && sidebar.contains(hit);
+                });
+                expect(sidebarHit, `${fileName}: the opened Potree sidebar is covered`).toBe(true);
             } else if (c.kind === "supersplat") {
                 // The editor mounts as one iframe on the self-hosted build, handed this file.
                 const editor = page.locator('iframe[title="SuperSplat Editor"]');
