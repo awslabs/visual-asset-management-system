@@ -654,7 +654,7 @@ The file-item table is part of the stack whether `enabled` is `true` or `false`,
 
 Setting `enabled` to `false` deletes the rest of the feature's resources: the finaliser queue, both dead-letter queues, the three Lambda functions and their roles, the two event source mappings, the upload session trigger rule, the six alarms, the resource-name parameter and the `UPLOADSESSIONS` switch. Messages still in the queues are lost, and staged files of a session that was still open stay under `temp-uploads/` until the bucket's lifecycle rule removes them. Let open sessions end first.
 
-While the feature is off, `POST /uploads/sessions` answers `403` from API Gateway, and `GET /uploads/sessions` is served by the older `GET /uploads/{uploadId}` route and answers `400`.
+While the feature is off, `POST /uploads/sessions` answers `403` from API Gateway, and `GET /uploads/sessions` is served by the older `GET /uploads/{uploadId}` route and answers `404`, as for any upload that does not exist.
 :::
 
 ## Web distribution
