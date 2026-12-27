@@ -498,7 +498,7 @@ class TestPermanentDeleteGuard:
 @pytest.mark.unit
 class TestAbortGroup:
     def test_authorized_reported_inaccessible_counted_not_leaked(self):
-        # E1 terminal+authorized -> reported skipped-terminal; E2 running+authorized -> aborted;
+        # E1 terminal -> counted in alreadyTerminalCount, never listed; E2 running+authorized -> aborted;
         # E3 unauthorized -> counted opaquely, its id must NOT appear in results (no existence leak).
         le.claims_and_roles = {"tokens": ["u1"]}
         executions = [
@@ -516,7 +516,9 @@ class TestAbortGroup:
         assert resp["statusCode"] == 200
         message = json.loads(resp["body"])["message"]
         results = {r["executionId"]: r["status"] for r in message["results"]}
-        assert results["e1000000000000000000000000000001"] == "skipped-terminal"
+        assert "e1000000000000000000000000000001" not in results
+        assert message["alreadyTerminalCount"] == 1
+        assert message["abortedThisCall"] == 1
         assert results["e2000000000000000000000000000002"] == "aborted"
         assert "e3000000000000000000000000000003" not in results  # inaccessible member's id is not leaked
         assert message["skippedInaccessibleCount"] == 1

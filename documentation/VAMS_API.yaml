@@ -8602,9 +8602,11 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         Step Functions execution could not be confirmed stopped (the stop failed and Step
                         Functions still reports it running, or could not be asked); the execution then
                         keeps its concurrency locks until it ends, and repeating the abort retries the
-                        stop. A group abort carries the group id and a per-member result for every member
-                        the caller is authorized on, skippedInaccessibleCount when members were withheld
-                        for access, and moreRemaining when active members remain beyond the request's
+                        stop. A group abort carries the group id, a result for each member this call
+                        aborted (or failed to), abortedThisCall, alreadyTerminalCount (members already
+                        finished, counted but not listed, so a repeated call answers in bounded size),
+                        skippedInaccessibleCount when active members were withheld for access, and
+                        moreRemaining with remainingCount when active members remain beyond the request's
                         cap of 200 or its time budget of about 18 seconds — re-invoke to continue. If a member's sub-process abort is
                         incomplete, the group response also carries a top-level warnings array,
                         each entry prefixed with that member's execution id (issue #445), and a
@@ -8612,7 +8614,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         VAMS cannot stop — the member's own notAbortable entries, each with an added
                         executionId naming that member. Both arrays are absent when every member
                         stopped cleanly. A SKIPPED member is never aborted and does not fail the group
-                        call; it is reported as status "skipped-terminal", like any finished member.
+                        call; like any finished member it is counted in alreadyTerminalCount. Before this
+                        release finished members were listed as status "skipped-terminal" on every call.
                 "400":
                     description: >-
                         Invalid or missing executionId; or the execution is SKIPPED (a record of
