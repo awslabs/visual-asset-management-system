@@ -1903,7 +1903,7 @@ paths:
     /buckets/register:
         post:
             summary: "Register a bucket and prefix of this account at run time."
-            description: "Deployed only when app.assetBuckets.runtimeRegistration.enabled is true. Needs POST on the `bucket` object of the requested location (bucketName, bucketRegion, source runtime), and on the fallback database GET and an asset create. A new registration is stored as pending: it answers no lookups and takes no database until it passes validation and is enabled. When the exact bucket and prefix were registered before and left (a configuration registration removed from the deployment, or a run-time registration deleted), the registration comes back with its bucketId, layout, databases and assets, as pending (200, revived true). A prefix that equals, contains or sits inside another registration of the bucket is refused, and so is a location of the deployment configuration. Bringing a registration back rewrites its stored rows, so it also needs GET and PUT on the `bucket` object of every stored row of the location as the row is stored (its own bucketId and source): a row the caller may not read answers 400 (This bucket and prefix cannot be registered), one it may read but not change answers 403."
+            description: "Deployed only when app.assetBuckets.runtimeRegistration.enabled is true. Needs POST on the `bucket` object of the requested location (bucketName, bucketRegion, source runtime). defaultSyncDatabaseId is the fallback database: a database on this registration (its defaultBucketId is this registration), which needs GET on it and an asset create there, or the base name of the database bucket sync creates on this registration, <name>-<8 hex characters>, which needs POST on the `database` object. A name of no database the caller may read is such a base name; a database the caller may read that is on another bucket answers 400. A new registration has no database on it, so its defaultSyncDatabaseId is always such a base name. A new registration is stored as pending: it answers no lookups and takes no database until it passes validation and is enabled. When the exact bucket and prefix were registered before and left (a configuration registration removed from the deployment, or a run-time registration deleted), the registration comes back with its bucketId, layout, databases and assets, as pending (200, revived true). A prefix that equals, contains or sits inside another registration of the bucket is refused, and so is a location of the deployment configuration. Bringing a registration back rewrites its stored rows, so it also needs GET and PUT on the `bucket` object of every stored row of the location as the row is stored (its own bucketId and source): a row the caller may not read answers 400 (This bucket and prefix cannot be registered), one it may read but not change answers 403."
             requestBody:
                 required: true
                 content:
@@ -1982,7 +1982,7 @@ paths:
               - DefaultCognitoAuthorizer: []
         put:
             summary: "Enable, disable or change a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours and is still the latest run (on every row of the location; a run started meanwhile answers 409); active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId needs GET on that database and an asset create there. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours and is still the latest run (on every row of the location; a run started meanwhile answers 409); active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId is the fallback database: a database on this registration (its defaultBucketId is this registration), which needs GET on it and an asset create there, or the base name of the database bucket sync creates on this registration, <name>-<8 hex characters>, which needs POST on the `database` object. A name of no database the caller may read is such a base name; a database the caller may read that is on another bucket answers 400. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             requestBody:
                 required: true
                 content:
@@ -2081,7 +2081,7 @@ paths:
     /buckets/{bucketId}/validate:
         post:
             summary: "Request a validation run of a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied (the canary role is refused a read of the test object and a write beside it), events, cors, location, accessLogging and bucketPolicy (both advisory: warn does not fail the run; bucketPolicy compares the bucket policy with GET /buckets/{bucketId}/accessPolicy). cors is warn, not pass, when only a rule that allows every origin (*) admits the web app. A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied (the canary role is refused a read of the test object and a write beside it), events, cors, location, accessLogging and bucketPolicy (both advisory: warn does not fail the run; bucketPolicy compares the bucket policy with GET /buckets/{bucketId}/accessPolicy). A check that did not run because an earlier check failed answers notRun; only fail fails the run. encryption fails when the bucket's default encryption is a customer managed key and the registration names none; probeReadWrite fails when Object Lock default retention is on (VAMS could not remove its test object). cors is warn, not pass, when only a rule that allows every origin (*) admits the web app. A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             responses:
                 "202":
                     description: "Accepted"
@@ -20138,7 +20138,7 @@ components:
                 defaultSyncDatabaseId:
                     type: string
                     nullable: true
-                    description: "The database bucket sync puts a direct write in when the folder names none it can use."
+                    description: "The fallback database of a direct write whose folder names no database bucket sync can use. Bucket sync puts the file in this database when the database is on this registration (its defaultBucketId), and otherwise in a database it creates on this registration, named <defaultSyncDatabaseId>-<8 hex characters>."
                 tagSyncedObjects:
                     type: boolean
                     description: "Whether bucket sync tags the file versions it syncs with VAMS:databaseId and VAMS:assetId."
@@ -20151,6 +20151,10 @@ components:
                     type: string
                     nullable: true
                     description: "The text given when the bucket was registered at run time."
+                createdAt:
+                    type: string
+                    nullable: true
+                    description: "When a run-time registration first created the row (ISO 8601); a revive keeps it. Null on a row the deployment created."
                 registeredAt:
                     type: string
                     nullable: true
@@ -20236,10 +20240,11 @@ components:
                         properties:
                             check:
                                 type: string
-                                enum: [ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location, accessLogging, run, start]
+                                enum: [ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location, accessLogging, bucketPolicy, run, start]
                             result:
                                 type: string
-                                enum: [pass, fail, warn]
+                                enum: [pass, fail, warn, notRun]
+                                description: "pass, fail, warn (advisory: it does not fail the run) or notRun (the check did not run because an earlier check failed). Only fail fails the run. A server from before notRun answers such a check as fail with the reason \"Not run because an earlier check failed\"."
                             reason:
                                 type: string
                                 nullable: true
