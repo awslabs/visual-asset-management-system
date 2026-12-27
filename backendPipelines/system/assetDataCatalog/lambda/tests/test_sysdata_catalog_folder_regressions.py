@@ -1,10 +1,10 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Regression tests for defects the first live end-to-end run found, driven through the real
-handlers on moto: JSON Lines folders with different key sets, one unreadable file in an inPlace Parquet
-folder), a failed first commit that leaves no inPlace table behind and a failed run that clears its reprocess marker.
-The Glue grant cases are in test_sysdata_catalog_glue_grants.py."""
+"""Regression tests for catalog folder handling, driven through the real handlers on moto: a JSON Lines
+folder whose files have different key sets, an unreadable file in an inPlace Parquet folder, a failed first
+commit that leaves no inPlace table behind, and a failed run that clears its reprocess marker. The Glue grant
+cases are in test_sysdata_catalog_glue_grants.py."""
 
 import io
 import json
