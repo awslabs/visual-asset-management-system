@@ -6,6 +6,7 @@ import aiofiles
 import time
 import os
 import hashlib
+import re
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable, NamedTuple
 from pathlib import Path
@@ -16,6 +17,16 @@ from ..constants import (
 )
 from .exceptions import FileDownloadError, DownloadError
 from .api_client import APIClient
+from .logging import scrub_text
+
+
+_URL_QUERY = re.compile(r'(https?://[^\s?\'"<>]+)\?[^\s\'"<>]*')
+_S3_ERROR_CODE = re.compile(r'<Code>([A-Za-z0-9_.\-]{1,64})</Code>')
+
+
+def _failure_reason(error: Any) -> str:
+    """Error text that is safe to show: URL query strings (presigned URL secrets) are cut off."""
+    return scrub_text(_URL_QUERY.sub(r'\1', str(error)))
 
 
 class DownloadFileInfo(NamedTuple):
@@ -328,7 +339,7 @@ class DownloadManager:
                 failed_files.append({
                     "relative_key": file_info.relative_key,
                     "local_path": str(file_info.local_path),
-                    "error": str(result)
+                    "error": _failure_reason(result)
                 })
             elif result.get("success"):
                 successful_files.append({
@@ -397,7 +408,7 @@ class DownloadManager:
                             if self.progress_callback:
                                 self.progress_callback(progress)
                             
-                            return {"success": False, "error": str(e)}
+                            return {"success": False, "error": _failure_reason(e)}
                             
             finally:
                 progress.active_downloads -= 1
@@ -420,8 +431,11 @@ class DownloadManager:
         try:
             async with self.session.get(file_info.download_url) as response:
                 if response.status != 200:
+                    # Report the status and the S3 error code only, not the response body
+                    code = _S3_ERROR_CODE.search(await response.text())
                     raise DownloadError(
-                        f"Download failed with status {response.status}: {await response.text()}"
+                        f"Download failed with status {response.status}"
+                        + (f" ({code.group(1)})" if code else "")
                     )
 
                 # Expected size from headers, falling back to caller-provided size
@@ -502,7 +516,7 @@ class DownloadManager:
             for i, result in enumerate(results):
                 fi = all_files[i]
                 if isinstance(result, Exception):
-                    failed_files.append({"relative_key": fi.relative_key, "local_path": str(fi.local_path), "error": str(result)})
+                    failed_files.append({"relative_key": fi.relative_key, "local_path": str(fi.local_path), "error": _failure_reason(result)})
                 elif result.get("success"):
                     successful_files.append({"relative_key": fi.relative_key, "local_path": str(fi.local_path), "size": result.get("size", 0)})
                 else:
@@ -550,7 +564,7 @@ class DownloadManager:
                             progress.update_file_progress(file_info.relative_key, 0, "failed")
                             if self.progress_callback:
                                 self.progress_callback(progress)
-                            return {"success": False, "error": str(e)}
+                            return {"success": False, "error": _failure_reason(e)}
             finally:
                 progress.active_downloads -= 1
 

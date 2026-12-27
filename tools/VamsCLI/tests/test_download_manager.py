@@ -313,3 +313,37 @@ class TestTempDownloadPath:
         a = temp_download_path(tmp_path / ('a' * 250))
         b = temp_download_path(tmp_path / ('b' * 250))
         assert a != b
+
+
+SIGNED = (
+    'https://bucket.s3.amazonaws.com/key.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256'
+    '&X-Amz-Credential=AKIAEXAMPLE%2F20261201&X-Amz-Signature=abcdef0123456789'
+)
+
+
+class FakeS3ErrorResponse(FakeStreamResponse):
+    async def text(self):
+        return f'<Error><Code>AccessDenied</Code><Message>Request has expired</Message><Resource>{SIGNED}</Resource></Error>'
+
+
+class TestFailureTextHasNoSignedUrl:
+    def _info(self, tmp_path):
+        return DownloadFileInfo(relative_key='/f.bin', local_path=tmp_path / 'f.bin', download_url=SIGNED)
+
+    def _run_with_retry(self, manager, info):
+        progress = DownloadProgress([info])
+        manager.max_retries = 0
+        return asyncio.run(manager._download_file_with_retry(info, asyncio.Semaphore(1), progress))
+
+    def test_status_error_keeps_status_and_s3_code_only(self, tmp_path):
+        manager = make_manager(FakeS3ErrorResponse(status=403))
+        result = self._run_with_retry(manager, self._info(tmp_path))
+        assert result['error'] == 'Download failed with status 403 (AccessDenied)'
+
+    def test_exception_text_naming_the_url_loses_the_query_string(self, tmp_path):
+        manager = make_manager(FakeStreamResponse())
+        manager.session.get = MagicMock(side_effect=RuntimeError(f"Cannot connect to host {SIGNED} ssl:default"))
+        result = self._run_with_retry(manager, self._info(tmp_path))
+        assert 'X-Amz' not in result['error']
+        assert '?' not in result['error']
+        assert 'https://bucket.s3.amazonaws.com/key.bin' in result['error']
