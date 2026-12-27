@@ -37,7 +37,9 @@ import {
  * filter that admits only a DynamoDB stream REMOVE of the asset table (the relay the compliance trigger
  * reads), so no existing handler is changed to learn of a permanent delete. It is built in the storage
  * stack, beside the topics. Construct ids are part of the deployed template. The queue, its subscription, the
- * alarm and the consumer exist only with `app.usageMetrics.enabled`; the routes and the service always do.
+ * alarm and the consumer are built whatever `app.usageMetrics.enabled` says (owner ruling 2026-12-27): they act
+ * only on a permanent delete, so favorites of an asset deleted while the switch was off do not pile up and count
+ * against the per-user cap. The service and its routes are always built; the routes answer 404 with the switch off.
  */
 export const FAVORITES_CLEANUP_QUEUE_ID = "FavoritesCleanupQueue";
 export const FAVORITES_CLEANUP_DLQ_ID = "FavoritesCleanupDLQ";
@@ -102,8 +104,7 @@ export function buildFavoritesCleanupQueue(
     config: Config.Config,
     assetIndexerSnsTopic: sns.ITopic,
     kmsKey?: kms.IKey
-): { queue: sqs.Queue; deadLetterQueue: sqs.Queue } | undefined {
-    if (!config.app.usageMetrics.enabled) return undefined;
+): { queue: sqs.Queue; deadLetterQueue: sqs.Queue } {
     const encryption = kmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED;
     const deadLetterQueue = new sqs.Queue(scope, FAVORITES_CLEANUP_DLQ_ID, {
         retentionPeriod: FAVORITES_CLEANUP_DLQ_RETENTION,
@@ -183,8 +184,8 @@ function favoritesLambda(
  * The favorites service (`GET /favorites`, `PUT` and `DELETE .../favorite`). Least privilege: the
  * favorites table (the transaction and the list), the usage metrics table (UpdateItem for the
  * transaction's counters, GetItem and BatchGetItem for `includeMetrics`) and read of the asset table.
- * No queue and no bucket. The per-user cap is in its environment; favorites are not behind
- * `app.usageMetrics.enabled`, which gates the queue producers.
+ * No queue and no bucket. The per-user cap is in its environment; with `app.usageMetrics.enabled` off the
+ * routes answer 404 (`USAGE_METRICS_ENABLED`) and nothing is sent to the usage metrics queue.
  */
 export function buildFavoritesServiceFunction(
     scope: Construct,
