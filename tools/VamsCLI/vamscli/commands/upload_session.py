@@ -21,21 +21,24 @@ from ..utils.decorators import (
     get_profile_manager_from_context, invoked_from_another_command, requires_setup_and_auth,
 )
 from ..utils.exceptions import (
-    PermissionDeniedError, UploadJournalError, UploadSessionError, UploadSessionNotFoundError,
+    PermissionDeniedError, UploadJournalError, UploadSessionBusyError, UploadSessionError,
+    UploadSessionExpiredError, UploadSessionNotFoundError,
 )
 from ..utils.json_output import output_error, output_result, output_status
 from ..utils.logging import log_debug
 from ..utils.upload_journal import UploadJournal, check_binding, valid_session_id
 from ..utils.upload_manager import failed_file_reasons, format_duration
 from ..utils.upload_session_cli import (
-    api_base_of, build_options, format_resume_lines, run_session_resume, user_of,
+    api_base_of, build_options, format_resume_lines, run_session_adopt, run_session_resume, user_of,
 )
-from ..constants import UPLOAD_SESSION_FINAL_STATES, UPLOAD_SESSION_STATES
+from ..constants import UPLOAD_SESSION_FINAL_STATES, UPLOAD_SESSION_JOURNAL_DIR_NAME, UPLOAD_SESSION_STATES
 
 CANCEL_DENIED_MESSAGE = (
     "Your role does not include the grant to cancel upload sessions (POST /uploads/sessions/{uploadId}/cancel). "
     "Ask an administrator to add it to your role. The session expires on its own at its expiry time."
 )
+
+CANCEL_BUSY_MESSAGE = "The upload is being finalised; try again in a minute."
 
 
 @click.group('upload-session')
@@ -59,6 +62,11 @@ def _session_id(value: str) -> str:
 def _line(session: Dict[str, Any]) -> str:
     return (f"{session.get('uploadId')}  {session.get('status'):<22} {session.get('databaseId')}/"
             f"{session.get('assetId')}  files={session.get('fileCount', 0)}  expires={session.get('expiresAt')}")
+
+
+def _journal_missing(profile_manager, session_id: str) -> bool:
+    """True when this machine holds no journal file for the session (as opposed to a damaged one)."""
+    return not (Path(profile_manager.profile_dir) / UPLOAD_SESSION_JOURNAL_DIR_NAME / f"{session_id}.jsonl").exists()
 
 
 def _local_state(profile_manager, session_id: str) -> bool:
@@ -106,7 +114,9 @@ def list_sessions(ctx, database_id, asset_id, status, page_size, starting_token,
             rows = data['sessions']
             if not rows:
                 return "No upload sessions."
-            lines = [_line(r) + ("  [saved state]" if r.get('localState') else "") for r in rows]
+            lines = [_line(r) + ("  [saved state]" if r.get('localState')
+                                 else "  [no saved state here: resume with --root <dir>]"
+                                 if r.get('canResume') else "") for r in rows]
             if data.get('nextToken'):
                 lines.append(f"More sessions are available. Next page: --starting-token {data['nextToken']}")
             return "\n".join(lines)
@@ -148,6 +158,9 @@ def get_session(ctx, session_id, show_files, state, page_size, starting_token, j
                      f"bytes declared={data.get('totalBytesDeclared')}",
                      f"  canResume={data.get('canResume')}  canAbort={data.get('canAbort')}  "
                      f"saved local state={'yes' if data.get('localState') else 'no'}"]
+            if data.get('canResume') and not data.get('localState'):
+                lines.append(f"  continue from this machine with: vamscli upload-session resume {data.get('uploadId')} "
+                             f"--root <dir>")
             counters = data.get('counters')
             if counters:
                 lines.append("  " + "  ".join(f"{k}={v}" for k, v in counters.items()))
@@ -173,7 +186,12 @@ def get_session(ctx, session_id, show_files, state, page_size, starting_token, j
 @upload_session.command('resume')
 @click.argument('session_id')
 @click.option('--root', type=click.Path(exists=True, file_okay=False, dir_okay=True),
-              help='Local directory the files are under, when it moved since the upload started')
+              help='Local directory the files are under: when it moved since the upload started, or, for a '
+                   'session this machine has no saved state for, the directory that holds each file at its '
+                   'relative key')
+@click.option('--skip-missing', is_flag=True,
+              help='For a session without saved state: skip the files that are not under --root instead of '
+                   'leaving them pending')
 @click.option('--parallel-uploads', type=int, default=DEFAULT_PARALLEL_UPLOADS,
               help=f'Max parallel uploads (default: {DEFAULT_PARALLEL_UPLOADS})')
 @click.option('--retry-attempts', type=int, default=DEFAULT_RETRY_ATTEMPTS,
@@ -191,12 +209,18 @@ def get_session(ctx, session_id, show_files, state, page_size, starting_token, j
 @click.option('--json-output', is_flag=True, help='Output API response as JSON')
 @click.pass_context
 @requires_setup_and_auth
-def resume(ctx, session_id, root, parallel_uploads, retry_attempts, slow_network, restart_changed, verify,
+def resume(ctx, session_id, root, skip_missing, parallel_uploads, retry_attempts, slow_network, restart_changed, verify,
            force_skip, async_timeout, hide_progress, json_output):
     """Resume an upload session that stopped, sending only the parts the server lacks.
 
     The saved local state on this machine names the files. Resume is always explicit: `file upload`
     starts a new upload unless it is given --resume.
+
+    A session this machine has no saved state for (started in the web app, on another device, or whose
+    state was lost) is continued with --root: each file of the session is looked for at
+    <root>/<its relative key>, only the missing parts are sent, and the state is saved here so a later
+    resume needs no --root. A file that is not there stays pending (or is skipped with --skip-missing); a
+    file of another size counts as changed (see --restart-changed).
 
     Exits 1 when a file is still not uploaded. An expired sign-in saves the state and exits 1 with
     `failure_class` auth; sign in again and run the same command.
@@ -206,12 +230,26 @@ def resume(ctx, session_id, root, parallel_uploads, retry_attempts, slow_network
         if json_output:
             hide_progress = True
         profile_manager, api_client = _client(ctx)
-        state = UploadJournal.load(Path(profile_manager.profile_dir), session_id)
-        check_binding(state, profile_manager.profile_name, user_of(profile_manager), api_base_of(profile_manager))
+        try:
+            state = UploadJournal.load(Path(profile_manager.profile_dir), session_id)
+        except UploadJournalError:
+            if not _journal_missing(profile_manager, session_id):
+                raise
+            state = None
+        if state is not None:
+            check_binding(state, profile_manager.profile_name, user_of(profile_manager), api_base_of(profile_manager))
+        elif not root:
+            raise UploadJournalError(
+                f"There is no saved local state for upload session {session_id} on this machine. If it was "
+                f"started elsewhere, continue it with: vamscli upload-session resume {session_id} --root <dir> "
+                f"(the directory that holds the files at their relative keys).")
         options = build_options(parallel_uploads, retry_attempts, None, slow_network, verify, restart_changed,
                                 force_skip, async_timeout, json_output, hide_progress)
         output_status(f"Resuming upload session {session_id}...", json_output or hide_progress)
-        result = run_session_resume(api_client, profile_manager, state, options, root)
+        if state is None:
+            result = run_session_adopt(api_client, profile_manager, session_id, options, root, skip_missing)
+        else:
+            result = run_session_resume(api_client, profile_manager, state, options, root)
 
         def fmt(data):
             lines = ["Results:",
@@ -252,9 +290,28 @@ def cancel(ctx, session_id, json_output):
     try:
         _session_id(session_id)
         profile_manager, api_client = _client(ctx)
-        head = api_client.get_upload_session(session_id)
+        try:
+            head = api_client.get_upload_session(session_id)
+        except UploadSessionExpiredError:
+            # The read answers 410 for an expired session. The cancel route answers 202 EXPIRED, which
+            # clears the session and lets the saved local state go.
+            head = {'status': 'EXPIRED'}
         status = head.get('status')
-        if status in UPLOAD_SESSION_FINAL_STATES and status != 'EXPIRED':
+        if status == 'EXPIRED':
+            try:
+                result = api_client.cancel_upload_session(session_id)
+            except UploadSessionExpiredError:
+                result = {'uploadId': session_id, 'status': 'EXPIRED'}
+            except PermissionDeniedError:
+                raise UploadSessionError(CANCEL_DENIED_MESSAGE, status_code=403)
+            result = dict(result)
+            result.setdefault('uploadId', session_id)
+            result['message'] = "The session had expired and its uploaded parts were removed."
+            UploadJournal.delete(Path(profile_manager.profile_dir), session_id)
+            output_result(result, json_output,
+                          success_message=f"✅ Upload session {session_id} had expired; its saved state was removed.")
+            return result
+        if status in UPLOAD_SESSION_FINAL_STATES:
             result = {'uploadId': session_id, 'status': status, 'message': f"The session is already {status}."}
         elif not head.get('canAbort') and status not in ('EXPIRED', 'EXPIRING'):
             raise UploadSessionError(CANCEL_DENIED_MESSAGE, status_code=403)
@@ -265,6 +322,9 @@ def cancel(ctx, session_id, json_output):
                 result = api_client.cancel_upload_session(session_id)
             except PermissionDeniedError:
                 raise UploadSessionError(CANCEL_DENIED_MESSAGE, status_code=403)
+            except UploadSessionBusyError:
+                # The finaliser is moving the files: the cancel is refused until it settles.
+                raise UploadSessionBusyError(CANCEL_BUSY_MESSAGE, status_code=409, code='SESSION_COMPLETING')
         UploadJournal.delete(Path(profile_manager.profile_dir), session_id)
         output_result(result, json_output,
                       success_message=f"✅ Upload session {session_id}: {result.get('status')}")

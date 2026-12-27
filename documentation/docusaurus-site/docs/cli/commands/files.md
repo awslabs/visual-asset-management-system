@@ -45,6 +45,8 @@ vamscli file upload [FILES_OR_DIRECTORY] [OPTIONS]
 | `--async-timeout`    | INTEGER | No          | Seconds `--wait-async` waits (default: 3600)                                                                                                          |
 | `--resume`           | FLAG    | No          | Resume the unfinished upload session of this asset (see [Upload Sessions](upload-sessions.md)); files and `--directory` are then optional             |
 | `--session-id`       | TEXT    | No          | Upload session to resume (implies `--resume`)                                                                                                         |
+| `--root`             | PATH    | No          | With `--session-id`: the directory that holds the session's files at their relative keys, to continue a session this machine has no saved state for   |
+| `--skip-missing`     | FLAG    | No          | With `--session-id` and `--root`: skip session files that are not under `--root`                                                                      |
 | `--part-size`        | TEXT    | No          | Part size of a new upload session, for example `64MiB` (5 MiB to 5 GiB)                                                                               |
 | `--slow-network`     | FLAG    | No          | Use smaller parts, fewer parallel parts, more retries and longer timeouts                                                                             |
 | `--restart-changed`  | FLAG    | No          | With `--resume`: upload files that changed since the session started in a new session                                                                 |
