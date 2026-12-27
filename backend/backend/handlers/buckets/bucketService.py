@@ -209,6 +209,9 @@ MSG_DISCONNECTED = ("This registration is disconnected; register its bucket and 
                     "it back")
 MSG_DELETE_ACTIVE = "Disable this registration before deleting it"
 MSG_VALIDATION_RUNNING = "A validation of this registration is already running"
+# Enable while a requested run of the location has not finished (within VALIDATION_RUN_WINDOW of its start).
+MSG_ENABLE_VALIDATION_RUNNING = ("A validation of this registration is running; wait for it to finish, then "
+                                 "enable it if every check passed")
 MSG_TOO_MANY_ROWS = "This location has too many registration rows to change in one request"
 
 # The most rows one TransactWriteItems call writes (the DynamoDB limit).
@@ -436,6 +439,21 @@ def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer, claims_and_roles: Dic
         if advisory is not None:
             advisory.flush()
     return BucketDetailModel(**fields, validation=_validation_answer(row), permissions=permissions)
+
+
+def _validation_running(row: Dict[str, Any]) -> bool:
+    """Whether the row's latest requested run is still running: state running and started less than
+    VALIDATION_RUN_WINDOW ago (an older one, or one without a readable start, counts as stopped)."""
+    validation = row.get("validation")
+    if not isinstance(validation, dict) or validation.get("state") != VALIDATION_RUNNING:
+        return False
+    try:
+        started = datetime.fromisoformat(str(validation.get("startedAt")))
+    except ValueError:
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - started < VALIDATION_RUN_WINDOW
 
 
 def _validation_enables(row: Dict[str, Any]) -> bool:
@@ -931,7 +949,10 @@ def update_bucket(event, enforcer, claims_and_roles):
         allowed = {(STATE_PENDING, STATE_ACTIVE), (STATE_DISABLED, STATE_ACTIVE), (STATE_ACTIVE, STATE_DISABLED)}
         if (current, request.status) not in allowed:
             raise BucketRefusal(MSG_TRANSITION.format(current=current, target=request.status), status_code=409)
-        # Every row of the location must have passed: an asset may name any of them.
+        # Every row of the location must have passed: an asset may name any of them. A run that has not
+        # finished yet answers its own refusal, so the caller waits instead of starting another run.
+        if request.status == STATE_ACTIVE and any(_validation_running(member) for member in group):
+            raise BucketRefusal(MSG_ENABLE_VALIDATION_RUNNING, status_code=409)
         if request.status == STATE_ACTIVE and not all(_validation_enables(member) for member in group):
             raise BucketRefusal(MSG_NOT_VALIDATED, status_code=409)
         target = request.status
@@ -1108,16 +1129,8 @@ def validate_bucket(event, enforcer, claims_and_roles):
     if is_retired(row):
         raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
     group = _location_group(row, enforcer, "PUT")
-    validation = row.get("validation") if isinstance(row.get("validation"), dict) else {}
-    if validation.get("state") == VALIDATION_RUNNING:
-        try:
-            started = datetime.fromisoformat(str(validation.get("startedAt")))
-            if started.tzinfo is None:
-                started = started.replace(tzinfo=timezone.utc)
-            if datetime.now(timezone.utc) - started < VALIDATION_RUN_WINDOW:
-                raise BucketRefusal(MSG_VALIDATION_RUNNING, status_code=409)
-        except ValueError:
-            pass
+    if _validation_running(row):
+        raise BucketRefusal(MSG_VALIDATION_RUNNING, status_code=409)
     run_id = str(uuid.uuid4())
     started = request_validation_run(row, run_id, _user_id(claims_and_roles), _now(), members=group)
     log_action(event, "bucketValidate", entity_type="bucket", entity_id=row["bucketId"],
