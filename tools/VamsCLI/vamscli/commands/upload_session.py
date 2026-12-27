@@ -277,6 +277,15 @@ def resume(ctx, session_id, root, skip_missing, parallel_uploads, retry_attempts
         raise click.ClickException(str(e))
 
 
+def _cleanup_note(result) -> str:
+    """What the cancel answer says about the staged parts: empty when they are gone (or the answer says nothing),
+    else a sentence that does not claim they are removed. Read from the API's ``cleanup`` field."""
+    if isinstance(result, dict) and result.get('cleanup') == 'continuing':
+        return ("some uploaded parts are still being removed and the bucket's own rules finish what remains; "
+                "nothing more is needed from you")
+    return ""
+
+
 @upload_session.command('cancel')
 @click.argument('session_id')
 @click.option('--json-output', is_flag=True, help='Output API response as JSON')
@@ -306,10 +315,14 @@ def cancel(ctx, session_id, json_output):
                 raise UploadSessionError(CANCEL_DENIED_MESSAGE, status_code=403)
             result = dict(result)
             result.setdefault('uploadId', session_id)
-            result['message'] = "The session had expired and its uploaded parts were removed."
+            # The text follows the API's own cleanup answer: parts still being removed are not reported as removed.
+            cleanup_note = _cleanup_note(result)
+            result['message'] = (f"The session had expired; {cleanup_note}." if cleanup_note
+                                 else "The session had expired and its uploaded parts were removed.")
             UploadJournal.delete(Path(profile_manager.profile_dir), session_id)
             output_result(result, json_output,
-                          success_message=f"✅ Upload session {session_id} had expired; its saved state was removed.")
+                          success_message=f"✅ Upload session {session_id} had expired; its saved state was removed."
+                                          + (f" {cleanup_note.capitalize()}" if cleanup_note else ""))
             return result
         if status in UPLOAD_SESSION_FINAL_STATES:
             result = {'uploadId': session_id, 'status': status, 'message': f"The session is already {status}."}
@@ -326,8 +339,10 @@ def cancel(ctx, session_id, json_output):
                 # The finaliser is moving the files: the cancel is refused until it settles.
                 raise UploadSessionBusyError(CANCEL_BUSY_MESSAGE, status_code=409, code='SESSION_COMPLETING')
         UploadJournal.delete(Path(profile_manager.profile_dir), session_id)
+        cleanup_note = _cleanup_note(result)
         output_result(result, json_output,
-                      success_message=f"✅ Upload session {session_id}: {result.get('status')}")
+                      success_message=f"✅ Upload session {session_id}: {result.get('status')}"
+                                      + (f". {cleanup_note.capitalize()}" if cleanup_note else ""))
         return result
     except UploadSessionNotFoundError as e:
         output_error(e, json_output, error_type="Upload Session Not Found")

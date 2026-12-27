@@ -9,6 +9,8 @@ A resumable upload is tracked by an upload session on the server. The session ho
 
 Deployments with upload sessions enabled (`app.uploadSessions.enabled`, feature switch `UPLOADSESSIONS`) use a session for every `file upload` and `sync file push` of asset files. A deployment without them keeps the one-shot upload, which cannot be resumed; `--resume`, `--session-id`, `--part-size`, `--slow-network`, `--restart-changed` and `--verify` then fail with a message that says so. Asset previews (`--asset-preview`) never use a session.
 
+Before the first fresh session of a command, the CLI reads the deployment's feature list once (`GET /secure-config`) and stores it in the profile. A deployment that has turned `UPLOADSESSIONS` off since you signed in therefore costs no refused `POST /uploads/sessions`: the upload goes the one-shot way at once. If the list cannot be read, the CLI still tries the session.
+
 If the API refuses to create a session for a fresh upload (HTTP 403, for a role without the upload session routes, or 404), the command says so once and uploads in one shot, which cannot be resumed; with `--json-output` the result carries `upload_session_fallback` (`one-shot`) and `upload_session_fallback_reason`. The fallback does not apply with `--resume` or `--session-id`, or when `--part-size`, `--slow-network`, `--restart-changed` or `--verify` was given, because those need a session.
 
 A fresh upload is the default and never asks a question. In text mode, when this asset has an unfinished session on your machine, the command prints a hint that names it. Resuming is always your choice: `upload-session resume`, or `file upload --resume`.
@@ -121,7 +123,7 @@ Cancel a session. Its uploaded parts are discarded and it cannot be resumed. Fil
 vamscli upload-session cancel <SESSION_ID>
 ```
 
-Cancel is a `POST` to `/uploads/sessions/{uploadId}/cancel`. It needs the `canAbort` decision from the API; a role without the grant for that route gets a message that says so (HTTP 403). The saved local state is removed. A session that has already expired is cleared too: the command calls the cancel route (the API answers `EXPIRED`), removes the local state and says the session had expired. While the finaliser is moving the files of a completed session the API answers HTTP 409 `SESSION_COMPLETING`; the command then exits 1 with `error_type` `UploadSessionBusyError` and the text `The upload is being finalised; try again in a minute.`.
+Cancel is a `POST` to `/uploads/sessions/{uploadId}/cancel`. It needs the `canAbort` decision from the API; a role without the grant for that route gets a message that says so (HTTP 403). The saved local state is removed. A session that has already expired is cleared too: the command calls the cancel route (the API answers `EXPIRED`), removes the local state and says the session had expired. While the finaliser is moving the files of a completed session the API answers HTTP 409 `SESSION_COMPLETING`; the command then exits 1 with `error_type` `UploadSessionBusyError` and the text `The upload is being finalised; try again in a minute.`. When the API answers `cleanup: continuing`, the text says that some uploaded parts are still being removed instead of saying they are gone; `--json-output` returns the API's field as it is.
 
 ---
 
