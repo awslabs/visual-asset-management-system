@@ -80,7 +80,7 @@ def test_entry_carries_the_spec_values():
         "systemWorkflowIds": ["system-asset-data-catalog"],
         "removalEffect": "Queries are blocked and Glue registrations are removed. Files under catalog/ are kept.",
         "retired": False,
-        "allowedOnNewDatabases": True,
+        "allowedOnNewDatabases": False,
     }
 
 
