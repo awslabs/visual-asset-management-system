@@ -19,6 +19,12 @@ export function isAssetDataCatalogFeatureEnabled(): boolean {
 /** The id of the asset capability the add-on registers (backend `DATA_CATALOG_INDEXABLE_CAPABILITY_ID`). */
 export const DATA_CATALOG_CAPABILITY_ID = "dataCatalogued";
 
+/** One line above the database page's Query view: what a query there searches. */
+export const DATABASE_QUERY_SCOPE_TEXT = `A query here searches the file index of the ${Synonyms.assets} you may read in this ${Synonyms.database}, not the data tables inside their files.`;
+
+/** The database Data Catalog page, when the database's allowed capabilities (from the API) lack Data Catalog. */
+export const DATABASE_NOT_ALLOWED_MESSAGE = `No ${Synonyms.asset} here can be catalogued until an administrator adds Data Catalog to the ${Synonyms.database}'s allowed capabilities (edit the ${Synonyms.database}). Then turn it on for each ${Synonyms.asset}. ${Synonyms.Assets} catalogued before it was removed stay searchable here.`;
+
 export const DATABASE_PAGE_TITLE = "Data Catalog";
 
 /**
@@ -55,6 +61,28 @@ export function noTableRootFilesText(count: number | null | undefined, assetWord
             ? `${count} data file${count === 1 ? "" : "s"} sit${count === 1 ? "s" : ""}`
             : "Data files sit";
     return `${files} directly at the root of this ${assetWord}, and a file at the root never forms a table. Put the data files in a sub-folder of the ${assetWord}, then reprocess.`;
+}
+
+/**
+ * Shown under "No data tables" when the status route reports `noTableReason: "dataFilesSkipped"`: data files sit in
+ * the asset's folders but the last run skipped them. The text is the server's reason, not a client-side decision.
+ */
+export function noTableSkippedFilesText(
+    count: number | null | undefined,
+    assetWord: string
+): string {
+    const files =
+        typeof count === "number" && count > 0
+            ? `${count} data file${count === 1 ? "" : "s"} in the folders of this ${assetWord} ${
+                  count === 1 ? "was" : "were"
+              }`
+            : `The data files in the folders of this ${assetWord} were`;
+    return `${files} skipped by the last catalog build, for example an empty or unreadable file. The catalog report in the build's execution results lists each file and why.`;
+}
+
+/** Shown under "No data tables" when the status route reports `noTableReason: "noLiveFiles"`. */
+export function noTableNoLiveFilesText(assetWord: string): string {
+    return `This ${assetWord} has no live file outside its catalog folder, for example because every file is archived. Unarchive the files, then reprocess.`;
 }
 
 /** Shown for a `failureReason` this web app has no text for. */
