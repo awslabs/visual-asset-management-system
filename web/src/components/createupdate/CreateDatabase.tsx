@@ -27,6 +27,7 @@ import {
     getDatabaseBindings,
 } from "../../services/ComplianceService";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { compareLocations } from "../../features/buckets/bucketRegistrations";
 import Synonyms from "../../synonyms";
 import {
     REMOVE_BINDING_CONFIRM_LABEL,
@@ -99,6 +100,14 @@ export function bucketOptionLabel(bucket: BucketOption): string {
     }${bucket.isDefault ? " (VAMS default)" : ""}${
         bucket.isAccelerated ? " (accelerated)" : ""
     }${runtime}`;
+}
+
+// The picker's order: the VAMS default bucket first, then by bucket name and prefix (the bucket root
+// first), as the Bucket Management page orders its list. A copy; the API's answer is not changed.
+export function sortBucketOptions<T extends BucketOption>(buckets: readonly T[]): T[] {
+    return [...buckets].sort(
+        (a, b) => Number(!!b.isDefault) - Number(!!a.isDefault) || compareLocations(a, b)
+    );
 }
 
 // null when the name holds only letters, digits, - and _; otherwise the character-set message
@@ -359,7 +368,7 @@ export default function CreateDatabase({
                 const bucketsData = await fetchBuckets();
                 if (bucketsData && bucketsData.Items) {
                     // API returns an object with Items array
-                    const items: BucketOption[] = bucketsData.Items;
+                    const items: BucketOption[] = sortBucketOptions(bucketsData.Items);
                     setBuckets(items);
                     setBucketsLoaded(true);
 
@@ -680,6 +689,8 @@ export default function CreateDatabase({
                                         label: bucketOptionLabel(bucket),
                                         value: bucket.bucketId,
                                     }))}
+                                    filteringType="auto"
+                                    filteringPlaceholder="Find a bucket"
                                     placeholder={
                                         currentBucketNotListed
                                             ? "Keep the current bucket"

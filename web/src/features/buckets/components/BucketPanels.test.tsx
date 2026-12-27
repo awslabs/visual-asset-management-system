@@ -128,9 +128,8 @@ describe("ValidationReport", () => {
         const rows = screen.getAllByTestId("validation-check");
         expect(rows.length).toBe(PASSED_RUN.checks.length);
         for (const row of rows) {
-            // A row from `sm`; one baseline there (a centred pill sat 4 px below a top-aligned name).
-            expect(row).toHaveClass("sm:flex-row", "sm:items-baseline");
-            expect(row).not.toHaveClass("sm:items-start");
+            // The name, the pill and the reason; that they share one baseline from `sm` is measured in
+            // the browser by the tracked e2e/buckets.spec.ts dialog case.
             expect(row.children).toHaveLength(3);
         }
     });

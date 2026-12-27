@@ -20,7 +20,10 @@ import {
     BUCKET_VALIDATE_ROUTE,
     BucketTone,
     CHECK_LABELS,
+    CHECK_NOT_RUN_REASON,
     CHECK_RESULT_DISPLAY,
+    CHECK_RESULT_FAIL,
+    CHECK_RESULT_NOT_RUN,
     DELETE_ACTION_DISCONNECT,
     DELETE_ACTION_REMOVE,
     DELETE_RESULT_DISCONNECTED,
@@ -39,6 +42,7 @@ import {
     PERMISSION_REGISTER,
     PERMISSION_UPDATE,
     PERMISSION_VALIDATE,
+    RUN_STATE_PASSED,
     RUN_STATE_RUNNING,
     RUNTIME_BUCKETS_FEATURE,
     SOURCE_LABELS,
@@ -700,6 +704,40 @@ export const checkLabel = (check: string): string => CHECK_LABELS[check] ?? chec
 export const checkResultDisplay = (result: string): { label: string; tone: BucketTone } =>
     CHECK_RESULT_DISPLAY[result] ?? { label: result, tone: "info" };
 
+/**
+ * A check's result as the page reads it: `notRun` for a check that did not run, also when a server from
+ * before that value answers it as `fail` with the fixed not-run reason; else the API's result.
+ */
+export const checkResult = (check: Pick<BucketValidationCheck, "result" | "reason">): string =>
+    check.result === CHECK_RESULT_FAIL && check.reason === CHECK_NOT_RUN_REASON
+        ? CHECK_RESULT_NOT_RUN
+        : check.result;
+
+/** The checks of a run that failed: only `fail`; a check that did not run is no failure. */
+export const failedChecks = (
+    validation: Pick<BucketValidation, "checks"> | null | undefined
+): BucketValidationCheck[] =>
+    (validation?.checks ?? []).filter((check) => checkResult(check) === CHECK_RESULT_FAIL);
+
+/** The checks of a run that did not run because an earlier one failed. */
+export const notRunChecks = (
+    validation: Pick<BucketValidation, "checks"> | null | undefined
+): BucketValidationCheck[] =>
+    (validation?.checks ?? []).filter((check) => checkResult(check) === CHECK_RESULT_NOT_RUN);
+
+/**
+ * Why the register wizard's Enable is greyed by the registration's latest validation run as the API
+ * answered it: none passed for the current settings (none ran, it failed, is going, or the settings
+ * changed after it). The API decides the enable either way (its 24-hour window included) and its refusal
+ * is shown as it answers.
+ */
+export const enableValidationReason = (
+    validation: Pick<BucketValidation, "state" | "current"> | null | undefined
+): string | undefined =>
+    validation?.state === RUN_STATE_PASSED && validation.current !== false
+        ? undefined
+        : STATE_REASONS.validateFirst;
+
 /** Whether the validation the API answered is the finished result of the run `runId`. */
 export const runFinished = (
     validation: BucketValidation | null | undefined,
@@ -841,6 +879,20 @@ export const detailsError = (
     prefixError(details.baseAssetsPrefix) ||
     regionError(details.bucketRegion, regions) ||
     settingsError(details.settings);
+
+/** How many fields of the details step have an inline error (the wizard's summary after Next). */
+export const detailsErrorCount = (
+    details: RegisterDetails,
+    regions: readonly string[] = []
+): number =>
+    [
+        bucketNameError(details.bucketName),
+        prefixError(details.baseAssetsPrefix),
+        regionError(details.bucketRegion, regions),
+        databaseIdError(details.settings.defaultSyncDatabaseId),
+        kmsKeyArnError(details.settings.bucketKmsKeyArn),
+        descriptionError(details.settings.description),
+    ].filter(Boolean).length;
 
 /** The `POST /buckets/register` body; optional fields that are empty are left out. */
 export const registerBody = (details: RegisterDetails): Record<string, unknown> => {

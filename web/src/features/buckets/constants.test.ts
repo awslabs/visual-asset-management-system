@@ -119,10 +119,20 @@ describe("Bucket Management constants", () => {
                 "ownerAndRegion",
                 "prefixScope",
                 "probeReadWrite",
+                // A run that stopped on an unexpected error answers the one check `run`.
+                "run",
                 "start",
                 "versioning",
             ].sort()
         );
+        expect(constants.CHECK_LABELS.run).toBe("Validation run");
+    });
+
+    it("show a check that did not run as Not run, a neutral pill, never as Failed", () => {
+        expect(constants.CHECK_RESULT_DISPLAY[constants.CHECK_RESULT_NOT_RUN]).toEqual({
+            label: "Not run",
+            tone: "info",
+        });
     });
 });
 

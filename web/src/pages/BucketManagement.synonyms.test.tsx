@@ -214,7 +214,17 @@ describe("Synonyms on Bucket Management", () => {
         await user.click(screen.getByRole("button", { name: "Next" }));
         // The inline errors of an empty form.
         expect(await screen.findByText("Choose the fallback project.")).toBeInTheDocument();
-        expect(screen.getByText("A folder per project, then per model.")).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                "A folder per project, then per model. A location registered before keeps its layout."
+            )
+        ).toBeInTheDocument();
+        // The fallback field states the rule in the deployment's words.
+        expect(
+            screen.getByText(
+                /a new project it creates on this bucket, named <name>-<8 hex characters>/
+            )
+        ).toBeInTheDocument();
         expectNoHardCodedWord();
         await user.type(screen.getByLabelText("Bucket name"), "photos");
         await user.type(screen.getByLabelText("Region"), "us-east-1");

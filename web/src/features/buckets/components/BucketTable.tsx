@@ -139,19 +139,23 @@ const HistoryText: React.FC<{
     );
 };
 
+/** A configuration row a deployment removed (Disconnected): its note says how to bring it back. */
+const removedConfigurationRow = (row: BucketRegistration): boolean =>
+    isConfigurationRow(row) && statusOf(row) === STATUS_DISCONNECTED;
+
 /**
  * The values of the columns a compact table leaves out (Source, Settings, History), under the row's
  * location, so a narrower table shows every value without scrolling sideways. With actions, a
- * configuration row says its note here ("Defined in the deployment configuration", or, once a deployment
- * removed it, how to bring it back; `configurationNote`), in place of its source, and its Actions cell
- * stays narrow.
+ * configuration row says its note here ("Defined in the deployment configuration"), in place of its
+ * source, and its Actions cell stays narrow; one a deployment removed shows its source, its history ("removed
+ * from the deployment configuration on ...") and then, once, how to bring it back (`configurationNote`).
  */
 const CompactDetail: React.FC<{ row: BucketRegistration; readOnly: boolean }> = ({
     row,
     readOnly,
 }) => (
     <div className="mt-1.5 space-y-1" data-testid="bucket-compact-detail">
-        {!readOnly && isConfigurationRow(row) ? (
+        {!readOnly && isConfigurationRow(row) && !removedConfigurationRow(row) ? (
             <div className={cellSecondary} data-testid="bucket-configuration-note">
                 {configurationNote(row)}
             </div>
@@ -160,6 +164,11 @@ const CompactDetail: React.FC<{ row: BucketRegistration; readOnly: boolean }> = 
         )}
         {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && <SettingsChips row={row} />}
         <HistoryText row={row} />
+        {!readOnly && removedConfigurationRow(row) && (
+            <div className={cellSecondary} data-testid="bucket-configuration-note">
+                {configurationNote(row)}
+            </div>
+        )}
     </div>
 );
 
@@ -171,13 +180,13 @@ const RowActions: React.FC<{
     onAction: (id: BucketActionId, bucket: BucketRegistration) => void;
 }> = ({ row, enabledFeatures, routes, onAction }) => {
     if (isConfigurationRow(row)) {
-        // The removed row's longer note may take up to 16rem where the table has room (its least width
-        // stays 8rem, so the narrowest whole table does not grow).
+        // A removed configuration row takes no action: its note is under its status.
+        if (removedConfigurationRow(row)) {
+            return <span className="text-text-secondary">{EMPTY_VALUE}</span>;
+        }
         return (
             <span
-                className={`${cellSecondary} block min-w-[8rem] ${
-                    statusOf(row) === STATUS_DISCONNECTED ? "max-w-[24rem]" : "max-w-[10rem]"
-                }`}
+                className={`${cellSecondary} block min-w-[8rem] max-w-[10rem]`}
                 data-testid="bucket-configuration-note"
             >
                 {configurationNote(row)}
@@ -409,7 +418,19 @@ const BucketTable: React.FC<BucketTableProps> = ({
                 accessorFn: (row) => statusDisplay(statusOf(row)).label,
                 cell: ({ row: { original: row } }) => {
                     const display = statusDisplay(statusOf(row));
-                    return <TonePill tone={display.tone} label={display.label} />;
+                    // A configuration row a deployment removed says how to bring it back under its status,
+                    // once (its history says when it was removed); a compact table says it in the Bucket
+                    // cell, since this column is as narrow as the pill there.
+                    return !readOnly && !compact && removedConfigurationRow(row) ? (
+                        <div className="min-w-[8rem] max-w-[12rem] space-y-1">
+                            <TonePill tone={display.tone} label={display.label} />
+                            <div className={cellSecondary} data-testid="bucket-configuration-note">
+                                {configurationNote(row)}
+                            </div>
+                        </div>
+                    ) : (
+                        <TonePill tone={display.tone} label={display.label} />
+                    );
                 },
             },
             {

@@ -18,7 +18,6 @@ import {
     BUCKETS_ROUTE,
     EMPTY_VALUE,
     LAYOUT_ASSET,
-    LAYOUT_DATABASE_ASSET,
     LAYOUT_DEFAULT_CHOICE,
     RUN_STATE_DISPLAY,
     RUN_STATE_PASSED,
@@ -32,10 +31,13 @@ import {
     allowedBucketRegions,
     BucketAccessPolicy,
     BucketRegistration,
+    BucketValidation,
     bucketNameError,
     chosenLayout,
     detailsError,
+    detailsErrorCount,
     EMPTY_DETAILS,
+    enableValidationReason,
     LayoutChoice,
     locationText,
     prefixError,
@@ -102,16 +104,14 @@ const StepHeading = React.forwardRef<
 ));
 StepHeading.displayName = "StepHeading";
 
+// Two choices. The recommended one sends no assetLayout: a new registration gets {databaseId}/{assetId}
+// and a location registered before keeps its stored layout, so a separate {databaseId}/{assetId} choice
+// would do the same for a new location.
 const LAYOUT_CHOICES = (): { value: LayoutChoice; label: string; description: string }[] => [
     {
         value: LAYOUT_DEFAULT_CHOICE,
         label: WIZARD_TEXT.layoutDefault,
-        description: WIZARD_TEXT.layoutDefaultDescription,
-    },
-    {
-        value: LAYOUT_DATABASE_ASSET,
-        label: LAYOUT_DATABASE_ASSET,
-        description: WIZARD_TEXT.layoutDatabaseAssetDescription(),
+        description: WIZARD_TEXT.layoutDefaultDescription(),
     },
     {
         value: LAYOUT_ASSET,
@@ -128,7 +128,9 @@ const DetailsForm: React.FC<{
     error: string | null;
     /** The Regions the deployment allows (`GET /secure-config`); empty when not known. */
     regions: readonly string[];
-}> = ({ details, onChange, showErrors, busy, error, regions }) => {
+    /** How many fields the last Next found to fix (0: none, or no Next yet), said above the form. */
+    invalidCount: number;
+}> = ({ details, onChange, showErrors, busy, error, regions, invalidCount }) => {
     const set = (patch: Partial<RegisterDetails>) => onChange({ ...details, ...patch });
     const base = useId();
     const ids = { name: `${base}-name`, prefix: `${base}-prefix`, region: `${base}-region` };
@@ -142,6 +144,13 @@ const DetailsForm: React.FC<{
                 <div data-testid="register-bucket-error">
                     <Callout tone="error" role="alert">
                         <span className={breakAnywhere}>{error}</span>
+                    </Callout>
+                </div>
+            )}
+            {showErrors && invalidCount > 0 && (
+                <div data-testid="register-bucket-invalid">
+                    <Callout tone="error" role="alert">
+                        {WIZARD_TEXT.fixFields(invalidCount)}
                     </Callout>
                 </div>
             )}
@@ -248,7 +257,7 @@ const DetailsForm: React.FC<{
                     <p id={`${layoutName}-help`} className={`${fieldDescription} mb-2 mt-0`}>
                         {WIZARD_TEXT.layoutDescription()}
                     </p>
-                    <div className="grid gap-2 md:grid-cols-3">
+                    <div className="grid gap-2 md:grid-cols-2">
                         {LAYOUT_CHOICES().map((choice) => {
                             const checked = details.layout === choice.value;
                             return (
@@ -351,15 +360,15 @@ const ValidateStep: React.FC<{
     bucket: BucketRegistration;
     routes: RouteGate;
     toastFlow: ToastFlow;
-    /** Told the state of the registration's latest run as the API answers it (null: none ran). */
-    onValidationState: (state: string | null) => void;
-}> = ({ bucket, routes, toastFlow, onValidationState }) => {
+    /** Told the registration's latest run as the API answers it (null: none ran). */
+    onValidation: (validation: BucketValidation | null) => void;
+}> = ({ bucket, routes, toastFlow, onValidation }) => {
     const run = useValidationRun(bucket.bucketId);
-    const state = run.validation?.state ?? null;
+    const validation = run.validation;
     const answered = !!run.bucket;
     useEffect(() => {
-        if (answered) onValidationState(state);
-    }, [answered, state, onValidationState]);
+        if (answered) onValidation(validation);
+    }, [answered, validation, onValidation]);
     return (
         <ValidationReport
             run={run}
@@ -399,9 +408,15 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     const [busy, setBusy] = useState(false);
     const [registerError, setRegisterError] = useState<string | null>(null);
     const [enableError, setEnableError] = useState<string | null>(null);
-    // The state of the registration's latest validation run as the Validate step last read it (null:
-    // none ran). The rail shows Validate as done only for a passed run.
-    const [validationState, setValidationState] = useState<string | null>(null);
+    // The registration's latest validation run as the API last answered it (null: none ran). The rail
+    // shows Validate as done only for a passed run, and Enable is greyed until one passed for the current
+    // settings.
+    const [validation, setValidation] = useState<BucketValidation | null>(null);
+    const validationState = validation?.state ?? null;
+    // Each Next that finds invalid details: the form says how many fields to fix and focus moves to the
+    // first of them.
+    const [invalidAttempt, setInvalidAttempt] = useState(0);
+    const formRef = useRef<HTMLDivElement>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const firstStep = useRef(true);
 
@@ -428,12 +443,22 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         headingRef.current?.focus();
     }, [step]);
 
+    // After a Next with invalid details, the first field marked invalid takes focus (its error is read with
+    // it, `aria-describedby`); the summary above the form is announced (`role="alert"`).
+    useEffect(() => {
+        if (invalidAttempt === 0) return;
+        formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    }, [invalidAttempt]);
+
     const index = STEPS.findIndex((candidate) => candidate.id === step);
     const go = (next: StepId) => setStep(next);
 
     const register = async (): Promise<boolean> => {
         setShowErrors(true);
-        if (detailsError(details, regions)) return false;
+        if (detailsError(details, regions)) {
+            setInvalidAttempt((attempt) => attempt + 1);
+            return false;
+        }
         setBusy(true);
         setRegisterError(null);
         const result = await registerBucket(registerBody(details));
@@ -455,7 +480,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         registeredRef.current = bucket;
         setRegistered(bucket);
         setRevived(wasRevived);
-        setValidationState(bucket.validation?.state ?? null);
+        setValidation(bucket.validation ?? null);
         setAccessPolicy((result[1]?.accessPolicy as BucketAccessPolicy | undefined) ?? null);
         toast.success(wasRevived ? TOAST_TEXT.revived : TOAST_TEXT.registered, {
             description: TOAST_TEXT.about(locationText(bucket), result[1]?.message),
@@ -471,7 +496,11 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         if (index < STEPS.length - 1) go(STEPS[index + 1].id);
     };
 
-    const enableReason = wizardActionReason("enable", registered, routes);
+    // The route listing and the registration's permissions first, then its latest run as the API answered
+    // it; the API still decides the enable (its 24-hour window included).
+    const enableReason =
+        wizardActionReason("enable", registered, routes) ??
+        (registered ? enableValidationReason(validation) : undefined);
 
     const enable = async () => {
         if (!registered || busy) return;
@@ -513,14 +542,17 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
                 {registered ? (
                     <RegisteredSummary registered={registered} revived={revived} />
                 ) : (
-                    <DetailsForm
-                        details={details}
-                        onChange={setDetails}
-                        showErrors={showErrors}
-                        busy={busy}
-                        error={registerError}
-                        regions={regions}
-                    />
+                    <div ref={formRef}>
+                        <DetailsForm
+                            details={details}
+                            onChange={setDetails}
+                            showErrors={showErrors}
+                            busy={busy}
+                            error={registerError}
+                            regions={regions}
+                            invalidCount={showErrors ? detailsErrorCount(details, regions) : 0}
+                        />
+                    </div>
                 )}
             </>
         );
@@ -546,7 +578,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
                     bucket={registered}
                     routes={routes}
                     toastFlow={toast}
-                    onValidationState={setValidationState}
+                    onValidation={setValidation}
                 />
             </>
         );

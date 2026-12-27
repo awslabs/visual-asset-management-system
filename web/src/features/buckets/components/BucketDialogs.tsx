@@ -10,8 +10,12 @@
  * and as a toast. The API decides every call.
  */
 
-import React, { useId, useState } from "react";
-import { deleteBucketRegistration, updateBucketRegistration } from "../../../services/APIService";
+import React, { useEffect, useId, useState } from "react";
+import {
+    deleteBucketRegistration,
+    fetchBucketRegistration,
+    updateBucketRegistration,
+} from "../../../services/APIService";
 import Callout from "../../orchestration/components/Callout";
 import Dialog from "../../orchestration/components/Dialog";
 import { BusyButton, BusyInput } from "../../orchestration/components/BusyControls";
@@ -29,8 +33,10 @@ import {
 import {
     BucketRegistration,
     BucketSettings,
+    BucketValidation,
     changedSettings,
     deleteOutcome,
+    enableValidationReason,
     locationText,
     settingsError,
     settingsOf,
@@ -139,6 +145,7 @@ export const EditBucketDialog: React.FC<BucketDialogProps> = ({
                     layout={bucket.assetLayout ?? null}
                     showErrors={showErrors}
                     editing
+                    bucketId={bucket.bucketId}
                     busy={saving}
                 />
             </div>
@@ -263,9 +270,32 @@ const StatusChangeDialog: React.FC<
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const enabling = target === STATUS_ACTIVE;
+    // Enable reads the registration's latest validation run (the list does not carry it): undefined while
+    // the read runs, null when none ran. A failed read greys nothing; the API decides the enable either way.
+    const [latest, setLatest] = useState<BucketValidation | null | undefined>(undefined);
+    const [latestRead, setLatestRead] = useState(!enabling);
+    useEffect(() => {
+        if (!enabling) return undefined;
+        let current = true;
+        fetchBucketRegistration({ bucketId: bucket.bucketId }).then((result) => {
+            if (!current) return;
+            setLatest(result[0] === true ? result[1]?.validation ?? null : undefined);
+            setLatestRead(true);
+        });
+        return () => {
+            current = false;
+        };
+    }, [enabling, bucket.bucketId]);
+    const runReason = !enabling
+        ? undefined
+        : !latestRead
+        ? DIALOG_TEXT.enableChecking
+        : latest === undefined
+        ? undefined
+        : enableValidationReason(latest);
 
     const send = async () => {
-        if (saving) return;
+        if (saving || runReason) return;
         setSaving(true);
         setError(null);
         const result = await updateBucketRegistration({
@@ -300,19 +330,20 @@ const StatusChangeDialog: React.FC<
                     <BusyButton busy={saving} onClick={onClose} className={btnSecondary}>
                         {DIALOG_TEXT.cancel}
                     </BusyButton>
-                    <BusyButton
+                    <ActionButton
+                        onClick={() => void send()}
                         busy={saving}
                         busyLabel={enabling ? DIALOG_TEXT.enabling : DIALOG_TEXT.disabling}
-                        onClick={() => void send()}
+                        disabledReason={runReason}
                         className={enabling ? btnPrimary : btnDanger}
-                        data-testid={
+                        testId={
                             enabling
                                 ? "confirm-enable-bucket-button"
                                 : "confirm-disable-bucket-button"
                         }
                     >
                         {enabling ? DIALOG_TEXT.enable : DIALOG_TEXT.disable}
-                    </BusyButton>
+                    </ActionButton>
                 </>
             }
         >
@@ -322,9 +353,16 @@ const StatusChangeDialog: React.FC<
                     testId={enabling ? "enable-bucket-error" : "disable-bucket-error"}
                 />
                 {enabling ? (
-                    <p className="text-sm" data-testid="enable-bucket-requirement">
-                        {DIALOG_TEXT.enableBody()}
-                    </p>
+                    <>
+                        <p className="text-sm" data-testid="enable-bucket-requirement">
+                            {DIALOG_TEXT.enableBody()}
+                        </p>
+                        {latestRead && runReason && (
+                            <div data-testid="enable-bucket-not-validated">
+                                <Callout tone="info">{DIALOG_TEXT.enableNotValidated}</Callout>
+                            </div>
+                        )}
+                    </>
                 ) : (
                     <>
                         <p className="text-sm">{DIALOG_TEXT.disableBody()}</p>

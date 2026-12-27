@@ -122,6 +122,13 @@ export const RUN_STATE_FAILED = "failed";
 export const CHECK_RESULT_PASS = "pass";
 export const CHECK_RESULT_FAIL = "fail";
 export const CHECK_RESULT_WARN = "warn";
+/** A check that did not run because an earlier check failed; only `fail` fails a run. */
+export const CHECK_RESULT_NOT_RUN = "notRun";
+/**
+ * The fixed reason of a check that did not run. A server from before `notRun` answers such a check as
+ * `fail` with this reason, which the page reads as not run too.
+ */
+export const CHECK_NOT_RUN_REASON = "Not run because an earlier check failed";
 
 /** The keys of a row's `permissions` object, as the API answers them per row. */
 export const PERMISSION_UPDATE = "update";
@@ -170,12 +177,15 @@ export const CHECK_LABELS: Record<string, string> = {
     location: "Location",
     accessLogging: "Access logging",
     bucketPolicy: "Bucket policy",
+    // The one check of a run that stopped on an unexpected error.
+    run: "Validation run",
 };
 
 export const CHECK_RESULT_DISPLAY: Record<string, { label: string; tone: BucketTone }> = {
     [CHECK_RESULT_PASS]: { label: "Passed", tone: "success" },
     [CHECK_RESULT_FAIL]: { label: "Failed", tone: "error" },
     [CHECK_RESULT_WARN]: { label: "Warning", tone: "warning" },
+    [CHECK_RESULT_NOT_RUN]: { label: "Not run", tone: "info" },
 };
 
 export const RUN_STATE_DISPLAY: Record<string, { label: string; tone: BucketTone }> = {
@@ -211,6 +221,9 @@ export const STATE_REASONS = {
     alreadyEnabled: "The bucket is already enabled.",
     onlyEnabledDisables: "Only an enabled bucket can be disabled.",
     disableBeforeDelete: "Disable the bucket before you delete it.",
+    // The registration's latest validation run, as the API answered it, did not pass for its current
+    // settings, so the API would refuse an enable (409).
+    validateFirst: "Run a validation that passes first.",
 } as const;
 
 // ----- Inline field checks (they mirror the API's input rules; the API checks again) -----
@@ -269,10 +282,11 @@ export const PAGE_TEXT = {
     readOnly:
         "Run-time bucket registration is not turned on for this deployment, so buckets are listed read-only.",
     configurationRow: "Defined in the deployment configuration",
-    // A configuration row a deployment removed (Disconnected), as a deleted run-time row says how to bring
-    // it back (STATE_REASONS.disconnected).
+    // A configuration row a deployment removed (Disconnected): how to bring it back, as a deleted run-time
+    // row's reason says it (STATE_REASONS.disconnected). Its history line says when it was removed, so this
+    // does not repeat it.
     configurationRowRemoved:
-        "Removed from the deployment configuration. Register the same bucket and prefix at run time, or add it to the configuration again, to bring it back.",
+        "To bring it back, register the same bucket and prefix at run time, or add it to the deployment configuration again.",
     searchLabel: "Search buckets",
     searchPlaceholder: "Search buckets",
     refreshLabel: "Refresh buckets",
@@ -358,6 +372,11 @@ export const DIALOG_TEXT = {
         `Enabling needs a validation run of the current settings that passed in the last ${ENABLE_VALIDATION_WINDOW_HOURS} hours. Once enabled, ${Synonyms.databases} can be put on the bucket and files written to it directly are synced.`,
     enable: "Enable",
     enabling: "Enabling...",
+    /** While the dialog reads the registration's latest validation run. */
+    enableChecking: "Checking the latest validation run.",
+    /** The latest run did not pass for the current settings, as the API answered it. */
+    enableNotValidated:
+        "The latest validation run of this bucket did not pass for its current settings. Run Validate from the bucket's actions, fix every failed check, then enable it.",
     validateTitle: (location: string) => `Validate ${location}`,
     policyTitle: (location: string) => `Access policy of ${location}`,
 };
@@ -366,15 +385,19 @@ export const DIALOG_TEXT = {
 
 export const SETTINGS_TEXT = {
     fallbackDatabase: () => `Fallback ${Synonyms.database}`,
-    fallbackDatabaseDescription: () =>
-        `Bucket sync puts a file written directly to the bucket into this ${Synonyms.database} when its folder names none it can use.`,
+    // The rule the register and update routes apply: a database on this registration, or the base name
+    // of the one bucket sync creates on it; a database on another bucket is refused.
+    fallbackDatabaseRegisterDescription: () =>
+        `Where bucket sync puts a file written directly to the bucket when its folder names no ${Synonyms.database} it can use: a new ${Synonyms.database} it creates on this bucket, named <name>-<8 hex characters>. Enter the name to start from; a ${Synonyms.database} on another bucket is refused.`,
+    fallbackDatabaseEditDescription: () =>
+        `Where bucket sync puts a file written directly to the bucket when its folder names no ${Synonyms.database} it can use: a ${Synonyms.database} on this bucket, or for any other name a new ${Synonyms.database} it creates on this bucket, named <name>-<8 hex characters>. A ${Synonyms.database} on another bucket is refused.`,
     fallbackDatabasePlaceholder: () => `${Synonyms.Database} ID`,
-    fallbackDatabaseSuggestions: () => `${Synonyms.Databases} your role can list`,
+    fallbackDatabaseSuggestions: () => `${Synonyms.Databases} on this bucket your role can list`,
     kmsKey: "KMS key ARN - optional",
     kmsKeyRegisterDescription:
-        "The customer managed key the bucket encrypts with: a key of this account in the bucket's Region. Leave empty for SSE-S3.",
+        "The customer managed key the bucket encrypts with: a key of this account in the bucket's Region. When the bucket's default encryption uses one, name it here, so the access setup includes its key-policy statements; validation fails otherwise. Leave empty for SSE-S3.",
     kmsKeyEditDescription:
-        "The customer managed key the bucket encrypts with. A changed key sets the bucket back to pending until it passes validation again; clear the field to remove the key.",
+        "The customer managed key the bucket encrypts with; when its default encryption uses one, name it here. A changed key sets the bucket back to pending until it passes validation again; clear the field to remove the key.",
     directWrites: "Direct writes",
     autoCreateAssets: () =>
         `Create ${Synonyms.assets} for files written into folders no ${Synonyms.asset} owns`,
@@ -406,7 +429,14 @@ export const VALIDATION_TEXT = {
     stepDescription:
         "The run checks the bucket's owner, Region, versioning, encryption, policy, events and CORS. It takes up to about two minutes.",
     timeUtc: (day: string, time: string) => `${day} ${time} UTC`,
-    failedChecks: (count: number) => `${count} ${count === 1 ? "check" : "checks"} failed`,
+    /** The failed checks by name ("1 check failed: Layout"), only `fail`: a check that did not run is none. */
+    failedChecks: (labels: readonly string[]) =>
+        `${labels.length} ${labels.length === 1 ? "check" : "checks"} failed: ${labels.join(", ")}`,
+    /** How many checks did not run because the failed ones failed. */
+    notRunChecks: (count: number, failed: number) =>
+        `${count} ${count === 1 ? "check" : "checks"} did not run because of ${
+            failed === 1 ? "it" : "them"
+        }.`,
 };
 
 // ----- Access policy panel -----
@@ -480,10 +510,11 @@ export const WIZARD_TEXT = {
     layout: "Layout",
     layoutDescription: () =>
         `The folders of new ${Synonyms.assets} under the prefix. It does not change after registration.`,
-    layoutDefault: "Default",
-    layoutDefaultDescription: `${LAYOUT_DATABASE_ASSET} for a new registration; a location registered before keeps its layout.`,
-    layoutDatabaseAssetDescription: () =>
-        `A folder per ${Synonyms.database}, then per ${Synonyms.asset}.`,
+    // One choice for the recommended layout: it sends no assetLayout, so a location registered before
+    // keeps its stored layout and a new one gets {databaseId}/{assetId}.
+    layoutDefault: `${LAYOUT_DATABASE_ASSET} (recommended)`,
+    layoutDefaultDescription: () =>
+        `A folder per ${Synonyms.database}, then per ${Synonyms.asset}. A location registered before keeps its layout.`,
     layoutAssetDescription: () => `A folder per ${Synonyms.asset}.`,
     registeredHeading: "Registered location",
     registeredLocation: "Bucket and prefix",
@@ -500,6 +531,11 @@ export const WIZARD_TEXT = {
     finishLater: "Finish later",
     back: "Back",
     next: "Next",
+    /** Announced when Next finds invalid details; focus moves to the first field to fix. */
+    fixFields: (count: number) =>
+        `${count} ${
+            count === 1 ? "field needs" : "fields need"
+        } a change before the bucket can be registered.`,
     registering: "Registering...",
     enableBucket: "Enable bucket",
     enabling: "Enabling...",

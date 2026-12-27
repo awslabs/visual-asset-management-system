@@ -8,7 +8,6 @@ import Callout from "../../orchestration/components/Callout";
 import RefreshButton from "../../orchestration/components/RefreshButton";
 import { btnPrimary, btnSecondary } from "../../orchestration/components/controlStyles";
 import {
-    CHECK_RESULT_FAIL,
     EMPTY_VALUE,
     RUN_STATE_DISPLAY,
     RUN_STATE_PASSED,
@@ -16,7 +15,16 @@ import {
     TOAST_TEXT,
     VALIDATION_TEXT,
 } from "../constants";
-import { checkLabel, checkResultDisplay, dateOnly, timeOnly } from "../bucketRegistrations";
+import {
+    BucketValidation,
+    checkLabel,
+    checkResult,
+    checkResultDisplay,
+    dateOnly,
+    failedChecks,
+    notRunChecks,
+    timeOnly,
+} from "../bucketRegistrations";
 import { ValidationRunOutcome, ValidationRunState } from "../useValidationRun";
 import { ToastFlow, useToastFlow } from "../useToastFlow";
 import { ActionButton, TonePill } from "./BucketParts";
@@ -26,6 +34,12 @@ const timeOf = (value: string | null | undefined): string | null => {
     const day = dateOnly(value);
     const time = timeOnly(value);
     return day && time ? VALIDATION_TEXT.timeUtc(day, time) : null;
+};
+
+/** "1 check failed: Layout", by the checks' names, or null when none failed. */
+const failedText = (validation: BucketValidation | null | undefined): string | null => {
+    const failed = failedChecks(validation).map((check) => checkLabel(check.check));
+    return failed.length > 0 ? VALIDATION_TEXT.failedChecks(failed) : null;
 };
 
 export interface ValidationReportProps {
@@ -68,6 +82,9 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
     const state = validation ? RUN_STATE_DISPLAY[validation.state] : undefined;
     const finished = timeOf(validation?.finishedAt);
     const checks = validation?.checks ?? [];
+    // Above the list, so the checks to fix are named first, also where the list runs below the fold.
+    const failedSummary = validation?.state !== RUN_STATE_RUNNING ? failedText(validation) : null;
+    const notRunCount = notRunChecks(validation).length;
 
     const onOutcome = (outcome: ValidationRunOutcome) => {
         if (outcome.kind === "started") {
@@ -80,14 +97,9 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
             if (outcome.validation.state === RUN_STATE_PASSED) {
                 toast.success(TOAST_TEXT.validationPassed, { description: location });
             } else {
-                const failed = (outcome.validation.checks ?? []).filter(
-                    (check) => check.result === CHECK_RESULT_FAIL
-                ).length;
+                // Only the checks that failed count; the ones that did not run because of them do not.
                 toast.warning(TOAST_TEXT.validationDidNotPass, {
-                    description: TOAST_TEXT.about(
-                        location,
-                        failed > 0 ? VALIDATION_TEXT.failedChecks(failed) : null
-                    ),
+                    description: TOAST_TEXT.about(location, failedText(outcome.validation)),
                 });
             }
         }
@@ -160,10 +172,27 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
                     )}
                 </div>
             )}
+            {failedSummary && (
+                <p
+                    className="orch-outline border-b border-border-default px-4 py-2.5 text-sm text-text-primary"
+                    data-testid="validation-summary"
+                >
+                    <span className="font-medium">{failedSummary}.</span>
+                    {notRunCount > 0 && (
+                        <>
+                            {" "}
+                            {VALIDATION_TEXT.notRunChecks(
+                                notRunCount,
+                                failedChecks(validation).length
+                            )}
+                        </>
+                    )}
+                </p>
+            )}
             {checks.length > 0 ? (
                 <ul aria-label={VALIDATION_TEXT.checksLabel} className="m-0 list-none p-0">
                     {checks.map((item) => {
-                        const display = checkResultDisplay(item.result);
+                        const display = checkResultDisplay(checkResult(item));
                         return (
                             // One baseline for the check's name, its result pill and the reason (a
                             // reason that wraps keeps its first line on it), as the header's title and

@@ -1820,15 +1820,33 @@ export const deleteAssetPermanent = async ({
  * Returns array of all buckets the current user can access, or false if error.
  * @returns {Promise<boolean|{message}|any>}
  */
-export const fetchBuckets = async () => {
-    try {
-        const response = await apiClient.get("buckets", {});
+/** The most pages `fetchBuckets` reads: the API pages one table scan at a time (at most 1 MB a page). */
+export const FETCH_BUCKETS_MAX_PAGES = 100;
 
-        // Direct return of the response which should contain Items array
-        return response;
+/**
+ * Every bucket the role may read (`GET /buckets`, active rows), for the database form's bucket picker:
+ * the API answers one table scan per page, so the list follows `NextToken` until the scan ends (as the
+ * Bucket Management page and the CLI do), at most `FETCH_BUCKETS_MAX_PAGES` pages and never a token it
+ * has sent before. A page that fails keeps the rows read so far, with the error.
+ */
+export const fetchBuckets = async () => {
+    const items: any[] = [];
+    const seen = new Set<string>();
+    try {
+        let response: any = await apiClient.get("buckets", {});
+        for (let page = 1; ; page += 1) {
+            if (Array.isArray(response?.Items)) items.push(...response.Items);
+            const token = typeof response?.NextToken === "string" ? response.NextToken : "";
+            if (!token || seen.has(token) || page >= FETCH_BUCKETS_MAX_PAGES) break;
+            seen.add(token);
+            response = await apiClient.get("buckets", {
+                queryStringParameters: { startingToken: token },
+            });
+        }
+        return { Items: items };
     } catch (error: any) {
         console.log("Error fetching buckets:", error);
-        return { Items: [], error: error?.message };
+        return { Items: items, error: error?.message };
     }
 };
 

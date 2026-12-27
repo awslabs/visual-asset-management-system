@@ -303,24 +303,48 @@ describe("Register wizard", () => {
         expect(api.validateBucketRegistration).not.toHaveBeenCalled();
     });
 
-    it("validates and enables when the register answer allows them, and returns to the list", async () => {
-        api.validateBucketRegistration.mockResolvedValue([
-            true,
-            { message: "Validation requested", bucketId: DISABLED_ROW.bucketId, runId: "run-1" },
-        ]);
-        api.fetchBucketRegistration.mockResolvedValue([
-            true,
-            {
-                ...DISABLED_ROW,
-                validation: {
-                    runId: "run-1",
-                    state: "failed",
-                    current: true,
-                    finishedAt: "2027-01-05T09:02:00Z",
-                    checks: [{ check: "cors", result: "fail", reason: "No CORS rule" }],
-                },
+    const validationOf = (runId: string, state: string, checks: Record<string, unknown>[]) => [
+        true,
+        {
+            ...DISABLED_ROW,
+            validation: {
+                runId,
+                state,
+                current: true,
+                finishedAt: "2027-01-05T09:02:00Z",
+                checks,
             },
-        ]);
+        },
+    ];
+
+    it("validates and enables when the register answer allows them, and returns to the list", async () => {
+        api.validateBucketRegistration
+            .mockResolvedValueOnce([
+                true,
+                {
+                    message: "Validation requested",
+                    bucketId: DISABLED_ROW.bucketId,
+                    runId: "run-1",
+                },
+            ])
+            .mockResolvedValueOnce([
+                true,
+                {
+                    message: "Validation requested",
+                    bucketId: DISABLED_ROW.bucketId,
+                    runId: "run-2",
+                },
+            ]);
+        api.fetchBucketRegistration.mockResolvedValue(
+            validationOf("run-1", "failed", [
+                { check: "cors", result: "fail", reason: "No CORS rule" },
+                {
+                    check: "location",
+                    result: "notRun",
+                    reason: "Not run because an earlier check failed",
+                },
+            ])
+        );
         api.updateBucketRegistration.mockResolvedValue([
             true,
             { message: "Bucket registration enabled" },
@@ -330,9 +354,31 @@ describe("Register wizard", () => {
         expect(run).not.toHaveAttribute("aria-disabled");
         await user.click(run);
         expect(await screen.findByText("No CORS rule")).toBeInTheDocument();
+        // Only the failed check counts, by its name; the one that did not run is no failure.
         expect(mockToast.warning).toHaveBeenCalledWith("Validation did not pass", {
-            description: "photos/: 1 check failed",
+            description: "photos/: 1 check failed: CORS",
         });
+        // The run failed, as the API answered it: Enable is greyed with the reason, and sends nothing.
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(await screen.findByTestId("enable-denied")).toHaveTextContent(
+            "Run a validation that passes first."
+        );
+        const greyed = screen.getByRole("button", { name: "Enable bucket" });
+        expect(greyed).toHaveAttribute("aria-disabled", "true");
+        await user.click(greyed);
+        expect(api.updateBucketRegistration).not.toHaveBeenCalled();
+
+        // A run that passes lets the enable go to the API.
+        api.fetchBucketRegistration.mockResolvedValue(
+            validationOf("run-2", "passed", [{ check: "cors", result: "pass", reason: null }])
+        );
+        await user.click(screen.getByRole("button", { name: "Back" }));
+        await user.click(await screen.findByTestId("run-validation-button"));
+        await waitFor(() =>
+            expect(mockToast.success).toHaveBeenCalledWith("Validation passed", {
+                description: "photos/",
+            })
+        );
         await user.click(screen.getByRole("button", { name: "Next" }));
         expect(screen.queryByTestId("enable-denied")).not.toBeInTheDocument();
         await user.click(screen.getByRole("button", { name: "Enable bucket" }));
@@ -351,12 +397,22 @@ describe("Register wizard", () => {
     });
 
     it("keeps the enable step with the API's refusal inline and as a toast", async () => {
+        // The latest run passed, as the Validate step read it; the API still decides (here its 24-hour
+        // window has passed).
+        api.fetchBucketRegistration.mockResolvedValue(
+            validationOf("run-1", "passed", [{ check: "cors", result: "pass", reason: null }])
+        );
         api.updateBucketRegistration.mockResolvedValue([
             false,
             "The bucket has no passed validation run of its current settings",
             409,
         ]);
         const user = await registerAndGoTo(ALL_ALLOWED, 3);
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Enable bucket" })).not.toHaveAttribute(
+                "aria-disabled"
+            )
+        );
         await user.click(screen.getByRole("button", { name: "Enable bucket" }));
         expect(await screen.findByTestId("enable-bucket-error")).toHaveTextContent(
             "The bucket has no passed validation run of its current settings"
@@ -485,7 +541,64 @@ describe("Register wizard", () => {
         expect(screen.getByLabelText("Bucket name")).toHaveAccessibleDescription(
             "3-63 lower-case letters, digits and hyphens, starting and ending with a letter or digit (no dots)."
         );
+        // Focus moves to the first field to fix, and the summary above the form is announced.
+        expect(screen.getByLabelText("Bucket name")).toHaveFocus();
+        expect(screen.getByTestId("register-bucket-invalid")).toHaveTextContent(
+            "4 fields need a change before the bucket can be registered."
+        );
+        expect(
+            within(screen.getByTestId("register-bucket-invalid")).getByRole("alert")
+        ).toBeInTheDocument();
         expect(api.registerBucket).not.toHaveBeenCalled();
+    });
+
+    it("moves focus to the field to fix when only a later one is wrong, and drops the summary once fixed", async () => {
+        api.registerBucket.mockResolvedValue(registerAnswer());
+        const user = userEvent.setup();
+        renderPage();
+        await openWizard(user);
+        await fillDetails(user, { database: "x" });
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(screen.getByLabelText("Fallback database")).toHaveFocus();
+        expect(screen.getByTestId("register-bucket-invalid")).toHaveTextContent(
+            "1 field needs a change before the bucket can be registered."
+        );
+        await user.type(screen.getByLabelText("Fallback database"), "yz");
+        expect(screen.queryByTestId("register-bucket-invalid")).not.toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(await screen.findByTestId("access-policy-panel")).toBeInTheDocument();
+    });
+
+    it("offers two layouts: the recommended one sends none, so a location registered before keeps its own", async () => {
+        const user = userEvent.setup();
+        renderPage();
+        await openWizard(user);
+        const radios = screen.getAllByRole("radio");
+        expect(radios).toHaveLength(2);
+        const recommended = screen.getByRole("radio", {
+            name: /^\{databaseId\}\/\{assetId\} \(recommended\)/,
+        });
+        expect(recommended).toBeChecked();
+        expect(recommended.closest("label")).toHaveTextContent(
+            "A folder per database, then per asset. A location registered before keeps its layout."
+        );
+        expect(screen.getByRole("radio", { name: /^\{assetId\}/ })).not.toBeChecked();
+    });
+
+    it("says what the fallback database names and to name the bucket's KMS key, and suggests no database", async () => {
+        const user = userEvent.setup();
+        renderPage();
+        await openWizard(user);
+        const fallback = screen.getByLabelText("Fallback database");
+        expect(fallback).toHaveAccessibleDescription(
+            "Where bucket sync puts a file written directly to the bucket when its folder names no database it can use: a new database it creates on this bucket, named <name>-<8 hex characters>. Enter the name to start from; a database on another bucket is refused."
+        );
+        // A new registration has no database: an existing one, on another bucket, would be refused.
+        expect(fallback).not.toHaveAttribute("list");
+        expect(api.fetchAllDatabases).not.toHaveBeenCalled();
+        expect(screen.getByLabelText("KMS key ARN - optional")).toHaveAccessibleDescription(
+            /When the bucket's default encryption uses one, name it here, so the access setup includes its key-policy statements; validation fails otherwise\./
+        );
     });
 
     it("sends one registration for a double press of Next, which reads Registering... meanwhile", async () => {
