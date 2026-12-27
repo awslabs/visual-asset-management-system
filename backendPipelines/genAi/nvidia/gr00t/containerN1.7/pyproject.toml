@@ -1,0 +1,125 @@
+[project]
+name = "gr00t-n1-7-pipeline"
+version = "0.1.0"
+description = "GR00T N1.7 fine-tuning pipeline container image: what the image installs besides Isaac-GR00T itself"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Isaac-GR00T's own `dependencies`, copied line for line from its pyproject.toml at the commit below, which
+    # must equal the Dockerfile's STABLE_COMMIT (infra/test/pipelines/pipelineImageLocks.test.ts checks).
+    # Moving STABLE_COMMIT means copying the new file's list here and into upstream-requirements.json.
+    # Isaac-GR00T commit: 83485ee431d67abd90f3d7032e917df368bef05f
+    # --- Isaac-GR00T `dependencies` at the commit ---
+    "albumentations==1.4.18",
+    "huggingface-hub[cli]",
+    "opencv-python-headless>=4.5,<4.13",
+    "diffusers==0.35.1",
+    "dm-tree",
+    "lmdb==1.7.5",
+    "msgpack==1.1.0",
+    "msgpack-numpy==0.4.8",
+    "pandas==2.2.3",
+    "peft==0.17.1",
+    "termcolor==3.2.0",
+    "torch==2.9.0",
+    "torchvision==0.24.0",
+    "transformers==4.57.3",
+    "tyro==0.9.17",
+    "click==8.1.8",
+    "datasets==3.6.0",
+    "cryptography>=46.0.7",
+    "einops==0.8.1",
+    "gitpython==3.1.50",
+    "jsonlines==4.0.0",
+    "gymnasium==1.2.2",
+    "matplotlib==3.10.1",
+    "numpy==1.26.4",
+    "omegaconf==2.3.0",
+    "scipy==1.15.3",
+    "torchcodec==0.8.0; platform_machine == 'x86_64'",
+    "torchcodec==0.8.0; platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "wandb==0.23.0",
+    "pyzmq==27.0.1",
+    "deepspeed==0.17.6; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "triton==3.5.0; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "flash-attn==2.8.3; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "onnx>=1.20.0",
+    "onnxscript",
+    "tensorrt-cu12>=10.15.1.29; platform_machine == 'x86_64'",
+    "tensorrt-cu13>=10.15.1.29; platform_machine == 'aarch64'",
+    "tensorrt-cu12-libs>=10.15.1.29; platform_machine == 'x86_64'",
+    "tensorrt-cu13-libs>=10.15.1.29; platform_machine == 'aarch64'",
+]
+
+# The build tools Isaac-GR00T's own package (setuptools build backend) installs with from the pinned clone. They
+# are installed first, from their own hashed export, so `pip install --no-build-isolation -e .` fetches no
+# unhashed build tool.
+[dependency-groups]
+build = [
+    "pip",
+    "setuptools>=67",
+    "wheel",
+]
+
+# The image installs the committed, hashed requirements.lock and requirements-build.lock with `uv pip install
+# --require-hashes`. Both are exported from uv.lock (`uv export`, command in their headers). uv is a development
+# and CI tool only here; the image's own uv is the Dockerfile's pinned copy. Isaac-GR00T itself is installed by
+# the Dockerfile from the pinned clone without dependencies, so it is not a package of this project.
+[tool.uv]
+package = false
+required-version = "==0.13.8"
+exclude-newer = "7 days"
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# Versions that replace Isaac-GR00T's own pins above, and what other packages require of the same package (an
+# override replaces every requirement on it). Each moves a package to the lowest release that clears the
+# advisories the audit reports for the upstream pin, within what the prebuilt flash-attn wheel allows. Packages
+# the advisories name that cannot move are in .github/python-audit-allowlist.json with the reason. After a
+# change, run the image build: it imports the fine-tune and evaluation entry points, so a moved package that
+# breaks an import fails the build.
+override-dependencies = [
+    # torch, torchvision: upstream pins 2.9.0 / 0.24.0. 2.9.1 / 0.24.1 is the patch release of the same minor
+    # (the flash-attn wheel is built for torch 2.9, CUDA 12); torch 2.10, which clears the rest, has flash-attn
+    # 2.8.3 wheels for CUDA 13 only.
+    "torch==2.9.1",
+    "torchvision==0.24.1",
+    # diffusers: upstream pins 0.35.1; 0.38.0 is the lowest release with no reported advisory and still exports
+    # the ModelMixin, Attention, FeedForward and embedding classes gr00t/model/modules/dit.py imports.
+    "diffusers==0.38.0",
+    # msgpack: upstream pins 1.1.0 (the policy server's wire format, which the pipeline does not run).
+    "msgpack==1.2.3",
+    # gitpython: upstream pins 3.1.50; wandb requires it and nothing in gr00t imports it.
+    "gitpython==3.2.1",
+    # datasets: upstream pins 3.6.0, which also caps fsspec at 2025.3.0. Nothing in gr00t imports it (the
+    # LeRobot loaders are Isaac-GR00T's own), so the marker below, which no platform matches, leaves it out.
+    "datasets ; sys_platform == 'never'",
+    # tensorrt-cu12 and tensorrt-cu12-libs: upstream installs them for its ONNX/TensorRT policy export and the
+    # TensorRT rollout path of closed-loop simulation (gr00t/eval/rollout_policy.py, scripts/deployment/).
+    # The pipeline runs fine-tuning (gr00t/experiment/launch_finetune.py) and open-loop evaluation
+    # (gr00t/eval/open_loop_eval.py), neither of which imports tensorrt, so the marker below, which no platform
+    # matches, leaves both packages (and NVIDIA's extra index) out of the image. The Dockerfile imports both
+    # entry points at build time, so a release that starts to import tensorrt fails the build.
+    "tensorrt-cu12 ; sys_platform == 'never'",
+    "tensorrt-cu12-libs ; sys_platform == 'never'",
+    # deepspeed: upstream uses it only for multi-GPU ZeRO training (gr00t/experiment/experiment.py passes a
+    # DeepSpeed config only when num_gpus > 1 and DDP is off). A job here reserves one GPU (GPUS_PER_JOB in
+    # gr00tFinetune-construct.ts) and the launch lambda refuses numGpus above it, and deepspeed publishes no
+    # wheel, so it is left out rather than built from source in the image.
+    "deepspeed ; sys_platform == 'never'",
+]
+
+[tool.uv.sources]
+# As upstream's [tool.uv.sources]: torch and torchvision from the PyTorch CUDA 12.8 index, and flash-attn as
+# Dao-AILab's prebuilt wheel for torch 2.9, CUDA 12, CPython 3.12 and the C++11 ABI (no source build).
+torch = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'linux'" },
+]
+torchvision = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'linux'" },
+]
+flash-attn = [
+    { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

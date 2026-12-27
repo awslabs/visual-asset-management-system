@@ -4346,6 +4346,104 @@
             "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
             "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
             "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2477",
+            "package": "flash-attn",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "flash-attn 2.8.3 is the release Isaac-GR00T N1.7 pins and the one the image installs as Dao-AILab's prebuilt wheel for torch 2.9, CUDA 12, CPython 3.12 and the C++11 ABI (no source build). The advisory names no fixed release. The audit checks the wheel by its name and version because pip-audit cannot read a URL requirement. The entry is removed when a fixed flash-attn release ships a wheel for the image's torch and CUDA (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "PYSEC-2025-194",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.13.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2025-195",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.10.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-139",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The advisory names no fixed release. The entry is removed when a fixed torch release can be locked with a matching flash-attn wheel (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-1856",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.10.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2286",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.10.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2025-217",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The advisory names no fixed release in the transformers 4 line the code is written for. The entry is removed when Isaac-GR00T moves to a release that clears it and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2288",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.0.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2289",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.3.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2290",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.5.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-3929",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.10.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-4174",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The advisory names no fixed release in the transformers 4 line the code is written for. The entry is removed when Isaac-GR00T moves to a release that clears it and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
         }
     ]
 }

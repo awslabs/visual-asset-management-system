@@ -929,6 +929,32 @@ ignore:
     # reviewBy: 2027-02-28. Tracking: #1816.
     - { vulnerability: GHSA-fgcw-684q-jj6r, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2290; reviewBy 2027-02-28; #1816" }
 
+    # ==== backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock ====
+
+    # flash-attn 2.8.3
+    # reason: flash-attn 2.8.3 is the release Isaac-GR00T N1.7 pins and the one the image installs as the prebuilt
+    #   wheel for torch 2.9, CUDA 12, CPython 3.12 and the C++11 ABI; the advisory names no fixed release.
+    # reviewBy: 2027-02-28. Tracking: #3170.
+    - { vulnerability: GHSA-7g5w-pq96-8c5w, package: { name: flash-attn, version: "2.8.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2477; reviewBy 2027-02-28; #3170" }
+
+    # torch 2.9.1+cu128
+    # reason: torch 2.9.1 is the newest patch release of the torch 2.9 line Isaac-GR00T N1.7 pins and the prebuilt
+    #   flash-attn 2.8.3 wheel is built for; the fixed release (2.10.0) has flash-attn 2.8.3 wheels for CUDA 13 only.
+    # reviewBy: 2027-02-28. Tracking: #3170.
+    - { vulnerability: GHSA-63cw-57p8-fm3p, package: { name: torch, version: "2.9.1+cu128", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-1856/PYSEC-2026-2286; reviewBy 2027-02-28; #3170" }
+
+    # transformers 4.57.3
+    # reason: transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone
+    #   and processor code; the fixed releases are in the transformers 5 line, whose model, processor and Trainer APIs
+    #   that code does not use, or the advisory names none. GHSA-p9cj-vqc4-6qf6 affects only `transformers serve`,
+    #   which VAMS does not run. The entries are removed when Isaac-GR00T moves to transformers 5 and the image follows.
+    # reviewBy: 2027-02-28. Tracking: #3170.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-x9r9-c232-4q39, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4174; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-xrqw-3rrv-vx5w, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-3929; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-29pf-2h5f-8g72, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2289; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-fgcw-684q-jj6r, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2290; reviewBy 2027-02-28; #3170" }
+
     # ==== backendPipelines/simulation/isaacLabTraining/container/uv.lock ====
 
     # certifi 2026.7.22 (1 Critical)

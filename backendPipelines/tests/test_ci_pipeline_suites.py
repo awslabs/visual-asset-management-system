@@ -244,8 +244,12 @@ def test_the_gr00t_suite_installs_only_the_common_requirements():
 
 
 def test_only_the_gr00t_container_opts_out_of_its_own_requirements(settings):
-    """A suite that skips its container's lock runs on the common requirements alone, so each opt-out is listed."""
+    """A suite that skips its container's lock runs on the common requirements alone, so each opt-out is listed:
+    the GR00T N1.5 and N1.7 images, whose locks are GPU wheels."""
     opted_out = sorted(path for path, entry in settings.items() if "ownRequirements" in entry)
-    assert opted_out == ["backendPipelines/genAi/nvidia/gr00t/container/tests"], (
+    assert opted_out == [
+        "backendPipelines/genAi/nvidia/gr00t/container/tests",
+        "backendPipelines/genAi/nvidia/gr00t/containerN1.7/tests",
+    ], (
         "a new ownRequirements opt-out needs its reason in suite-settings.json and an edit to this list"
     )

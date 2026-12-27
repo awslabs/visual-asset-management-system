@@ -61,8 +61,8 @@ def _cache(root):
 
 
 def test_every_entrypoint_with_a_sweep_is_covered():
-    # Cosmos 3, Predict v1 and v2.5, Reason, Transfer, GR00T
-    assert len(ENTRYPOINTS) == 6, _ids(ENTRYPOINTS)
+    # Cosmos 3, Predict v1 and v2.5, Reason, Transfer, GR00T N1.5 and N1.7
+    assert len(ENTRYPOINTS) == 7, _ids(ENTRYPOINTS)
 
 
 @pytest.mark.parametrize("entrypoint", ENTRYPOINTS, ids=_ids(ENTRYPOINTS))

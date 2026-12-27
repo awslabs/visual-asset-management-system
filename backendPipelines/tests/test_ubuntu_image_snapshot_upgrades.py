@@ -52,6 +52,7 @@ PINNED = {
         ("20261218T000000Z",),
         (("glibc", "pkgs", "2.35-0ubuntu3.19"),),
     ),
+    "backendPipelines/genAi/nvidia/gr00t/containerN1.7/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/3/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/predict/containerv2.5/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/reason/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
