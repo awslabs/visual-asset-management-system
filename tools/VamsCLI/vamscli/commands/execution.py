@@ -1347,10 +1347,16 @@ def abort(ctx: click.Context, execution_id: Optional[str], group_id: Optional[st
                        f"Processed {len(results)} member(s):"]
                 for r in results:
                     out.append(f"  {r.get('executionId', '?')}: {r.get('status', '?')}")
+                # The API lists only the members this call acted on and counts the finished ones; an older
+                # API omits the counts and lists finished members as skipped-terminal instead.
+                if message.get('alreadyTerminalCount'):
+                    out.append(f"Already finished: {message['alreadyTerminalCount']}")
                 if message.get('skippedInaccessibleCount'):
                     out.append(f"Skipped (inaccessible): {message['skippedInaccessibleCount']}")
                 if message.get('moreRemaining'):
-                    out.append("More executions remain; run again to continue aborting the group.")
+                    remaining = message.get('remainingCount')
+                    left = f" ({remaining} not reached by this call)" if isinstance(remaining, int) else ""
+                    out.append(f"More executions remain{left}; run again to continue aborting the group.")
             else:
                 out = [str(message)]
             warnings = _warnings(result)
