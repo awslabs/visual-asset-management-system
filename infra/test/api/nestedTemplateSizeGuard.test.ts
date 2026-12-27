@@ -294,13 +294,13 @@ describe("the Cosmos cell builds every model at the longest deployable base name
         expect(names.map((n) => n.length)).toEqual([80]);
     });
 
-    test("the Cosmos nested template has a state machine for each of the 11 models", () => {
+    test("the Cosmos nested template has a state machine for each of the 14 models", () => {
         const result = s();
         const key = nestedTemplateKeyFor(result, "CosmosBuilderNestedStack");
         const machines = Object.values(
             result.templates[key].Resources as Record<string, any>
         ).filter((r: any) => r.Type === "AWS::StepFunctions::StateMachine");
-        expect(machines).toHaveLength(11);
+        expect(machines).toHaveLength(14);
     });
 });
 
