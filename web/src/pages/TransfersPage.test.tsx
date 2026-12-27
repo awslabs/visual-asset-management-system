@@ -33,6 +33,7 @@ const mockSnapshot = {
 };
 jest.mock("../transfers", () => ({
     initTransfers: jest.fn().mockResolvedValue(undefined),
+    refreshRemoteSessions: jest.fn().mockResolvedValue(undefined),
     uploadSessionsEnabled: () =>
         (
             require("../services/appCache").appCache.getItem("config")?.featuresEnabled ?? []

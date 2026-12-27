@@ -29,6 +29,7 @@ const mockSnapshot = {
 };
 jest.mock("../transfers", () => ({
     initTransfers: jest.fn().mockResolvedValue(undefined),
+    refreshRemoteSessions: jest.fn().mockResolvedValue(undefined),
     uploadSessionsEnabled: () => true,
     useTransferSnapshot: () => mockSnapshot,
     useTransfersLoadState: () => "ready",

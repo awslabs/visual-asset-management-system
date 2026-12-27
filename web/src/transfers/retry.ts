@@ -3,8 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/** Retries after the first attempt of one part. */
-export const MAX_PART_RETRIES = 5;
+/**
+ * How long one part keeps being retried, counted from its first failure, before the file fails and
+ * the user is asked to resume. About three minutes rides out a cut or a flaky link. Each wait stays
+ * between RETRY_MIN_MS and RETRY_MAX_MS, so a part never retries more than once a second.
+ */
+export const PART_RETRY_WINDOW_MS = 180_000;
+/** A hard stop on retries of one part, a backstop that the window normally reaches first. */
+export const MAX_PART_RETRIES = 40;
 export const RETRY_MIN_MS = 1_000;
 export const RETRY_MAX_MS = 30_000;
 

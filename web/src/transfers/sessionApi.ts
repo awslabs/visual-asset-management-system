@@ -13,6 +13,7 @@ import {
     getUploadPartUrlsForFiles,
     getUploadSession,
     listUploadSessionFiles,
+    listUploadSessions,
     registerUploadFiles,
     skipUploadFile,
 } from "../services/UploadSessionService";
@@ -72,6 +73,8 @@ export const sessionApi = {
         run(() => createUploadSession(body, { retryUnavailable: 0 }), {
             bound: SESSION_CREATE_BOUND,
         }),
+    list: (query?: Parameters<typeof listUploadSessions>[0]) =>
+        run(() => listUploadSessions(query)),
     get: (sessionId: string) => run(() => getUploadSession(sessionId)),
     registerFiles: (sessionId: string, files: Parameters<typeof registerUploadFiles>[1]) =>
         run(() => registerUploadFiles(sessionId, files)),

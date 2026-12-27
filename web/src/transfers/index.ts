@@ -15,6 +15,7 @@ import { IndexedDbBackend, TransferPersistence } from "./persistence";
 import { StreamScheduler } from "./scheduler";
 import { apiPacer, sessionApi } from "./sessionApi";
 import { TransferStore } from "./store";
+import { REMOTE_SESSIONS_MIN_REFRESH_MS } from "../common/constants/transfers";
 import { TERMINAL_STATES } from "./types";
 
 let store: TransferStore | null = null;
@@ -121,15 +122,41 @@ function wireBrowserEvents(
 
 /** Load the stored transfers of the signed-in user. Safe to call more than once. */
 let initialised = false;
-export async function initTransfers(): Promise<void> {
-    if (initialised || !uploadSessionsEnabled() || !currentUserKey()) return;
+let initPromise: Promise<void> | null = null;
+export function initTransfers(): Promise<void> {
+    if (initPromise) return initPromise;
+    if (initialised || !uploadSessionsEnabled() || !currentUserKey()) return Promise.resolve();
     initialised = true;
     setLoadState("loading");
+    initPromise = (async () => {
+        try {
+            await getTransferEngine().init();
+            setLoadState("ready");
+        } catch {
+            setLoadState("error");
+            return;
+        }
+        // The rows for sessions started elsewhere come after the stored ones, so none shows twice.
+        void refreshRemoteSessions(true);
+    })();
+    return initPromise;
+}
+
+let lastRemoteRefresh = 0;
+let installedForTests = false;
+/**
+ * List the user's open sessions this browser does not hold (started in the CLI or another browser).
+ * At most once every REMOTE_SESSIONS_MIN_REFRESH_MS unless `force` is set. Failures show nothing.
+ */
+export async function refreshRemoteSessions(force = false): Promise<void> {
+    if (!installedForTests && (!uploadSessionsEnabled() || !currentUserKey())) return;
+    const now = Date.now();
+    if (!force && now - lastRemoteRefresh < REMOTE_SESSIONS_MIN_REFRESH_MS) return;
+    lastRemoteRefresh = now;
     try {
-        await getTransferEngine().init();
-        setLoadState("ready");
+        await getTransferEngine().discoverRemote();
     } catch {
-        setLoadState("error");
+        // The list is a convenience: the queue works without it.
     }
 }
 
@@ -172,6 +199,9 @@ export function __resetTransfersForTests(): void {
     handleBackend = null;
     handleStore = null;
     initialised = false;
+    initPromise = null;
+    lastRemoteRefresh = 0;
+    installedForTests = false;
     loadState = "ready";
 }
 
@@ -186,4 +216,6 @@ export function __installTransfersForTests(
     store = theStore;
     engine = theEngine;
     initialised = true;
+    initPromise = Promise.resolve();
+    installedForTests = true;
 }

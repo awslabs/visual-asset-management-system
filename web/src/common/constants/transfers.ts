@@ -51,3 +51,6 @@ export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
     "failed",
     "expired",
 ];
+
+/** The session list is read again at most this often when a page or the panel asks for it (#1528). */
+export const REMOTE_SESSIONS_MIN_REFRESH_MS = 30_000;

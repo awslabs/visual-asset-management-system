@@ -41,6 +41,18 @@ export interface SessionView {
     fileCount: number;
     canResume: boolean;
     canAbort: boolean;
+    databaseId?: string;
+    assetId?: string;
+    completionMode?: UploadCompletionMode;
+    createdAt?: string;
+    totalBytesDeclared?: number;
+    /** File counts by state, when the session has any. */
+    counters?: {
+        filesUploaded?: number;
+        filesDone?: number;
+        filesFailed?: number;
+        filesSkipped?: number;
+    };
 }
 
 export interface RegisterResult {
@@ -146,20 +158,32 @@ export const createUploadSession = (
         apiClient.post("uploads/sessions", { body, ...OPTIONS, ...options })
     );
 
-/** The caller's own upload sessions, newest first, optionally for one asset (one page). */
-export const listUploadSessions = (query: {
-    databaseId?: string;
-    assetId?: string;
-    pageSize?: number;
-}) =>
-    read<{ sessions: Record<string, any>[] }>("The upload sessions could not be listed", () =>
-        apiClient.get("uploads/sessions", {
-            queryStringParameters: {
-                ...(query.databaseId ? { databaseId: query.databaseId } : {}),
-                ...(query.assetId ? { assetId: query.assetId } : {}),
-                ...(query.pageSize ? { pageSize: String(query.pageSize) } : {}),
-            },
-        })
+/**
+ * One page of the caller's own upload sessions, newest first, optionally for one asset or one status.
+ * The caller follows `nextToken` until it is absent.
+ */
+export const listUploadSessions = (
+    query: {
+        databaseId?: string;
+        assetId?: string;
+        pageSize?: number;
+        status?: string;
+        nextToken?: string;
+    } = {}
+) =>
+    read<{ sessions: (SessionView & Record<string, any>)[]; nextToken?: string }>(
+        "The upload sessions could not be listed",
+        () =>
+            apiClient.get("uploads/sessions", {
+                ...OPTIONS,
+                queryStringParameters: {
+                    ...(query.databaseId ? { databaseId: query.databaseId } : {}),
+                    ...(query.assetId ? { assetId: query.assetId } : {}),
+                    ...(query.pageSize ? { pageSize: String(query.pageSize) } : {}),
+                    ...(query.status ? { status: query.status } : {}),
+                    ...(query.nextToken ? { nextToken: query.nextToken } : {}),
+                },
+            })
     );
 
 export const getUploadSession = (sessionId: string) =>

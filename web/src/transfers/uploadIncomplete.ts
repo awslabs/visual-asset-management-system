@@ -105,7 +105,7 @@ export async function fetchUploadIncomplete(
         }
         return {
             uploadId: String(newest.uploadId ?? ""),
-            status: newest.status,
+            status: newest.status as IncompleteStatus,
             cancelledReason: newest.cancelledReason,
             endedAt:
                 newest.cancelledAt || newest.completedAt || newest.updatedAt || newest.expiresAt,
