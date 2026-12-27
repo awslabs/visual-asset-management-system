@@ -16,6 +16,8 @@ Complete the following backup steps before beginning the uninstall process.
 
 Export critical DynamoDB tables to Amazon S3 for archival purposes. VAMS creates DynamoDB tables. At minimum, back up the tables containing your asset, database, and metadata records.
 
+The table that holds the files of resumable upload sessions (`UploadSessionFilesStorageTable`) is retained like the others. It holds only short-lived session records (they expire 7 days after the session does), so back it up only when you need the record of an unfinished upload. Staged files and incomplete multipart uploads under `temp-uploads/` in the asset buckets are removed by the bucket lifecycle rules; on an external asset bucket, remove them yourself.
+
 Select the tables from the stack's AWS CloudFormation resources, not by name. AWS CloudFormation generates each table name from the stack name, so a name match also selects the tables of every other deployment whose stack name begins with this one (a stack named `prod1` matches the tables of `prod10`). The `vams_stack_resources` function below prints the physical ID of every resource of one type in a stack and in all of its nested stacks, leaving out a resource that AWS CloudFormation deleted itself (`DELETE_COMPLETE`): it no longer exists, and another deployment can since have taken its name. Later steps use it as well, so define it in the shell you uninstall from:
 
 ```bash
