@@ -71,6 +71,30 @@ def _stored(call):
     return call.kwargs["Item"] if call.kwargs else call.args[0]
 
 
+@pytest.fixture(autouse=True)
+def _sessions_on(monkeypatch):
+    """The trigger can be saved only on a deployment with upload sessions (the function's UPLOAD_SESSIONS_ENABLED)."""
+    monkeypatch.setenv("UPLOAD_SESSIONS_ENABLED", "true")
+
+
+@pytest.mark.unit
+class TestRefusedWhileSessionsAreOff:
+    @pytest.fixture(autouse=True)
+    def _sessions_off(self, monkeypatch):
+        monkeypatch.delenv("UPLOAD_SESSIONS_ENABLED", raising=False)
+
+    def test_an_upload_session_trigger_is_not_saved(self):
+        response, call = _put(SESSION_PATH, {})
+        assert response["statusCode"] == 400
+        assert "app.uploadSessions.enabled" in response["body"]
+        assert call is None
+
+    def test_a_file_upload_trigger_is_still_saved(self):
+        response, call = _put(FILE_PATH, {})
+        assert response["statusCode"] == 200, response["body"]
+        assert call is not None
+
+
 @pytest.mark.unit
 class TestSaveConfig:
     def test_the_session_fields_are_stored_in_the_trigger_config(self):
