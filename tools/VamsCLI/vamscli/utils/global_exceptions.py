@@ -30,8 +30,23 @@ def _global_error_data(error_type: str, error_message: str, additional_info=None
     return error_data
 
 
+def _session_resume_lines(exc) -> list:
+    """Text lines that name an interrupted upload session and how to continue it, from the error's
+    machine-readable fields (set by the upload session engine). Empty for every other error."""
+    fields = getattr(exc, "json_fields", None)
+    if (isinstance(fields, dict) and fields.get("resumable") and fields.get("upload_session_id")
+            and fields.get("resume_command")):
+        return [f"The upload session {fields['upload_session_id']} is still open and keeps the parts already sent.",
+                f"After the problem is fixed, continue with: {fields['resume_command']}"]
+    return []
+
+
 def _handle_global_error(error_type: str, error_message: str, additional_info=None, exc=None):
     """Handle global errors with JSON output support."""
+    resume_lines = _session_resume_lines(exc)
+    if resume_lines and not _is_json_output():
+        existing = additional_info if isinstance(additional_info, list) else ([additional_info] if additional_info else [])
+        additional_info = existing + resume_lines
     # In test environment, output error messages and raise ClickException with full message
     if 'pytest' in sys.modules:
         if _is_json_output():

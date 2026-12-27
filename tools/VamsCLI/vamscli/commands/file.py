@@ -24,7 +24,7 @@ from ..utils.exceptions import (
 )
 from ..utils.upload_session_cli import (
     build_options as build_session_options, common_local_root, find_journal, format_resume_lines,
-    resume_hint, run_session_new, run_session_resume,
+    resume_hint, run_session_adopt, run_session_new, run_session_resume,
 )
 from ..utils.upload_session_manager import session_uploads_available
 from ..utils.file_processor import (
@@ -35,7 +35,11 @@ from ..utils.file_processor import (
 from ..utils.upload_manager import UploadManager, UploadProgress, failed_file_reasons, format_duration
 from ..utils.api_client import APIClient
 from ..utils.profile import ProfileManager
-from ..constants import DEFAULT_PARALLEL_UPLOADS, DEFAULT_RETRY_ATTEMPTS, DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS
+from ..constants import (
+    DEFAULT_PARALLEL_UPLOADS, DEFAULT_RETRY_ATTEMPTS, DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS,
+    UPLOAD_SESSION_JOURNAL_DIR_NAME,
+)
+from ..utils.upload_journal import valid_session_id
 
 
 class ProgressDisplay:
@@ -403,6 +407,12 @@ def upload_status(ctx: click.Context, database_id: str, asset_id: str, upload_id
                    'Only the parts the server lacks are sent. Files and --directory are optional: the saved '
                    'local state names them.')
 @click.option('--session-id', 'session_id', help='Upload session to resume (implies --resume)')
+@click.option('--root', 'root_dir', type=click.Path(exists=True, file_okay=False, dir_okay=True),
+              help='With --session-id: the local directory that holds the session\'s files at their relative keys. '
+                   'Use it to continue a session this machine has no saved state for (started in the web app or '
+                   'on another device)')
+@click.option('--skip-missing', is_flag=True,
+              help='With --session-id and --root: skip session files that are not under --root')
 @click.option('--part-size', 'part_size',
               help='Part size for a new upload session, for example 64MiB (5 MiB to 5 GiB; the server raises it '
                    'for very large files)')
@@ -421,7 +431,7 @@ def upload_status(ctx: click.Context, database_id: str, asset_id: str, upload_id
 def upload(ctx: click.Context, files_or_directory, database_id, asset_id, directory, asset_preview,
            asset_location, recursive, parallel_uploads, retry_attempts, force_skip,
            json_input, json_output, hide_progress, wait_async, async_timeout,
-           resume=False, session_id=None, part_size=None, slow_network=False, restart_changed=False,
+           resume=False, session_id=None, root_dir=None, skip_missing=False, part_size=None, slow_network=False, restart_changed=False,
            verify=False, verify_algorithm=None):
     """Upload files to an asset.
 
@@ -506,12 +516,20 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                 parallel_uploads, retry_attempts, part_size, slow_network, verify, restart_changed,
                 force_skip, async_timeout, json_output, hide_progress, verify_algorithm=verify_algorithm)
         if resuming:
-            root_arg = directory or (files_or_directory[0] if len(files_or_directory) == 1
-                                     and Path(files_or_directory[0]).is_dir() else None)
-            journal_state = find_journal(profile_manager, database_id, asset_id, session_id, root_arg)
-            output_status(f"Resuming upload session {journal_state.session_id}...", json_output or hide_progress)
-            session_result = run_session_resume(api_client, profile_manager, journal_state, session_options,
-                                                root_arg)
+            root_arg = root_dir or directory or (files_or_directory[0] if len(files_or_directory) == 1
+                                                 and Path(files_or_directory[0]).is_dir() else None)
+            if session_id and root_arg and not (Path(profile_manager.profile_dir) / UPLOAD_SESSION_JOURNAL_DIR_NAME
+                                                 / f"{session_id}.jsonl").exists():
+                if not valid_session_id(session_id):
+                    raise click.UsageError("--session-id is not a valid upload session id.")
+                output_status(f"Continuing upload session {session_id} from {root_arg}...", json_output or hide_progress)
+                session_result = run_session_adopt(api_client, profile_manager, session_id, session_options,
+                                                   root_arg, skip_missing, (database_id, asset_id))
+            else:
+                journal_state = find_journal(profile_manager, database_id, asset_id, session_id, root_arg)
+                output_status(f"Resuming upload session {journal_state.session_id}...", json_output or hide_progress)
+                session_result = run_session_resume(api_client, profile_manager, journal_state, session_options,
+                                                    root_arg)
 
         if session_result is None:
             # Validate arguments
@@ -699,7 +717,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             # Upload session fields (additive)
             for extra_key in ('upload_session_id', 'session_status', 'resumable', 'resume_command',
                               'session_status_reason', 'failure_class', 'restarted_upload_session_id', 'session_note',
-                              'upload_session_fallback', 'upload_session_fallback_reason'):
+                              'upload_session_fallback', 'upload_session_fallback_reason', 'adopted_session'):
                 if extra_key in result:
                     clean_result[extra_key] = result[extra_key]
 

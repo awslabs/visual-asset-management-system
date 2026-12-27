@@ -421,3 +421,73 @@ class TestUploadSessionCommands:
             result = cli_runner.invoke(cli, ["upload-session", "resume", SESSION_ID, "--json-output"])
         assert result.exit_code == 1
         assert "no saved local state" in result.output
+
+
+class TestExpiredCancelAndAdoptHints:
+    def test_cancel_of_an_expired_session_calls_the_route_and_removes_the_saved_state(
+            self, cli_runner, session_mocks, tmp_path):
+        UploadJournal.create(tmp_path, _header()).close()
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.side_effect = UploadSessionExpiredError(
+                "expired", status_code=410, code="SESSION_EXPIRED")
+            mocks["api_client"].cancel_upload_session.return_value = {"uploadId": SESSION_ID, "status": "EXPIRED"}
+            result = cli_runner.invoke(cli, ["upload-session", "cancel", SESSION_ID, "--json-output"])
+        assert result.exit_code == 0, result.output
+        document = json.loads(result.output)
+        assert document["status"] == "EXPIRED" and "had expired" in document["message"]
+        mocks["api_client"].cancel_upload_session.assert_called_once()
+        assert UploadJournal.list_states(tmp_path) == []
+
+    def test_cancel_during_finalisation_is_a_stable_busy_error(self, cli_runner, session_mocks, tmp_path):
+        from vamscli.utils.exceptions import UploadSessionBusyError
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.return_value = {"uploadId": SESSION_ID, "status": "OPEN",
+                                                                   "canAbort": True}
+            mocks["api_client"].cancel_upload_session.side_effect = UploadSessionBusyError(
+                "busy", status_code=409, code="SESSION_COMPLETING")
+            result = cli_runner.invoke(cli, ["upload-session", "cancel", SESSION_ID, "--json-output"])
+        assert result.exit_code == 1
+        document = json.loads(result.output)
+        assert document["error_type"] == "UploadSessionBusyError"
+        assert "being finalised" in document["error"]
+
+    def test_get_says_how_to_continue_without_saved_state(self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.return_value = {
+                "uploadId": SESSION_ID, "status": "OPEN", "databaseId": "db", "assetId": "a", "canResume": True,
+                "canAbort": True}
+            result = cli_runner.invoke(cli, ["upload-session", "get", SESSION_ID])
+        assert result.exit_code == 0, result.output
+        assert f"continue from this machine with: vamscli upload-session resume {SESSION_ID} --root <dir>" in result.output
+
+    def test_list_marks_sessions_without_saved_state(self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].list_upload_sessions.return_value = {"sessions": [
+                {"uploadId": SESSION_ID, "status": "OPEN", "databaseId": "db", "assetId": "a", "fileCount": 3,
+                 "expiresAt": "2027-01-01T00:00:00Z", "canResume": True, "canAbort": True}]}
+            result = cli_runner.invoke(cli, ["upload-session", "list"])
+        assert "no saved state here" in result.output
+
+    def test_resume_without_saved_state_and_without_root_says_how_to_continue(
+            self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            result = cli_runner.invoke(cli, ["upload-session", "resume", SESSION_ID, "--json-output"])
+        assert result.exit_code == 1
+        assert "--root <dir>" in result.output
+
+    def test_resume_with_a_root_continues_a_session_started_elsewhere(self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks, patch("vamscli.commands.upload_session.run_session_adopt") as adopt:
+            adopt.return_value = {"overall_success": True, "total_files": 1, "successful_files": 1,
+                                  "failed_files": 0, "upload_duration": 1.0, "session_status": "COMPLETED",
+                                  "adopted_session": True, "sequence_results": []}
+            mocks["profile_manager"].profile_dir = tmp_path
+            result = cli_runner.invoke(cli, ["upload-session", "resume", SESSION_ID, "--root", str(tmp_path),
+                                             "--skip-missing", "--json-output"])
+        assert result.exit_code == 0, result.output
+        assert adopt.call_args.args[-1] is True  # --skip-missing reached the engine
+        assert json.loads(result.output)["adopted_session"] is True
