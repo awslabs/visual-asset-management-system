@@ -203,6 +203,8 @@ The workflow-execution API surface splits into everyday operations and two admin
 
 Because the everyday routes are granted via broad `/workflows` prefixes, withhold the two administrative routes with an explicit **`deny`** API constraint on paths ending in `/logs` (GET) and `/permanent` (DELETE) — a `deny` overrides the broad `allow`. Read-only roles that grant `/workflows` GET should likewise layer a GET `deny` on `/logs`. Only `database-admin.json` grants these two routes (via its single all-methods `/workflows` constraint).
 
+The workflow execution queue status route (`GET /workflows/executions/queue`) is Tier 1 only and reports the runs of every database and user. A database-scoped role must withhold it with a GET `deny` constraint `equals /workflows/executions/queue` (`{{ROLE_NAME}}-api-routes-execution-queue-deny` in `database-admin.json`, `database-user.json` and `database-readonly.json`), because its broad `/workflows` allow matches it. A role with a global view (`global-readonly.json`, the seeded roles) reaches it through the same prefix. Queued runs need no permission of their own; abort and list follow the execution routes.
+
 ### Tags and Tag Types: Recommended Approach
 
 Tags and tag types are shared across all databases, so the recommended approach for database-scoped roles is:
