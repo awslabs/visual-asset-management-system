@@ -466,6 +466,8 @@ vamscli asset-version revert [OPTIONS]
 
 \*\*`--revert-metadata` (or `revertMetadata` in `--json-input`) needs `DELETE` on the asset metadata route (`/database/{databaseId}/assets/{assetId}/metadata`), and on the file metadata route (`/database/{databaseId}/assets/{assetId}/metadata/file`) when the version holds files, together with delete access to the asset. Without it the revert is refused with `Permission Denied` and nothing changes.
 
+Files the revert cannot restore are listed as skipped. When the version holds files and none of them can be restored, the command fails with a message naming them, and no version is created.
+
 ```bash
 vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Reverting to stable"
 vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Restore metadata" --revert-metadata

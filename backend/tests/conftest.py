@@ -791,6 +791,18 @@ sys.modules['common.uploadSessions'] = _ups_module
 _ups_spec.loader.exec_module(_ups_module)
 sys.modules['common'].uploadSessions = _ups_module
 
+# The checks and the part completion of upload sessions are real modules too (no client at import; the
+# service, the finaliser and the tests share them).
+for _ups_name in ('uploadSessionChecks', 'uploadSessionParts', 'uploadSessionMoves', 'uploadSessionEvents'):
+    _ups_dep_spec = _importlib_util.spec_from_file_location(
+        f'common.{_ups_name}',
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', f'{_ups_name}.py')
+    )
+    _ups_dep_module = _importlib_util.module_from_spec(_ups_dep_spec)
+    sys.modules[f'common.{_ups_name}'] = _ups_dep_module
+    _ups_dep_spec.loader.exec_module(_ups_dep_module)
+    setattr(sys.modules['common'], _ups_name, _ups_dep_module)
+
 sys.modules['customConfigCommon'] = MagicMock()
 sys.modules['customConfigCommon.customAuthClaimsCheck'] = MagicMock()
 sys.modules['customConfigCommon.customAuthClaimsCheck'].customAuthClaimsCheckOverride = lambda claims_and_roles, request: claims_and_roles
@@ -884,22 +896,29 @@ os.environ["WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME"] = "workflowExecutionLo
 # Miris add-on viewer key table (mintViewerKey resolves it at module load)
 os.environ["MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME"] = "mirisViewerKeyTable"
 
-# The module the assetFiles and assetService handlers record their Lambda context in
-# (assetFiles.record_invocation_context). Tests import it under this name only.
-_ASSET_FILES_MODULE = "backend.backend.handlers.assets.assetFiles"
+# The modules that record their Lambda context in a module global `_invocation_context`: assetFiles (for
+# the assetFiles and assetService handlers, assetFiles.record_invocation_context) and the workflow output
+# step (its cross-call retries and copy engine calls stop before the context's time limit). Tests import
+# them under these names only.
+_RECORDED_CONTEXT_MODULES = (
+    "backend.backend.handlers.assets.assetFiles",
+    "backend.backend.handlers.workflows.sfn.processWorkflowExecutionOutput",
+)
 
 
 def _clear_recorded_lambda_context():
-    module = sys.modules.get(_ASSET_FILES_MODULE)
-    if module is not None and hasattr(module, "_invocation_context"):
-        module._invocation_context = None
+    for name in _RECORDED_CONTEXT_MODULES:
+        module = sys.modules.get(name)
+        if module is not None and hasattr(module, "_invocation_context"):
+            module._invocation_context = None
 
 
 @pytest.fixture(autouse=True)
 def _no_recorded_lambda_context():
-    """A handler call records its Lambda context in a module global, and the version row cleanup stops
-    before that context's time limit. Cleared before and after each test, so a context one test gives a
-    handler (30 s left, say) does not stop the deletes of a later test in the same worker."""
+    """A handler call records its Lambda context in a module global, and the version row cleanup and the
+    output step's retries stop before that context's time limit. Cleared before and after each test, so a
+    context one test gives a handler (30 s left, say, or a MagicMock) does not change a later test in the
+    same worker."""
     _clear_recorded_lambda_context()
     yield
     _clear_recorded_lambda_context()
