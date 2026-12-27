@@ -454,7 +454,7 @@ FAVORITES_ROLE_TEMPLATE_HINT = (
     "before the favorites feature has no grant for listing favorites or removing one (it may still add one). Ask an "
     "administrator to add the two constraints '<role>-api-routes-favorites' and '<role>-api-routes-favorite' to the "
     "role with 'vamscli role constraint create' (the examples are on the Permissions developer page, in the note "
-    "on roles built from older templates), or to import the current role template again.")
+    "on roles built from older templates), or to create a new role from the current role template.")
 USAGE_METRICS_UNAVAILABLE_MESSAGE = (
     "Usage metrics are not available on this deployment (usage metrics is off). Check the deployment configuration "
     "(app.usageMetrics.enabled); if it was turned off after you signed in, run 'vamscli auth login' to refresh "
