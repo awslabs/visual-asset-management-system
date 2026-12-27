@@ -303,6 +303,15 @@ describe("QueryBuilder", () => {
             pickColumns(again.wrapper, "ts");
             expect(isDisabled(screen.getAllByRole("button", { name: "Run" })[1])).toBe(true);
         });
+        test("states why Run is greyed beside the button, not only in its tooltip", () => {
+            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.assetQueries });
+            const { wrapper } = setup();
+            pickColumns(wrapper, "ts");
+            expect(isDisabled(run())).toBe(true);
+            expect(
+                screen.getByTestId("data-catalog-run-reason").textContent?.length
+            ).toBeGreaterThan(0);
+        });
         test("is disabled while permissions load", () => {
             allow(undefined, { loading: true });
             const { wrapper } = setup();
