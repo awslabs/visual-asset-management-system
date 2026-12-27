@@ -584,3 +584,91 @@ class TestADisabledRegistrationsFilesAreCounted:
         # The one summary line of the invocation.
         assert infos.count(
             "lambda_handler_created: dropped 2 record(s) on the runtime ingest path: disabled 2") == 1
+
+
+class _Clock:
+    """The bucket sync cache's clock (`SimpleCache(clock=...)`), moved by the test."""
+
+    def __init__(self, now=1_000_000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def _fresh_reads(m, monkeypatch):
+    """Wrap the registration read to count the table reads past the cache."""
+    real = m._bucket_rows_or_redrive
+    calls = []
+
+    def wrapped(bucket_name, fresh=False):
+        rows, cached = real(bucket_name, fresh=fresh)
+        if not cached:
+            calls.append(bucket_name)
+        return rows, cached
+
+    monkeypatch.setattr(m, "_bucket_rows_or_redrive", wrapped)
+    return calls
+
+
+@pytest.mark.unit
+class TestADisabledOrDeletedRegistrationStopsWithinTheWindow:
+    """A warm container keeps a bucket's rows for 60 seconds; an active row older than
+    ACTIVE_ROW_CACHE_SECONDS is read again (once per invocation and bucket) before a file is added, so a
+    registration disabled or deleted while the container is warm stops adding files within that window."""
+
+    def _first_file(self, m, buckets, clock, monkeypatch):
+        monkeypatch.setattr(m.s3_buckets_cache, "_clock", clock)
+        _put(buckets, ACTIVE)
+        first = {"Records": [_sqs("one", _created("rt-bucket", "assets/a1/model.glb", version="v1"))]}
+        assert m.lambda_handler_created(first, MagicMock())["batchItemFailures"] == []
+        return len(_published(m))
+
+    @pytest.mark.parametrize("change", [{"status": "disabled"}, {"status": "disabled", "retired": True}])
+    def test_a_file_after_the_window_is_dropped(self, world, change, monkeypatch):
+        m, buckets, _ = world
+        clock = _Clock()
+        before = self._first_file(m, buckets, clock, monkeypatch)
+        assert before == 1
+        _put(buckets, {**ACTIVE, **change})
+        clock.now += m.ACTIVE_ROW_CACHE_SECONDS + 1
+        reads = _fresh_reads(m, monkeypatch)
+        second = {"Records": [_sqs("two", _created("rt-bucket", "assets/a2/model.glb", version="v2"))]}
+        assert m.lambda_handler_created(second, MagicMock())["batchItemFailures"] == []
+        assert len(_published(m)) == before
+        assert reads == ["rt-bucket"]
+
+    def test_inside_the_window_the_cached_row_is_used_without_a_read(self, world, monkeypatch):
+        m, buckets, _ = world
+        clock = _Clock()
+        before = self._first_file(m, buckets, clock, monkeypatch)
+        _put(buckets, {**ACTIVE, "status": "disabled"})
+        clock.now += m.ACTIVE_ROW_CACHE_SECONDS - 1
+        reads = _fresh_reads(m, monkeypatch)
+        second = {"Records": [_sqs("two", _created("rt-bucket", "assets/a2/model.glb", version="v2"))]}
+        m.lambda_handler_created(second, MagicMock())
+        assert len(_published(m)) == before + 1 and reads == []
+
+    def test_one_read_per_invocation_and_bucket_while_it_stays_active(self, world, monkeypatch):
+        m, buckets, _ = world
+        clock = _Clock()
+        before = self._first_file(m, buckets, clock, monkeypatch)
+        clock.now += m.ACTIVE_ROW_CACHE_SECONDS + 1
+        reads = _fresh_reads(m, monkeypatch)
+        batch = {"Records": [_sqs(f"m{i}", _created("rt-bucket", f"assets/a{i}/model.glb", version=f"v{i}"))
+                             for i in range(2, 5)]}
+        assert m.lambda_handler_created(batch, MagicMock())["batchItemFailures"] == []
+        forwarded = [record for _stamp, records in _published(m) for record in records]
+        assert len(forwarded) == before + 3
+        assert reads == ["rt-bucket"]
+
+    def test_the_cache_answers_the_age_of_an_entry(self, world):
+        m, _, _ = world
+        clock = _Clock()
+        cache = m.SimpleCache(clock=clock)
+        assert cache.age("k") is None
+        cache.set("k", 1)
+        clock.now += 3
+        assert cache.age("k") == 3
+        clock.now += 60
+        assert cache.age("k") is None and cache.get("k") is None

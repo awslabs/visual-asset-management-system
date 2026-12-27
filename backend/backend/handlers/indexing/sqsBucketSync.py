@@ -188,24 +188,33 @@ asset_file_version_history_table = dynamodb.Table(asset_file_version_history_tab
 
 # Cache implementation
 class SimpleCache:
-    """Simple in-memory cache with TTL"""
-    def __init__(self):
+    """Simple in-memory cache with TTL. `clock` (seconds, `time.time` by default) is the cache's clock, which a
+    test replaces to move time."""
+    def __init__(self, clock=time.time):
         self.cache = {}
-        
+        self._clock = clock
+
     def get(self, key):
         """Get value from cache if it exists and is not expired"""
         if key in self.cache:
-            value, expiry = self.cache[key]
-            if expiry > time.time():
+            value, expiry, _stored_at = self.cache[key]
+            if expiry > self._clock():
                 return value
             else:
                 # Remove expired item
                 del self.cache[key]
         return None
-        
+
+    def age(self, key):
+        """Seconds since the entry of `key` was set, or None when there is no live entry."""
+        if self.get(key) is None:
+            return None
+        return self._clock() - self.cache[key][2]
+
     def set(self, key, value, ttl=60):  # Default TTL: 60 seconds
         """Set value in cache with expiry time"""
-        self.cache[key] = (value, time.time() + ttl)
+        now = self._clock()
+        self.cache[key] = (value, now + ttl, now)
 
     def delete(self, key):
         """Remove a single cache entry if present"""
@@ -791,6 +800,12 @@ def registrations_of_bucket_name(bucket_name: str) -> List[Dict]:
     return rows
 
 
+# A run-time registration's rows read from the cache are trusted for an active row for at most this long; an
+# older entry is read again (once per invocation and bucket), so a registration disabled or deleted while the
+# container is warm stops adding files within this window instead of the cache's 60 seconds.
+ACTIVE_ROW_CACHE_SECONDS = 5
+
+
 def _bucket_rows_or_redrive(bucket_name: str, fresh: bool = False) -> Tuple[List[Dict], bool]:
     """Every registration row of one bucket for the run-time path, and whether they came from the cache.
     `fresh` reads the table even when the cache holds the rows. A read that fails raises RecordRedrive:
@@ -822,11 +837,15 @@ def runtime_registration(bucket_name: str, object_key: str) -> Tuple[Optional[Di
     """The registration row an object belongs to on the run-time path and why it is dropped: `(row, '')`
     for an active run-time row, `(row or None, reason)` otherwise (common.runtimeBucketEvents). A drop
     decided from cached rows is checked once per invocation and bucket against a fresh read, so a
-    registration enabled, adopted or revived while the container was warm is seen at once."""
+    registration enabled, adopted or revived while the container was warm is seen at once. An active row
+    from a cache entry older than ACTIVE_ROW_CACHE_SECONDS is checked the same way, so a registration
+    disabled or deleted while the container was warm stops adding files within that window."""
     rows, cached = _bucket_rows_or_redrive(bucket_name)
     row = location_registration(bucket_name, object_key, rows)
     reason = runtime_drop_reason(row)
-    if reason and cached and bucket_name not in _fresh_bucket_reads:
+    stale_active = (not reason and cached
+                    and (s3_buckets_cache.age(f"registrations:{bucket_name}") or 0) > ACTIVE_ROW_CACHE_SECONDS)
+    if (reason or stale_active) and cached and bucket_name not in _fresh_bucket_reads:
         _fresh_bucket_reads.add(bucket_name)
         rows, _ = _bucket_rows_or_redrive(bucket_name, fresh=True)
         row = location_registration(bucket_name, object_key, rows)
