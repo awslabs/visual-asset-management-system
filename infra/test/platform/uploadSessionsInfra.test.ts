@@ -391,8 +391,18 @@ describe.each(TEMPLATES)("upload sessions disabled (%s)", (name) => {
         synth = synthOff(name);
     });
 
-    test("no files table, queue, alarm, SSM name or switch", () => {
-        expect(filesTables(synth)).toEqual([]);
+    test("the files table stays in the stack, so its name is stable across off and on", () => {
+        // A table that left the template with the switch would be orphaned and a new one created when the
+        // switch came back, leaving open sessions without file rows.
+        const tables = filesTables(synth);
+        expect(tables).toHaveLength(1);
+        expect(tables[0].logicalId).toMatch(/^UploadSessionFilesStorageTable[0-9A-F]{8}$/);
+        expect(tables[0].raw.DeletionPolicy).toBe("Retain");
+        expect(tables[0].raw.UpdateReplacePolicy).toBe("Retain");
+        expect(tables[0].properties.BillingMode).toBe("PAY_PER_REQUEST");
+    });
+
+    test("no queue, alarm, SSM name or switch", () => {
         expect(
             synth.where("AWS::SQS::Queue", (r) => r.logicalId.startsWith("UploadSession"))
         ).toEqual([]);

@@ -2000,8 +2000,12 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // Resumable upload sessions (#1528). Built only when app.uploadSessions.enabled is true: with it off
-    // none of these exist and the asset bucket lifecycle rules keep their values (they depend only on
+    // Resumable upload sessions (#1528). The files table is built whether or not app.uploadSessions.enabled
+    // is true, so its name stays the same when the switch is turned off and on again (or a deployment rolls
+    // back and forward): a table that left the template with the switch would be orphaned (retained) and a new
+    // one created later, and sessions still open would have no file rows. It is empty and idle while the
+    // feature is off (on-demand billing, no consumer). The queues, functions, routes and alarms stay behind
+    // the switch, and with it off the asset bucket lifecycle rules keep their values (they depend only on
     // expiryDays, whose default reproduces today's rules).
     //
     // UploadSessionFilesStorageTable: one item per file of a session (PK uploadId = the session id,
@@ -2012,20 +2016,20 @@ export function storageResourcesBuilder(
     // function can abort the multipart upload and delete the staged object of an item DynamoDB removed.
     // Encrypted with the shared CMK when app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN
     // like every VAMS table, auto-named.
+    const uploadSessionFilesStorageTable = new dynamodb.Table(
+        scope,
+        "UploadSessionFilesStorageTable",
+        {
+            ...dynamodbDefaultProps,
+            partitionKey: { name: "uploadId", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "fileId", type: dynamodb.AttributeType.STRING },
+            timeToLiveAttribute: "expiresAt",
+            stream: dynamodb.StreamViewType.OLD_IMAGE,
+        }
+    );
+
     let uploadSessionResources: storageResources["uploadSessions"] = undefined;
     if (Config.isUploadSessionsEnabled(config)) {
-        const uploadSessionFilesStorageTable = new dynamodb.Table(
-            scope,
-            "UploadSessionFilesStorageTable",
-            {
-                ...dynamodbDefaultProps,
-                partitionKey: { name: "uploadId", type: dynamodb.AttributeType.STRING },
-                sortKey: { name: "fileId", type: dynamodb.AttributeType.STRING },
-                timeToLiveAttribute: "expiresAt",
-                stream: dynamodb.StreamViewType.OLD_IMAGE,
-            }
-        );
-
         // Handles for the other nested stacks. The files table handle is built from the table name (its Ref,
         // already exported for its SSM name) and the stream ARN, so a reading stack formats the table ARN with
         // its own partition, Region and account. The finaliser queue handle is built from the queue's fixed
