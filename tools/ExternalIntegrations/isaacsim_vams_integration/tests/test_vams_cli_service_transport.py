@@ -16,6 +16,7 @@ would carry nothing at all.
 """
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -150,6 +151,109 @@ class TestTransferFailuresKeepTheirReport:
             transport.service.upload_file(str(source), "db", "a1")
         assert "/textures/big.png" in str(excinfo.value)
         assert "2 of 3" in str(excinfo.value)
+
+    def test_a_refused_upload_names_the_reason_vamscli_reported(self, transport, tmp_path):
+        """vamscli says why each file was not stored; the connector's message carries it (#2609)."""
+        source = tmp_path / "scene.usd"
+        source.write_text("usd")
+        reason = "Failed to initialize upload for sequence 1: Access forbidden. Not Authorized"
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "sequence_results": [{"sequence_number": 1, "successful_files": 0,
+                                  "failed_files": ["/scene.usd"], "error": reason,
+                                  "failed_file_errors": [{"relative_key": "/scene.usd",
+                                                          "error": reason}]}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service.upload_file(str(source), "db", "a1")
+        assert str(excinfo.value) == f"Transfer failed: 1 of 1 file(s) failed (/scene.usd: {reason})"
+
+    def test_an_upload_reason_falls_back_to_the_sequence_error(self, transport, tmp_path):
+        """A report without ``failed_file_errors`` still carries the sequence's own error."""
+        source = tmp_path / "scene.usd"
+        source.write_text("usd")
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 2, "successful_files": 0, "failed_files": 2,
+            "sequence_results": [{"sequence_number": 1, "successful_files": 0,
+                                  "failed_files": ["/a.usd", "/b.usd"],
+                                  "error": "Upload initialization failed"}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service.upload_file(str(source), "db", "a1")
+        assert ("(/a.usd: Upload initialization failed, /b.usd: Upload initialization failed)"
+                in str(excinfo.value))
+
+    def test_a_long_reason_is_cut_to_one_bounded_line(self, transport):
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "failed_downloads": [{"relative_key": "/a.glb", "error": "x\n" * 400}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        message = str(excinfo.value)
+        assert "\n" not in message
+        assert message.endswith("...)")
+        assert len(message) < 300
+
+    def test_an_older_vamscli_s3_error_response_is_left_out_of_the_reason(self, transport):
+        """vamscli before 2.7.1 reports the S3 error response, which quotes the session token of an
+        ExpiredToken refusal; the connector keeps only the text before it."""
+        token = "FAKE-SESSION-TOKEN-PREFIX-0123456789"
+        error = ('Download failed with status 400: <?xml version="1.0" encoding="UTF-8"?>\n'
+                 "<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message>"
+                 f"<Token-0>{token}</Token-0><RequestId>R1</RequestId></Error>")
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "failed_downloads": [{"relative_key": "/a.glb", "error": error}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        assert str(excinfo.value) == "Transfer failed: 1 of 1 file(s) failed (/a.glb: Download failed with status 400)"
+        assert token not in str(excinfo.value)
+
+    def test_a_url_in_the_reason_loses_its_query_string(self, transport):
+        error = ("Connection timeout to host https://bucket.s3.us-east-1.amazonaws.com/a.glb"
+                 "?X-Amz-Credential=EXAMPLE&X-Amz-Signature=abc123 after 30s")
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "failed_downloads": [{"relative_key": "/a.glb", "error": error}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        message = str(excinfo.value)
+        assert "X-Amz-" not in message and "abc123" not in message
+        assert message.endswith("(/a.glb: Connection timeout to host https://bucket.s3.us-east-1.amazonaws.com/a.glb after 30s)")
+
+    def test_the_debug_log_of_the_command_output_carries_no_credential(self, transport, caplog):
+        """The DEBUG lines of the command's stdout and stderr make the same cut as the reason: an
+        older vamscli's S3 error response and a URL's query string stay out of the log."""
+        token = "FAKE-SESSION-TOKEN-PREFIX-0123456789"
+        error = ('Download failed with status 400: <?xml version="1.0" encoding="UTF-8"?>\n'
+                 "<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message>"
+                 f"<Token-0>{token}</Token-0><RequestId>R1</RequestId></Error>")
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "failed_downloads": [{"relative_key": "/a.glb", "error": error}],
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+        }), stderr=("Connection timeout to host https://bucket.s3.us-east-1.amazonaws.com/a.glb"
+                    "?X-Amz-Credential=EXAMPLE&X-Amz-Signature=abc123 after 30s"))]
+        with caplog.at_level(logging.DEBUG, logger=module.logger.name):
+            with pytest.raises(VamsTransferError):
+                transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        assert "stdout: " in caplog.text and "/a.glb" in caplog.text
+        assert "https://bucket.s3.us-east-1.amazonaws.com/a.glb" in caplog.text
+        assert token not in caplog.text
+        assert "<?xml" not in caplog.text and "<Error" not in caplog.text
+        assert "X-Amz-" not in caplog.text and "abc123" not in caplog.text
+
+    def test_a_reason_naming_a_key_with_an_angle_bracket_is_kept(self, transport):
+        error = "Download of /a<b.glb failed: Amazon S3 answered HTTP 403 (AccessDenied)"
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "failed_downloads": [{"relative_key": "/a<b.glb", "error": error}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        assert str(excinfo.value).endswith(f"(/a<b.glb: {error})")
 
     def test_a_total_failure_is_worded_as_such(self, transport):
         transport.results = [_CompletedProcess(returncode=1, stdout=_download_report(

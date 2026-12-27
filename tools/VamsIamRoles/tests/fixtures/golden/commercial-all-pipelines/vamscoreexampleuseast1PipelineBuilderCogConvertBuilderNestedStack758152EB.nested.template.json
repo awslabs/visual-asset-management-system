@@ -1,0 +1,53 @@
+{
+  "Resources": {
+    "CogConvertPipelineCogConvertBatchJobLogGroup59A7163B": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertBatchJobLogGroup/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_158"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_66"
+            }
+          ]
+        }
+      },
+      "Properties": {
+        "LogGroupName": "/aws/vendedlogs/Pipelines/CogConvert6045de516e"
+      },
+      "Type": "AWS::Logs::LogGroup"
+    },
+    "CogConvertPipelineCogConvertCodeBuildCodeBuildCogConvertE0B3B982": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Resource"
+      },
+      "Type": "AWS::CodeBuild::Project"
+    },
+    "CogConvertPipelineCogConvertCodeBuildEcrRepoCogConvert0D2FEE8F": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/EcrRepo-CogConvert/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_136"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_163"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_51"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::ECR::Repository"
+    }
+  }
+}

@@ -7,6 +7,8 @@ import re
 from typing import Optional, Dict, Any, List, Tuple
 from pathlib import Path
 
+from .download_manager import confined_local_path
+
 
 class GLBCombineError(Exception):
     """Raised when GLB combination fails."""
@@ -291,16 +293,17 @@ def find_downloaded_glb(temp_dir: str, glb_file_info: Dict[str, Any]) -> str:
     key = glb_file_info.get('key', '')
     file_name = glb_file_info.get('fileName', '')
 
-    candidates = []
+    # Every name comes from the server, so a candidate is used only when it stays inside temp_dir
+    # (no '..' segment, no symlink or absolute path leading out of it).
+    names = []
     if asset_id and relative_path:
-        candidates.append(os.path.join(temp_dir, asset_id, relative_path))
-    for name in (key, file_name):
-        if name:
-            candidates.append(os.path.join(temp_dir, name))
+        names.append(f"{asset_id}/{relative_path}")
+    names.extend(name for name in (key, file_name) if name)
 
-    for candidate in candidates:
-        if os.path.exists(candidate):
-            return candidate
+    for name in names:
+        candidate = confined_local_path(Path(temp_dir), name)
+        if candidate is not None and os.path.exists(candidate):
+            return str(candidate)
 
     raise GLBCombineError(
         f"GLB file '{relative_path or key or file_name}' of asset '{asset_id}' was not found "

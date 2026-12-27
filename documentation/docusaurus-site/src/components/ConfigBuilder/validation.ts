@@ -73,6 +73,96 @@ const API_CUSTOM_DOMAIN_PARTITIONS = ["aws", "aws-us-gov"];
 // config.ts VECTOR_SEARCH_PARTITIONS.
 const VECTOR_SEARCH_PARTITIONS = ["aws", "aws-us-gov"];
 const COMMERCIAL_DNS_SUFFIX = "amazonaws.com";
+// config.ts GPU_FAMILIES_OFFERED_BY_REGION, GPU_INSTANCE_TYPE_LISTS and the PARTITION_LABELS the
+// checkGpuInstanceTypeOfferings() messages use.
+const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
+    "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
+    "eusc-de-east-1": ["g6"],
+};
+const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
+    block: string;
+    switches: readonly string[];
+    offSwitch?: string;
+    sizedFor?: readonly string[];
+}> = [
+    {
+        block: "useConversion3dBasic.nvidiaCadConverter",
+        switches: [
+            "useConversion3dBasic.enabled",
+            "useConversion3dBasic.nvidiaCadConverter.enabled",
+        ],
+        offSwitch: "useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+    },
+    { block: "useIsaacLabTraining", switches: ["useIsaacLabTraining.enabled"] },
+    { block: "useImageTo3d", switches: ["useImageTo3d.enabled"] },
+    ...(
+        [
+            ["useNvidiaCosmos", "modelsPredict.text2world2B_v2", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsPredict.video2world2B_v2", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsPredict.text2world14B_v2", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsPredict.video2world14B_v2", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
+            ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", ["g6e"]],
+        ] as const
+    ).map(([pipeline, tier, sizedFor]) => ({
+        block: `${pipeline}.${tier}`,
+        switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
+        sizedFor,
+    })),
+];
+const GPU_PARTITION_LABELS: Record<string, string> = {
+    aws: "commercial partition",
+    "aws-us-gov": "AWS GovCloud (US) partition",
+    "aws-eusc": "AWS European Sovereign Cloud partition",
+};
+/** config.ts gpuFamilyName and joinAnd. */
+const gpuFamilyName = (family: string): string =>
+    family.charAt(0).toUpperCase() + family.slice(1).replace(/-([a-z])/g, (m) => m.toUpperCase());
+const joinAnd = (items: readonly string[]): string =>
+    items.length < 2
+        ? items.join("")
+        : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/**
+ * What checkGpuInstanceTypeOfferings() in config.ts sees for one GPU list: undefined when the list is not
+ * checked (its switches are off, the GPU is off, the Region is unset or not in the offering table, or the
+ * list is empty), and otherwise the listed types split into offered and not offered.
+ */
+function gpuListOffering(cfg: ConfigShape, entry: (typeof GPU_INSTANCE_TYPE_LISTS)[number]) {
+    const region = g(cfg, "env.region");
+    if (typeof region !== "string") return undefined;
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    if (!offered) return undefined;
+    const p = (path: string) => g(cfg, `app.pipelines.${path}`);
+    if (!entry.switches.every((s) => !!p(s)) || (entry.offSwitch && p(entry.offSwitch) === true)) {
+        return undefined;
+    }
+    const list = p(`${entry.block}.instanceTypes`);
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+    const types = list.filter((t): t is string => typeof t === "string");
+    const familyOf = (t: string) => t.split(".")[0];
+    const partition = partitionForRegionName(region) ?? "";
+    return {
+        region,
+        partition,
+        where: `${region} (${GPU_PARTITION_LABELS[partition] ?? `'${partition}' partition`})`,
+        offered,
+        types,
+        listed: types.filter((t) => offered.includes(familyOf(t))),
+        unoffered: types.filter((t) => !offered.includes(familyOf(t))),
+        sizedForOffered: entry.sizedFor?.some((f) => offered.includes(f)) ?? false,
+        listsSizedFor: types.some(
+            (t) => offered.includes(familyOf(t)) && (entry.sizedFor?.includes(familyOf(t)) ?? false)
+        ),
+    };
+}
 
 /**
  * The partition DNS suffix implied by `env.region`, or undefined when the region is unset — the
@@ -1111,7 +1201,7 @@ function bedrockProfilePrefixRules(
             severity: "error",
             fieldPaths: [path, "env.region"],
             appliesWhen: (c) => issue(c) === "foreign-prefix",
-            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp.", "in." and "ca." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
         },
         {
             id: `${idPrefix}-prefix-unverified`,
@@ -1267,6 +1357,92 @@ const CORE_RULES: Rule[] = [
         },
         message:
             "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB must be one of 30, 60, 120 (the memory in GiB of the largest job the tier may start).",
+    },
+    // ----- 3D basic conversion NVIDIA converter (config.ts resolveConversion3dBasicNvidiaCadConverter) -----
+    {
+        id: "conversion-3dbasic-native-cad-boolean",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
+        ],
+        appliesWhen: (c) =>
+            [
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
+            ].some((path) => {
+                const value = g(c, path);
+                return value !== undefined && value !== null && typeof value !== "boolean";
+            }),
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled, enableAutoCadRevitInput, cpuOnlyWithLicense and useCodeBuild must each be true or false (a JSON boolean). Leave a key out to keep it off.",
+    },
+    {
+        id: "conversion-3dbasic-native-cad-needs-batch-tier",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+            "app.pipelines.useConversion3dBasic.batchTier.enabled",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") === true &&
+            g(c, "app.pipelines.useConversion3dBasic.batchTier.enabled") !== true,
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled requires app.pipelines.useConversion3dBasic.batchTier.enabled to be true, because native CAD files are converted only on AWS Batch.",
+    },
+    {
+        id: "conversion-3dbasic-native-cad-instance-types",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes"],
+        appliesWhen: (c) => {
+            const types = g(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes"
+            );
+            if (types === undefined || types === null) return false;
+            return (
+                !Array.isArray(types) ||
+                types.length === 0 ||
+                types.some(
+                    (type: unknown) =>
+                        typeof type !== "string" ||
+                        !/^[a-z][a-z0-9-]*\d[a-z0-9-]*\.[a-z0-9]+$/.test(type)
+                )
+            );
+        },
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes must be a non-empty list of EC2 instance type names such as g5.4xlarge. Leave the key out for the default list.",
+    },
+    {
+        id: "conversion-3dbasic-native-cad-instance-fitness",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes",
+            "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB",
+        ],
+        appliesWhen: (c) => nativeCadInstanceFitnessProblem(c) !== undefined,
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes must hold only g or p GPU instance types, and at least one with the memory for the largest job (batchTier.maxMemoryGiB 30, 60 or 120 GiB needs an instance of 32, 64 or 128 GiB). Add a larger type such as g5.8xlarge or lower batchTier.maxMemoryGiB.",
+    },
+    {
+        id: "conversion-3dbasic-autocad-revit-needs-native-cad",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+        ],
+        appliesWhen: (c) =>
+            g(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
+            ) === true &&
+            g(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") !== true,
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput requires app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled to be true.",
     },
     // ----- Audit logging (config.ts resolveAuditLoggingConfig: absent = true, else a boolean) -----
     {
@@ -1472,6 +1648,106 @@ const CORE_RULES: Rule[] = [
                 `is not, so no registration and no upload trigger are created. Set autoRegisterWithVAMS ` +
                 `to true to arm the trigger.`,
         };
+    }),
+
+    // ----- GPU instance type lists against the Region's offered GPU families
+    // (config.ts checkGpuInstanceTypeOfferings: "names no type", "does not offer", "outside the") -----
+    //
+    // Keyed on env.region, and silent while the region is unset or outside GPU_FAMILIES_OFFERED_BY_REGION.
+    ...GPU_INSTANCE_TYPE_LISTS.flatMap((entry): Rule[] => {
+        const block = `app.pipelines.${entry.block}`;
+        const enabledPath = `app.pipelines.${entry.switches[entry.switches.length - 1]}`;
+        const sizedFor = entry.sizedFor ? joinAnd(entry.sizedFor.map(gpuFamilyName)) : "";
+        const fieldPaths = [enabledPath, `${block}.instanceTypes`, "env.region"];
+        const rules: Rule[] = [
+            {
+                id: `gpu-instance-types-not-offered-${entry.block}`,
+                severity: "error",
+                fieldPaths,
+                appliesWhen: (c) => gpuListOffering(c, entry)?.listed.length === 0,
+                message: `${block}.instanceTypes names no GPU type the deployment Region offers, so AWS Batch could never start its jobs there.`,
+                describe: (c) => {
+                    const o = gpuListOffering(c, entry)!;
+                    if (entry.sizedFor && !o.sizedForOffered) {
+                        const elsewhere = Object.keys(GPU_FAMILIES_OFFERED_BY_REGION).filter(
+                            (r) =>
+                                r !== o.region &&
+                                partitionForRegionName(r) === o.partition &&
+                                entry.sizedFor!.some((f) =>
+                                    GPU_FAMILIES_OFFERED_BY_REGION[r].includes(f)
+                                )
+                        );
+                        return (
+                            `${block} is enabled while deploying to ${o.where}. AWS does not offer the ` +
+                            `${sizedFor} GPU instances this model tier is sized for there${
+                                elsewhere.length ? ` (${joinAnd(elsewhere)} offers them)` : ""
+                            }, and its instanceTypes (${o.types.join(
+                                ", "
+                            )}) name no type the Region ` +
+                            `offers, so AWS Batch could never start its jobs there. Set ${enabledPath} ` +
+                            `to false${
+                                elsewhere.length ? `, or deploy to ${elsewhere.join(" or ")}` : ""
+                            }. A list that names a GPU type the Region offers is accepted with a ` +
+                            `warning, because VAMS has not run this tier on one.`
+                        );
+                    }
+                    return (
+                        `${block}.instanceTypes (${o.types.join(", ")}) names no type that ${
+                            o.where
+                        } ` +
+                        `offers, so AWS Batch could never start its jobs there. List types of the GPU ` +
+                        `families the Region offers (${joinAnd(
+                            o.offered.map(gpuFamilyName)
+                        )}), or set ` +
+                        `${enabledPath} to false.`
+                    );
+                },
+            },
+            {
+                id: `gpu-instance-types-partly-offered-${entry.block}`,
+                severity: "warning",
+                fieldPaths,
+                appliesWhen: (c) => {
+                    const o = gpuListOffering(c, entry);
+                    return !!o && o.listed.length > 0 && o.unoffered.length > 0;
+                },
+                message: `${block}.instanceTypes names a type the deployment Region does not offer. Remove it.`,
+                describe: (c) => {
+                    const o = gpuListOffering(c, entry)!;
+                    return (
+                        `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
+                            o.where
+                        } does ` +
+                        `not offer. AWS Batch can set a compute environment that lists a type its Region ` +
+                        `does not offer to INVALID, and then it starts no job on any of its types. Remove them.`
+                    );
+                },
+            },
+        ];
+        if (entry.sizedFor) {
+            rules.push({
+                id: `gpu-model-tier-untested-types-${entry.block}`,
+                severity: "warning",
+                fieldPaths,
+                appliesWhen: (c) => {
+                    const o = gpuListOffering(c, entry);
+                    return !!o && o.listed.length > 0 && !o.listsSizedFor;
+                },
+                message: `${block}.instanceTypes names only GPU families this model tier has not been run on.`,
+                describe: (c) => {
+                    const o = gpuListOffering(c, entry)!;
+                    return (
+                        `${block}.instanceTypes names ${o.listed.join(
+                            ", "
+                        )}, outside the ${sizedFor} GPU ` +
+                        `families this model tier is sized for. VAMS has not run the tier on them: check ` +
+                        `that each carries the GPU count and memory the tier needs, and evaluate the tier ` +
+                        `in a non-production deployment.`
+                    );
+                },
+            });
+        }
+        return rules;
     }),
 
     // ----- NVIDIA Cosmos (config.ts: "Cosmos Predict/Transfer validation") -----
@@ -2957,6 +3233,90 @@ const CORE_RULES: Rule[] = [
             "app.useAlb.certificateArn must be the ARN of an ACM certificate in the deployment's partition and Region. Replace any <...> placeholder from the configuration template with real values.",
     },
 
+    // ----- VPC subnet masks (config.ts: validateSubnetSizing, #2581) -----
+    // Mirrors the range, imported-VPC and ALB rules. The "subnets fit vpcCidrRange" rule is not
+    // mirrored: getConfig() computes the layout from the enabled features and the zone count.
+    {
+        id: "vpc-subnet-mask-range",
+        severity: "error",
+        fieldPaths: [
+            "app.useGlobalVpc.isolatedSubnetCidrMask",
+            "app.useGlobalVpc.privateSubnetCidrMask",
+            "app.useGlobalVpc.publicSubnetCidrMask",
+        ],
+        appliesWhen: (c) =>
+            [
+                "app.useGlobalVpc.isolatedSubnetCidrMask",
+                "app.useGlobalVpc.privateSubnetCidrMask",
+                "app.useGlobalVpc.publicSubnetCidrMask",
+            ].some((path) => {
+                const v = g(c, path);
+                return (
+                    v !== undefined &&
+                    v !== null &&
+                    (typeof v !== "number" || !Number.isInteger(v) || v < 16 || v > 28)
+                );
+            }),
+        message:
+            "Each subnet mask (isolatedSubnetCidrMask, privateSubnetCidrMask, publicSubnetCidrMask) must be a whole number from 16 to 28.",
+    },
+    {
+        id: "vpc-subnet-mask-external-vpc",
+        severity: "error",
+        fieldPaths: [
+            "app.useGlobalVpc.isolatedSubnetCidrMask",
+            "app.useGlobalVpc.privateSubnetCidrMask",
+            "app.useGlobalVpc.publicSubnetCidrMask",
+        ],
+        appliesWhen: (c) =>
+            hasExternalVpc(c) &&
+            [
+                ["app.useGlobalVpc.isolatedSubnetCidrMask", 23],
+                ["app.useGlobalVpc.privateSubnetCidrMask", 26],
+                ["app.useGlobalVpc.publicSubnetCidrMask", 26],
+            ].some(([path, dflt]) => {
+                const v = g(c, path as string);
+                return v !== undefined && v !== null && v !== dflt;
+            }),
+        message:
+            "The subnet masks size the subnets of a VPC that VAMS creates and cannot be combined with an imported VPC (optionalExternalVpcId). Set them back to 23, 26 and 26, or size the subnets in the VPC you import.",
+    },
+    {
+        id: "vpc-public-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.publicSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.publicSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !!g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An Application Load Balancer in the public subnets needs subnets of /27 or larger. Use a publicSubnetCidrMask of 27 or lower.",
+    },
+
+    {
+        id: "vpc-isolated-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.isolatedSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.isolatedSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An internal Application Load Balancer (usePublicSubnet false) is placed in the isolated subnets and needs subnets of /27 or larger. Use an isolatedSubnetCidrMask of 27 or lower.",
+    },
+
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
     // The builder has no CDK context or STACK_NAME environment to fall back to, so the field itself
     // must carry the value.
@@ -4155,7 +4515,7 @@ const CORE_RULES: Rule[] = [
                 severity: "error",
                 fieldPaths: [path, "env.region"],
                 appliesWhen: (c) => issue(c) === "foreign-prefix",
-                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp.", "in." and "ca." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
             },
             {
                 id: `system-genai-${name}-model-prefix-unverified`,
@@ -5008,6 +5368,61 @@ const CORE_RULES: Rule[] = [
 const containerDeploys = (c: ConfigShape): boolean =>
     !!g(c, "app.pipelines.usePreview3dThumbnail.enabled") ||
     !!g(c, "app.pipelines.useMediaPreviews.enabled");
+
+// Nominal memory in GiB of the accelerated types the native CAD converter can use, mirroring
+// NVIDIA_CAD_CONVERTER_MEMORY_GIB_BY_INSTANCE_TYPE in infra/config/config.ts. A g or p type missing here is
+// accepted (config.ts warns). Keep the two tables in step.
+const NATIVE_CAD_MEMORY_GIB_BY_INSTANCE_TYPE: Record<string, number> = {
+    "g4dn.xlarge": 16,
+    "g4dn.2xlarge": 32,
+    "g4dn.4xlarge": 64,
+    "g4dn.8xlarge": 128,
+    "g4dn.12xlarge": 192,
+    "g4dn.16xlarge": 256,
+    "g5.xlarge": 16,
+    "g5.2xlarge": 32,
+    "g5.4xlarge": 64,
+    "g5.8xlarge": 128,
+    "g5.12xlarge": 192,
+    "g5.16xlarge": 256,
+    "g5.24xlarge": 384,
+    "g5.48xlarge": 768,
+    "g6.xlarge": 16,
+    "g6.2xlarge": 32,
+    "g6.4xlarge": 64,
+    "g6.8xlarge": 128,
+    "g6.12xlarge": 192,
+    "g6.16xlarge": 256,
+    "g6.24xlarge": 384,
+    "g6.48xlarge": 768,
+    "g6e.xlarge": 32,
+    "g6e.2xlarge": 64,
+    "g6e.4xlarge": 128,
+    "g6e.8xlarge": 256,
+    "g6e.12xlarge": 384,
+    "g6e.16xlarge": 512,
+    "g6e.24xlarge": 768,
+    "g6e.48xlarge": 1536,
+};
+
+/** A reason the converter's GPU instance list cannot run the largest job, or undefined when it can. */
+function nativeCadInstanceFitnessProblem(cfg: any): string | undefined {
+    const base = "app.pipelines.useConversion3dBasic";
+    if (g(cfg, `${base}.nvidiaCadConverter.enabled`) !== true) return undefined;
+    if (g(cfg, `${base}.nvidiaCadConverter.cpuOnlyWithLicense`) === true) return undefined;
+    if (g(cfg, `${base}.batchTier.enabled`) !== true) return undefined;
+    const types = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
+    if (!Array.isArray(types) || types.length === 0) return undefined; // absent: the default list fits
+    if (types.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
+    const maxMemory = g(cfg, `${base}.batchTier.maxMemoryGiB`);
+    const needed = (typeof maxMemory === "number" ? maxMemory : 120) / 0.9375;
+    if (types.some((t: string) => !/^(g|p)\d/.test(t))) return "family";
+    const fits = types.some((t: string) => {
+        const memory = NATIVE_CAD_MEMORY_GIB_BY_INSTANCE_TYPE[t];
+        return memory === undefined || memory >= needed;
+    });
+    return fits ? undefined : "memory";
+}
 
 export const RULES: Rule[] = [...CORE_RULES, ...ADDON_RULES];
 

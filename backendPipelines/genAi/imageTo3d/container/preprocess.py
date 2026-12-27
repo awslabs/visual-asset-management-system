@@ -22,6 +22,10 @@ ALLOWED_PILLOW_FORMATS = ("PNG", "JPEG", "MPO")
 MIN_EDGE_PIXELS = 256
 # Guards against a decompression-bomb style input before any model sees it
 MAX_EDGE_PIXELS = 16384
+# Total pixel cap, read from the header before any pixel is decoded. The edge limit alone admits 16384 x 16384
+# (268 MP, about 800 MB decoded as RGB). The same value is spelled out in the TRELLIS.2 driver script, which
+# runs in the upstream interpreter and cannot import this module (tests/test_input_image_formats.py holds it).
+MAX_TOTAL_PIXELS = 100_000_000
 
 BACKGROUND_REMOVAL_BACKENDS = ("none", "rembg", "birefnet", "rmbg2", "sam")
 
@@ -130,21 +134,29 @@ def validate_image(image_path: str, asset_path: str = "") -> dict:
     if os.path.getsize(image_path) == 0:
         raise PreprocessError(f"Input image is empty: {shown}")
 
+    # Pillow's own bomb check runs inside Image.open and raises above about 179,000,000 pixels before the
+    # size can be read, so it is off for these header reads (verify() decodes no pixel data) and the
+    # MAX_TOTAL_PIXELS check below states the refusal.
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = None
     try:
-        with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as probe:
-            probe.verify()
-    except UnidentifiedImageError as e:
-        raise PreprocessError(
-            f"Input file is not a PNG or JPEG image: {shown}. Input images are decoded as PNG or "
-            f"JPEG only, whatever the file is named.") from e
-    except Exception as e:
-        raise PreprocessError(f"Input file is not a readable image: {shown} ({e})") from e
+        try:
+            with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as probe:
+                probe.verify()
+        except UnidentifiedImageError as e:
+            raise PreprocessError(
+                f"Input file is not a PNG or JPEG image: {shown}. Input images are decoded as PNG or "
+                f"JPEG only, whatever the file is named.") from e
+        except Exception as e:
+            raise PreprocessError(f"Input file is not a readable image: {shown} ({e})") from e
 
-    # verify() leaves the handle unusable, so reopen to read the header fields
-    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
-        image_format = (img.format or "").upper()
-        info = {"format": image_format, "mode": img.mode,
-                "width": img.width, "height": img.height}
+        # verify() leaves the handle unusable, so reopen to read the header fields
+        with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
+            image_format = (img.format or "").upper()
+            info = {"format": image_format, "mode": img.mode,
+                    "width": img.width, "height": img.height}
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_limit
 
     if image_format not in ALLOWED_PILLOW_FORMATS:
         raise PreprocessError(
@@ -161,6 +173,10 @@ def validate_image(image_path: str, asset_path: str = "") -> dict:
         raise PreprocessError(
             f"Input image is {info['width']}x{info['height']}; the longest edge must be at most "
             f"{MAX_EDGE_PIXELS} px")
+
+    if info["width"] * info["height"] > MAX_TOTAL_PIXELS:
+        raise PreprocessError(
+            f"Input image is {info['width']}x{info['height']}; it may hold at most {MAX_TOTAL_PIXELS} pixels")
 
     logger.info(f"Input image validated: {info}")
     return info

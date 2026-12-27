@@ -41,6 +41,7 @@ import re
 import time
 from typing import Any, Dict, Optional
 
+from common.boundedCall import call_with_deadline
 from customLogging.logger import safeLogger
 from models.common import VAMSGeneralErrorResponse
 
@@ -70,8 +71,15 @@ _PAD_BYTES = 64
 
 # Per-process state. "key" is the derived AES key and "aead" the AESGCM built from it, both made
 # once on the first token issued or read in the process; "client" is the Secrets Manager client.
-# Nothing is cached when the read fails, so the next request tries again.
-_state: Dict[str, Any] = {"binding": None, "key": None, "aead": None, "aead_key": None, "client": None}
+# A failed read caches no key. "failure" holds the failed read's error message and the monotonic time
+# it failed, so reads in the next KEY_FAILURE_RETRY_SECONDS fail at once instead of each waiting out
+# the connect timeouts again; after that window the next request reads again.
+_state: Dict[str, Any] = {"binding": None, "key": None, "aead": None, "aead_key": None, "client": None,
+                          "failure": None}
+KEY_FAILURE_RETRY_SECONDS = 5.0
+# Total wall-clock budget for one key read across every resolved address and retry. botocore applies
+# its connect timeout and attempt count per address, so this outer deadline is what bounds the read.
+KEY_READ_DEADLINE_SECONDS = 5.0
 
 
 class InvalidPagingTokenError(VAMSGeneralErrorResponse):
@@ -135,12 +143,12 @@ def _secrets_client():
         import boto3
         from botocore.config import Config as BotoConfig
 
-        # botocore's standard retry mode (3 attempts with backoff). Short connect and read timeouts
-        # bound a read that cannot reach Secrets Manager (for example a VPC with no route to it) to
-        # seconds, well inside the Lambda timeout.
+        # botocore's standard retry mode (2 attempts with backoff). Short connect and read timeouts
+        # bound each attempt; KEY_READ_DEADLINE_SECONDS bounds the whole read, because the timeouts
+        # apply per resolved address.
         client = boto3.client(
             "secretsmanager",
-            config=BotoConfig(connect_timeout=2, read_timeout=5, retries={"mode": "standard"}),
+            config=BotoConfig(connect_timeout=2, read_timeout=5, retries={"mode": "standard", "max_attempts": 2}),
         )
         _state["client"] = client
     return client
@@ -173,7 +181,9 @@ def _read_secret() -> str:
     if not secret_arn:
         raise PagingTokenUnavailableError(f"{SECRET_ARN_ENV} is not set")
     try:
-        value = _secrets_client().get_secret_value(SecretId=secret_arn).get("SecretString") or ""
+        client = _secrets_client()
+        response = call_with_deadline(client.get_secret_value, KEY_READ_DEADLINE_SECONDS, SecretId=secret_arn)
+        value = response.get("SecretString") or ""
     except Exception as e:
         # The error class and AWS error code only: no secret ARN, service error text or request id
         # reaches a log or a caller. The handler's catch-all logs this message once at ERROR.
@@ -193,7 +203,15 @@ def _derive_key(secret: str) -> bytes:
 def _key() -> bytes:
     key = _state.get("key")
     if key is None:
-        key = _derive_key(_read_secret())
+        failure = _state.get("failure")
+        if failure and time.monotonic() - failure[0] < KEY_FAILURE_RETRY_SECONDS:
+            raise PagingTokenUnavailableError(failure[1])
+        try:
+            key = _derive_key(_read_secret())
+        except PagingTokenUnavailableError as e:
+            _state["failure"] = (time.monotonic(), str(e))
+            raise
+        _state["failure"] = None
         _state["key"] = key
     return key
 

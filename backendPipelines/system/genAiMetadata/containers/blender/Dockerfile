@@ -13,7 +13,7 @@
 #   TOK=$(curl -s "https://public.ecr.aws/token/?scope=repository:lambda/python:pull" | jq -r .token)
 #   curl -s -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
 #        https://public.ecr.aws/v2/lambda/python/manifests/3.12 | sha256sum
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:f2f1d47d1c51bb8d9b23406641644cec5a593d19798eb03221e8d705cddc6c44
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -21,7 +21,7 @@ ENV PYTHONUNBUFFERED=1
 # Blender links X11, GL, and audio libraries and dlopens them even in --background mode; mesa-dri-drivers
 # supplies the software GL that Cycles' display code probes at start-up. shadow-utils supplies useradd for the
 # runtime user below (harmless when the base already carries it). The digest's Amazon Linux release lock
-# predates the security updates of rpm, glibc, gpgme, krb5, sqlite, libyaml and dbus, so those packages are then
+# predates the security updates of rpm, glibc, gpgme, krb5, sqlite, libyaml, dbus, expat and shadow-utils, so those packages are then
 # upgraded from one named Amazon Linux 2023 release, which keeps two builds of one commit on the same packages. dnf upgrade never downgrades: once the
 # pinned base carries these versions the upgrade installs nothing, and it can go with the next digest move.
 RUN dnf install -y \
@@ -46,9 +46,9 @@ RUN dnf install -y \
     alsa-lib \
     pulseaudio-libs \
     shadow-utils \
-    && dnf upgrade -y --releasever=2023.12.20261209 \
+    && dnf upgrade -y --releasever=2023.12.20261215 \
         rpm rpm-libs glibc glibc-common glibc-langpack-en glibc-minimal-langpack gpgme krb5-libs sqlite-libs \
-        libyaml dbus-libs \
+        libyaml dbus-libs expat shadow-utils \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 

@@ -68,6 +68,24 @@ class ServiceFormatter {
         );
     }
 
+    /**
+     * The service's name in a `kms:ViaService` condition: `<service>.<region>.amazonaws.com` in every
+     * partition, as the AWS KMS documentation requires ("Use the `.amazonaws.com` suffix of the AWS KMS
+     * ViaService name in all AWS partitions"). It is not `Endpoint`, which carries the partition's DNS
+     * suffix (`amazonaws.com.cn`, `amazonaws.eu`, `c2s.ic.gov`, ...) and can be a FIPS hostname; a
+     * condition built from that never matches outside `aws` and `aws-us-gov`.
+     */
+    public get ViaServiceName() {
+        const hostname = this.service.hostname;
+        const match = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*)\.\{region\}\./.exec(hostname);
+        if (!match) {
+            throw new Error(
+                `Partition "${this.regionInfo.partition}" service ${this.name}: hostname template "${hostname}" does not have the shape <service>.{region}.<suffix>`
+            );
+        }
+        return `${match[1]}.${config.env.region}.amazonaws.com`;
+    }
+
     public get Principal() {
         return new aws_iam.ServicePrincipal(this.replaceValues(this.service.principal));
     }

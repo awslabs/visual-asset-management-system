@@ -165,7 +165,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             ariaLabel="Add trigger allow filter"
                             value={draft.allow}
                             onChange={(allow) => onChange({ ...draft, allow })}
-                            placeholder="e.g. *.glb  or  /models/"
+                            placeholder="e.g. *.glb  or  /models/*"
                         />
                     </div>
 

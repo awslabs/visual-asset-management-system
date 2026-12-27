@@ -46,7 +46,10 @@
             "optionalExternalIsolatedSubnetIds": null,
             "optionalExternalPrivateSubnetIds": null,
             "optionalExternalPublicSubnetIds": null,
-            "vpcCidrRange": "10.1.0.0/16"
+            "vpcCidrRange": "10.1.0.0/16",
+            "isolatedSubnetCidrMask": 23,
+            "privateSubnetCidrMask": 26,
+            "publicSubnetCidrMask": 26
         },
         "openSearch": {
             "useServerless": {
@@ -112,6 +115,13 @@
                 "batchTier": {
                     "enabled": false,
                     "maxMemoryGiB": 120
+                },
+                "nvidiaCadConverter": {
+                    "enabled": false,
+                    "enableAutoCadRevitInput": false,
+                    "cpuOnlyWithLicense": false,
+                    "useCodeBuild": false,
+                    "instanceTypes": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]
                 }
             },
             "usePreview3dThumbnail": {
@@ -258,19 +268,7 @@
                 "useCodeBuild": false,
                 "autoRegisterWithVAMS": true,
                 "keepWarmInstance": false,
-                "instanceTypes": [
-                    "g6.4xlarge",
-                    "g6.8xlarge",
-                    "g6.16xlarge",
-                    "gr6.4xlarge",
-                    "gr6.8xlarge",
-                    "g6e.2xlarge",
-                    "g6e.4xlarge",
-                    "g6e.8xlarge",
-                    "g5.4xlarge",
-                    "g5.8xlarge",
-                    "g5.16xlarge"
-                ]
+                "instanceTypes": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]
             },
             "useNvidiaCosmos": {
                 "enabled": false,
@@ -393,17 +391,7 @@
                 "useCodeBuild": false,
                 "autoRegisterWithVAMS": true,
                 "autoTriggerOnFileExtensionsUpload": "",
-                "instanceTypes": [
-                    "g6e.xlarge",
-                    "g6e.2xlarge",
-                    "g6e.4xlarge",
-                    "g6.2xlarge",
-                    "g6.4xlarge",
-                    "g6.8xlarge",
-                    "g5.2xlarge",
-                    "g5.4xlarge",
-                    "g5.8xlarge"
-                ],
+                "instanceTypes": ["g6.2xlarge", "g6.4xlarge", "g6.8xlarge"],
                 "maxVCpus": 48,
                 "modelCacheGeneration": 0,
                 "models": {

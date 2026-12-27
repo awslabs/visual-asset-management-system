@@ -84,6 +84,27 @@ workflow_storage_table_v2 = dynamodb.Table(workflow_storage_table_v2_name)
 # workflow with no row and None for a row that could not be read.
 _workflow_row_cache = {}
 
+# The standing rule publishes under "<prefix>.trigger.fileUpload" from this account. An EventBridge
+# envelope in the buffer that names another source or account is not one the rule delivered and is
+# dropped. shortcut: the check is skipped when the prefix env var is unset (a unit-test or local run);
+# the CDK builder always sets it.
+_event_source_prefix = os.environ.get("ORCHESTRATION_EVENT_SOURCE_PREFIX", "")
+_own_account_id = ""
+
+
+def _is_trusted_envelope(envelope):
+    """True when an EventBridge envelope came from this deployment's file-upload rule."""
+    if not _event_source_prefix:
+        return True
+    source = envelope.get("source")
+    if not isinstance(source, str) or not source.startswith(_event_source_prefix + "."):
+        logger.warning("Ignoring an event whose source is not this deployment's trigger source")
+        return False
+    if _own_account_id and envelope.get("account") != _own_account_id:
+        logger.warning("Ignoring an event whose account is not this account")
+        return False
+    return True
+
 _excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 _excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
 
@@ -400,9 +421,11 @@ def _iter_stamped_uploaded_objects(event):
 
     def _from_message(message):
         # message is a dict: an EventBridge event (has 'detail'), an SNS Notification envelope
-        # (Type=Notification + Message), or an S3-notification (Records).
+        # (Type=Notification + Message), or an S3-notification (Records). The source and account
+        # check applies to EventBridge envelopes only.
         if "detail" in message:
-            yield from _from_detail(message.get("detail") or {})
+            if _is_trusted_envelope(message):
+                yield from _from_detail(message.get("detail") or {})
             return
         if message.get("Type") == "Notification" and message.get("Message"):
             inner = message["Message"]
@@ -429,7 +452,8 @@ def _iter_stamped_uploaded_objects(event):
             yield from _from_message(body if isinstance(body, dict) else {})
     elif "detail" in event:
         # Direct EventBridge invocation (no SQS buffer).
-        yield from _from_detail(event.get("detail") or {})
+        if _is_trusted_envelope(event):
+            yield from _from_detail(event.get("detail") or {})
 
 
 @audited_handler
@@ -448,6 +472,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     # invocation -- a workflow whose configuration, enabled flag, or archived state changed since the
     # last event must not be judged on a stale row.
     _workflow_row_cache.clear()
+
+    global _own_account_id
+    function_arn = getattr(context, "invoked_function_arn", "")
+    arn_parts = function_arn.split(":") if isinstance(function_arn, str) else []
+    _own_account_id = arn_parts[4] if len(arn_parts) > 4 else ""
 
     try:
         trigger_rows = _list_fileupload_triggers()

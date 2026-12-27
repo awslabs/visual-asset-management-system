@@ -218,7 +218,7 @@ describe("SYSTEM GenAI metadata model settings", () => {
         ]);
     });
 
-    test.each(["jp.", "au.", "in."])(
+    test.each(["jp.", "au.", "in.", "ca."])(
         "a %s text profile is granted as an inference profile with its model in every Region",
         (prefix) => {
             const text = `${prefix}anthropic.claude-haiku-4-5-20251001-v1:0`;

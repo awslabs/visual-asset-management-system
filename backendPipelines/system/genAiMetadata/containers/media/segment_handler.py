@@ -103,6 +103,10 @@ STATUS_FAILED = "FAILED"
 STATUS_SKIPPED = "SKIPPED"
 # The reason a window or file the guardrail's content filter blocked is reported skipped with.
 SKIPPED_CONTENT_FILTER_REASON = "skipped: content filter"
+# The event value of the structured warning logged for each guardrail skip, the key a CloudWatch Logs metric
+# filter matches ({ $.event = "guardrail_intervention" }). Restated from lambda/analysisCommon.py, which the image
+# cannot import; the test suite pins the two equal.
+GUARDRAIL_INTERVENTION_LOG_EVENT = "guardrail_intervention"
 # The reserved results file the process-output step reads, and its cause cap (the analysisCommon literals).
 EXECUTION_STATUS_RESULTS_FILENAME = "execution.status.json"
 STATUS_CAUSE_MAX_CHARS = 1024
@@ -670,7 +674,11 @@ def lambda_handler(event, context):
             # The guardrail's content filter blocked this window's frames or text. The window is reported as
             # skipped with that reason and the run goes on: no execution.status.json is written, so the
             # execution is not recorded FAILED for a file the filter refused.
-            logger.warning(f"Segment {SKIPPED_CONTENT_FILTER_REASON} ({error}): {cause}")
+            # event, code and step are top-level keys of the JSON log line, as the whole-file analysis logs them
+            # (analysisCommon.write_skipped_record), so one metric filter counts blocked files and windows.
+            logger.warning(f"Segment {SKIPPED_CONTENT_FILTER_REASON} ({error}): {cause}",
+                           extra={"event": GUARDRAIL_INTERVENTION_LOG_EVENT, "code": error,
+                                  "step": f"{SEGMENT_RESULTS_PREFIX}{segment_key}.failed.json"})
             write_failure(results_uri, segment, STATUS_SKIPPED, error, cause, generated_at, write_status=False,
                           reason=SKIPPED_CONTENT_FILTER_REASON)
             return {"segmentKey": segment_key, "status": STATUS_SKIPPED, "error": error, "documentS3Location": None}

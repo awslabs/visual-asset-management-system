@@ -71,6 +71,7 @@ const TemplateEditor: React.FC<TemplateEditorProps> = ({
     // tag schema, so there is no archived copy to restore.
     const handleDelete = async (templateId: string) => {
         if (
+            // eslint-disable-next-line no-alert -- outside #2586; asks before a permanent template delete
             !confirm(
                 `Permanently delete template "${templateId}" and its stored config body? ` +
                     "This cannot be undone."

@@ -60,6 +60,46 @@ class TestResizeForeground:
         loose = framing.resize_foreground(_cutout(box=(0, 0, 10, 10)), 0.3)
         assert loose.width > tight.width
 
+    def test_a_frame_over_the_pixel_cap_is_refused_before_it_is_allocated(self, monkeypatch):
+        # 8600 x 2000 passes the input check (17 MP) but frames to 10116 x 10116 (102 MP) at 0.85.
+        def no_pad(*args, **kwargs):
+            raise AssertionError("np.pad ran before the frame was refused")
+        monkeypatch.setattr(np, "pad", no_pad)
+        wide = Image.fromarray(np.full((2000, 8600, 4), 255, dtype=np.uint8))
+        with pytest.raises(framing.FramingError, match="at most 100000000 pixels"):
+            framing.resize_foreground(wide, 0.85)
+
+    def test_a_small_ratio_cannot_inflate_the_frame_past_the_cap(self):
+        with pytest.raises(framing.FramingError, match="at most 100000000 pixels"):
+            framing.resize_foreground(_cutout(size=512, box=(0, 0, 500, 500)), 0.01)
+
+    def test_a_frame_exactly_at_the_pixel_cap_is_accepted(self, monkeypatch):
+        import preprocess
+        monkeypatch.setattr(preprocess, "MAX_TOTAL_PIXELS", 100 * 100)
+        # box (0, 0, 86, 86) is an 85 px subject (half-open slice) and frames to 100 x 100 at 0.85
+        framed = framing.resize_foreground(_cutout(size=200, box=(0, 0, 86, 86)), 0.85)
+        assert (framed.width, framed.height) == (100, 100)
+
+    def test_a_frame_one_pixel_over_the_cap_is_refused_without_padding(self, monkeypatch):
+        import preprocess
+        monkeypatch.setattr(preprocess, "MAX_TOTAL_PIXELS", 100 * 100)
+
+        def no_pad(*args, **kwargs):
+            raise AssertionError("np.pad ran on a refused frame")
+        monkeypatch.setattr(np, "pad", no_pad)
+        with pytest.raises(framing.FramingError, match="101x101"):
+            framing.resize_foreground(_cutout(size=200, box=(0, 0, 87, 87)), 0.85)
+
+    def test_a_wide_input_is_refused_before_the_square_pad(self, monkeypatch):
+        import preprocess
+        monkeypatch.setattr(preprocess, "MAX_TOTAL_PIXELS", 1000)
+
+        def no_pad(*args, **kwargs):
+            raise AssertionError("np.pad ran before the frame was refused")
+        monkeypatch.setattr(np, "pad", no_pad)
+        with pytest.raises(framing.FramingError):
+            framing.resize_foreground(_cutout(size=512, box=(0, 0, 400, 60)), 0.85)
+
     def test_a_fully_transparent_cutout_is_rejected(self):
         blank = Image.fromarray(np.zeros((64, 64, 4), dtype=np.uint8))
         with pytest.raises(framing.FramingError, match="fully transparent"):

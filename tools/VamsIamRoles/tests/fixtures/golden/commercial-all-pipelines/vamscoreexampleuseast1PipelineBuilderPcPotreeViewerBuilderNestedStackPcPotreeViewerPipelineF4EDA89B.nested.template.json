@@ -1,0 +1,60 @@
+{
+  "Resources": {
+    "BatchFargatePipelinePDALBatchJobQueue9C2EB349": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/BatchFargatePipeline_PDAL/BatchJobQueue/Resource"
+      },
+      "Type": "AWS::Batch::JobQueue"
+    },
+    "BatchFargatePipelinePotreeBatchJobQueueC430EA22": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/BatchFargatePipeline_Potree/BatchJobQueue/Resource"
+      },
+      "Type": "AWS::Batch::JobQueue"
+    },
+    "constructPipeline4738D7F4": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/constructPipeline/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "pipelineEnd120D47C7": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/pipelineEnd/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}

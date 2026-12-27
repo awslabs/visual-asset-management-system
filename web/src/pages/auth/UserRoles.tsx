@@ -9,6 +9,11 @@ import ListPageNoDatabase from "../ListPageNoDatabase";
 import { fetchUserRoles, deleteUserRole } from "../../services/APIService";
 import CreateUserRole from "./CreateUserRole";
 import { useState } from "react";
+import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
+
+/** The API route the page's Create, Edit and Delete Selected buttons call, each with its own method. */
+export const USER_ROLES_API_ROUTE = "/user-roles";
 
 const userRoleBody = {
     userId: "",
@@ -57,6 +62,17 @@ export default function UserRoles() {
     const reloadChild = () => {
         setReloadKey(reloadKey - 1);
     };
+
+    // Each button is offered only when the role may call its own route (POST, PUT, DELETE).
+    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const createDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", USER_ROLES_API_ROUTE),
+        "Your role does not allow adding users to roles."
+    );
+    const canEdit = can("PUT", USER_ROLES_API_ROUTE);
+    const canDelete = can("DELETE", USER_ROLES_API_ROUTE);
     return (
         <>
             <ListPageNoDatabase
@@ -66,7 +82,9 @@ export default function UserRoles() {
                 pluralNameTitleCase={"Users in Roles"}
                 listDefinition={UserRolesListDefinition}
                 CreateNewElement={CreateUserRole}
-                editEnabled={true}
+                createDisabledReason={createDisabledReason}
+                editEnabled={canEdit}
+                hideDeleteButton={!canDelete}
                 fetchElements={fetchUserRoles}
                 fetchAllElements={fetchUserRoles}
                 onReload={reloadChild}

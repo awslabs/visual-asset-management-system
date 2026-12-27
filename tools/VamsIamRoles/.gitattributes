@@ -1,0 +1,2 @@
+# The golden files are compared byte for byte: a Windows checkout must not turn their line ends into CRLF.
+* text=auto eol=lf

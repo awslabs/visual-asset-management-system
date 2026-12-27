@@ -104,7 +104,7 @@ This software includes third party software subject to the following copyrights:
 | tough-cookie                        | ^4.1.3        | BSD-3-Clause            |
 | typescript                          | ^5.0.0        | Apache-2.0              |
 | utif2                               | 4.1.0         | MIT                     |
-| vite                                | 8.3.5         | MIT                     |
+| vite                                | 8.3.7         | MIT                     |
 | zod                                 | ^4.6.7        | MIT                     |
 
 The GeoTIFF Map Viewer's raster libraries bring these transitive dependencies: `d3-scale` 4 and its `d3-*` and `internmap` dependencies (ISC), `quick-lru` (MIT), `@mapbox/sphericalmercator` 2 (BSD-3-Clause; its package.json declares only "BSD"), `pako` 2 (MIT AND Zlib), `lerc` 3 (Apache-2.0), `zstddec` (MIT AND BSD-3-Clause), `xml-utils` (CC0-1.0), `web-worker` (Apache-2.0), `parse-headers` (MIT), `@petamoriken/float16` (MIT), `wkt-parser` and `mgrs` (MIT).
@@ -556,6 +556,10 @@ through [rembg](https://github.com/danielgatis/rembg) (MIT), which supplies each
 verifies its checksum. The torchvision checkpoints come from `download.pytorch.org` and are named by
 content hash.
 
+### Native CAD Converter (3D Basic Conversion)
+
+Only when `app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled` is on, the `batch-cad` image build downloads NVIDIA's proprietary `usd-convert-cad` 0.4.0 wheel from PyPI and installs it only if its SHA-256 matches the pinned hash. VAMS does not store or redistribute it. The image build deletes the wheel's three unused bundled copies of the Python runtime (`libpython3.12.so`, `libpython3.12.so.1.0`, `libpython3.so`) and nothing else (a decision of the VAMS maintainers; whether it is permitted under NVIDIA's license is an open question with NVIDIA, which has not approved it), and keeps the wheel's license and third-party notices under `/licenses/native-cad/`. It is governed by the NVIDIA Software License Agreement and the Product Specific Terms for NVIDIA AI Products, which the operator accepts by building the image. The converter embeds the Tech Soft 3D HOOPS Exchange SDK (licensed to NVIDIA), which reads DWG, DXF and Revit through Open Design Alliance components. The package's license, third-party notices and per-package licenses are copied into the image under `/licenses/native-cad/`. NVIDIA's terms license Omniverse components to run on systems with NVIDIA Platforms, so the converter runs on NVIDIA GPU instances by default; running it on CPU only (`nvidiaCadConverter.cpuOnlyWithLicense`) may need a licence from NVIDIA that the operator procures first (in VAMS's reading, an enterprise licence). VAMS has not confirmed with NVIDIA whether GPU instances that the converter does not use satisfy the terms; the operator should confirm this with NVIDIA. See the Notices page of the documentation.
+
 ### Isaac Lab Training Pipeline
 
 **Isaac Lab Training Pipeline Dependencies**
@@ -578,7 +582,7 @@ content hash.
 
 **Container Base Image**
 
-The Isaac Lab Training Pipeline uses NVIDIA Isaac Sim container images which are subject to the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license). Users must accept the NVIDIA EULA to use this pipeline.
+The Isaac Lab Training Pipeline uses NVIDIA Isaac Sim container images which are subject to the [NVIDIA Software License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/). Users must accept the NVIDIA EULA to use this pipeline.
 
 **RSL-RL License Notice**
 
@@ -669,7 +673,7 @@ The Cosmos 3 pipeline container uses the NVIDIA CUDA 12.8.1 base image with cuDN
 | :---------------- | :-------------------------------------------------------------------------- | :--------------- | :------------------------------------------------------------------------------ |
 | FFmpeg (`ffmpeg`) | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later | System video codec dependency for the fine-tuning code's dataset video decoding |
 
-The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the NVIDIA Open Model License and is downloaded from HuggingFace at run time after the license has been accepted there.
+The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE) and is downloaded from HuggingFace at run time after the license has been accepted there. Section 3.3 of the license limits the model and any derivative works of it, including fine-tuned checkpoints, to non-commercial use, meaning research or evaluation purposes only; section 3.1 allows redistribution only under the same license and with a complete copy of it.
 
 **Container Base Image**
 
@@ -839,7 +843,7 @@ from NVIDIA's published download URL, which the recipe exposes as a parameter.
 | NVIDIA Isaac Sim     | 6.2.0                        | NVIDIA Proprietary | Simulation application installed into the workstation image (NVIDIA Software License Agreement) |
 | NVIDIA Omniverse Kit | bundled with Isaac Sim 6.2.0 | NVIDIA Proprietary | Application framework Isaac Sim and the VAMS connector extension run on                         |
 
-Operators accept the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license)
+Operators accept the [NVIDIA Software License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
 by building this recipe; the build answers NVIDIA's first-run licence and telemetry prompts
 non-interactively, which is a record of that acceptance, not a substitute for it.
 

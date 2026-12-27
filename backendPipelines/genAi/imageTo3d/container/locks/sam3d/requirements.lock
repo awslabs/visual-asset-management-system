@@ -585,9 +585,9 @@ libcst==1.9.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
 librosa==0.10.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:7ab91d9f5fcb75ea14848a05d3b1f825cf8d0c42ca160d19ae6874f2de2d8223 \
     --hash=sha256:832f7d150d6dd08ed2aa08c0567a4be58330635c32ddd2208de9bc91300802c7
-lightning==2.3.3 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:5b4950f20b5117f30aad7820709cfa56669567cf4ded93df502b3dee443a6a5d \
-    --hash=sha256:7f454711895c1c6e455766f01fa39522e25e5ab54c15c5e5fbad342fa92bc93c
+lightning==2.6.6 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:1c6329e241f8a85f29fedead89c1ee138b36caa08de60c260c6a7eaee81c8295 \
+    --hash=sha256:2bcbd6ee840071cd076c7dc9953d7ac1040df92f1c5fa76583aae644f037ab85
 lightning-utilities==0.15.3 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:6c55f1bee70084a1cbeaa41ada96e4b3a0fea5909e844dd335bd80f5a73c5f91 \
     --hash=sha256:792ae0204c79f6859721ac7f386c237a33b0ed06ba775009cb894e010a842033

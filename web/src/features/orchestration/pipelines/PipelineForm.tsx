@@ -1497,7 +1497,7 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                         ariaLabel="Add allow filter"
                                         value={allowFilters}
                                         onChange={setAllowFilters}
-                                        placeholder="e.g. *.glb  or  /models/  or  building.fbx"
+                                        placeholder="e.g. *.glb  or  /models/*  or  building.fbx"
                                     />
                                 </div>
 
@@ -1510,7 +1510,7 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                         ariaLabel="Add exclude filter"
                                         value={excludeFilters}
                                         onChange={setExcludeFilters}
-                                        placeholder="e.g. *.tmp  or  /drafts/"
+                                        placeholder="e.g. *.tmp  or  /drafts/*"
                                     />
                                 </div>
                             </>

@@ -13,7 +13,7 @@ import json
 from typing import Any, Dict, List, Optional
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
-from common.validators import execution_id_pattern, iso8601_utc_pattern
+from common.validators import dot_dot_segment_refusal, execution_id_pattern, iso8601_utc_pattern
 from customLogging.logger import safeLogger
 from common.workflows.systemPipelines import is_system_trigger, SYSTEM_TRIGGER_PREFIX
 from common.constants import SYSTEM_USER_ID
@@ -466,8 +466,9 @@ class ExecuteInputFileModel(BaseModel, extra='ignore'):
         if key is not None:
             if not key.startswith("/"):
                 raise ValueError("relativeFileKey must be asset-relative and begin with '/'")
-            if ".." in key:
-                raise ValueError("relativeFileKey must not contain '..'")
+            segment_refusal = dot_dot_segment_refusal(key)
+            if segment_refusal:
+                raise ValueError("relativeFileKey is invalid. " + segment_refusal)
             # A backslash is a legal S3 key character, so it survives into the key rather than being
             # rejected downstream; it is also how a Windows-style traversal is written. Spaces and
             # unicode stay accepted — both are legitimate in a file path.
@@ -628,12 +629,15 @@ class ExecuteWorkflowRequestV2Model(BaseModel, extra='ignore'):
             _validate_id(values.get("executionGroupId"))
         # outputFileBaseExecutionPathExtension is the (dynamic-tag-templated) sub-path outputs are
         # written under, relative to the output asset root. It becomes part of an S3 key, so reject
-        # ".." traversal and absolute/backslash forms. It may contain "{{tag}}" placeholders, so the
-        # remaining shape is normalized (not strictly validated) in the handler. None/"" is allowed.
+        # a '..' path segment, as written or percent-encoded (dot_dot_segment_refusal, the rule the
+        # output write-back applies to each file key), and backslashes. It may contain "{{tag}}"
+        # placeholders, so the remaining shape is normalized (not strictly validated) in the handler,
+        # which re-checks the rendered value. None/"" is allowed.
         ext = values.get("outputFileBaseExecutionPathExtension")
         if ext:
-            if ".." in ext:
-                raise ValueError("outputFileBaseExecutionPathExtension must not contain '..'")
+            segment_refusal = dot_dot_segment_refusal(ext)
+            if segment_refusal:
+                raise ValueError("outputFileBaseExecutionPathExtension is invalid. " + segment_refusal)
             if "\\" in ext:
                 raise ValueError("outputFileBaseExecutionPathExtension must not contain backslashes")
         # The per-pipeline parameter blocks are validated through PipelineExecutionParameters (the

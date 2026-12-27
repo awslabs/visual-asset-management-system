@@ -4,18 +4,18 @@
  */
 
 /**
- * The asset page offers Delete and the metadata editor only to a role whose API route permissions
- * allow them. Edit is offered to every role by the owner's choice for #2451 (the database-user template
- * grants PUT on the asset route for its own database only, which the unscoped listing cannot report),
- * and the API decides the save.
+ * The asset page offers Delete, Edit and the metadata editor only to a role whose API route
+ * permissions allow them. Edit follows PUT on the asset route in the listing scoped to the asset
+ * (#943), which reports the PUT the database-user template grants for its own database only; the API
+ * still decides the save.
  * Roles come from the shipped database-readonly and database-user templates (their allowed-routes
  * listings are in templateRoleRoutes.testdata.ts) and the administrator. The details pane, the
- * metadata editor and the Edit dialog are stubbed to record what the page hands them; one case
- * renders the real details pane, so an Edit gate passed from the page would show on the button.
+ * metadata editor and the Edit dialog are stubbed to record what the page hands them; the Edit cases
+ * render the real details pane, which reads the listing and gates the button itself.
  */
 
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as APIService from "../../services/APIService";
 import * as AssetVersionService from "../../services/AssetVersionService";
@@ -87,6 +87,24 @@ jest.mock("../createupdate/UpdateAsset", () => ({
     },
 }));
 
+// The listing scoped to an asset of the database-user role's own database also lists PUT on the
+// asset route, which the template grants for that database only (the backend's scoped listing tests
+// pin it); only that route matters to Edit.
+const DATABASE_USER_OWN_ASSET_ROUTES = DATABASE_USER_ROUTES.map((route) =>
+    route.path === "/database/{databaseId}/assets/{assetId}"
+        ? { ...route, methods: [...route.methods, "PUT"] }
+        : route
+);
+
+/** The reason a disabled control announces: the hidden text its aria-describedby names. */
+const describedReason = (el: HTMLElement) =>
+    (el.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ")
+        .trim();
+
 const mockFetchAsset = APIService.fetchAssetWithStatus as jest.Mock;
 const mockFetchAllAssetVersions = AssetVersionService.fetchAllAssetVersions as jest.Mock;
 const mockFetchAllowedApiRoutes = APIService.fetchAllowedApiRoutes as jest.Mock;
@@ -154,31 +172,58 @@ describe("asset page actions by role", () => {
     });
 
     it.each([
-        ["database-user", DATABASE_USER_ROUTES],
-        ["database-readonly", DATABASE_READONLY_ROUTES],
+        ["database-user role, on an asset of its own database", DATABASE_USER_OWN_ASSET_ROUTES],
         ["administrator", ADMIN_ROUTES],
-    ])(
-        "opens the Edit dialog for a %s role, whose save the API decides (#2451)",
-        async (_, routes) => {
-            const { pane } = await renderAs(routes);
-            expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(false);
-            act(() => pane.onOpenUpdateAsset());
-            expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(true);
-        }
-    );
-
-    it("leaves Edit enabled in the rendered details pane for a database-readonly role (#2451)", async () => {
+    ])("enables Edit for a %s, and Edit opens its dialog (#943)", async (_, routes) => {
         mockRenderRealPane = true;
-        await renderAs(DATABASE_READONLY_ROUTES);
+        await renderAs(routes);
         const edit = await screen.findByRole("button", { name: "Edit" });
-        expect(edit).not.toHaveAttribute("aria-disabled", "true");
-        expect(edit).toBeEnabled();
-        // Control: the same render greys Delete, which this role may not call
-        expect(screen.getByRole("button", { name: "Delete" })).toHaveAttribute(
-            "aria-disabled",
-            "true"
-        );
+        await waitFor(() => expect(edit).not.toHaveAttribute("aria-disabled", "true"));
+        expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(false);
+        act(() => fireEvent.click(edit));
+        expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(true);
         await screen.findByRole("button", { name: /subscribe/i });
+    });
+
+    it.each([
+        ["database-readonly role", DATABASE_READONLY_ROUTES],
+        // The listing for an asset of another database reports no PUT on it.
+        ["database-user role, on an asset of another database", DATABASE_USER_ROUTES],
+    ])("disables Edit, with the reason, for a %s (#943)", async (_, routes) => {
+        mockRenderRealPane = true;
+        await renderAs(routes);
+        const edit = await screen.findByRole("button", { name: "Edit" });
+        await waitFor(() =>
+            expect(describedReason(edit)).toBe(
+                `Your role does not allow editing this ${Synonyms.asset}.`
+            )
+        );
+        expect(edit).toHaveAttribute("aria-disabled", "true");
+        act(() => fireEvent.click(edit));
+        expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(false);
+        await screen.findByRole("button", { name: /subscribe/i });
+    });
+
+    it.each([
+        ["loads", () => new Promise(() => undefined), PERMISSIONS_LOADING_REASON],
+        [
+            "failed",
+            () => Promise.resolve([false, "Internal Server Error"]),
+            PERMISSIONS_FAILED_REASON,
+        ],
+    ])("disables Edit while the permission check %s (#943)", async (_, answer, reason) => {
+        mockRenderRealPane = true;
+        mockFetchAllowedApiRoutes.mockImplementation(answer);
+        render(
+            <MemoryRouter initialEntries={["/databases/db1/assets/a1"]}>
+                <Routes>
+                    <Route path="/databases/:databaseId/assets/:assetId" element={<ViewAsset />} />
+                </Routes>
+            </MemoryRouter>
+        );
+        const edit = await screen.findByRole("button", { name: "Edit" });
+        await waitFor(() => expect(describedReason(edit)).toBe(reason));
+        expect(edit).toHaveAttribute("aria-disabled", "true");
     });
 
     it("a database-user role keeps Delete and the metadata editor", async () => {
@@ -296,6 +341,7 @@ describe("archived asset page (#870)", () => {
         mockPaneProps.length = 0;
         mockMetadataProps.length = 0;
         mockDeleteModalProps.length = 0;
+        mockRenderRealPane = false;
         mockFetchAsset.mockResolvedValue([
             true,
             {
@@ -375,6 +421,7 @@ describe("asset page actions for a role scoped to the asset's database or the as
         mockPaneProps.length = 0;
         mockMetadataProps.length = 0;
         mockDeleteModalProps.length = 0;
+        mockRenderRealPane = false;
         mockFetchAsset.mockResolvedValue([
             true,
             { assetId: "a1", assetName: "Bracket", databaseId: "db1" },
@@ -420,6 +467,14 @@ describe("asset page actions for a role scoped to the asset's database or the as
         const { pane, metadata } = await renderScoped(DATABASE_USER_ROUTES);
         expect(pane.deleteDisabledReason).toBeUndefined();
         expect(metadata.readOnly).toBe(false);
+    });
+
+    it("offers Edit on the asset's own listing, which other scopes here refuse (#943)", async () => {
+        mockRenderRealPane = true;
+        await renderScoped(DATABASE_USER_OWN_ASSET_ROUTES);
+        const edit = await screen.findByRole("button", { name: "Edit" });
+        await waitFor(() => expect(edit).not.toHaveAttribute("aria-disabled", "true"));
+        await screen.findByRole("button", { name: /subscribe/i });
     });
 
     it("keeps Delete disabled when the scoped listing refuses it", async () => {

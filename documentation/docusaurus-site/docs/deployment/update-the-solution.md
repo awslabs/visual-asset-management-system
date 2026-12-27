@@ -99,23 +99,28 @@ npx cdk diff
 
 :::
 
-:::warning[Default roles and constraints are overwritten on every deployment]
+:::warning[Default roles and constraints are rewritten when the seed content changes]
 The seeded authorization defaults are an exception to the "unchanged resources are left untouched" rule
-above. Every deployment — in-place or A/B — writes them back to Amazon DynamoDB, replacing each record in
-full and re-creating any that were deleted. This is intentional: read-only role constraints are added and
-adjusted between releases, and re-seeding is how an existing deployment receives those changes without a
-migration step.
+above. When a release or a configuration change changes the seed content, such as enabling an add-on that
+adds constraints or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
+defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
+that were deleted. This is intentional: read-only role constraints are added and adjusted between
+releases, and rewriting is how an existing deployment receives those changes without a migration step. A
+redeploy that leaves the seed content unchanged does not rewrite them again.
 
-The records rewritten on every deployment are:
+After upgrading or changing such configuration, re-check any edits made to the seeded `admin` and `basicReadOnly` roles and to the
+default constraints.
+
+The records rewritten are:
 
 -   The `admin` and `basicReadOnly` role definitions, including their `mfaRequired` setting.
 -   The `admin` role assignments for `app.adminUserId` and the reserved `SYSTEM_USER` identity.
 -   Every default constraint — those with an id beginning `initial_admin_` or `initial_basicro_`.
 -   The user records for `app.adminUserId` (with `app.adminEmailAddress`) and `SYSTEM_USER`.
 
-Because each record is replaced in full, **any hand-edit to a default role, one of its constraints, or a
-seeded user record is lost on the next deployment**, including attributes added to it and an
-`mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
+Because each record is replaced in full, **a hand-edit to a default role, one of its constraints, or a
+seeded user record can be replaced when a release or a configuration change changes the seed**, including removed grants,
+attributes added to it, and an `mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
 its own constraints rather than by editing a default one; roles, user-role assignments, and constraints
 created through the web interface, the API, or the CLI are not touched by a deployment. See
 [Permissions model](../concepts/permissions-model.md) for the constraint structure.
@@ -199,7 +204,7 @@ only what it registered. Turn a built-in off through the deployment configuratio
 
 ### Upgrading with pre-created roles
 
-A deployment that sets `app.iamRoleConfig.useCustomVamsStackRoles` with `generateReportOnly` set to `false` needs extra steps before Step 4. Synthesis fails while a new role has no mapping, but it does not detect new or changed statements on a role that is already mapped. Build the mapped synthesis report on the target version, compare it with the report of the deployed version (normalise the CDK token numbers first), apply additive role changes before the deployment and removals after it, as [Deploy with pre-created IAM roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes.
+A deployment that sets `app.iamRoleConfig.useCustomVamsStackRoles` with `generateReportOnly` set to `false` needs extra steps before Step 4. Synthesis fails while a new role has no mapping, but it does not detect new or changed statements on a role that is already mapped. Build the mapped synthesis report on the target version, compare it with the report of the deployed version (normalise the CDK token numbers first), apply additive role changes before the deployment and removals after it, as [Deploy with pre-created IAM roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes. The `diff` and `apply` commands of the [IAM roles tool](precreated-iam-roles-tool.md#updating-vams-with-the-tool) do the comparison and the additive and removal steps.
 
 ### Step 5: Post-update verification
 
@@ -267,7 +272,7 @@ Use A/B deployment when the update involves changes that cannot be safely applie
 
 8. **Switch DNS.** Update DNS records to point to Stack B endpoints.
 
-9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md).
+9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md). Stack B keeps using Stack A's asset subscription topics, and its copied workflows keep using Stack A's state machines; saving a workflow in Stack B updates its state machine in place with Stack B's role. Run the uninstall's [workflow state machines and asset subscription topics](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics) step while Stack B is deployed: it leaves in place every state machine and topic that Stack B's tables record. Never delete Stack A's run-time resources by their `VAMS:stack` tag. When Stack B is in another Region, the step cannot read Stack B's tables, and it does not need to: Stack B's grants cover only its own Region, so Stack B does not use Stack A's topics or state machines. Stack B's own uninstall later selects only resources in Stack B's Region, so it leaves Stack A's in place.
 
 :::warning[ALB deployment consideration]
 When using the ALB configuration, the web application S3 bucket is named after the domain. This creates a naming conflict during A/B deployment. You must delete the web app bucket from Stack A before deploying Stack B with the same domain, then restore the bucket contents after deployment.
@@ -676,7 +681,7 @@ only control available, and in v2.6 it is an administrator grant: the `database-
 seeded default administrator role carry it, while the `database-user`, `database-readonly`, and
 `global-readonly` templates and the seeded `basicReadOnly` role do not.
 
-The seeded default constraints are rewritten on every deployment, so the `basicReadOnly` role loses the
+The seeded default constraints are rewritten when a release or a configuration change changes them, so the `basicReadOnly` role loses the
 grant when the update runs. **Constraints already stored in the deployment are not reconciled**: a role
 authored by hand or from an earlier copy of a template keeps its `/buckets` grant until that constraint
 is re-authored or the updated template is re-imported. Nothing reports the difference, so review the
@@ -858,11 +863,19 @@ Earlier releases, from v2.6.0, added an account-level Amazon CloudWatch Logs res
 
 A deployment with a provisioned Amazon OpenSearch Service domain no longer adds an account-level CloudWatch Logs resource policy for the domain's slow search, slow index and application logs. The update creates three new log groups (`/aws/OpenSearchService/domains/<hash>/search-logs`, `.../<hash>/index-logs` and `.../<hash>/application-logs`, each with its own hash) with a resource policy on each, switches the domain's log publishing to them (an in-place change, the domain is not replaced), and deletes the old account-level policy (its name starts with `ESLogPolicy`). The stack's custom resource role holds `logs:DeleteResourcePolicy` for this, which has no resource level scoping; a scoped AWS CloudFormation execution role needs no extra permission for it. The three log groups that earlier releases created for the domain are no longer used. They keep their old logs and stay in your account until you delete them (their names start with the stack name and contain `OpenSearchDomain`). The new groups hold only logs written after the update. No action is needed with the default CDK bootstrap role. If an earlier update from a build that predates this release left the policy behind (the delete was skipped), list the policies with `aws logs describe-resource-policies --query 'resourcePolicies[].policyName' --output text` and delete the leftover one whose name starts with `ESLogPolicy` with `aws logs delete-resource-policy --policy-name <name>`. Check first that the name belongs to a deployment you have removed or updated, because the policy of a deployment still on an earlier release is in use.
 
+### v2.7.0 and later: files refused by their content
+
+Upload completion reads the first 64 bytes of each staged file and refuses a Windows executable, ELF, Mach-O or Java class header whatever the file name. An asset that already holds a file of one of these types keeps it, but a new version of that file cannot be uploaded, and a workflow that writes such a file as its output fails that file. Scripts that start with `#!` are accepted.
+
 ### v2.7.0 and later: web Application Load Balancer TLS policy in AWS GovCloud (US) and the AWS European Sovereign Cloud
 
 A deployment that serves the web application through the Application Load Balancer (`app.useAlb.enabled`) in AWS GovCloud (US) or the AWS European Sovereign Cloud updates its HTTPS listener in place to a TLS 1.2 and TLS 1.3 security policy: the FIPS policy `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09` in AWS GovCloud (US), whether or not `app.useFips` is set, and `ELBSecurityPolicy-TLS13-1-2-2021-06` in the AWS European Sovereign Cloud. The listener is not replaced, but AWS CloudFormation lists this update as "Some interruptions": a load balancer handling a high volume of traffic can drop connections briefly, so deploy in a low-traffic window. After the update, a client or integration that supports only TLS 1.1 or TLS 1.0 can no longer connect to the web application, and in AWS GovCloud (US) neither can one that offers no TLS 1.3 AES-GCM cipher or TLS 1.2 ECDHE AES-GCM cipher. Earlier releases set no security policy on this listener in these two partitions, so an existing deployment's listener runs the Elastic Load Balancing default, `ELBSecurityPolicy-2016-08`. That policy also accepts TLS 1.1 and TLS 1.0, the TLS 1.2 ciphers with RSA key exchange (`AES128-GCM-SHA256`, `AES256-GCM-SHA384`, `AES128-SHA256`, `AES256-SHA256`, `AES128-SHA` and `AES256-SHA`) and the ECDHE AES-CBC ciphers with SHA-1 (`ECDHE-ECDSA-AES128-SHA`, `ECDHE-RSA-AES128-SHA`, `ECDHE-ECDSA-AES256-SHA` and `ECDHE-RSA-AES256-SHA`). Neither new policy accepts any of them, so after the update a client that offers only RSA key exchange, or only the SHA-1 ECDHE AES-CBC ciphers, can no longer connect either.
 
 In AWS GovCloud (US), the policy accepts six ciphers: `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` for TLS 1.3, and `ECDHE-ECDSA-AES128-GCM-SHA256`, `ECDHE-RSA-AES128-GCM-SHA256`, `ECDHE-ECDSA-AES256-GCM-SHA384` and `ECDHE-RSA-AES256-GCM-SHA384` for TLS 1.2. Compared with the non-restricted FIPS policy `ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04`, it does not accept the four TLS 1.2 AES-CBC ciphers `ECDHE-ECDSA-AES128-SHA256`, `ECDHE-RSA-AES128-SHA256`, `ECDHE-ECDSA-AES256-SHA384` and `ECDHE-RSA-AES256-SHA384`. A TLS 1.2 client that offers ECDHE with AES-CBC but not with AES-GCM can no longer connect. This includes the Windows 7 and Windows Server 2008 R2 TLS stack (Schannel, used for example by Internet Explorer 11) when the listener certificate has an RSA key, because Schannel on those versions offers ECDHE with an RSA certificate only with AES-CBC. Current browsers, operating systems and AWS SDKs offer the AES-GCM ciphers. A client that does not support post-quantum key exchange still connects: the policy offers hybrid post-quantum key exchange only on TLS 1.3 and also accepts the classical `secp256r1`, `secp384r1` and `secp521r1` groups. A client must offer one of these FIPS-approved key exchange groups (`secp256r1` or `secp384r1`, for example) or one of the policy's hybrid groups; a client that offers only X25519 for key exchange cannot connect. To see which ciphers current clients use before you update, read the `ssl_cipher` field of the load balancer's access logs, which VAMS writes to the web app access logs bucket under `web-app-access-log-alb-logs/`. See [Application Load Balancer Listener TLS](../architecture/security.md#application-load-balancer-listener-tls).
+
+### v2.8.0 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com
+
+The Isaac Lab training, NVIDIA Cosmos (Cosmos 3, Predict 2.5, Reason and Transfer) and GR00T container builds install their pinned security updates (glibc in all of them, shadow in Isaac Lab and Cosmos) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for these images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys any of these pipelines, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
 
 ### v2.7.0 and later: compliance roles built from pre-release templates
 
@@ -999,6 +1012,40 @@ From v2.6.8, the default `instanceTypes` of the GR00T fine-tuning pipeline are `
 -   **A `config.json` that copied the earlier default keeps `g5.12xlarge`** in `app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes`, and `cdk synth` prints a warning that names it. The deployment still succeeds. Remove the type to stop jobs landing there. See [NVIDIA Gr00t Fine-Tuning](../pipelines/nvidia-gr00t-finetune.md).
 -   **A deployment that copies the new shipped `config.json` or a template gets the two `g6e` types.** Its AWS Batch compute environment changes its instance types on the next deploy. With the GR00T fine-tune enabled and no `instanceTypes`, configuration validation stops `cdk synth`. With Amazon Cognito sign-in, keep the deployment's `app.authProvider.useCognito.retainLegacyGroupsAttribute` value in the copy (see [v2.6.6 and later: Amazon Cognito user pool attribute](#v266-and-later-amazon-cognito-user-pool-attribute)).
 -   **Deploy when no GR00T fine-tune is running.** When the update changes the compute environment's instance types, AWS Batch replaces the environment's instances and stops a fine-tune still running 30 minutes after the update starts.
+
+### v2.8.0 and later: assets located under `temp-uploads/`
+
+From v2.8.0, the VAMS-created asset bucket has a lifecycle rule for the upload staging folder `temp-uploads/`: an object there gets a delete marker 30 days after it was created, its noncurrent versions are removed one day later, and then the expired delete marker. External asset buckets are unchanged.
+
+Releases before v2.6.8 accepted the asset ID `temp-uploads` and a `bucketExistingKey` under `temp-uploads/`. The files of such an asset sit in the staging folder, so the rule deletes them, with every earlier version, and VAMS keeps no record of the deletion.
+
+-   **Run the asset report before you deploy v2.8.0.** The `bucketsAndAssetLifecycleReport` step of the v2.6 to v2.7 migration script reads the deployment and changes nothing. Set up its configuration file as in steps 4 and 5 of [v2.6 to v2.7](#v26-to-v27), then run:
+
+    ```bash
+    cd infra/deploymentDataMigration/v2.6_to_v2.7/upgrade
+    python v2.6_to_v2.7_migration.py --config my_migration_config.json --steps bucketsAndAssetLifecycleReport
+    ```
+
+    Each `stagingPrefixAsset` line of its report names an asset, live or archived, in the VAMS-created asset bucket whose location is `temp-uploads` or starts with `temp-uploads/`. A line with `bucketName` null names an asset with no bucket registration, which may be in that bucket. The step exits 2 when it lists at least one such asset and no read failed, exits 1 when a read failed, and exits 0 when it lists none; with no such line, no action is needed. When it finds such a location, the step reads AWS CloudFormation to tell the VAMS-created bucket from external ones, which needs `cloudformation:DescribeStackResources` and `cloudformation:ListStackResources`; see the [v2.6 to v2.7 migration README](https://github.com/awslabs/visual-asset-management-system/blob/main/infra/deploymentDataMigration/v2.6_to_v2.7/upgrade/v2.6_to_v2.7_migration_README.md).
+
+-   **Move a listed asset's files out before you deploy.** Copy the files, and any earlier versions you need, to a folder outside `temp-uploads/`, then create an asset on that folder with `bucketExistingKey`, then archive or delete the old asset. The old asset's metadata, links and comments stay with the old asset.
+-   **What the staging folder already holds is removed within about two days of the update.** Amazon S3 applies the new rule to the objects already in the bucket by their age, so every staged object under `temp-uploads/` older than 30 days gets its delete marker, and every noncurrent version there is removed, within about two days of the update. These are the staged copies of uploads that never completed or whose completion failed, and the storage they use is reclaimed.
+
+### v2.8.0 and later: GPU pipelines in AWS GovCloud (US) and the AWS European Sovereign Cloud
+
+In AWS GovCloud (US) and the AWS European Sovereign Cloud, `cdk synth` checks every enabled GPU `instanceTypes` list (Isaac Lab, Image to 3D, the native CAD converter and each NVIDIA Cosmos, Cosmos 3 and Gr00t model variant) against the GPU instance families the deployment Region offers. Neither AWS GovCloud (US) Region offers G5, G6e, P5e or P4de, AWS GovCloud (US-West) offers P5 and AWS GovCloud (US-East) does not, and G6 is the only accelerated family of the AWS European Sovereign Cloud. A configuration copied from a v2.7 template carries such types.
+
+-   **A list that names no type the Region offers stops the synthesis** with an error naming the key, for example `app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled while deploying to us-gov-west-1 ...`. Every Cosmos, Cosmos 3 and Gr00t variant that keeps its v2.7 list is refused this way in the Regions the [configuration reference](configuration-reference.md#processing-pipelines-apppipelines) lists; such a variant could not start a job there. Set the key's `enabled` to `false`, or, for the P5 variants in AWS GovCloud (US-East), deploy to AWS GovCloud (US-West). A list that names a type the Region offers synthesizes, with a warning when VAMS has not run the variant on that GPU family.
+-   **A list that also names types the Region does not offer synthesizes with a warning** naming them. AWS Batch can set a compute environment that lists such a type to `INVALID`, and then none of its types run jobs, so replace the list with the one in the current `config.template.govcloud.json` or `config.template.eusovereign.json`: Isaac Lab `g6.4xlarge`, `g6.8xlarge`, `g6.16xlarge` (and `gr6.4xlarge`, `gr6.8xlarge` in AWS GovCloud (US)); Image to 3D `g6.2xlarge`, `g6.4xlarge`, `g6.8xlarge`; the Cosmos and Cosmos 3 variants sized for P5 `p5.48xlarge` in AWS GovCloud (US-West).
+-   **The Gaussian splat toolbox and an Isaac Lab block with no `instanceTypes`** move to the G6 types (and Gr6 for Isaac Lab in AWS GovCloud (US)) on their own; their compute environments update in place.
+
+### v2.8.0 and later: tags on workflow state machines and asset subscription topics
+
+From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow carries the tags `VAMS:createdBy` (`VAMS workflow`) and `VAMS:stack` (the core stack name), and so does the Amazon SNS topic VAMS creates on an asset's first subscription (`VAMS:createdBy` is `VAMS asset subscription`). Neither is a stack resource, so the tags are how they are found once the stack is deleted; see [Uninstall](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics).
+
+-   **New grants.** The workflow service role gains `states:TagResource` on `arn:<partition>:states:<region>:<account>:stateMachine:vams-*` and `arn:<partition>:states:<region>:<account>:stateMachine:*<name>*` (the configuration's top-level `name`, `vams` in the templates), the resources of its `states:CreateStateMachine` grant, and the subscription service role gains `sns:TagResource` on `arn:<partition>:sns:<region>:<account>:AssetTopic*`, the resource of its `sns:CreateTopic` grant. A deployment with pre-created roles (`app.iamRoleConfig.useCustomVamsStackRoles`) adds both statements to those two roles before it deploys, as [Updating with pre-created roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes; the mapped synthesis report and the role tool's `diff` list them.
+-   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
+-   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
 
 ### v2.6 to v2.7
 
@@ -1597,3 +1644,4 @@ A rollback deployment creates its own tables; it does not reattach the ones a re
 -   [Uninstall the solution](uninstall.md)
 -   [Configuration reference](configuration-reference.md)
 -   [Deploy with pre-created IAM roles](precreated-iam-roles.md)
+-   [IAM roles tool](precreated-iam-roles-tool.md)

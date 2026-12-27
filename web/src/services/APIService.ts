@@ -876,10 +876,14 @@ export const fetchRoles = async () => {
  */
 export const fetchUserRoles = async () => {
     try {
-        let response = await apiClient.get("user-roles", {});
+        // The listing answers 503 with a Retry-After while it is prepared after an upgrade; each page
+        // is asked again a bounded number of times. When a page still fails, the error is returned and
+        // the pages read before it are dropped.
+        let response = await apiClient.get("user-roles", { retryUnavailable: 3 });
         let items: any[] = [];
-        const init: { queryStringParameters: Record<string, any> } = {
+        const init: { queryStringParameters: Record<string, any>; retryUnavailable: number } = {
             queryStringParameters: { startingToken: null },
+            retryUnavailable: 3,
         };
         if (response.message) {
             if (response.message.Items) {

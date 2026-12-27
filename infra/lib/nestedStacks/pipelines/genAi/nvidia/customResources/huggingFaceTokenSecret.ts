@@ -85,7 +85,7 @@ export function huggingFaceTokenSecret(
                             resources: [props.kmsKeyArn],
                             conditions: {
                                 StringEquals: {
-                                    "kms:ViaService": Service("SECRETSMANAGER", false).Endpoint,
+                                    "kms:ViaService": Service("SECRETSMANAGER").ViaServiceName,
                                     "kms:EncryptionContext:SecretARN": arn,
                                 },
                             },

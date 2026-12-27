@@ -246,7 +246,7 @@ class TestAReasonIsSafeToPrint:
     def test_credential_shapes_in_a_reason_are_masked(self):
         api_client = MagicMock()
         api_client.initialize_upload.side_effect = InvalidAssetDataError(
-            f"refused https://s3.invalid/k?X-Amz-Security-Token={FAKE_SESSION_TOKEN}&x=1")
+            f"refused with X-Amz-Security-Token: {FAKE_SESSION_TOKEN}")
 
         summary = _upload_all(UploadManager(api_client), [_sequence(["/a.bin"])])
 
@@ -254,6 +254,19 @@ class TestAReasonIsSafeToPrint:
         assert FAKE_SESSION_TOKEN not in reason and REDACTED in reason
         assert FAKE_SESSION_TOKEN not in json.dumps(
             {k: v for k, v in summary.items() if k != "progress"})
+
+    def test_a_url_in_a_reason_keeps_no_query_string(self):
+        api_client = MagicMock()
+        api_client.initialize_upload.side_effect = InvalidAssetDataError(
+            f"refused https://s3.invalid/k?X-Amz-Credential=FAKEKEYID%2F20261220&"
+            f"X-Amz-Security-Token={FAKE_SESSION_TOKEN}&X-Amz-Signature=abc123&x=1 (retry)")
+
+        summary = _upload_all(UploadManager(api_client), [_sequence(["/a.bin"])])
+
+        reason = failed_file_reasons(summary)[0]["error"]
+        assert "https://s3.invalid/k (retry)" in reason, reason
+        for part in ("?", "X-Amz-", FAKE_SESSION_TOKEN, "FAKEKEYID", "abc123"):
+            assert part not in reason, reason
 
     def test_a_long_reason_is_bounded(self):
         api_client = MagicMock()

@@ -33,9 +33,12 @@ import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistrati
 import {
     pipelineJobTags,
     suppressBatchJobTaggingNag,
-    TaggedBatchSubmitJob,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import {
+    grantBatchStateTimeoutCleanup,
+    StateTimeoutBatchSubmitJob,
+} from "../../../constructs/stateTimeoutBatchSubmitJob";
 import {
     SystemGenAiGuardrailReference,
     resolveSystemGenAiGuardrail,
@@ -85,8 +88,19 @@ export const allowedInputFileExtensions = "*";
 /** The Fargate render branch's attempt budget; the entry module reports it as the remaining time. */
 const FARGATE_RENDER_ATTEMPT_DURATION = cdk.Duration.hours(4);
 /**
+ * Timeout chain, innermost first: the 4-hour render attempt (from the attempt's start), the Fargate render
+ * state's own bound (the time the job waits in the AWS Batch queue plus its attempts), and the 5-hour state
+ * machine. The state's States.Timeout reaches RenderDegradePass through its Catch, so the run skips the render
+ * and keeps GenerateMetadataTask, GenerateEmbeddingTask and PipelineEndTask; the bound leaves 50 minutes for
+ * those three 15-minute Lambdas and the states before the render.
+ * shortcut: the bound assumes ConstructPipelineTask (and, on the dependency-overflow path, BlenderRenderTask)
+ * return in minutes, not at their 15-minute Lambda timeouts; derive it from the states' timeouts if one of them
+ * starts running long.
+ */
+const FARGATE_RENDER_STATE_TIMEOUT = cdk.Duration.minutes(250);
+/**
  * Attempts of the Fargate render job when its task fails to start (infrastructureFaultRetry). Such an attempt ends
- * within minutes, so the retries stay well inside the state machine's 5-hour timeout.
+ * within minutes, so the retries stay well inside the render state's bound.
  */
 export const FARGATE_RENDER_ATTEMPTS = 3;
 
@@ -379,6 +393,10 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
                         props.config.app.baseStackName,
                 }
             );
+            // After the Fargate render state's own bound fires, pipelineEnd ends the run's render job.
+            grantBatchStateTimeoutCleanup(pipelineEndFunction, [
+                batchPipeline.batchJobQueue.jobQueueArn,
+            ]);
         }
 
         /**
@@ -541,7 +559,10 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
             .when(sfn.Condition.stringEquals("$.renderBranch", "RENDER3D"), render3dTask)
             .when(sfn.Condition.stringEquals("$.renderBranch", "MEDIA"), mediaExtractTask);
         if (batchPipeline) {
-            const fargateRenderJob = new TaggedBatchSubmitJob(this, "FargateRenderJob", {
+            // The state's bound also covers the time the job waits RUNNABLE (a render compute environment
+            // with no capacity keeps it there); the job definition's attempt duration counts from RUNNING.
+            const fargateRenderJob = new StateTimeoutBatchSubmitJob(this, "FargateRenderJob", {
+                stateTimeout: FARGATE_RENDER_STATE_TIMEOUT,
                 jobTags: pipelineJobTags(
                     props.config,
                     VAMS_PIPELINE_TAG_VALUES.systemGenAiMetadata

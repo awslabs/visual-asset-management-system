@@ -34,7 +34,10 @@ const NewSearchPage: React.FC<NewSearchPageProps> = () => {
             permissionsLoading,
             permissionsFailed,
             can("POST", "/assets"),
-            `Your role does not allow creating ${Synonyms.assets}.`
+            // A database's page reads the listing for that database, so a refusal is for it.
+            databaseId
+                ? `Your role does not allow creating ${Synonyms.assets} in this ${Synonyms.database}.`
+                : `Your role does not allow creating ${Synonyms.assets}.`
         ),
         delete: routeDisabledReason(
             permissionsLoading,

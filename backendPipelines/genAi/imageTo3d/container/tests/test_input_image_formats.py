@@ -102,6 +102,43 @@ class TestValidateImage:
         assert preprocess.validate_image(path)["format"] == "MPO"
 
 
+class TestPixelCap:
+    def test_an_image_over_the_total_pixel_cap_is_refused_from_its_header(self, tmp_path):
+        # 12000 x 12000 is within the edge limit; a one-bit PNG of it is a few kilobytes on disk.
+        path = os.path.join(str(tmp_path), "huge.png")
+        Image.new("1", (12000, 12000)).save(path, format="PNG")
+        assert os.path.getsize(path) < 1_000_000
+        with pytest.raises(preprocess.PreprocessError, match="12000x12000; it may hold at most 100000000 pixels"):
+            preprocess.validate_image(path)
+
+    def test_an_image_past_pillows_bomb_limit_gets_the_cap_message(self, tmp_path):
+        # 14000 x 14000 (196,000,000 pixels) is past Pillow's default decompression-bomb error limit
+        # (about 179,000,000), which raises inside Image.open; the refusal still names the cap.
+        path = os.path.join(str(tmp_path), "huger.png")
+        Image.new("1", (14000, 14000)).save(path, format="PNG")
+        limit = Image.MAX_IMAGE_PIXELS
+        with pytest.raises(preprocess.PreprocessError, match="14000x14000; it may hold at most 100000000 pixels"):
+            preprocess.validate_image(path)
+        assert Image.MAX_IMAGE_PIXELS == limit
+
+    def test_the_bomb_check_is_back_on_after_a_validation(self, tmp_path):
+        path = os.path.join(str(tmp_path), "small.png")
+        Image.new("RGB", (512, 512)).save(path, format="PNG")
+        limit = Image.MAX_IMAGE_PIXELS
+        preprocess.validate_image(path)
+        assert Image.MAX_IMAGE_PIXELS == limit and limit is not None
+
+    def test_an_image_at_the_cap_is_accepted(self, tmp_path):
+        path = os.path.join(str(tmp_path), "big.png")
+        Image.new("1", (10000, 10000)).save(path, format="PNG")
+        assert preprocess.validate_image(path)["width"] == 10000
+
+    def test_the_trellis2_driver_holds_the_same_cap_and_fails_on_a_bomb_warning(self):
+        from models import trellis2
+        assert f"Image.MAX_IMAGE_PIXELS = {preprocess.MAX_TOTAL_PIXELS:_}" in trellis2.DRIVER_TEMPLATE
+        assert 'warnings.simplefilter("error", Image.DecompressionBombWarning)' in trellis2.DRIVER_TEMPLATE
+
+
 class TestFraming:
     def test_framing_decodes_png_and_jpeg_only(self, tmp_path, decoders_used):
         path = _other_format_files(str(tmp_path))["TIFF"]

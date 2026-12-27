@@ -66,6 +66,7 @@ def _initialize_upload_env(asset):
                 'baseAssetsPrefix': '',
             }), \
             patch.object(uf, 'validateUnallowedFileExtensionAndContentType', return_value=True), \
+            patch.object(uf, 'unallowedFileExtension', return_value=""), \
             patch.object(uf, 'save_upload_details', MagicMock()), \
             patch.object(uf, 'generate_presigned_url', return_value='https://example.invalid/part'), \
             patch.object(uf, 's3', MagicMock()) as mock_s3:
@@ -205,8 +206,8 @@ class TestARejectionInitiatesNoUploadWhatever:
         with _initialize_upload_env(_asset()) as (uf, mock_s3):
             with _patch.object(
                 uf,
-                'validateUnallowedFileExtensionAndContentType',
-                side_effect=lambda key, _ct: not key.endswith(".exe"),
+                'unallowedFileExtension',
+                side_effect=lambda key: ".exe" if key.endswith(".exe") else "",
             ):
                 with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                     uf.initialize_upload(
@@ -215,7 +216,10 @@ class TestARejectionInitiatesNoUploadWhatever:
                         CLAIMS,
                     )
 
-        assert "unsupported file extension" in str(err.value)
+        # Named by the blocklist entry, the refused count and the file's position, never its name (#1386).
+        assert "unsupported file extension: 1 file uses .exe" in str(err.value)
+        assert "tool" not in str(err.value)
+        assert err.value.refused_file_indexes == [2]
         mock_s3.create_multipart_upload.assert_not_called()
 
     def test_an_all_valid_multi_file_request_does_create_every_upload(self):

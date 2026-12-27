@@ -40,6 +40,11 @@ from common.assetLocations import (
     viewer_data_scope,
 )
 from common.fileAttribution import nested_locations_of_asset
+from common.s3MetadataKeys import (
+    CHANGE_PROVENANCE_METADATA_KEYS, VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
+    VAMS_CHANGE_SOURCE_FILE_REVERT, VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_USER_ID_METADATA_KEY,
+    replace_metadata_copy_args, UserMetadataTooLargeError,
+)
 from common.s3 import is_object_version_archived, list_all_object_versions, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
 from models.assetsV3 import (
     AssetFileVersionItemModel, CreateAssetVersionRequestModel, RevertAssetVersionRequestModel,
@@ -58,6 +63,10 @@ MAX_PARALLEL_S3_WORKERS = 16
 # from the asset's currentVersionId and all but one lose the conditional write, so the bound only has
 # to cover a burst of concurrent writers on a single asset.
 MAX_VERSION_ID_RESERVE_ATTEMPTS = 10
+
+# Files a refused revert names in its message; the rest are counted, so the message stays short for a
+# version of thousands of files.
+MAX_REVERT_SKIPPED_FILES_NAMED = 10
 
 # Pages of the per-asset file-version GSI a version listing will walk to tally every version's file
 # count in one read. That GSI spans every version's files, so on an asset carrying many files per
@@ -552,20 +561,35 @@ def validate_s3_files_exist(bucket: str, prefix: str, files: List[AssetFileVersi
     return invalid_files
 
 def copy_s3_object_version(source_bucket: str, source_key: str, source_version_id: str, 
-                          dest_bucket: str, dest_key: str) -> Optional[str]:
+                          dest_bucket: str, dest_key: str, change_user_id: Optional[str] = None) -> Optional[str]:
     """Copy a specific version of an S3 object
     
+    The new version keeps the source version's metadata and is stamped as a file revert
+    (fileRevert, the acting user and the source version), so its history does not show the
+    change source of the version it was copied from.
+
     Args:
         source_bucket: Source bucket name
         source_key: Source object key
         source_version_id: Source object version ID
         dest_bucket: Destination bucket name
         dest_key: Destination object key
+        change_user_id: Acting user id; None records SYSTEM_USER_ID
         
     Returns:
         New version ID if successful, None otherwise
     """
     try:
+        source_head = s3_client.head_object(Bucket=source_bucket, Key=source_key, VersionId=source_version_id)
+        # Every provenance key is restated, so none of the source version's values carry forward
+        metadata = dict(source_head.get('Metadata') or {})
+        metadata.update({key: "" for key in CHANGE_PROVENANCE_METADATA_KEYS})
+        metadata.update({
+            VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_FILE_REVERT,
+            VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or SYSTEM_USER_ID,
+            VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: source_version_id,
+        })
+
         # Copy the object with the specified version using managed transfer for large files
         s3_resource.meta.client.copy(
             CopySource={
@@ -575,15 +599,21 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
             },
             Bucket=dest_bucket,
             Key=dest_key,
-            # Grant the bucket owner full control so a version written into a
-            # cross-account asset bucket is owned/readable by that account.
-            ExtraArgs={'ACL': 'bucket-owner-full-control'}
+            ExtraArgs={
+                **replace_metadata_copy_args(source_head, metadata),
+                # Grant the bucket owner full control so a version written into a
+                # cross-account asset bucket is owned/readable by that account.
+                'ACL': 'bucket-owner-full-control'
+            }
         )
         
         # Get the new version ID by checking the object after copy
         response = s3_client.head_object(Bucket=dest_bucket, Key=dest_key)
         return response.get('VersionId')
         
+    except UserMetadataTooLargeError as e:
+        logger.warning(f"Error copying S3 object version: {e}")
+        return None
     except Exception as e:
         logger.exception(f"Error copying S3 object version: {e}")
         return None
@@ -1069,6 +1099,25 @@ def reserve_next_asset_version(databaseId: str, assetId: str, asset: Dict, comme
         )
 
     raise VAMSGeneralErrorResponse("Could not reserve a new asset version. Retry the request.")
+
+
+def release_reserved_asset_version(databaseId: str, assetId: str, assetVersionId: str) -> bool:
+    """Delete the version record reserve_next_asset_version wrote, while it is not the current version
+
+    For an operation that reserved a version number and then wrote nothing under it. Returns False when
+    the record could not be deleted (it is left as a version record no current pointer names).
+    """
+    try:
+        asset_versions_table.delete_item(
+            Key={'databaseId:assetId': f"{databaseId}:{assetId}", 'assetVersionId': assetVersionId},
+            ConditionExpression='attribute_exists(assetVersionId) AND isCurrentVersion = :notCurrent',
+            ExpressionAttributeValues={':notCurrent': False},
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Could not release reserved asset version {assetVersionId} of asset {assetId}: {e}")
+        return False
+
 
 def get_asset_version_metadata(databaseId: str, assetId: str, assetVersionId: str) -> Optional[Dict]:
     """Get asset version metadata from the asset versions table
@@ -2113,7 +2162,7 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
             # Copy the file version to make it current
             new_version_id = copy_s3_object_version(
                 bucket, full_key, source_version_id,
-                bucket, full_key
+                bucket, full_key, change_user_id=username
             )
 
             if not new_version_id:
@@ -2146,8 +2195,20 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
                 elif skipped_key is not None:
                     skipped_files.append(skipped_key)
 
-    # Don't error if no files could be reverted - empty file list is valid
-    
+    # A version that names no file reverts to an empty file list. A version that names files of which
+    # none was restored writes no version: the reserved number is released and the current version
+    # stays as it is.
+    if count_version_files(f.get('relativeKey') for f in target_files) and not count_version_files(
+            f.get('relativeKey') for f in files_to_version):
+        release_reserved_asset_version(databaseId, assetId, new_assetVersionId)
+        not_restored = [key for key in skipped_files if not names_no_file(key)]
+        named = ", ".join(not_restored[:MAX_REVERT_SKIPPED_FILES_NAMED])
+        more = len(not_restored) - MAX_REVERT_SKIPPED_FILES_NAMED
+        raise VAMSGeneralErrorResponse(
+            f"No file of version {request_model.assetVersionId} could be restored, so no version was "
+            f"created and the current version is unchanged. Files not restored: {named}"
+            + (f" and {more} more" if more > 0 else ""))
+
     # Save file versions to DynamoDB
     if not save_asset_file_versions(databaseId, assetId, new_assetVersionId, files_to_version):
         raise VAMSGeneralErrorResponse("Failed to save file versions")

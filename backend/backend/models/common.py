@@ -222,10 +222,12 @@ def internal_error(status_code: int = 500, body: Any = {'message': 'Internal Ser
     )
 
 
-def service_unavailable(body: dict = {'message': 'Service Unavailable'}, event: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
+def service_unavailable(body: dict = {'message': 'Service Unavailable'}, event: Optional[Dict[str, Any]] = None,
+                        retry_after_seconds: Optional[int] = None) -> APIGatewayProxyResponseV2:
     """503: the request was valid but a dependency could not answer it now (an index still being built,
     throttling, a search backend that cannot be reached). The message tells the caller to try again and
-    carries no internal detail; the cause goes to the service log."""
+    carries no internal detail; the cause goes to the service log. `retry_after_seconds` adds a
+    `Retry-After` header (exposed to cross-origin callers by commonHeaders) for a wait the caller can name."""
     logger.warning("Service unavailable", extra={'statusCode': 503, 'errorBody': body})
 
     # AUDIT LOG: Log the unavailable answer if event provided
@@ -238,10 +240,13 @@ def service_unavailable(body: dict = {'message': 'Service Unavailable'}, event: 
         except Exception as audit_error:
             logger.exception(f"Failed to log service unavailable audit: {audit_error}")
 
+    headers = commonHeaders()
+    if retry_after_seconds:
+        headers['Retry-After'] = str(int(retry_after_seconds))
     return APIGatewayProxyResponseV2(
         isBase64Encoded=False,
         statusCode=503,
-        headers=commonHeaders(),
+        headers=headers,
         body=json.dumps(body, default=_json_default)
     )
 
@@ -270,6 +275,18 @@ class AssetLocationInUseError(VAMSGeneralErrorResponse):
         self.owner = owner
         # The bucket-sync AutoCreateRefused metric's Reason for this refusal
         self.reason = reason
+
+
+class UnsupportedFileExtensionError(VAMSGeneralErrorResponse):
+    """An upload refused because some of its files carry an extension VAMS does not accept. The
+    message names only the matched blocklist entries and how many files were refused (Critical Rule
+    11); `refused_file_indexes` are those files' positions in the request's `files` list, which the
+    upload route returns as `refusedFileIndexes` beside the message so a client can name its own
+    files."""
+
+    def __init__(self, message, refused_file_indexes):
+        super().__init__(message)
+        self.refused_file_indexes = list(refused_file_indexes)
 
 
 class BucketNotConnectedError(VAMSGeneralErrorResponse):

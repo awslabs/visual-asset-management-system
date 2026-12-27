@@ -7,7 +7,6 @@ import * as cdk from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as s3 from "aws-cdk-lib/aws-s3";
-import * as s3not from "aws-cdk-lib/aws-s3-notifications";
 import * as sns from "aws-cdk-lib/aws-sns";
 import { Construct } from "constructs";
 import { NagSuppressions, NIST80053R5Checks } from "cdk-nag";
@@ -17,6 +16,7 @@ import {
     suppressCdkNagLambdaFrameworkResources,
 } from "./helper/security";
 import { Service } from "./helper/service-helper";
+import { topicDestinationFor } from "./helper/bucketNotificationTopicDestination";
 import {
     CrossRegionBucketTopics,
     crossRegionTopicKey,
@@ -120,12 +120,12 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
             const filters = prefix == "/" ? [] : [{ prefix }];
             bucket.addEventNotification(
                 s3.EventType.OBJECT_CREATED,
-                new s3not.SnsDestination(createdTopic),
+                topicDestinationFor(createdTopic, bucketAccountId),
                 ...filters
             );
             bucket.addEventNotification(
                 s3.EventType.OBJECT_REMOVED,
-                new s3not.SnsDestination(removedTopic),
+                topicDestinationFor(removedTopic, bucketAccountId),
                 ...filters
             );
 

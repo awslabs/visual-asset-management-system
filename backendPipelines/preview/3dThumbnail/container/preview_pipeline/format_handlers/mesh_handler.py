@@ -23,6 +23,10 @@ logger = get_logger()
 SUPPORTED_EXTENSIONS = {".ply", ".stl", ".obj", ".glb", ".gltf", ".fbx", ".drc", ".off"}
 
 
+class RefusedReferenceError(ValueError):
+    """A file the input references resolves outside the asset; the loader refuses to read it."""
+
+
 def can_handle(extension: str) -> bool:
     return extension.lower() in SUPPORTED_EXTENSIONS
 
@@ -96,7 +100,7 @@ def asset_resolver(file_path: str, asset_root: str):
         def absolute(self, name):
             path = self._confined(self.folders[0], name.strip())
             if path is None:
-                raise ValueError(f"'{name}' is outside the asset")
+                raise RefusedReferenceError(f"'{name}' is outside the asset")
             return path
 
         def get(self, name):
@@ -115,7 +119,7 @@ def asset_resolver(file_path: str, asset_root: str):
                             self.folders.append(path.parent)
                         return path.read_bytes()
             if refused:
-                raise ValueError(f"'{name}' is outside the asset")
+                raise RefusedReferenceError(f"'{name}' is outside the asset")
             raise FileNotFoundError(name)
 
         def namespaced(self, namespace):

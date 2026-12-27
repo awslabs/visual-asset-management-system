@@ -29,11 +29,18 @@ jest.mock("../common/StatusMessage", () => ({
 }));
 
 // The header's compliance badge asks the permissions check for the compliance state route. These
-// tests are about the archived header, so the role cannot read compliance state and no state is read
-// (AssetDetailsPane.test.tsx covers the badge, an archived asset's included). The listing names the
-// signed-in user, whose subscription the live asset's toggle asks about.
+// tests are about the archived header, so the listing allows only `mockAllowedRoute` (none unless a
+// case sets it): the role cannot read compliance state and no state is read (AssetDetailsPane.test.tsx
+// covers the badge, an archived asset's included). The listing names the signed-in user, whose
+// subscription the live asset's toggle asks about.
+let mockAllowedRoute = "";
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({ loading: false, failed: false, userId: "admin", can: () => false }),
+    useAllowedRoutes: () => ({
+        loading: false,
+        failed: false,
+        userId: "admin",
+        can: (method: string, path: string) => `${method} ${path}` === mockAllowedRoute,
+    }),
 }));
 const mockFetchComplianceState = jest.fn();
 jest.mock("../../services/ComplianceService", () => ({
@@ -53,6 +60,15 @@ const archivedAsset = {
     archivedReason: "Superseded",
     previewLocation: { Key: "preview/widget.png" },
 };
+
+/** The reason a disabled control announces: the hidden text its aria-describedby names. */
+const describedReason = (el: HTMLElement) =>
+    (el.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ")
+        .trim();
 
 const renderPane = (props: any) => {
     const onOpenDeleteModal = jest.fn();
@@ -75,6 +91,7 @@ const renderPane = (props: any) => {
 describe("AssetDetailsPane for an archived asset", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        mockAllowedRoute = "";
         localStorage.setItem("user", JSON.stringify({ username: "admin" }));
         mockDownloadAsset.mockResolvedValue([true, "https://example.test/preview.png"]);
         mockCheckSubscription.mockResolvedValue([true, false]);
@@ -163,8 +180,22 @@ describe("AssetDetailsPane for an archived asset", () => {
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
     });
 
-    it("renders Edit enabled on a live asset, with no gate prop (#2451)", async () => {
-        // The pane takes no Edit gate; ViewAsset.permissions.test.tsx holds the per-role proof.
+    it("disables a live asset's Edit, with the reason, when the asset's listing has no PUT on it (#943)", async () => {
+        // ViewAsset.permissions.test.tsx holds the per-role proof.
+        const { onOpenUpdateAsset } = renderPane({
+            isArchived: false,
+            asset: { ...archivedAsset, status: undefined },
+        });
+        const edit = screen.getByRole("button", { name: "Edit" });
+        expect(edit).toHaveAttribute("aria-disabled", "true");
+        expect(describedReason(edit)).toBe("Your role does not allow editing this asset.");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).not.toHaveBeenCalled();
+        await screen.findByRole("button", { name: /subscribe/i });
+    });
+
+    it("enables a live asset's Edit when the asset's listing has PUT on it (#943)", async () => {
+        mockAllowedRoute = "PUT /database/{databaseId}/assets/{assetId}";
         const { onOpenUpdateAsset } = renderPane({
             isArchived: false,
             asset: { ...archivedAsset, status: undefined },

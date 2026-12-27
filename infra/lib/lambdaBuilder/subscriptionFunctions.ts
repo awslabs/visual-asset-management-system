@@ -61,18 +61,23 @@ export function buildSubscriptionService(
             config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
                 ? { subnets: subnets }
                 : undefined,
-        environment: {},
+        environment: {
+            // Named in the VAMS:stack tag of an asset's subscription topic
+            VAMS_STACK_NAME: config.env.coreStackName,
+        },
     });
 
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             actions: [
                 "sns:CreateTopic",
+                // A new topic is tagged VAMS:createdBy and VAMS:stack, best effort, so it can be found
+                // after the stack is deleted
+                "sns:TagResource",
                 "sns:Subscribe",
                 "sns:DeleteTopic",
                 "sns:ListSubscriptionsByTopic",
                 "sns:Unsubscribe",
-                "sns:GetSubscriptionAttributes",
             ],
             resources: [assetTopicWildcardArn],
         })
@@ -175,13 +180,7 @@ export function buildUnSubscribeFunction(
 
     fun.addToRolePolicy(
         new iam.PolicyStatement({
-            actions: [
-                "sns:Subscribe",
-                "sns:DeleteTopic",
-                "sns:ListSubscriptionsByTopic",
-                "sns:Unsubscribe",
-                "sns:GetSubscriptionAttributes",
-            ],
+            actions: ["sns:DeleteTopic", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
             resources: [assetTopicWildcardArn],
         })
     );

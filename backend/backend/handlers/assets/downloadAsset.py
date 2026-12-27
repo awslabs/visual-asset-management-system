@@ -39,6 +39,8 @@ from common.compliance.quarantineGuard import (
     QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
 )
 from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.storageAccessDenied import raise_if_storage_access_denied
+from botocore.exceptions import ClientError
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.assetsV3 import (
@@ -196,21 +198,26 @@ def resolve_and_sign_file_key(databaseId, assetId, asset_bucket, asset_base_key,
     def check_key_quarantine(final_key, version_pinned):
         check_quarantine_block(databaseId, assetId, object_key=None if version_pinned else final_key)
 
-    final_key, version_id = check_file_eligibility(
-        databaseId, assetId, s3, asset_bucket, asset_base_key, raw_key,
-        version_id=version_id,
-        asset_version_id=asset_version_id,
-        asset_version_alias=asset_version_alias,
-        resolve_file_version=resolve_file_version_from_asset_version,
-        resolve_alias=resolve_asset_version_id_from_alias,
-        max_workers=MAX_PARALLEL_S3_WORKERS,
-        list_objects=list_all_objects,
-        is_allowed=validateUnallowedFileExtensionAndContentType,
-        object_exists=check_s3_object_exists,
-        check_key_quarantine=check_key_quarantine if check_quarantine_for_key else None,
-        nested=nested_locations_of_asset(asset_table, buckets_table, None, asset_bucket, asset_base_key,
-                                         asset_table_name=asset_storage_table_name),
-    )
+    try:
+        final_key, version_id = check_file_eligibility(
+            databaseId, assetId, s3, asset_bucket, asset_base_key, raw_key,
+            version_id=version_id,
+            asset_version_id=asset_version_id,
+            asset_version_alias=asset_version_alias,
+            resolve_file_version=resolve_file_version_from_asset_version,
+            resolve_alias=resolve_asset_version_id_from_alias,
+            max_workers=MAX_PARALLEL_S3_WORKERS,
+            list_objects=list_all_objects,
+            is_allowed=validateUnallowedFileExtensionAndContentType,
+            object_exists=check_s3_object_exists,
+            check_key_quarantine=check_key_quarantine if check_quarantine_for_key else None,
+            nested=nested_locations_of_asset(asset_table, buckets_table, None, asset_bucket, asset_base_key,
+                                             asset_table_name=asset_storage_table_name),
+        )
+    except ClientError as e:
+        # No URL is issued for a file the role cannot read
+        raise_if_storage_access_denied(e, "a download check")
+        raise
 
     # Generate presigned URL
     try:

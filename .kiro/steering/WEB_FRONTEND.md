@@ -29,7 +29,7 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
 -   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
 -   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
--   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): file metadata, file version Revert To and Download, each asset version row's Edit, Download, Archive and Unarchive (routes in `components/asset/versions/versionRoutes.ts`), Execute Workflow, workflow edit. Asset Edit stays ungated by the owner's choice for #2451 and the API decides the save; the unscoped listing cannot report a `PUT` granted for one database
+-   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): file metadata, file version Revert To and Download, each asset version row's Edit, Download, Archive and Unarchive (routes in `components/asset/versions/versionRoutes.ts`), Execute Workflow, workflow edit, asset Edit (PUT on `/database/{databaseId}/assets/{assetId}`, read in `AssetDetailsPane` from the listing scoped to the asset, so a `PUT` granted for one database is reported; a refused save still shows the API's reason in the Edit dialog)
 
 ---
 
@@ -106,7 +106,14 @@ web/
                             #   railSteps.ts reviewBlockers.ts InputFileSelector, MetadataSourceSelector,
                             #   SelectedInputFilesList + BulkFilePicker + selectedInputFiles.ts (the
                             #   multi-file selection: windowed list, bulk/paste picker, dedupe, 1000 cap),
-                            #   RestrictionSummary, resolveRestrictions.ts resolveTemplate.ts
+                            #   RestrictionSummary, resolveRestrictions.ts (resolveStepConfig /
+                            #   resolveCandidateFilters: until a step's template is chosen the file
+                            #   filters are the union over every template of the pipeline; fed by
+                            #   usePipelineTemplateOverrides in api/queries.ts, which gives null for a list that failed to load
+                            #   and nothing for one still loading; WorkflowPicker.selectionErrorsFor, which gates
+                            #   Continue for files already selected, uses the same resolver and reads the
+                            #   template lists of the offered require-template pipelines and, for a null list, says it could not be read
+                            #   and keeps Continue disabled) resolveTemplate.ts
       types.ts reservedTagKeys.ts
 
     FedAuth/                # Authentication orchestrator
@@ -325,6 +332,7 @@ web/
 
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
+                            #   useDatabaseUnreadable.ts (did GET /database/{databaseId} answer 403 or 404),
                             #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
                             #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
 
@@ -871,6 +879,7 @@ Mutations in `features/orchestration/**` report through `useToast()` (`features/
 -   **Provider lifecycle.** Timers are cleared on unmount; an identical repeat collapses, and `notify()` then returns the id of the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it; the stack is capped at four, with the dropped toasts' timers cleared.
 -   **Announcement.** Both renderers set `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`.
 -   **Focus.** Cloudscape moves focus to an `alert` added while other toasts show, so both renderers call `hooks/useToastFocusReturn(ids)` with the ids they render. When the focused toast's id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), focus returns to the control the user was on, also while other toasts stay and during Cloudscape's exit animation; focus the user moved off the stack is left alone. A close-button close is left to Cloudscape (focus to the next toast), and focus returns to the control when that next toast leaves. A new toast renderer does the same.
+-   **Never use `alert()`, `confirm()` or `prompt()` anywhere in `web/src`.** A native dialog is a blocking modal: report a failure with a toast, and keep an inline message too where it has context (a toast raised inside the asset page's full-screen viewer is not on screen). ESLint's built-in `no-alert` rule, an error for `web/src/**` in the root `eslint.config.mjs`, reports all three; the existing `confirm()` prompts in the orchestration pages carry a line-level `eslint-disable-next-line no-alert` comment that gives the reason; they are the only exceptions, and no new call is added.
 -   **`StatusMessage`** (`components/common/StatusMessage.tsx`, the asset page's message, provider in `ViewAsset.tsx`) is a Cloudscape `Alert`, which is not a live region, so it wraps the message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the user to act is shown without `autoDismiss`.
 
 ---
@@ -1510,6 +1519,17 @@ The Search view's answers follow these rules (`ModernSearchContainer.tsx`):
 -   **Filter panels.** The Database multiselect reads its selection through `selectedValues` (`hooks/searchRequestBuilders.ts`), because a database route locks the filter with `value` only, and the locked control names that database (`SearchLayout/lockedDatabase.ts`). Facet counts carry `+` when the count beside them is a minimum (`nlpCountsAreMinimums` in natural-language mode, `isTotalLowerBound` for a keyword answer). In a filtered search the type and tag lists keep the values of the last unfiltered search but show the current answer's counts, and none for a value it has no bucket for. A facet whose `sum_other_doc_count` is above 0 is cut (`isFacetCut`, `SearchLayout/BasicFiltersPanel.tsx`): the Database filter shows no count for a database without a bucket, and a type or tag list built from a cut facet (the answer's, or the cached unfiltered search's) shows `facetCutNote` under it.
 -   **Breadcrumb.** `pages/search/SearchPage.tsx` ends the trail with `searchPageTitle(databaseId)` and adds only **Databases** before it on a database route; no step links to the page itself.
 -   **"About this count".** The table header opens it from a Cloudscape `Button variant="inline-icon" iconName="status-info"` named "About this count", so the keyboard reaches and opens it.
+
+### 8.12 Gaussian Splat Orientation
+
+A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
+tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
+splat-transform writes both rotate the splat entity 180 degrees about Z, and splat-transform labels the
+space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
+(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`), and its Reset Splat Transform restores that
+rotation rather than zero. For PLY-space data the display rotation belongs in the viewer, not in the
+pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
+would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
 ---
 

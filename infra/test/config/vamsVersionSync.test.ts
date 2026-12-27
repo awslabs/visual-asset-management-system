@@ -6,7 +6,8 @@
 /**
  * The VAMS version string is duplicated across surfaces that ship independently: the root
  * package.json (and its lockfile header), the CDK stack descriptions (VAMS_VERSION), the CLI's
- * `--version`, and the MCP server's package metadata and importable `__version__`. Nothing joins
+ * `--version`, the MCP server's package metadata and importable `__version__`, and the IAM roles
+ * tool's importable `__version__`. Nothing joins
  * them at build time, so a partial roll leaves one surface reporting the previous release. Each
  * file is read as text and compared to VAMS_VERSION; a mismatch names the file.
  */
@@ -63,6 +64,20 @@ describe("VAMS version roll", () => {
                 "MCP __init__"
             )
         ).toBe(VAMS_VERSION);
+    });
+
+    it("the IAM roles tool carries VAMS_VERSION in its importable __version__", () => {
+        expect(
+            capture(
+                read("tools/VamsIamRoles/vams_iam_roles/__init__.py"),
+                /^__version__ = "([^"]+)"/m,
+                "IAM roles tool __init__"
+            )
+        ).toBe(VAMS_VERSION);
+        // The package metadata reads the version from the module, so pyproject.toml holds no copy.
+        expect(read("tools/VamsIamRoles/pyproject.toml")).toMatch(
+            /^version = \{attr = "vams_iam_roles\.__version__"\}$/m
+        );
     });
 
     it("the OpenAPI document carries VAMS_VERSION as info.version", () => {

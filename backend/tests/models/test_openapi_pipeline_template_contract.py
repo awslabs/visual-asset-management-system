@@ -75,7 +75,7 @@ def test_the_rejection_names_exactly_the_documented_keys(spec):
     assert "unknown key 'requried'" in message, (
         f"The typo was not reported as an unknown key, so this test no longer covers it: {message}"
     )
-    reported = re.search(r"allowed: \(([^)]*)\)", message)
+    reported = re.search(r"allowed: ([^\n(]+)", message)
     assert reported, f"The rejection did not report the allowed key list: {message}"
     named = [key.strip().strip("'\"") for key in reported.group(1).split(",") if key.strip()]
 

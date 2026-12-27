@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vams-iam-roles"
+dynamic = ["version"]
+description = "Turn the cdk.out bundle of a VAMS synth into a reviewable plan of pre-created IAM roles"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    {name = "AWS Labs", email = "aws-labs@amazon.com"}
+]
+keywords = ["aws", "vams", "iam", "cdk"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+]
+requires-python = ">=3.12"
+# The offline commands (inspect, plan, diff) use the standard library only, so there is nothing to lock.
+# The commands that call AWS (validate, apply, audit, finalize, narrow) need boto3: pip install "vams-iam-roles[aws]".
+dependencies = []
+
+[project.optional-dependencies]
+# 1.37.30 is a release that resolves the IAM and STS endpoints of eusc-de-east-1 (EU Sovereign; 1.37.27 is the first);
+# an older one would send IAM calls to the commercial global endpoint.
+aws = ["boto3>=1.37.30"]
+
+# uv is a development, CI and audit tool only: the package keeps its ranged dependency. The lock pins the
+# boto3 set that CI audits for vulnerabilities.
+[tool.uv]
+required-version = "==0.13.8"
+exclude-newer = "7 days"
+
+[project.scripts]
+vams-iam-roles = "vams_iam_roles.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/awslabs/visual-asset-management-system"
+"Bug Reports" = "https://github.com/awslabs/visual-asset-management-system/issues"
+
+[tool.setuptools.dynamic]
+version = {attr = "vams_iam_roles.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["vams_iam_roles*"]
+
+# The suite is plain unittest (CI runs `python -m unittest discover -s tests`); these settings let pytest
+# collect it too, from this directory, without installing the package.
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]
+testpaths = ["tests"]
