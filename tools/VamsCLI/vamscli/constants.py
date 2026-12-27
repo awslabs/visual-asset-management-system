@@ -444,7 +444,7 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
 # Usage metrics and favorites (#3103); present in the deployment's feature list while app.usageMetrics.enabled
 # is true. The `favorites` commands need it (the favorites routes answer 404 without it); the metrics read
-# routes deploy either way and read zero while it is off.
+# routes answer 404 "Not found" while it is off, which the metrics commands report as "Usage Metrics Unavailable".
 FEATURE_USAGEMETRICS = "USAGEMETRICS"
 # The favorites routes answer 404 with the body "Not found" while app.usageMetrics.enabled is off (a missing or
 # unreadable asset answers "Asset not found"), so a 404 of that body, or any 404 on remove and list, means the
