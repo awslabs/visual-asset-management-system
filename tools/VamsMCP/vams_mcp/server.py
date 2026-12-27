@@ -36,6 +36,7 @@ def _force_logging_to_stderr() -> None:
 # so reconfigure logging immediately afterward and before any client activity.
 from .client import (  # noqa: E402
     VamsClient,
+    FeatureDisabledError,
     API_ASSETS,
     API_DATABASE_ASSETS,
     MAX_COMPLIANCE_AUDIT_PAGE_SIZE,
@@ -74,8 +75,9 @@ ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downl
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
 from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
+from vamscli.constants import FEATURE_USAGEMETRICS  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
-from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
+from vamscli.utils.exceptions import FavoritesDisabledError, VamsCLIError, error_type_name  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -210,10 +212,37 @@ def _require_audit_search() -> None:
     if CLIENT.feature_switches()["has_feature_switches"]:
         CLIENT.require_feature(FEATURE_AUDITLOGSEARCH, AUDIT_SEARCH_DISABLED_MESSAGE)
 
+# Favorites exist only while the deployment's usage metrics switch (USAGEMETRICS) is on; the metrics
+# reads deploy either way and read zero while it is off. The message names no CLI step (Rule 14).
+FAVORITES_DISABLED_MESSAGE = (
+    "Favorites are not enabled on this deployment (the USAGEMETRICS feature switch is off). Tell the "
+    "user to ask their VAMS administrator whether usage metrics is turned on."
+)
+
+
+def _require_favorites() -> None:
+    """Pre-flight of the favorites tools (the CLI's ``@requires_feature(USAGEMETRICS)``): the feature
+    list must carry USAGEMETRICS. An unread snapshot is let through so the API answers."""
+    if CLIENT.feature_switches()["has_feature_switches"]:
+        CLIENT.require_feature(FEATURE_USAGEMETRICS, FAVORITES_DISABLED_MESSAGE)
+
+
+def _favorites_call(call: Callable[[], Any]) -> Any:
+    """Run a favorites API call; a 404 that means favorites are off (the profile's snapshot can be
+    stale) answers the same sentence as the pre-flight instead of the CLI's sign-in advice."""
+    try:
+        return call()
+    except FavoritesDisabledError as exc:
+        raise FeatureDisabledError(FAVORITES_DISABLED_MESSAGE) from exc
+
 # Tool name -> whether it carries readOnlyHint (a tool without annotations counts as not read-only).
 _READ_ONLY_TOOLS: Dict[str, bool] = {}
 
 mcp = _ToolSetServer("vams", instructions=SERVER_INSTRUCTIONS)
+
+# The favorites route takes at most 100 rows a page, the file metrics route 1000.
+FAVORITES_MAX_PAGE = 100
+FILE_METRICS_MAX_PAGE = 1000
 
 # The workflow-executions endpoint rejects a larger page size (Step Functions throttling).
 WORKFLOW_EXECUTIONS_MAX_PAGE_SIZE = 50
@@ -411,6 +440,7 @@ _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     ("folder", "list_asset_files"),
     ("tag_type", "list_tag_types"),
     ("tag", "list_tags"),
+    ("favorite", "list_favorites"),
     ("comment", "list_asset_comments"),
     ("subscri", "list_subscriptions"),
     ("subscri", "check_subscription"),
@@ -938,18 +968,21 @@ def list_databases(
     include_deleted: bool = False,
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
+    include_metrics: bool = False,
 ) -> results.DatabasePage:
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
-    assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
+    assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones. include_metrics adds each
+    row's usage counters (`metrics`; `lastBy` only where the caller may edit).
 
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
     Never report a count, or conclude something does not exist, from a truncated
     result."""
-    return CLIENT.paginate(
-        lambda params: CLIENT.api.list_databases(show_deleted=include_deleted, params=params),
-        max_items=max_items,
-        starting_token=starting_token,
-    )
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        if include_metrics:
+            params = {**params, "includeMetrics": "true"}
+        return CLIENT.api.list_databases(show_deleted=include_deleted, params=params)
+
+    return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
 
 
 @mcp.tool(title="Get database", annotations=READ)
@@ -1026,9 +1059,10 @@ def list_asset_files(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
     include_archived: bool = False,
+    include_metrics: bool = False,
 ) -> results.FilePage:
     """Use to see an asset's files and folders. Rows: fileName, relativePath (the file_key other tools
-    take), isFolder, size, versionId, isArchived.
+    take), isFolder, size, versionId, isArchived. include_metrics adds each file's usage counters.
 
     BOUNDED: `truncated`: pass
     `NextToken` as `starting_token`. Never report a file count, or answer "file X is not
@@ -1037,6 +1071,8 @@ def list_asset_files(
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
+        if include_metrics:
+            params = {**params, "includeMetrics": "true"}
         return CLIENT.api.list_asset_files(database_id, asset_id, params=params)
 
     return CLIENT.paginate(
@@ -2395,6 +2431,68 @@ def get_zip_download(database_id: str, asset_id: str, request_id: str) -> result
     return CLIENT.api.get_zip_download(database_id, asset_id, request_id)
 
 
+# --- Usage metrics and favorites (read) ------------------------------------
+
+@mcp.tool(title="List favorites", annotations=READ)
+@tool_result
+def list_favorites(
+    database_id: Optional[str] = None,
+    include_metrics: bool = False,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> results.FavoritePage:
+    """Use to list the caller's OWN favorite assets (database_id narrows). Rows: databaseId, assetId,
+    assetName, addedAt; include_metrics adds counters. Unreadable assets are left out; an error says
+    favorites are off. BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    _require_favorites()
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        query: Dict[str, Any] = {"maxItems": min(params["pageSize"], FAVORITES_MAX_PAGE)}
+        if params.get("startingToken"):
+            query["startingToken"] = params["startingToken"]
+        if database_id:
+            query["databaseId"] = database_id
+        if include_metrics:
+            query["includeMetrics"] = "true"
+        return _favorites_call(lambda: CLIENT.api.list_favorites(query))
+
+    return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
+
+
+@mcp.tool(title="Get asset usage metrics", annotations=READ)
+@tool_result
+def get_asset_metrics(database_id: str, asset_id: str) -> results.AssetMetrics:
+    """Use to read how often an asset was downloaded or viewed: `metrics` by id (dl, dlViewer): count,
+    fileCount, lastAt, and lastBy for editors. Statistics, not an audit trail; zero while usage
+    metrics is off."""
+    return CLIENT.api.get_asset_metrics(database_id, asset_id)
+
+
+@mcp.tool(title="List file usage metrics", annotations=READ)
+@tool_result
+def list_file_metrics(
+    database_id: str,
+    asset_id: str,
+    prefix: Optional[str] = None,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> results.FileMetricsPage:
+    """Use to see one asset's per-file usage counters; prefix filters paths. Rows: filePath (null with
+    only `pathHash`), metrics; a row outlives its file. BOUNDED: `truncated`: pass `NextToken` as
+    `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        query: Dict[str, Any] = {"pageSize": min(params["pageSize"], FILE_METRICS_MAX_PAGE)}
+        query["maxItems"] = query["pageSize"]
+        if params.get("startingToken"):
+            query["startingToken"] = params["startingToken"]
+        if prefix:
+            query["prefix"] = prefix
+        return CLIENT.api.list_asset_file_metrics(database_id, asset_id, query)
+
+    return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
+
+
 # --- Compliance (read) -----------------------------------------------------
 #
 # A compliance schema is a rule set (vams-rules-v1: pipeline, metadata, relationship, fileStructure,
@@ -3702,6 +3800,23 @@ if CONFIG.enable_writes:
         """Use to reject a pending cascade: it moves to aborted and nothing runs. A cascade not in
         pending_approval is reported as not found."""
         return CLIENT.api.reject_compliance_cascade(cascade_id, reason=reason)
+
+
+    @mcp.tool(title="Favorite asset", annotations=WRITE)
+    @tool_result
+    def favorite_asset(database_id: str, asset_id: str) -> results.FavoriteChange:
+        """Use to add an asset to the caller's OWN favorites. Idempotent: `changed` false = already one.
+        Refused at the favorites cap or for an unreadable asset. Check with list_favorites."""
+        _require_favorites()
+        return _favorites_call(lambda: CLIENT.api.add_favorite(database_id, asset_id))
+
+    @mcp.tool(title="Unfavorite asset", annotations=WRITE)
+    @tool_result
+    def unfavorite_asset(database_id: str, asset_id: str) -> results.FavoriteChange:
+        """Use to remove an asset from the caller's OWN favorites; the asset is untouched. Idempotent:
+        `changed` false = was not one. Works for an unreadable asset. Check with list_favorites."""
+        _require_favorites()
+        return _favorites_call(lambda: CLIENT.api.remove_favorite(database_id, asset_id))
 
 
 # =========================================================================

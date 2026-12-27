@@ -90,6 +90,9 @@ class Database(ToolResult):
     )
     complianceSchemaName: Optional[str] = Field(None, description="The bound compliance schema; absent without a binding.")
     complianceAutoEval: Optional[bool] = Field(None, description="Evaluates automatically; absent without a binding.")
+    metrics: Optional[Any] = Field(
+        None, description="Usage counters of the database; present only when the list asked for them (include_metrics)."
+    )
 
 
 class AssetPage(Page):
@@ -127,7 +130,41 @@ class FilePage(Page):
     Items: Optional[List[Any]] = Field(
         None,
         description="Files and folders: fileName, key, relativePath (pass as file_key), isFolder, size, "
-        "versionId, isArchived, previewFile, dateCreatedCurrentVersion.",
+        "versionId, isArchived, previewFile, dateCreatedCurrentVersion; `metrics` with include_metrics.",
+    )
+
+
+class FavoritePage(Page):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="The caller's favorites: entityType, databaseId, assetId, assetName, addedAt; "
+        "`metrics` with include_metrics.",
+    )
+
+
+class FavoriteChange(ToolResult):
+    databaseId: Optional[str] = None
+    assetId: Optional[str] = None
+    isFavorite: Optional[bool] = Field(None, description="Whether the asset is a favorite now.")
+    changed: Optional[bool] = Field(None, description="False: it already was in that state; nothing changed.")
+    message: Optional[str] = None
+
+
+class AssetMetrics(ToolResult):
+    databaseId: Optional[str] = None
+    assetId: Optional[str] = None
+    metrics: Optional[Any] = Field(
+        None,
+        description="Counters by metric id: count, fileCount, lastAt, lastBy (lastBy only for a caller "
+        "who may edit the asset).",
+    )
+
+
+class FileMetricsPage(Page):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="Per-file counters: filePath (null when only pathHash is stored), pathHash, metrics. "
+        "A row outlives its file, so a path may no longer be in the asset.",
     )
 
 
