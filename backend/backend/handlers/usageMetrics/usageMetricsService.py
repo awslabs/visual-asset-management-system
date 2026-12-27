@@ -17,7 +17,7 @@ Rows that were never written read as zero. The listing's paging token is the sea
 `maxItems` page of rows.
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -100,12 +100,17 @@ def _may_see_actors(enforcer, asset, database_id, asset_id) -> bool:
     return bool(enforcer.enforce(asset_authorization_object(asset, database_id, asset_id), "PUT"))
 
 
-def _is_favorite(database_id: str, asset_id: str) -> bool:
+def _is_favorite(database_id: str, asset_id: str) -> Optional[bool]:
     """Whether the CALLER favorited the asset: one GetItem on the caller's own favorites row, so no other
-    user's favorite is read or implied. A failed read raises (it is never reported as 'not a favorite')."""
-    row = favorites_table().get_item(
-        Key={"userId": claims_and_roles["tokens"][0], "fav": favorite_sort_key(database_id, asset_id)},
-        ProjectionExpression="userId, fav").get("Item")
+    user's favorite is read or implied. A failed read is None (unknown), never False: the counters are
+    still returned and the web disables the star, so a throttled favorites table does not hide them."""
+    try:
+        row = favorites_table().get_item(
+            Key={"userId": claims_and_roles["tokens"][0], "fav": favorite_sort_key(database_id, asset_id)},
+            ProjectionExpression="userId, fav").get("Item")
+    except Exception as error:
+        logger.warning(f"Favorite flag not read ({type(error).__name__}); returned as unknown")
+        return None
     return bool(row)
 
 

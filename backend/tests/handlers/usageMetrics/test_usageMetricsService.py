@@ -204,12 +204,28 @@ class TestAssetMetrics:
         assert response["statusCode"] == 404 and body == {"message": "Asset not found"}
         wired.favorites.get_item.assert_not_called()
 
-    def test_a_failed_favorite_read_is_an_error_not_false(self, wired):
-        wired.table.get_item.return_value = {}
+    def test_a_failed_favorite_read_is_unknown_not_false_and_keeps_the_counters(self, wired):
+        wired.table.get_item.return_value = {"Item": {"dlCount": 7}}
         wired.favorites.get_item.side_effect = RuntimeError("favorites unavailable")
         response, body = _call(wired, METRICS)
+        assert response["statusCode"] == 200
+        assert body["isFavorite"] is None
+        assert body["metrics"]["dl"]["count"] == 7
+
+    def test_a_failed_favorite_read_is_logged_without_its_text(self, wired):
+        wired.table.get_item.return_value = {}
+        wired.favorites.get_item.side_effect = RuntimeError("secret detail")
+        with patch.object(wired.m.logger, "warning") as warning:
+            _call(wired, METRICS)
+        assert warning.called
+        assert "secret detail" not in warning.call_args.args[0]
+
+    def test_a_failed_counter_read_is_still_an_error_with_a_working_favorite_read(self, wired):
+        wired.table.get_item.side_effect = RuntimeError("table unavailable")
+        wired.favorites.get_item.return_value = {"Item": {"userId": "test-user", "fav": "A#db1#asset1"}}
+        response, body = _call(wired, METRICS)
         assert response["statusCode"] == 500
-        assert "isFavorite" not in body
+        assert "metrics" not in body and "isFavorite" not in body
 
     def test_the_asset_row_key_is_the_one_the_aggregator_writes(self, wired):
         wired.table.get_item.return_value = {}

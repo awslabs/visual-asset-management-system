@@ -877,7 +877,7 @@ Returns the usage counters of one asset, keyed by metric id: `dl` (downloads), `
 }
 ```
 
-`isFavorite` tells whether the calling user has favorited the asset. It comes from the caller's own favorite row only and never reveals who else favorited the asset (only the `fav` count does). A failed read of that row answers `500`, never `false`.
+`isFavorite` tells whether the calling user has favorited the asset. It comes from the caller's own favorite row only and never reveals who else favorited the asset (only the `fav` count does). If that row cannot be read, `isFavorite` is `null` (unknown, never `false`), the counters are still returned and the failure is logged; only a failed read of the counters answers `500`.
 
 `GET /database/{databaseId}/assets/{assetId}/metrics/files` lists the per-file rows (`dl` and `dlViewer`), one page at a time.
 
