@@ -86,6 +86,11 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Unused execute parameters named** — A workflow execute whose `pipelineExecutionParameters` holds a key that names no pipeline of the workflow still starts, and the response `warnings` name the key, so a mistyped pipeline ID or the workflow ID in its place is no longer silently dropped. (issue #2667)
 -   **Archive marker rows say why they cannot be downloaded** — In a file's version history, the row that marks the file as archived holds no content, so its Download and View are disabled with a reason ("This row marks the file as archived and has no content to download." / "... to view."). Download stays gated on its route and on the asset's distribution, whose reasons come first. (issue #3097)
 -   **Audit alarm and uninstall list wording** — The audit logging guide's failure-monitoring section also advises an alarm on `AuditWriteUnconfirmed`. The uninstall guide's state machine and topic lists select only resources of the account the AWS CLI uses, and say that in a cross-Region A/B deployment the other Region's stack must be checked by hand before shared state machines or topics are deleted.
+-   **NVIDIA GR00T N1.7 fine-tuning** — A new pipeline (`app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B`, off by default, issue #3170): fine-tunes `nvidia/GR00T-N1.7-3B` (NVIDIA Open Model License) on a GR00T LeRobot v2 dataset in its own Python 3.12 image, with fine-tune and open-loop evaluation templates. The Hugging Face token must have accepted the gated `nvidia/Cosmos-Reason2-2B` licence.
+
+**Deprecated:**
+
+-   **GR00T N1.5 fine-tuning** — The `gr00tN1_5_3B` pipeline is deprecated and is removed in the next feature release; use `gr00tN1_7_3B` (issue #3170). The N1.5 weights are for non-commercial research or evaluation use only. `cdk synth` warns while it is enabled; it deploys and runs as before.
 
 **Key fixes:**
 
