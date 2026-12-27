@@ -301,7 +301,8 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
                 delete_temporary_files=False,  # Keep files for BOM assembly
             )
         except NestedCommandError as e:
-            if skipped_parts is not None:
+            # Each root node's pass downloads every stored source again, so list a source once.
+            if skipped_parts is not None and not any(p['source'] == source_name for p in skipped_parts):
                 skipped_parts.append({'source': source_name, 'error': str(e), 'error_type': e.error_type})
             output_warning(f"Left part '{source_name}' out of the assembly: {e}", json_output)
             return None
