@@ -492,6 +492,9 @@ class TestAbortOfASkippedExecution:
             response = le.abort_group({}, "g1")
         assert response["statusCode"] == 200
         results = json.loads(response["body"])["message"]["results"]
-        assert {"executionId": SKIP_ROW["workflowExecutionId"], "status": "skipped-terminal"} in results
+        message = json.loads(response["body"])["message"]
+        # A SKIPPED member is finished: counted, never listed, never aborted.
+        assert SKIP_ROW["workflowExecutionId"] not in {r["executionId"] for r in results}
+        assert message["alreadyTerminalCount"] == 1
         assert {"executionId": "r" * 32, "status": "aborted"} in results
         assert aborted == ["r" * 32]
