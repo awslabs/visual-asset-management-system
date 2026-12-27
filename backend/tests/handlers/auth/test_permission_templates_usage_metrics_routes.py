@@ -289,3 +289,84 @@ class TestTheDocumentedCliExamplesParse:
             words = shlex.split(line)
             payload = json.loads(words[words.index("--json-input") + 1])
             assert payload["objectType"] == "api" and payload["name"].startswith("<role>-")
+
+
+# Tier 2 is decided in the handlers on the asset: GET shows the counters, PUT also shows who acted.
+# (GET allowed, PUT allowed) per template for the template's own database. Compliance roles hold GET on
+# the asset object but reach no asset route at Tier 1, so they get no metrics (the matrix above).
+TIER2_ASSET = {
+    "database-admin.json": (True, True),
+    "database-user.json": (True, True),
+    "database-readonly.json": (True, False),
+    "global-readonly.json": (True, False),
+    "database-tag-admin.json": (False, False),
+    "audit-reader.json": (False, False),
+    "compliance-readonly.json": (True, False),
+    "compliance-admin.json": (True, False),
+    "compliance-global-admin.json": (False, False),
+    "edh-user.json": (False, False),
+    "edh-admin.json": (False, False),
+    "deny-tagged-assets.json": (False, False),
+}
+TIER2_SEEDED = {"admin": (True, True), "basicReadOnly": (True, False)}
+
+
+def _asset(database_id=DATABASE_ID):
+    return {"object__type": "asset", "databaseId": database_id, "assetName": "probe",
+            "assetType": ".glb", "tags": []}
+
+
+@pytest.mark.unit
+class TestTierTwoOnTheAsset:
+    """Counters need GET on the asset; the actor names need PUT. The matrix is written out per role."""
+
+    @pytest.mark.parametrize("template_name", sorted(TIER2_ASSET))
+    def test_template_asset_rights(self, template_enforcer, template_name):
+        enforcer = template_enforcer(_stored_constraints(template_name))
+        got = (bool(enforcer.enforce(_asset(), "GET")), bool(enforcer.enforce(_asset(), "PUT")))
+        assert got == TIER2_ASSET[template_name]
+
+    @pytest.mark.parametrize("role", sorted(TIER2_SEEDED))
+    def test_seeded_role_asset_rights(self, template_enforcer, role):
+        enforcer = template_enforcer(_seeded_as_role(role))
+        got = (bool(enforcer.enforce(_asset(), "GET")), bool(enforcer.enforce(_asset(), "PUT")))
+        assert got == TIER2_SEEDED[role]
+
+    def test_the_matrix_names_every_shipped_template(self):
+        assert {p.name for p in TEMPLATES_DIR.glob("*.json")} == set(TIER2_ASSET)
+
+
+def _route_constraint_shapes(constraints, names):
+    """Criteria and permissions of the constraints whose stored name ends with one of ``names``."""
+    shapes = {}
+    for constraint in constraints:
+        for name in names:
+            if constraint["name"].endswith(name):
+                shapes[name] = (
+                    sorted((c["field"], c["operator"], c["value"]) for c in constraint["criteriaAnd"]),
+                    sorted(c["value"] for c in constraint["criteriaOr"]),
+                    sorted((p["permission"], p["permissionType"]) for p in constraint["groupPermissions"]),
+                )
+    return shapes
+
+
+@pytest.mark.unit
+class TestSeededReadOnlyMatchesTheGlobalReadOnlyTemplate:
+    """The seeded read-only role and global-readonly.json grant the two new constraints identically."""
+
+    def test_same_criteria_and_permissions(self):
+        template = _route_constraint_shapes(
+            _stored_constraints("global-readonly.json"), ("api-routes-favorites", "api-routes-favorite"))
+        seeded = _route_constraint_shapes(
+            _seeded_as_role("basicReadOnly"), ("allow-favorites", "allow-favorite"))
+        assert len(template) == 2 and len(seeded) == 2
+        assert [template["api-routes-favorites"], template["api-routes-favorite"]] == [
+            seeded["allow-favorites"], seeded["allow-favorite"]]
+
+    def test_same_reach_of_every_route_and_method_in_any_database(self, template_enforcer):
+        template = template_enforcer(_stored_constraints("global-readonly.json"))
+        seeded = template_enforcer(_seeded_as_role("basicReadOnly"))
+        for database in (DATABASE_ID, OTHER_DATABASE_ID):
+            for route, method in ALL_OPERATIONS:
+                request = _api_request(_path(route, database))
+                assert template.enforce(request, method) == seeded.enforce(request, method)
