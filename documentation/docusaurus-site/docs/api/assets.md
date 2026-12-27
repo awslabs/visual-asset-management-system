@@ -573,7 +573,7 @@ A body is required; `confirmPermanentDelete` must be `true`. An empty body retur
 
 `POST /database/{databaseId}/assets/{assetId}/download`
 
-Generates presigned S3 URLs for downloading files from an asset. The URLs are time-limited and provide direct access to the files in S3. A request can target a single file (`key`) or multiple files of the same asset in one call (`keys`, up to 1,500 per request).
+Generates presigned S3 URLs for downloading files from an asset. The URLs are time-limited and provide direct access to the files in S3. A request can target a single file (`key`) or multiple files of the same asset in one call (`keys`, up to 1,500 per request). Because every URL carries its file's key, a `keys` request whose response is over 6 MiB less 64 KiB (6,225,920 bytes) is refused with `400` ("Download request too large; split the keys across several requests") even inside that limit; this can happen when long keys use non-ASCII or other percent-encoded characters. Send such a request as several smaller ones.
 
 **Request Parameters:**
 
@@ -668,13 +668,13 @@ Every `assetFile` URL downloads its file as an attachment: Amazon S3 answers wit
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                                                                                             |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters, multiple version parameters specified, `key`/`keys` combined, over 1,500 keys, no URLs generatable, version parameters used with preview downloads, asset version or file not found, or asset is not distributable. |
-| `403`  | Not authorized to download this asset. A caller who may not download it receives `403` whether or not the asset exists.                                                                                                                 |
-| `404`  | Asset not found (`message` "Asset not found"); answered only to a caller allowed to download the asset.                                                                                                                                 |
-| `410`  | The requested file version has been archived and cannot be downloaded.                                                                                                                                                                  |
-| `500`  | Internal server error.                                                                                                                                                                                                                  |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, multiple version parameters specified, `key`/`keys` combined, over 1,500 keys, a `keys` response over 6 MiB less 64 KiB (a `message` ending "Download request too large; split the keys across several requests"), no URLs generatable, version parameters used with preview downloads, asset version or file not found, or asset is not distributable. |
+| `403`  | Not authorized to download this asset. A caller who may not download it receives `403` whether or not the asset exists.                                                                                                                                                                                                                                                     |
+| `404`  | Asset not found (`message` "Asset not found"); answered only to a caller allowed to download the asset.                                                                                                                                                                                                                                                                     |
+| `410`  | The requested file version has been archived and cannot be downloaded.                                                                                                                                                                                                                                                                                                      |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                      |
 
 ---
 
