@@ -37,11 +37,11 @@ MCP client ──HTTPS──> your front end (TLS, port 443) ──> vams-mcp (s
 
 ## Requirements
 
--   Python 3.12+
--   [`vamscli`](../VamsCLI) installed and configured (see below)
--   `mcp` 1.10.0+ or 2.x and `pydantic` 2.11+, installed with the server. `mcp` 1.10.0 to 1.21.1
-    need `pydantic` below 2.12.
--   `PyJWT[crypto]` 2.15.1, installed with the server (remote mode verifies tokens with it).
+- Python 3.12+
+- [`vamscli`](../VamsCLI) installed and configured (see below)
+- `mcp` 1.10.0+ or 2.x and `pydantic` 2.11+, installed with the server. `mcp` 1.10.0 to 1.21.1
+  need `pydantic` below 2.12.
+- `PyJWT[crypto]` 2.15.1, installed with the server (remote mode verifies tokens with it).
 
 The full installation, client registration, configuration, upgrade and troubleshooting guide is the
 documentation site's **MCP Server** page
@@ -382,8 +382,9 @@ asset the caller cannot read. `get_asset_metrics` reads an asset's counters (`dl
 `fileCount`, `lastAt`, and `lastBy` only for a caller who may edit the asset); `list_file_metrics` lists them
 per file (`prefix`, `max_items`, `starting_token`; `filePath` is null when only `pathHash` is stored, and a row
 can outlive its file). `list_databases` and `list_asset_files` take `include_metrics` to add `metrics` to
-each row. Counters read zero while usage metrics is off, and the favorites tools then answer that favorites
-are not enabled (the deployment's `USAGEMETRICS` switch). `list_assets` takes no metrics or favorites
+each row. While usage metrics is off the metrics and favorites tools answer that they are not enabled (the
+deployment's `USAGEMETRICS` switch). A 403 on a favorites tool says the user's role came from an older
+permission template and names what the administrator must add. `list_assets` takes no metrics or favorites
 parameters yet.
 
 Zip downloads: `list_zip_downloads`, `get_zip_download`. A zip download is a server-side job that archives part or
@@ -1008,55 +1009,55 @@ deletion is written to the audit trail as `schema_deleted`.
 
 ## Security notes
 
--   Authorization is exactly your vamscli user's VAMS permissions (RBAC/ABAC). In remote mode it is
-    exactly the permissions of the user whose token the request carries: the server never decides a
-    permission, and the VAMS API's authorizer and Casbin policy check every call.
--   Remote mode: the server verifies every token itself, accepts only tokens issued to the clients in
-    its auth configuration (not the web application's client), sends each token on only to the VAMS
-    API in that configuration for the same request (by design it forwards the token rather than
-    exchanging it; see the Remote MCP Server page), never reads a profile, never logs or
-    returns a token, and writes no CLI request log (one process serves many users). It logs one line
-    per request and per tool call: user, client, tool, outcome and duration. Bind beyond `127.0.0.1`
-    only inside a container or private network behind an HTTPS front end, and keep the write and
-    destructive tool sets off unless they are needed.
--   Writes and destructive tools are **off by default**. Keep destructive tools
-    out of `autoApprove`.
--   `generate_download_url` and `generate_download_urls_bulk` return presigned Amazon S3 URLs
-    (one per requested file for the bulk tool), each a bearer credential: it
-    needs no further authentication and anyone holding it can download the
-    object until it expires: at most `app.authProvider.presignedUrlTimeoutSeconds`
-    (24 hours by default), sooner if the credentials that signed it expire first.
-    Because they are returned as tool output they also land in
-    the host's conversation log and telemetry, so neither tool is in the
-    `autoApprove` sample above. Where a URL can be used is bounded only by the
-    deployment's `app.assetBuckets.presignedUrlNetworkRestrictions`, which is
-    unset by default.
--   `get_api_key`, `get_user_api_key`, `list_api_keys`, `list_user_api_keys`, and
-    `list_subscriptions` are reads, but they return credential inventory and user
-    identifiers respectively — API key names and the users they act as, or the
-    caller's own user ID and the assets whose notifications it receives. None
-    returns a usable credential, and all are bound by the caller's own route
-    permissions, but their output lands in the host's conversation log like any
-    other, so they are deliberately absent from the `autoApprove` sample above.
--   `create_api_key` and `create_user_api_key` (write tier) return a real
-    credential: the one-time key VALUE, a bearer token carrying every permission
-    of the user it acts as. It is returned as tool output, so it is recorded
-    wherever the host records tool output. Never place either in `autoApprove`,
-    and treat a transcript that contains one as holding a live secret until the
-    key is disabled (`update_api_key` / `update_user_api_key` with
-    `is_active=False`, reversible) or deleted (`delete_api_key` /
-    `delete_user_api_key`, permanent). The administrative create can mint a key
-    acting as any user the caller's role may name — it is only as safe as the
-    caller's own API-key route permissions.
--   The server persists nothing; revoking access is just `vamscli auth logout`
-    (or letting your session expire).
--   Every tool carries MCP annotations matching its gate: reads are `readOnlyHint: true`, writes
-    `readOnlyHint: false` with `destructiveHint: false`, destructive tools `destructiveHint: true`,
-    and the tools that start, stop or extend billed compute `openWorldHint: true`. The hints are
-    advice to the client, not a control. The presigned-URL tools above are reads, so they carry
-    `readOnlyHint: true`: a client set to approve every read-only tool automatically approves them
-    too, so keep that setting off where a URL in the transcript matters, and rely on the
-    `autoApprove` list instead.
+- Authorization is exactly your vamscli user's VAMS permissions (RBAC/ABAC). In remote mode it is
+  exactly the permissions of the user whose token the request carries: the server never decides a
+  permission, and the VAMS API's authorizer and Casbin policy check every call.
+- Remote mode: the server verifies every token itself, accepts only tokens issued to the clients in
+  its auth configuration (not the web application's client), sends each token on only to the VAMS
+  API in that configuration for the same request (by design it forwards the token rather than
+  exchanging it; see the Remote MCP Server page), never reads a profile, never logs or
+  returns a token, and writes no CLI request log (one process serves many users). It logs one line
+  per request and per tool call: user, client, tool, outcome and duration. Bind beyond `127.0.0.1`
+  only inside a container or private network behind an HTTPS front end, and keep the write and
+  destructive tool sets off unless they are needed.
+- Writes and destructive tools are **off by default**. Keep destructive tools
+  out of `autoApprove`.
+- `generate_download_url` and `generate_download_urls_bulk` return presigned Amazon S3 URLs
+  (one per requested file for the bulk tool), each a bearer credential: it
+  needs no further authentication and anyone holding it can download the
+  object until it expires: at most `app.authProvider.presignedUrlTimeoutSeconds`
+  (24 hours by default), sooner if the credentials that signed it expire first.
+  Because they are returned as tool output they also land in
+  the host's conversation log and telemetry, so neither tool is in the
+  `autoApprove` sample above. Where a URL can be used is bounded only by the
+  deployment's `app.assetBuckets.presignedUrlNetworkRestrictions`, which is
+  unset by default.
+- `get_api_key`, `get_user_api_key`, `list_api_keys`, `list_user_api_keys`, and
+  `list_subscriptions` are reads, but they return credential inventory and user
+  identifiers respectively — API key names and the users they act as, or the
+  caller's own user ID and the assets whose notifications it receives. None
+  returns a usable credential, and all are bound by the caller's own route
+  permissions, but their output lands in the host's conversation log like any
+  other, so they are deliberately absent from the `autoApprove` sample above.
+- `create_api_key` and `create_user_api_key` (write tier) return a real
+  credential: the one-time key VALUE, a bearer token carrying every permission
+  of the user it acts as. It is returned as tool output, so it is recorded
+  wherever the host records tool output. Never place either in `autoApprove`,
+  and treat a transcript that contains one as holding a live secret until the
+  key is disabled (`update_api_key` / `update_user_api_key` with
+  `is_active=False`, reversible) or deleted (`delete_api_key` /
+  `delete_user_api_key`, permanent). The administrative create can mint a key
+  acting as any user the caller's role may name — it is only as safe as the
+  caller's own API-key route permissions.
+- The server persists nothing; revoking access is just `vamscli auth logout`
+  (or letting your session expire).
+- Every tool carries MCP annotations matching its gate: reads are `readOnlyHint: true`, writes
+  `readOnlyHint: false` with `destructiveHint: false`, destructive tools `destructiveHint: true`,
+  and the tools that start, stop or extend billed compute `openWorldHint: true`. The hints are
+  advice to the client, not a control. The presigned-URL tools above are reads, so they carry
+  `readOnlyHint: true`: a client set to approve every read-only tool automatically approves them
+  too, so keep that setting off where a URL in the transcript matters, and rely on the
+  `autoApprove` list instead.
 
 ## Add-on tools
 
@@ -1436,23 +1437,23 @@ status, or a build whose stack cannot be found, is refused (409).
 
 #### Security notes
 
--   `get_edh_workstation_connect` (write tier, for this reason) returns a DCV
-    `connectionUrl` carrying a session auth token: anyone holding it can open that
-    desktop until the token expires, and it needs no further authentication. It is
-    returned as tool output, so it lands in the host's conversation log and
-    telemetry — the same exposure as the presigned-URL tools, which is why it is
-    absent from the `autoApprove` addition above. Relay it to the user once; do not
-    repeat it. Each call makes EDH issue at most one connection token per request
-    EDH answers, for that desktop; VAMS repeats a read once after a transport
-    failure or a gateway error, which can make a second. `list_edh_workstations`
-    and `get_edh_workstation` make EDH issue none.
--   No tool returns the desktop sign-in of an EDH workstation: a Windows desktop's
-    password is a credential for the desktop, so VAMS shows it to the owner only in
-    the web app and with `vamscli edh workstation connect --show-sign-in`. The EDH
-    workstation tools pass their `session_id` through vamscli's client, which
-    refuses, before any request, an id that is not a single path segment and
-    any request path with an empty, `.` or `..` segment, so no workstation id
-    can address the sign-in route.
+- `get_edh_workstation_connect` (write tier, for this reason) returns a DCV
+  `connectionUrl` carrying a session auth token: anyone holding it can open that
+  desktop until the token expires, and it needs no further authentication. It is
+  returned as tool output, so it lands in the host's conversation log and
+  telemetry — the same exposure as the presigned-URL tools, which is why it is
+  absent from the `autoApprove` addition above. Relay it to the user once; do not
+  repeat it. Each call makes EDH issue at most one connection token per request
+  EDH answers, for that desktop; VAMS repeats a read once after a transport
+  failure or a gateway error, which can make a second. `list_edh_workstations`
+  and `get_edh_workstation` make EDH issue none.
+- No tool returns the desktop sign-in of an EDH workstation: a Windows desktop's
+  password is a credential for the desktop, so VAMS shows it to the owner only in
+  the web app and with `vamscli edh workstation connect --show-sign-in`. The EDH
+  workstation tools pass their `session_id` through vamscli's client, which
+  refuses, before any request, an id that is not a single path segment and
+  any request path with an empty, `.` or `..` segment, so no workstation id
+  can address the sign-in route.
 
 ## Adding tools in a fork
 
@@ -1489,17 +1490,17 @@ def register_custom_tools(mcp, client, config, tool_result) -> None:
             return client.api.create_custom_widget(database_id, name)
 ```
 
--   Gate write tools on `config.enable_writes` and destructive tools on
-    `config.enable_destructive`, as the upstream tools are; the `VAMS_ENABLE_*`
-    variables then govern them too.
--   `client.api` is the `vamscli` `APIClient`, which inherits the fork's methods from
-    `vamscli/utils/custom_api_client.py`, so a custom tool calls the fork's API
-    through the same authentication and retry path as the upstream tools, and
-    `client.paginate` follows `NextToken` with the same bounds as the upstream list tools.
--   Prefix tool names with `custom_` so a later upstream tool does not collide with
-    one of yours, and list your tools (and any `autoApprove` choice) in your own
-    documentation. A tool whose name an upstream tool already uses is not registered:
-    the server keeps the upstream tool and logs `Tool already exists: <name>`.
+- Gate write tools on `config.enable_writes` and destructive tools on
+  `config.enable_destructive`, as the upstream tools are; the `VAMS_ENABLE_*`
+  variables then govern them too.
+- `client.api` is the `vamscli` `APIClient`, which inherits the fork's methods from
+  `vamscli/utils/custom_api_client.py`, so a custom tool calls the fork's API
+  through the same authentication and retry path as the upstream tools, and
+  `client.paginate` follows `NextToken` with the same bounds as the upstream list tools.
+- Prefix tool names with `custom_` so a later upstream tool does not collide with
+  one of yours, and list your tools (and any `autoApprove` choice) in your own
+  documentation. A tool whose name an upstream tool already uses is not registered:
+  the server keeps the upstream tool and logs `Tool already exists: <name>`.
 
 The "Extending VAMS in a fork" developer guide has the end-to-end example.
 

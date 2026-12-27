@@ -274,8 +274,9 @@ asymmetry other callers rely on):
     Favorites exist only while the USAGEMETRICS switch is on: the three favorites tools run
     `_require_favorites()` first and map the API's 404 (`FavoritesDisabledError`, whose own text names a CLI
     step) to `FAVORITES_DISABLED_MESSAGE` through `_favorites_call()`, so the answer never tells the agent to
-    run a command (Rule 14). The metrics reads deploy either way and read zero while the switch is off, so
-    they have no pre-flight. `list_databases` and `list_asset_files` take `include_metrics`; the asset list
+    run a command (Rule 14). The metrics reads answer 404 while the switch is off, so they have the same
+    pre-flight (`_require_usage_metrics`) and map the API's "Not found" to `USAGE_METRICS_DISABLED_MESSAGE` through
+    `_metrics_call()`. A 403 on a favorites call answers `FAVORITES_ROLE_MESSAGE` (an older role template; no CLI step). `list_databases` and `list_asset_files` take `include_metrics`; the asset list
     does not take `favorites_only` or `include_metrics` yet (it needs the asset list API change), and a test
     pins that absence (Rule 9). The favorites route pages on `maxItems` (at most 100) and the file metrics
     route on `pageSize` (at most 1000): their `fetch_page` callables rename and clamp the page size.

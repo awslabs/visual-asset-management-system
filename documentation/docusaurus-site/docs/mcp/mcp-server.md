@@ -163,12 +163,12 @@ Clients ask before each tool call unless the tool is on an approval list. The re
 
 Keep these tools off the list:
 
--   `generate_download_url` and `generate_download_urls_bulk` return presigned Amazon S3 URLs. Each URL is a bearer credential: anyone holding it can download the file until it expires (24 hours by default), and it is stored wherever the client keeps its conversation log.
--   `get_api_key`, `get_user_api_key`, `list_api_keys` and `list_user_api_keys` return API key inventory: key names and the users they act as. `list_subscriptions` returns the caller's own user ID and the assets whose notifications it receives. None of these returns a usable credential, but their output is stored wherever the client keeps its conversation log, so they stay off the list.
--   `search_nlp` changes nothing, but every call embeds the query with Amazon Bedrock and is billed.
--   `get_zip_download_url` returns a presigned URL to a whole Download as Zip archive, a bearer credential like the file download URLs.
--   The four audit tools (`vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`). A search starts a billable Amazon CloudWatch Logs Insights query, and audit records may be sensitive.
--   Every write and destructive tool, and above all the tools that start, stop or extend billed compute (`execute_workflow`, `rerun_execution`, `abort_execution`, `create_zip_download`, `cancel_zip_download`). `create_api_key` and `create_user_api_key` return a usable API key.
+- `generate_download_url` and `generate_download_urls_bulk` return presigned Amazon S3 URLs. Each URL is a bearer credential: anyone holding it can download the file until it expires (24 hours by default), and it is stored wherever the client keeps its conversation log.
+- `get_api_key`, `get_user_api_key`, `list_api_keys` and `list_user_api_keys` return API key inventory: key names and the users they act as. `list_subscriptions` returns the caller's own user ID and the assets whose notifications it receives. None of these returns a usable credential, but their output is stored wherever the client keeps its conversation log, so they stay off the list.
+- `search_nlp` changes nothing, but every call embeds the query with Amazon Bedrock and is billed.
+- `get_zip_download_url` returns a presigned URL to a whole Download as Zip archive, a bearer credential like the file download URLs.
+- The four audit tools (`vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`). A search starts a billable Amazon CloudWatch Logs Insights query, and audit records may be sensitive.
+- Every write and destructive tool, and above all the tools that start, stop or extend billed compute (`execute_workflow`, `rerun_execution`, `abort_execution`, `create_zip_download`, `cancel_zip_download`). `create_api_key` and `create_user_api_key` return a usable API key.
 
 :::warning[Approval by hint]
 Every tool carries MCP annotations (see [Tool tiers and annotations](#tool-tiers-and-annotations)). The file download URL tools (`generate_download_url`, `generate_download_urls_bulk`) change nothing, so they are marked read-only, and a client set to approve every read-only tool automatically would approve them too. `get_zip_download_url` is a write-tier tool. Use an explicit approval list instead.
@@ -203,12 +203,12 @@ File uploads, sync, and user, role and constraint administration have no tools. 
 
 Five tools cover the caller's own favorites and the usage counters of assets and files. They work only for the signed-in user, and the VAMS API decides what each call may read or change.
 
--   `list_favorites` lists the caller's favorite assets (`database_id` narrows, `include_metrics` adds each asset's counters) and pages like the other lists (`max_items`, `starting_token`, `NextToken`). Assets the caller can no longer read are left out.
--   `favorite_asset` and `unfavorite_asset` add or remove one favorite (write tier). Both are idempotent: `changed` is false when nothing needed to change. Adding is refused at the per-user favorites limit and for an asset the caller cannot read. Removing works for an asset the caller can no longer read.
--   `get_asset_metrics` reads an asset's counters (`dl` for downloads, `dlViewer` for viewer reads): `count`, `fileCount`, `lastAt`, and `lastBy` only for a caller who may edit the asset. `list_file_metrics` lists the same counters per file, with an optional `prefix`. A row can outlive its file.
--   `list_databases` and `list_asset_files` take `include_metrics` to add a `metrics` field to each row.
+- `list_favorites` lists the caller's favorite assets (`database_id` narrows, `include_metrics` adds each asset's counters) and pages like the other lists (`max_items`, `starting_token`, `NextToken`). Assets the caller can no longer read are left out.
+- `favorite_asset` and `unfavorite_asset` add or remove one favorite (write tier). Both are idempotent: `changed` is false when nothing needed to change. Adding is refused at the per-user favorites limit and for an asset the caller cannot read. Removing works for an asset the caller can no longer read.
+- `get_asset_metrics` reads an asset's counters (`dl` for downloads, `dlViewer` for viewer reads): `count`, `fileCount`, `lastAt`, and `lastBy` only for a caller who may edit the asset. `list_file_metrics` lists the same counters per file, with an optional `prefix`. A row can outlive its file.
+- `list_databases` and `list_asset_files` take `include_metrics` to add a `metrics` field to each row.
 
-Counters are statistics, not an audit trail, and read zero while usage metrics is off. Favorites exist only while the deployment's usage metrics switch (`app.usageMetrics.enabled`) is on; the favorites tools then answer that favorites are not enabled. The server reads the deployment's feature list when you sign in, so sign in again and restart the server after the setting changes.
+Counters are statistics, not an audit trail. The metrics and favorites tools exist only while the deployment's usage metrics switch (`app.usageMetrics.enabled`) is on; with it off they answer that usage metrics or favorites are not enabled. A `403` on a favorites tool means the user's role was built from a permission template older than the favorites feature (it can mark a favorite but not list or remove one); the answer tells the agent to ask the VAMS administrator for the favorites permissions or a re-import of the current role template. The server reads the deployment's feature list when you sign in, so sign in again and restart the server after the setting changes.
 
 ### Pipeline and workflow write tools
 
@@ -314,15 +314,15 @@ The server starts even when the profile is not set up or nobody is signed in. Ev
 
 ### What changes
 
--   **Usage instructions.** The server sends the client a short guide when it connects: how VAMS identifies assets and files, where to start, and what a bounded result means.
--   **Tool descriptions** are rewritten for agents and are shorter. No tool is renamed or removed and returned JSON is unchanged. Nine tools gain optional parameters: `include_archived` on `get_asset_links`, `get_asset_metadata`, `get_asset_version`, `list_asset_comments`, `list_asset_files`, `list_asset_version_comments` and `list_asset_versions`, and `exclude_status` and `include_system` on `list_executions` and `list_workflow_executions`.
--   **Titles and annotations** on every tool, and **structured output** for the most-used reads.
--   **Signed-out start.** In 2.6.x the server exited at start when nobody was signed in, so the client showed no tools. It now starts, and `vams_status` reports the state.
--   **New tools.** `vams_status`; `list_features`, `get_file_info`, `get_file_metadata`, `get_asset_link_metadata` and `export_asset` (read); `move_file`, `copy_file`, `create_asset_link`, `set_file_metadata`, `set_primary_file`, `revert_file_version` and the tag and tag-type create and update tools (write); `archive_file`, `unarchive_file`, `delete_file`, `delete_asset_link`, `delete_asset_metadata`, `delete_tag` and `delete_tag_type` (destructive); the compliance tools for schemas, bindings, evaluations, quarantine and exceptions, cascades and the audit trail; the Download as Zip tools (`create_zip_download`, `list_zip_downloads`, `get_zip_download`, `get_zip_download_url`, `cancel_zip_download` and `delete_zip_download`); and `get_execution_results` and `page_execution_detail_files`, which page an execution's results and files. See [Tools](#tools).
--   **Tool sets.** `VAMS_MCP_TOOLSETS` selects fewer tools. The default, `all`, keeps every tool. See [Tool sets](#tool-sets).
--   **Remote hosting.** The server can run as a remote server for clients that connect over HTTP. See [Remote MCP Server](remote-mcp-server.md).
--   **Minimum versions.** The server requires `mcp` 1.10.0 or later and `pydantic` 2.11 or later.
--   **A longer auto-approval list.** See [Auto-approval](#auto-approval).
+- **Usage instructions.** The server sends the client a short guide when it connects: how VAMS identifies assets and files, where to start, and what a bounded result means.
+- **Tool descriptions** are rewritten for agents and are shorter. No tool is renamed or removed and returned JSON is unchanged. Nine tools gain optional parameters: `include_archived` on `get_asset_links`, `get_asset_metadata`, `get_asset_version`, `list_asset_comments`, `list_asset_files`, `list_asset_version_comments` and `list_asset_versions`, and `exclude_status` and `include_system` on `list_executions` and `list_workflow_executions`.
+- **Titles and annotations** on every tool, and **structured output** for the most-used reads.
+- **Signed-out start.** In 2.6.x the server exited at start when nobody was signed in, so the client showed no tools. It now starts, and `vams_status` reports the state.
+- **New tools.** `vams_status`; `list_features`, `get_file_info`, `get_file_metadata`, `get_asset_link_metadata` and `export_asset` (read); `move_file`, `copy_file`, `create_asset_link`, `set_file_metadata`, `set_primary_file`, `revert_file_version` and the tag and tag-type create and update tools (write); `archive_file`, `unarchive_file`, `delete_file`, `delete_asset_link`, `delete_asset_metadata`, `delete_tag` and `delete_tag_type` (destructive); the compliance tools for schemas, bindings, evaluations, quarantine and exceptions, cascades and the audit trail; the Download as Zip tools (`create_zip_download`, `list_zip_downloads`, `get_zip_download`, `get_zip_download_url`, `cancel_zip_download` and `delete_zip_download`); and `get_execution_results` and `page_execution_detail_files`, which page an execution's results and files. See [Tools](#tools).
+- **Tool sets.** `VAMS_MCP_TOOLSETS` selects fewer tools. The default, `all`, keeps every tool. See [Tool sets](#tool-sets).
+- **Remote hosting.** The server can run as a remote server for clients that connect over HTTP. See [Remote MCP Server](remote-mcp-server.md).
+- **Minimum versions.** The server requires `mcp` 1.10.0 or later and `pydantic` 2.11 or later.
+- **A longer auto-approval list.** See [Auto-approval](#auto-approval).
 
 ### Upgrade steps
 
@@ -377,8 +377,8 @@ This page covers the server as a local process that the client starts over stdio
 
 ## Related topics
 
--   [Remote MCP Server](remote-mcp-server.md) is the self-hosting recipe for remote MCP clients.
--   [Automating VAMS](../user-guide/automating-vams.md) compares the MCP server, the CLI and the REST API.
--   [Agentic Development](../developer/agentic-development.md#vams-mcp-server) covers how the server is built and how to maintain its tools.
--   [API Keys](../user-guide/api-keys.md) covers creating a key to sign the CLI in with.
--   The package README, `tools/VamsMCP/README.md`, lists every tool with its parameters.
+- [Remote MCP Server](remote-mcp-server.md) is the self-hosting recipe for remote MCP clients.
+- [Automating VAMS](../user-guide/automating-vams.md) compares the MCP server, the CLI and the REST API.
+- [Agentic Development](../developer/agentic-development.md#vams-mcp-server) covers how the server is built and how to maintain its tools.
+- [API Keys](../user-guide/api-keys.md) covers creating a key to sign the CLI in with.
+- The package README, `tools/VamsMCP/README.md`, lists every tool with its parameters.

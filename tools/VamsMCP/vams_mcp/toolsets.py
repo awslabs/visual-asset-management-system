@@ -53,8 +53,8 @@ CONSUMER: FrozenSet[str] = frozenset(
         "get_search_fields",
         "find_and_summarize",
         "list_asset_files",
-        # Usage metrics and the caller's own favorites: reads. The metrics reads deploy with or
-        # without the USAGEMETRICS switch; list_favorites answers a plain error while it is off.
+        # Usage metrics and the caller's own favorites: reads. All three answer a plain error while
+        # the USAGEMETRICS switch is off.
         "list_favorites",
         "get_asset_metrics",
         "list_file_metrics",

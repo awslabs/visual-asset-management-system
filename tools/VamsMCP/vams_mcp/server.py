@@ -77,7 +77,9 @@ from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.constants import FEATURE_USAGEMETRICS  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
-from vamscli.utils.exceptions import FavoritesDisabledError, VamsCLIError, error_type_name  # noqa: E402
+from vamscli.utils.exceptions import (  # noqa: E402
+    FavoritesDisabledError, PermissionDeniedError, UsageMetricsDisabledError, VamsCLIError, error_type_name,
+)  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -212,11 +214,21 @@ def _require_audit_search() -> None:
     if CLIENT.feature_switches()["has_feature_switches"]:
         CLIENT.require_feature(FEATURE_AUDITLOGSEARCH, AUDIT_SEARCH_DISABLED_MESSAGE)
 
-# Favorites exist only while the deployment's usage metrics switch (USAGEMETRICS) is on; the metrics
-# reads deploy either way and read zero while it is off. The message names no CLI step (Rule 14).
+# Favorites and the metrics routes exist only while the deployment's usage metrics switch (USAGEMETRICS)
+# is on; with it off the routes answer 404. The messages name no CLI step (Rule 14).
 FAVORITES_DISABLED_MESSAGE = (
     "Favorites are not enabled on this deployment (the USAGEMETRICS feature switch is off). Tell the "
     "user to ask their VAMS administrator whether usage metrics is turned on."
+)
+USAGE_METRICS_DISABLED_MESSAGE = (
+    "Usage metrics are not enabled on this deployment (the USAGEMETRICS feature switch is off). Tell the "
+    "user to ask their VAMS administrator whether usage metrics is turned on."
+)
+FAVORITES_ROLE_MESSAGE = (
+    "The user's role does not allow this favorites action (HTTP 403). A role built from a permission "
+    "template older than the favorites feature can mark a favorite but cannot list favorites or remove one. "
+    "Tell the user to ask their VAMS administrator to add the favorites permissions to the role or to import "
+    "the current role template again; a change takes effect within about a minute."
 )
 
 
@@ -227,6 +239,22 @@ def _require_favorites() -> None:
         CLIENT.require_feature(FEATURE_USAGEMETRICS, FAVORITES_DISABLED_MESSAGE)
 
 
+def _require_usage_metrics() -> None:
+    """Pre-flight of the usage metrics read tools: the feature list must carry USAGEMETRICS (the routes
+    answer 404 with the switch off). An unread snapshot is let through so the API answers."""
+    if CLIENT.feature_switches()["has_feature_switches"]:
+        CLIENT.require_feature(FEATURE_USAGEMETRICS, USAGE_METRICS_DISABLED_MESSAGE)
+
+
+def _metrics_call(call: Callable[[], Any]) -> Any:
+    """Run a metrics API call; a 404 "Not found" (the switch is off and the profile's snapshot is stale)
+    answers the same sentence as the pre-flight."""
+    try:
+        return call()
+    except UsageMetricsDisabledError as exc:
+        raise FeatureDisabledError(USAGE_METRICS_DISABLED_MESSAGE) from exc
+
+
 def _favorites_call(call: Callable[[], Any]) -> Any:
     """Run a favorites API call; a 404 that means favorites are off (the profile's snapshot can be
     stale) answers the same sentence as the pre-flight instead of the CLI's sign-in advice."""
@@ -234,6 +262,9 @@ def _favorites_call(call: Callable[[], Any]) -> Any:
         return call()
     except FavoritesDisabledError as exc:
         raise FeatureDisabledError(FAVORITES_DISABLED_MESSAGE) from exc
+    except PermissionDeniedError as exc:
+        # The role lacks the favorites grant: say what to ask for, not the CLI's step.
+        raise PermissionDeniedError(FAVORITES_ROLE_MESSAGE) from exc
 
 # Tool name -> whether it carries readOnlyHint (a tool without annotations counts as not read-only).
 _READ_ONLY_TOOLS: Dict[str, bool] = {}
@@ -2463,9 +2494,10 @@ def list_favorites(
 @tool_result
 def get_asset_metrics(database_id: str, asset_id: str) -> results.AssetMetrics:
     """Use to read how often an asset was downloaded or viewed: `metrics` by id (dl, dlViewer): count,
-    fileCount, lastAt, and lastBy for editors. Statistics, not an audit trail; zero while usage
-    metrics is off."""
-    return CLIENT.api.get_asset_metrics(database_id, asset_id)
+    fileCount, lastAt, and lastBy for editors. Statistics, not an audit trail; with usage
+    metrics off an error says so."""
+    _require_usage_metrics()
+    return _metrics_call(lambda: CLIENT.api.get_asset_metrics(database_id, asset_id))
 
 
 @mcp.tool(title="List file usage metrics", annotations=READ)
@@ -2488,8 +2520,9 @@ def list_file_metrics(
             query["startingToken"] = params["startingToken"]
         if prefix:
             query["prefix"] = prefix
-        return CLIENT.api.list_asset_file_metrics(database_id, asset_id, query)
+        return _metrics_call(lambda: CLIENT.api.list_asset_file_metrics(database_id, asset_id, query))
 
+    _require_usage_metrics()
     return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
 
 

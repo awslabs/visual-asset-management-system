@@ -221,13 +221,44 @@ def test_a_404_from_the_api_while_the_snapshot_says_on_gives_the_same_message(re
     assert "vamscli" not in out["error"]
 
 
-def test_the_metrics_reads_do_not_check_the_switch(monkeypatch):
+def test_the_metrics_reads_stop_before_any_request_when_the_switch_is_off(monkeypatch):
     client = _client(server_module, on=False)
+    monkeypatch.setattr(server_module, "CLIENT", client)
+    for out in (server_module.get_asset_metrics("d", "a"), server_module.list_file_metrics("d", "a")):
+        assert out["error_type"] == "FeatureDisabledError"
+        assert "USAGEMETRICS" in out["error"] and "vamscli" not in out["error"]
+    client.api.get_asset_metrics.assert_not_called()
+    client.api.list_asset_file_metrics.assert_not_called()
+
+
+def test_the_metrics_reads_work_when_the_switch_is_on(monkeypatch):
+    client = _client(server_module, on=True)
     client.api.get_asset_metrics.return_value = {"databaseId": "d", "assetId": "a", "metrics": {}}
     client.api.list_asset_file_metrics.return_value = {"Items": []}
     monkeypatch.setattr(server_module, "CLIENT", client)
     assert "error" not in server_module.get_asset_metrics("d", "a")
     assert "error" not in server_module.list_file_metrics("d", "a")
+
+
+@pytest.mark.parametrize("tool, method, args", [("get_asset_metrics", "get_asset_metrics", ("d", "a")),
+                                                ("list_file_metrics", "list_asset_file_metrics", ("d", "a"))])
+def test_a_metrics_404_with_a_stale_snapshot_gives_the_plain_message(reads, tool, method, args):
+    from vamscli.utils.exceptions import UsageMetricsDisabledError
+    getattr(reads.api, method).side_effect = UsageMetricsDisabledError("run 'vamscli auth login'")
+    out = getattr(server_module, tool)(*args)
+    assert out["error_type"] == "FeatureDisabledError"
+    assert out["error"] == server_module.USAGE_METRICS_DISABLED_MESSAGE
+    assert "vamscli" not in out["error"]
+
+
+@pytest.mark.parametrize("method, call", [("list_favorites", lambda m: m.list_favorites())])
+def test_a_403_on_the_favorites_list_names_the_role_template_step(reads, method, call):
+    from vamscli.utils.exceptions import PermissionDeniedError
+    getattr(reads.api, method).side_effect = PermissionDeniedError("Access forbidden.")
+    out = call(server_module)
+    assert out["error_type"] == "PermissionDeniedError"
+    assert out["error"] == server_module.FAVORITES_ROLE_MESSAGE
+    assert "vamscli" not in out["error"]
 
 
 # --- Metrics reads ------------------------------------------------------------------
@@ -315,6 +346,16 @@ def test_a_route_404_with_a_stale_snapshot_gives_the_plain_message(gated, tool, 
     getattr(client.api, method).side_effect = FavoritesDisabledError("run 'vamscli auth login' to refresh")
     out = getattr(module, tool)("d", "a")
     assert out["error"] == module.FAVORITES_DISABLED_MESSAGE
+
+
+@pytest.mark.parametrize("tool, method", [("favorite_asset", "add_favorite"), ("unfavorite_asset", "remove_favorite")])
+def test_a_403_on_a_favorite_write_names_the_role_template_step(gated, tool, method):
+    from vamscli.utils.exceptions import PermissionDeniedError
+    module, client = gated
+    getattr(client.api, method).side_effect = PermissionDeniedError("Access forbidden.")
+    out = getattr(module, tool)("d", "a")
+    assert out["error_type"] == "PermissionDeniedError"
+    assert out["error"] == module.FAVORITES_ROLE_MESSAGE
 
 
 def test_the_favorites_limit_is_returned_as_data(gated):
