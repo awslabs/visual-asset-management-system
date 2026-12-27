@@ -13,8 +13,9 @@
  *      duration, and the role must be able to describe/terminate the `.sync` job it submitted.
  *   3. Cosmos CodeBuild: each family's opt-in is scoped to that family, so a family left on the
  *      local Docker build never receives a CodeBuild-built ECR image.
- *   4. GPU job definitions leave NCCL_SOCKET_IFNAME unset, so NCCL picks the host interface itself
- *      under Batch's host network mode; the Cosmos Transfer job environment is pinned in full.
+ *   4. The GPU job definitions built in the table below leave NCCL_SOCKET_IFNAME unset, so NCCL picks
+ *      the host interface itself under Batch's host network mode; the Cosmos Transfer job environment
+ *      is pinned in full.
  */
 
 import * as fs from "fs";
@@ -343,8 +344,8 @@ describe.each([
 
     test("no Batch job definition fixes NCCL's socket interface", () => {
         // Batch runs EC2 jobs in host network mode, so the container sees the host's interfaces, and
-        // the ECS_AL2023_NVIDIA AMI does not name one eth0. A fixed NCCL_SOCKET_IFNAME left NCCL's
-        // bootstrap with no interface and failed a multi-GPU torchrun at its first collective (#3159).
+        // the ECS_AL2023_NVIDIA AMI does not name one eth0. A fixed NCCL_SOCKET_IFNAME that matches no
+        // host interface leaves NCCL's bootstrap with none.
         const jobDefinitions = Object.values(
             template.findResources("AWS::Batch::JobDefinition")
         ) as any[];
