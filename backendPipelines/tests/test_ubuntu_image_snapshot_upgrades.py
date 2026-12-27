@@ -38,7 +38,14 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PINNED_GLIBC = {
     "backendPipelines/simulation/isaacLabTraining/container/Dockerfile": ("noble", "2.39-0ubuntu8.13"),
     "backendPipelines/genAi/nvidia/gr00t/container/Dockerfile": ("jammy", "2.35-0ubuntu3.19"),
+    "backendPipelines/genAi/nvidia/cosmos/3/container/Dockerfile": ("noble", "2.39-0ubuntu8.13"),
+    "backendPipelines/genAi/nvidia/cosmos/predict/containerv2.5/Dockerfile": ("noble", "2.39-0ubuntu8.13"),
+    "backendPipelines/genAi/nvidia/cosmos/reason/container/Dockerfile": ("noble", "2.39-0ubuntu8.13"),
+    "backendPipelines/genAi/nvidia/cosmos/transfer/container/Dockerfile": ("noble", "2.39-0ubuntu8.13"),
 }
+
+# The Cosmos images build on the CUDA base pinned by digest: a re-pointed tag cannot change a rebuild.
+COSMOS_DOCKERFILES = sorted(r for r in PINNED_GLIBC if "/cosmos/" in r)
 
 SOURCES_FILE = "/tmp/vams-glibc-snapshot.list"
 ONLY_THE_SNAPSHOT = f"-o Dir::Etc::SourceList={SOURCES_FILE} -o Dir::Etc::SourceParts=-"
@@ -247,3 +254,9 @@ def test_no_other_instruction_changes_what_apt_reads_or_trusts(relative):
         found = [text for text in APT_SETUP if text in instruction]
         found += [name for name, pattern in apt_options.items() if pattern.search(instruction)]
         assert not found, f"{relative}: {found} in {instruction[:120]}"
+
+
+@pytest.mark.parametrize("relative", COSMOS_DOCKERFILES)
+def test_the_cosmos_base_image_is_pinned_by_digest(relative):
+    text = (REPO_ROOT / relative).read_text(encoding="utf-8")
+    assert re.search(r"^FROM nvidia/cuda:12\.8\.1-cudnn-devel-ubuntu24\.04@sha256:[0-9a-f]{64}$", text, re.MULTILINE)
