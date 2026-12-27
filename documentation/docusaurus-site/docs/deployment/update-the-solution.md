@@ -102,7 +102,7 @@ npx cdk diff
 :::warning[Default roles and constraints are rewritten when the seed content changes]
 The seeded authorization defaults are an exception to the "unchanged resources are left untouched" rule
 above. When a release or a configuration change changes the seed content, such as enabling an add-on that
-adds constraints or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
+adds constraints, turning `app.uploadSessions.enabled` on or off (the `/transfers` web route of `basicReadOnly`) or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
 defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
 that were deleted. This is intentional: read-only role constraints are added and adjusted between
 releases, and rewriting is how an existing deployment receives those changes without a migration step. A
