@@ -972,7 +972,7 @@ def list_databases(
 ) -> results.DatabasePage:
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
     assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones. include_metrics adds each
-    row's usage counters (`metrics`; `lastBy` only where the caller may edit).
+    row's usage counters (`metrics`; `lastBy` only where the caller may edit; null when unreadable, never zeros).
 
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
     Never report a count, or conclude something does not exist, from a truncated
@@ -1062,7 +1062,7 @@ def list_asset_files(
     include_metrics: bool = False,
 ) -> results.FilePage:
     """Use to see an asset's files and folders. Rows: fileName, relativePath (the file_key other tools
-    take), isFolder, size, versionId, isArchived. include_metrics adds each file's usage counters.
+    take), isFolder, size, versionId, isArchived. include_metrics adds each file's `metrics` (null when unreadable).
 
     BOUNDED: `truncated`: pass
     `NextToken` as `starting_token`. Never report a file count, or answer "file X is not

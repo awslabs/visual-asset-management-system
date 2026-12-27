@@ -168,10 +168,29 @@ def test_list_favorites_marks_a_bounded_walk_and_resumes(reads):
     assert reads.api.list_favorites.call_args.args[0]["startingToken"] == "resume"
 
 
-def test_the_page_size_is_clamped_to_the_route_limit(reads):
-    reads.api.list_favorites.return_value = {"Items": []}
-    server_module.list_favorites(max_items=5000)
-    assert reads.api.list_favorites.call_args.args[0]["maxItems"] <= server_module.FAVORITES_MAX_PAGE
+def test_the_page_size_is_clamped_to_the_route_limit(monkeypatch):
+    """VAMS_PAGE_SIZE may be up to 1000; the favorites route accepts at most 100 and refuses more."""
+    import dataclasses
+
+    config = dataclasses.replace(server_module.CONFIG, page_size=500)
+    client = _client(server_module)
+    client.config = config
+    client.api.list_favorites.return_value = {"Items": []}
+    monkeypatch.setattr(server_module, "CLIENT", client)
+    server_module.list_favorites()
+    assert client.api.list_favorites.call_args.args[0]["maxItems"] == server_module.FAVORITES_MAX_PAGE == 100
+
+
+def test_the_file_metrics_page_size_is_clamped_to_the_route_limit(monkeypatch):
+    import dataclasses
+
+    client = _client(server_module)
+    client.config = dataclasses.replace(server_module.CONFIG, page_size=5000)
+    client.api.list_asset_file_metrics.return_value = {"Items": []}
+    monkeypatch.setattr(server_module, "CLIENT", client)
+    server_module.list_file_metrics("d", "a")
+    query = client.api.list_asset_file_metrics.call_args.args[2]
+    assert query["pageSize"] == query["maxItems"] == server_module.FILE_METRICS_MAX_PAGE
 
 
 # --- Switch off -------------------------------------------------------------------
