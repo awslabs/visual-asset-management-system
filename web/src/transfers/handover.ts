@@ -78,3 +78,36 @@ export function sourcesForItem(item: TransferItem, chosen: File[]): FileSource[]
     }
     return sources;
 }
+
+/**
+ * Let the user pick a folder with the browser's directory picker (Chromium), and answer its files with
+ * the path under the folder set the way a folder chosen through an input sets it. Answers `undefined`
+ * when the browser has no directory picker (the caller uses its folder input), and an empty list when
+ * the user closed the picker.
+ */
+export async function pickFolderFiles(): Promise<File[] | undefined> {
+    const picker = (window as any).showDirectoryPicker;
+    if (typeof picker !== "function") return undefined;
+    let root: any;
+    try {
+        root = await picker.call(window, { mode: "read" });
+    } catch {
+        return [];
+    }
+    const files: File[] = [];
+    const walk = async (directory: any, prefix: string): Promise<void> => {
+        for await (const entry of directory.values()) {
+            if (entry.kind === "directory") {
+                await walk(entry, `${prefix}${entry.name}/`);
+            } else {
+                const file: File = await entry.getFile();
+                Object.defineProperty(file, "webkitRelativePath", {
+                    value: `${root.name}/${prefix}${entry.name}`,
+                });
+                files.push(file);
+            }
+        }
+    };
+    await walk(root, "");
+    return files;
+}

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { PartUploadError } from "./retry";
+import { PART_RETRY_WINDOW_MS, PartUploadError, RETRY_MAX_MS, RETRY_MIN_MS } from "./retry";
 import { PART, buildEngine, fakeServer, fileSource, until } from "./testHarness";
 
 const target = { databaseId: "db1", assetId: "a1" };
@@ -124,10 +124,18 @@ describe("TransferEngine retries", () => {
         expect(server.calls.filter((c) => c === "partUrls").length).toBeGreaterThanOrEqual(2);
     });
 
-    it("fails the file after five retries and offers Resume from the API flag", async () => {
+    it("keeps retrying a part for about three minutes on a fake clock, then fails the file", async () => {
         const server = fakeServer();
         let attempts = 0;
+        let clock = 1_000_000;
+        const waits: number[] = [];
         const { engine, store } = buildEngine(server, {
+            now: () => clock,
+            random: () => 0.5,
+            sleep: async (ms: number) => {
+                waits.push(ms);
+                clock += ms;
+            },
             putPart: async () => {
                 attempts += 1;
                 throw new PartUploadError("network", 0);
@@ -135,9 +143,37 @@ describe("TransferEngine retries", () => {
         });
         await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
         await until(() => itemOf(store).state === "failed", "failed");
-        expect(attempts).toBe(6); // the first try and five retries
+        const total = waits.reduce((a, b) => a + b, 0);
+        expect(total).toBeGreaterThanOrEqual(PART_RETRY_WINDOW_MS);
+        expect(total).toBeLessThan(PART_RETRY_WINDOW_MS + RETRY_MAX_MS);
+        expect(attempts).toBe(waits.length + 1);
+        expect(waits.every((w) => w >= RETRY_MIN_MS && w <= RETRY_MAX_MS)).toBe(true);
         expect(itemOf(store).files[0].state).toBe("failed");
         expect(itemOf(store).canResume).toBe(true);
+        expect(itemOf(store).message ?? "").not.toContain("Trying again");
+    });
+
+    it("shows the wait on the row while a part is retried", async () => {
+        const server = fakeServer();
+        let calls = 0;
+        const seen: string[] = [];
+        let store: any;
+        const built = buildEngine(server, {
+            putPart: async (url, body) => {
+                calls += 1;
+                if (calls === 1) throw new PartUploadError("network", 0);
+                seen.push(itemOf(store).message ?? "");
+                server.sent.push({ url, size: body.size });
+            },
+            sleep: async () => {
+                seen.push(`${itemOf(store).state}: ${itemOf(store).message}`);
+            },
+        });
+        store = built.store;
+        await built.engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(seen[0]).toMatch(/^retrying: A part did not go through\. Trying again in \d+ s\.$/);
+        expect(itemOf(store).message).toBeUndefined();
     });
 
     it("does not retry a request the server will always refuse", async () => {
@@ -974,5 +1010,204 @@ describe("TransferEngine trigger result of a completed session (O3)", () => {
         await settle(60);
         expect(itemOf(store).filesNotLaunchedByTriggers).toBeUndefined();
         expect(itemOf(store).state).toBe("succeeded");
+    });
+});
+
+describe("TransferEngine sessions held elsewhere (S2-M2)", () => {
+    const view = (over: Record<string, unknown> = {}) => ({
+        uploadId: "remote1",
+        status: "OPEN",
+        databaseId: "db1",
+        assetId: "a1",
+        createdAt: "2026-12-27T10:00:00Z",
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        fileCount: 2,
+        totalBytesDeclared: 300,
+        counters: { filesDone: 1 },
+        canResume: true,
+        canAbort: true,
+        ...over,
+    });
+    const rows = [
+        { fileId: "f1", relativeKey: "dir/a.bin", sizeBytes: 100, partCount: 1, state: "DONE" },
+        { fileId: "f2", relativeKey: "dir/b.bin", sizeBytes: 200, partCount: 1, state: "PENDING" },
+    ];
+
+    it("lists an open session this browser does not hold, from the API's flags only", async () => {
+        const server = fakeServer();
+        server.listed = [view({ canResume: false })];
+        const { engine, store, persistence } = buildEngine(server);
+        const markDirty = jest.spyOn(persistence, "markDirty");
+        await engine.discoverRemote();
+        const item = itemOf(store);
+        expect(item.remote).toEqual({ fileCount: 2, filesDone: 1, totalBytes: 300 });
+        expect(item.state).toBe("needsFiles");
+        expect(item.canResume).toBe(false);
+        expect(item.canAbort).toBe(true);
+        expect(markDirty).not.toHaveBeenCalled();
+        expect(store.getSnapshot().activeCount).toBe(0);
+        expect(store.getSnapshot().needsAttention).toBe(false);
+    });
+
+    it("does not list a session the browser already holds, and drops a row whose session left the list", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        server.listed = [view({ uploadId: "s1" }), view()];
+        await engine.discoverRemote();
+        expect(store.all().filter((i: any) => i.remote)).toHaveLength(1);
+        server.listed = [];
+        await engine.discoverRemote();
+        expect(store.all().filter((i: any) => i.remote)).toHaveLength(0);
+    });
+
+    it("shows nothing when the list is refused", async () => {
+        const server = fakeServer();
+        server.failNext.list = [Object.assign(new Error("no"), { status: 403 })];
+        const { engine, store } = buildEngine(server);
+        await engine.discoverRemote();
+        expect(store.all()).toHaveLength(0);
+    });
+
+    it("sends only the file the server lacks once the files are chosen", async () => {
+        const server = fakeServer();
+        server.listed = [view({ uploadId: "s1" })];
+        // The other client registered both files on the server.
+        const reg = await server.api.registerFiles("s1", [
+            { relativeKey: "dir/a.bin", sizeBytes: 100 },
+            { relativeKey: "dir/b.bin", sizeBytes: 200 },
+        ]);
+        server.fileStates[reg.files[0].fileId!] = "DONE";
+        server.listedFiles = rows.map((row, i) => ({ ...row, fileId: reg.files[i].fileId }));
+        const { engine, store } = buildEngine(server);
+        await engine.discoverRemote();
+        const id = itemOf(store).id;
+        const adopted = await engine.adoptRemote(id);
+        expect(adopted?.remote).toBeUndefined();
+        expect(adopted?.files.map((f: any) => f.state)).toEqual(["done", "pending"]);
+        // Only b.bin is chosen: a.bin is already on the server and needs no file.
+        engine.reselect(id, [fileSource("dir/b.bin", 200)]);
+        await until(() => itemOf(store).state === "succeeded" || server.sent.length > 0, "sent");
+        expect(server.sent).toHaveLength(1);
+    });
+
+    it("lists the files still missing by name", async () => {
+        const server = fakeServer();
+        server.listed = [view({ uploadId: "s1" })];
+        server.listedFiles = [
+            {
+                fileId: "f2",
+                relativeKey: "dir/b.bin",
+                sizeBytes: 200,
+                partCount: 1,
+                state: "PENDING",
+            },
+            {
+                fileId: "f3",
+                relativeKey: "dir/c.bin",
+                sizeBytes: 200,
+                partCount: 1,
+                state: "PENDING",
+            },
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.discoverRemote();
+        const id = itemOf(store).id;
+        await engine.adoptRemote(id);
+        engine.reselect(id, [fileSource("dir/b.bin", 200)]);
+        expect(itemOf(store).message).toContain("dir/c.bin");
+        expect(itemOf(store).state).toBe("needsFiles");
+    });
+
+    it("marks a chosen file of another size as changed, so only that file restarts", async () => {
+        const server = fakeServer();
+        server.listed = [view({ uploadId: "s1" })];
+        server.listedFiles = [rows[1]];
+        const { engine, store } = buildEngine(server);
+        await engine.discoverRemote();
+        const id = itemOf(store).id;
+        await engine.adoptRemote(id);
+        engine.reselect(id, [fileSource("dir/b.bin", 999)]);
+        await until(() => itemOf(store).files[0].changed === true, "changed");
+        expect(itemOf(store).files[0].state).toBe("failed");
+    });
+
+    it("cancels a session held elsewhere from its row", async () => {
+        const server = fakeServer();
+        server.listed = [view()];
+        const { engine, store } = buildEngine(server);
+        await engine.discoverRemote();
+        await engine.cancel(itemOf(store).id);
+        expect(server.calls).toContain("cancel");
+        expect(itemOf(store).state).toBe("cancelled");
+    });
+});
+
+describe("TransferEngine start again after expiry (S2-L10)", () => {
+    it("starts a new session for the same files when this tab still holds them", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        const item = itemOf(store);
+        item.state = "expired";
+        item.files[0].state = "pending";
+        expect(await engine.startAgain(item.id)).toBe("queued");
+        expect(server.calls.filter((c) => c === "create")).toHaveLength(2);
+        expect(store.all().find((i: any) => i.id === item.id)).toBeUndefined();
+    });
+
+    it("asks for the files when the tab no longer holds them", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        const item = itemOf(store);
+        item.state = "expired";
+        item.files[0].state = "pending";
+        (engine as any).sources.delete(item.id);
+        expect(await engine.startAgain(item.id)).toBe("needsFiles");
+        expect(await engine.startAgain(item.id, [fileSource("a.bin", 100)])).toBe("queued");
+    });
+});
+
+describe("TransferEngine answers of the session routes (R1-M1, R1-M3)", () => {
+    const conflict = (code: string) =>
+        Object.assign(new Error("conflict"), { status: 409, body: { code } });
+
+    it("creates again with a fresh id when the request id belongs to a closed session", async () => {
+        const server = fakeServer();
+        server.failNext.create = [conflict("CLIENT_REQUEST_ID_USED")];
+        const { engine, store } = buildEngine(server);
+        const result = await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        expect(result).toEqual({ kind: "queued", id: "item-2" });
+        expect(server.calls.filter((c) => c === "create")).toHaveLength(2);
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(store.all()).toHaveLength(1);
+    });
+
+    it("stops with a clear error when the request id is open with other settings", async () => {
+        const server = fakeServer();
+        server.failNext.create = [conflict("CLIENT_REQUEST_ID_CONFLICT")];
+        const { engine, store } = buildEngine(server);
+        await expect(
+            engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] })
+        ).rejects.toThrow(/already open/);
+        expect(server.calls.filter((c) => c === "create")).toHaveLength(1);
+        expect(store.all()).toHaveLength(0);
+    });
+
+    it("tells the user to try again in a minute when cancel meets a session that is finishing", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        const item = itemOf(store);
+        await until(() => item.state === "succeeded" || item.state === "finalizing", "end");
+        item.state = "paused";
+        item.canAbort = true;
+        server.failNext.cancel = [conflict("SESSION_COMPLETING")];
+        await engine.cancel(item.id);
+        expect(item.message).toBe("Finishing up: try again in a minute.");
+        expect(item.state).toBe("paused");
     });
 });

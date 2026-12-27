@@ -141,7 +141,7 @@ web/
                             #   tab's one scheduler for part PUTs, so surfaces hand files over and never PUT parts.
                             #   engine.ts (register, send, retry, pause, resume, finalize, re-select)  store.ts (snapshot
                             #   for useSyncExternalStore)  scheduler.ts (6 streams, AIMD 2-8)  retry.ts (full jitter 1-30 s,
-                            #   5 retries)  partUpload.ts (XHR PUT, byte progress)  crossTab.ts (Web Lock per item,
+                            #   retried for about 3 minutes per part)  partUpload.ts (XHR PUT, byte progress)  crossTab.ts (Web Lock per item,
                             #   BroadcastChannel stream ceiling)  persistence.ts (IndexedDB `vams-transfers`, per user,
                             #   state transitions only, no URLs or tokens, purged at expiry / user change / sign-out)
                             #   sessionApi.ts (/uploads/sessions calls with apiClient `pauseOnSignIn`)  handover.ts

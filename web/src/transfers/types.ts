@@ -84,6 +84,20 @@ export interface TransferItem {
     skipFailed?: boolean;
     /** From the API only: files of a completed session that its workflow triggers did not launch. */
     filesNotLaunchedByTriggers?: number;
+    /**
+     * Set on a row for an open session this browser does not hold (started in the CLI or in another
+     * browser). The numbers come from the API's session list. The row keeps no files until the user
+     * chooses them, and it is never stored in this browser until then.
+     */
+    remote?: RemoteSessionInfo;
+}
+
+/** What the API's session list says about a session this browser does not hold. */
+export interface RemoteSessionInfo {
+    fileCount: number;
+    /** Files the server already has (uploaded or done). */
+    filesDone: number;
+    totalBytes: number;
 }
 
 export interface TransferSnapshot {

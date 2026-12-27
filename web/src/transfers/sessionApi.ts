@@ -13,6 +13,7 @@ import {
     getUploadPartUrlsForFiles,
     getUploadSession,
     listUploadSessionFiles,
+    listUploadSessions,
     registerUploadFiles,
     skipUploadFile,
 } from "../services/UploadSessionService";
@@ -60,6 +61,8 @@ export function limitsFrom(response?: Partial<SessionLimits>): SessionLimits {
 export const sessionApi = {
     create: (body: Parameters<typeof createUploadSession>[0]) =>
         run(() => createUploadSession(body)),
+    list: (query?: Parameters<typeof listUploadSessions>[0]) =>
+        run(() => listUploadSessions(query)),
     get: (sessionId: string) => run(() => getUploadSession(sessionId)),
     registerFiles: (sessionId: string, files: Parameters<typeof registerUploadFiles>[1]) =>
         run(() => registerUploadFiles(sessionId, files)),

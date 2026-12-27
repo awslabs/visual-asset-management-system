@@ -49,6 +49,18 @@ export interface SessionView {
     canResume: boolean;
     canAbort: boolean;
     filesNotLaunchedByTriggers?: TriggerGapsView;
+    databaseId?: string;
+    assetId?: string;
+    completionMode?: UploadCompletionMode;
+    createdAt?: string;
+    totalBytesDeclared?: number;
+    /** File counts by state, when the session has any. */
+    counters?: {
+        filesUploaded?: number;
+        filesDone?: number;
+        filesFailed?: number;
+        filesSkipped?: number;
+    };
 }
 
 export interface RegisterResult {
@@ -148,6 +160,20 @@ export const createUploadSession = (body: {
 }) =>
     write<CreateSessionResponse>("The upload session could not be created", () =>
         apiClient.post("uploads/sessions", { body, ...OPTIONS })
+    );
+
+/** One page of the caller's own sessions, newest first. The caller follows `nextToken` until it is absent. */
+export const listUploadSessions = (query: { status?: string; nextToken?: string } = {}) =>
+    read<{ sessions: SessionView[]; nextToken?: string }>(
+        "The upload sessions could not be listed",
+        () =>
+            apiClient.get("uploads/sessions", {
+                ...OPTIONS,
+                queryStringParameters: {
+                    ...(query.status ? { status: query.status } : {}),
+                    ...(query.nextToken ? { nextToken: query.nextToken } : {}),
+                },
+            })
     );
 
 export const getUploadSession = (sessionId: string) =>

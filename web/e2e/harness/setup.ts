@@ -12,6 +12,7 @@ import {
     __installTransfersForTests,
     __setHandleStoreForTests,
     __setLoadStateForTests,
+    refreshRemoteSessions,
 } from "../../src/transfers";
 import { __setStorageBlockedForTests } from "../../src/transfers/db";
 import { HandleStore, MemoryHandleBackend } from "../../src/transfers/handleStore";
@@ -185,6 +186,12 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
     },
     handleCalls,
     handleRecords: () => handleBackend.records.size,
+    /** Sessions the server's list route answers with (started in the CLI or another browser), and their files. */
+    setRemote(sessions: any[], files?: any[]) {
+        server.listed = sessions;
+        server.listedFiles = files;
+    },
+    refreshRemote: () => refreshRemoteSessions(true),
     setStorageBlocked: __setStorageBlockedForTests,
     setLoadState: __setLoadStateForTests,
     states: () => built.store.all().map((item) => ({ id: item.id, state: item.state })),

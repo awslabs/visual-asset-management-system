@@ -10,6 +10,7 @@ import { matchesStored, TransferPersistence } from "./persistence";
 import type { PersistedItem } from "./persistence";
 import {
     MAX_PART_RETRIES,
+    PART_RETRY_WINDOW_MS,
     PartUploadError,
     fullJitterDelay,
     isRetryable,
@@ -17,7 +18,7 @@ import {
 } from "./retry";
 import type { StreamScheduler } from "./scheduler";
 import { limitsFrom } from "./sessionApi";
-import type { PartUrl, RegisterResult, SessionApi } from "./sessionApi";
+import type { PartUrl, RegisterResult, SessionApi, SessionView } from "./sessionApi";
 import type { TransferStore } from "./store";
 import {
     DEFAULT_LIMITS,
@@ -95,6 +96,12 @@ interface Part {
     url: string;
 }
 
+/** Pages of the session list read in one pass, so a long history never stalls a page. */
+const REMOTE_LIST_MAX_PAGES = 5;
+const REMOTE_ID_PREFIX = "remote-";
+const PANEL_NEW_UPLOAD_REFUSED =
+    "The server does not allow a new upload for this location. Ask an administrator.";
+
 class ChangedFileError extends Error {}
 
 /**
@@ -126,6 +133,24 @@ export function applyServerFileState(file: TransferFile, state: string | undefin
             return false;
     }
 }
+
+/** The note on a row that still lacks files: how many, and the first few by name. */
+function missingNote(missing: TransferFile[], total: number): string {
+    const names = missing.slice(0, 3).map((file) => file.relativeKey.replace(/^\/+/, ""));
+    const more = missing.length > names.length ? ` and ${missing.length - names.length} more` : "";
+    return `${missing.length} of ${total} files still need to be chosen again: ${names.join(
+        ", "
+    )}${more}.`;
+}
+
+function codeOf(error: unknown): string | undefined {
+    const code = (error as { body?: { code?: unknown } })?.body?.code;
+    return typeof code === "string" ? code : undefined;
+}
+
+const REQUEST_ID_CONFLICT_MESSAGE =
+    "An upload with these settings is already open for this location. Open Transfers to continue it.";
+const CANCEL_WHILE_COMPLETING_MESSAGE = "Finishing up: try again in a minute.";
 
 function assetKey(databaseId: string, assetId: string): string {
     return `${databaseId}/${assetId}`;
@@ -174,6 +199,9 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
  * pauses for offline and sign-in, resumes, and finalizes. It has no React in it. A surface hands files
  * over with `enqueue`; the panel reads the store.
  */
+/** Start of the note a row shows while a part waits to be sent again. */
+const RETRY_NOTE = "A part did not go through.";
+
 export class TransferEngine {
     private sources = new Map<string, Map<string, FileSource>>();
     private controllers = new Map<string, AbortController>();
@@ -217,7 +245,7 @@ export class TransferEngine {
         if (!this.deps.sessionsEnabled()) return { kind: "legacy", reason: "disabled" };
         if (this.refusedAssets.has(assetKey(request.databaseId, request.assetId)))
             return { kind: "legacy", reason: "denied" };
-        const id = this.newId();
+        let id = this.newId();
         const files: TransferFile[] = request.files.map((source) => ({
             relativeKey: source.relativeKey,
             sizeBytes: source.sizeBytes,
@@ -243,14 +271,37 @@ export class TransferEngine {
         this.sources.set(id, new Map(request.files.map((source) => [source.relativeKey, source])));
         let created;
         try {
-            created = await this.deps.api.create({
-                databaseId: item.databaseId,
-                assetId: item.assetId,
-                completionMode: item.completionMode,
-                clientRequestId: id,
-            });
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    created = await this.deps.api.create({
+                        databaseId: item.databaseId,
+                        assetId: item.assetId,
+                        completionMode: item.completionMode,
+                        clientRequestId: id,
+                    });
+                    break;
+                } catch (error) {
+                    // The id was used by a session that is no longer open: a new id is safe, once.
+                    if (
+                        attempt === 0 &&
+                        statusOf(error) === 409 &&
+                        codeOf(error) === "CLIENT_REQUEST_ID_USED"
+                    ) {
+                        const sources = this.sources.get(id)!;
+                        this.sources.delete(id);
+                        id = this.newId();
+                        item.id = id;
+                        this.sources.set(id, sources);
+                        continue;
+                    }
+                    throw error;
+                }
+            }
         } catch (error) {
             this.sources.delete(id);
+            if (statusOf(error) === 409 && codeOf(error) === "CLIENT_REQUEST_ID_CONFLICT") {
+                throw new Error(REQUEST_ID_CONFLICT_MESSAGE);
+            }
             const status = statusOf(error);
             if (status === 403 || status === 404) {
                 this.refusedAssets.add(assetKey(item.databaseId, item.assetId));
@@ -410,7 +461,10 @@ export class TransferEngine {
         } catch (error) {
             if (isSignIn(error)) this.setState(item, "signInRequired");
             else if ([403, 404].includes(statusOf(error))) this.denyAll(item, statusOf(error));
-            else {
+            else if (statusOf(error) === 409 && codeOf(error) === "SESSION_COMPLETING") {
+                item.message = CANCEL_WHILE_COMPLETING_MESSAGE;
+                this.deps.store.changed();
+            } else {
                 item.message = "The cancel did not go through. Try again.";
                 this.deps.store.changed();
             }
@@ -480,6 +534,164 @@ export class TransferEngine {
         return "queued";
     }
 
+    // ---- sessions held elsewhere -----------------------------------------------------------
+
+    /**
+     * List this user's open sessions that this browser does not hold (started in the CLI or in another
+     * browser) as rows that wait for files. The rows show only what the API's list says, including its
+     * `canResume` and `canAbort`; nothing is derived here. A refused or failed list shows nothing.
+     * Rows whose session is gone from the list are removed, and none is written to this browser's
+     * storage until the user chooses files for it.
+     */
+    async discoverRemote(): Promise<void> {
+        if (!this.deps.sessionsEnabled()) return;
+        const found = new Map<string, SessionView>();
+        try {
+            let token: string | undefined;
+            for (let page = 0; page < REMOTE_LIST_MAX_PAGES; page++) {
+                const answer = await this.deps.api.list({ status: "OPEN", nextToken: token });
+                for (const view of answer.sessions ?? []) {
+                    if (view.uploadId && view.status === "OPEN") found.set(view.uploadId, view);
+                }
+                token = answer.nextToken;
+                if (!token) break;
+            }
+        } catch {
+            return;
+        }
+        const held = new Set<string>();
+        for (const item of this.deps.store.all()) {
+            if (!item.sessionId) continue;
+            if (item.remote) {
+                const view = found.get(item.sessionId);
+                if (!view) this.drop(item.id);
+                else this.applyRemote(item, view);
+            } else {
+                held.add(item.sessionId);
+            }
+        }
+        const known = new Set(
+            this.deps.store
+                .all()
+                .map((item) => item.sessionId)
+                .filter(Boolean)
+        );
+        for (const [sessionId, view] of found) {
+            if (held.has(sessionId) || known.has(sessionId)) continue;
+            const item: TransferItem = {
+                id: `${REMOTE_ID_PREFIX}${sessionId}`,
+                userId: this.deps.userId(),
+                sessionId,
+                databaseId: view.databaseId ?? "",
+                assetId: view.assetId ?? "",
+                completionMode: view.completionMode ?? "autoMove",
+                state: "needsFiles",
+                createdAt: Date.parse(view.createdAt ?? "") || this.now(),
+                expiresAt: Date.parse(view.expiresAt) || undefined,
+                files: [],
+                canResume: false,
+                canAbort: false,
+            };
+            this.applyRemote(item, view);
+            this.deps.store.put(item);
+            this.armExpiry(item);
+        }
+        this.deps.store.changed();
+    }
+
+    private applyRemote(item: TransferItem, view: SessionView): void {
+        item.canResume = view.canResume === true;
+        item.canAbort = view.canAbort === true;
+        item.expiresAt = Date.parse(view.expiresAt) || item.expiresAt;
+        const counters = view.counters ?? {};
+        item.remote = {
+            fileCount: view.fileCount ?? 0,
+            filesDone: (counters.filesDone ?? 0) + (counters.filesUploaded ?? 0),
+            totalBytes: view.totalBytesDeclared ?? 0,
+        };
+    }
+
+    /**
+     * Read the files of a session held elsewhere and turn its row into an ordinary Needs files row, so the
+     * files the user chooses next can be matched against them. Answers the item, or null when the list
+     * could not be read (the row says why and stays as it was).
+     */
+    async adoptRemote(id: string): Promise<TransferItem | null> {
+        const item = this.deps.store.get(id);
+        if (!item?.sessionId) return null;
+        if (!item.remote) return item;
+        const files: TransferFile[] = [];
+        try {
+            let token: string | undefined;
+            do {
+                const page = await this.deps.api.listFiles(item.sessionId, token);
+                for (const row of page.files ?? []) {
+                    const file: TransferFile = {
+                        relativeKey: row.relativeKey,
+                        sizeBytes: row.sizeBytes,
+                        lastModified: 0,
+                        state: "pending",
+                        partsDone: 0,
+                        bytesDone: 0,
+                        fileId: row.fileId,
+                        partCount: row.partCount,
+                        partSizeBytes: row.partSizeBytes,
+                    };
+                    applyServerFileState(file, row.state);
+                    files.push(file);
+                }
+                token = page.nextToken;
+            } while (token);
+        } catch (error) {
+            item.message = isSignIn(error)
+                ? "Your sign-in expired. Sign in again, then choose the files."
+                : "The files of this upload could not be read. Try again.";
+            this.deps.store.changed();
+            return null;
+        }
+        item.files = files;
+        item.remote = undefined;
+        item.message = undefined;
+        this.persist(item);
+        this.deps.store.changed();
+        return item;
+    }
+
+    /**
+     * Start an expired upload again as a new session for the same asset. The files come from this tab
+     * when it still holds them, plus any the caller chooses. Answers `needsFiles` when files are missing
+     * and none were chosen, `refused` when the server does not allow a new session, else `queued`.
+     */
+    async startAgain(
+        id: string,
+        chosen: FileSource[] = []
+    ): Promise<"queued" | "needsFiles" | "refused"> {
+        const item = this.deps.store.get(id);
+        if (!item || item.state !== "expired") return "refused";
+        const held = this.sources.get(id);
+        const map = new Map(held ?? []);
+        for (const source of chosen) map.set(source.relativeKey, source);
+        const wanted = item.files.filter((file) => file.state !== "done");
+        const files = wanted.flatMap((file) => map.get(file.relativeKey) ?? []);
+        if (files.length === 0 || (chosen.length === 0 && files.length < wanted.length)) {
+            return "needsFiles";
+        }
+        const result = await this.enqueue({
+            databaseId: item.databaseId,
+            assetId: item.assetId,
+            assetLabel: item.assetLabel,
+            completionMode: item.completionMode,
+            files,
+        });
+        if (result.kind !== "queued") {
+            item.message = PANEL_NEW_UPLOAD_REFUSED;
+            this.deps.store.changed();
+            return "refused";
+        }
+        this.drop(id);
+        return "queued";
+    }
+
     /** Remove a finished item from the panel and the store. */
     dismiss(id: string): void {
         const item = this.deps.store.get(id);
@@ -539,7 +751,7 @@ export class TransferEngine {
                 }
             });
         } else {
-            item.message = `${missing.length} of ${item.files.length} files still need to be chosen again.`;
+            item.message = missingNote(missing, item.files.length);
             this.deps.store.changed();
         }
     }
@@ -913,6 +1125,7 @@ export class TransferEngine {
                         controller.abort();
                         return;
                     }
+                    if (item.message?.startsWith(RETRY_NOTE)) item.message = undefined;
                     file.state = "failed";
                     if (error instanceof ChangedFileError) file.changed = true;
                     file.error =
@@ -1103,8 +1316,12 @@ export class TransferEngine {
     ): Promise<void> {
         let url = part.url;
         let last = 0;
+        let firstFailureAt = 0;
         for (let attempt = 0; ; attempt++) {
+            // Time spent offline does not use up the retry window.
+            const waitStart = this.now();
             await this.waitOnline(signal);
+            if (firstFailureAt) firstFailureAt += this.now() - waitStart;
             const release = await this.deps.scheduler.acquire(signal);
             try {
                 const blob = await source.getFile();
@@ -1122,7 +1339,10 @@ export class TransferEngine {
                     },
                 });
                 this.deps.scheduler.reportSuccess();
-                if (item.state === "retrying") this.setState(item, "active");
+                if (item.state === "retrying") {
+                    item.message = undefined;
+                    this.setState(item, "active");
+                }
                 return;
             } catch (error) {
                 part.file.bytesDone = Math.max(0, part.file.bytesDone - last);
@@ -1130,7 +1350,14 @@ export class TransferEngine {
                 if (error instanceof ChangedFileError || isAbort(error)) throw error;
                 const kind = error instanceof PartUploadError ? error.kind : "network";
                 if (kind === "throttle" || kind === "network") this.deps.scheduler.reportFailure();
-                if (!isRetryable(kind) || attempt >= MAX_PART_RETRIES) throw error;
+                if (!firstFailureAt) firstFailureAt = this.now();
+                if (
+                    !isRetryable(kind) ||
+                    attempt >= MAX_PART_RETRIES ||
+                    this.now() - firstFailureAt >= PART_RETRY_WINDOW_MS
+                ) {
+                    throw error;
+                }
                 if (kind === "urlRefused") {
                     const fresh = await this.deps.api.partUrls(
                         sessionId,
@@ -1143,8 +1370,14 @@ export class TransferEngine {
             } finally {
                 release();
             }
+            const delay = fullJitterDelay(attempt + 1, this.random);
+            item.message = `${RETRY_NOTE} Trying again in ${Math.max(
+                1,
+                Math.round(delay / 1000)
+            )} s.`;
             if (item.state === "active") this.setState(item, "retrying");
-            await this.sleep(fullJitterDelay(attempt + 1, this.random), signal);
+            else this.deps.store.changed();
+            await this.sleep(delay, signal);
         }
     }
 
@@ -1223,6 +1456,7 @@ export class TransferEngine {
         }
         item.canResume = false;
         item.canAbort = false;
+        item.remote = undefined;
         this.setState(item, state);
         if (state === "succeeded" || state === "cancelled" || state === "expired") {
             this.deps.persistence.markRemoved(item.id);
@@ -1269,7 +1503,7 @@ export class TransferEngine {
     }
 
     private persist(item: TransferItem): void {
-        if (item.sessionId) this.deps.persistence.markDirty(item);
+        if (item.sessionId && !item.remote) this.deps.persistence.markDirty(item);
     }
 
     private drop(id: string): void {

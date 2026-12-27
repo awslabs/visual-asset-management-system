@@ -92,7 +92,8 @@ export function itemBytes(item: TransferItem): { total: number; done: number } {
 
 export function buildSnapshot(list: TransferItem[]): TransferSnapshot {
     const items = [...list].sort((a, b) => a.createdAt - b.createdAt);
-    const open = items.filter((item) => !TERMINAL_STATES.includes(item.state));
+    // A session held elsewhere is listed but is not work this browser is doing: it adds no progress.
+    const open = items.filter((item) => !TERMINAL_STATES.includes(item.state) && !item.remote);
     let total = 0;
     let done = 0;
     for (const item of open) {
