@@ -21,10 +21,11 @@
   `{"at": <ISO time the event was read>, "eventName": ..., "eventTime": ..., "versionId": ...,
   "sequencer": ...}` (fields the event carries), conditional on `validation.runId` = the key's run id.
 * The resource names of the run-time ingest the API functions need: the rules reconcile function and the
-  run-time created-events queue, resolved through `common.resourceNames.get_resource_name` (an
-  environment variable overrides the published name), as the workflow output step resolves the large
-  object copy engine. The parameter keys are published by the deployment together with the functions
-  and queues they name.
+  validation function, resolved through `common.resourceNames.get_resource_name` (an environment variable
+  overrides the published name), as the workflow output step resolves the large object copy engine; the
+  deployment publishes their parameter keys beside the functions. The run-time created-events queue is not
+  a resource name: its URL reaches its one caller, the createAsset API function, only as the environment
+  variable ENV_RUNTIME_CREATED_QUEUE_URL.
 * `request_rules_reconcile`: the asynchronous invoke of the rules reconcile function after a status change
   of a run-time registration. A failed invoke is logged and returned, never raised: the hourly run of the
   reconcile catches up.
@@ -97,9 +98,9 @@ _RUN_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 ENV_RULES_FUNCTION_NAME = "RUNTIME_BUCKET_RULES_FUNCTION_NAME"
 RULES_FUNCTION_RESOURCE_KEY = ResourceParamKey("lambdaFunctions/runtimeBucketRules", (ENV_RULES_FUNCTION_NAME,))
+# The run-time created-events queue's URL, set by the CDK on the createAsset API function only (the one
+# caller that requests an existing-files import); no parameter is published for it.
 ENV_RUNTIME_CREATED_QUEUE_URL = "RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL"
-RUNTIME_CREATED_QUEUE_RESOURCE_KEY = ResourceParamKey("sqsQueues/runtimeBucketSyncCreated",
-                                                      (ENV_RUNTIME_CREATED_QUEUE_URL,))
 
 # The validation function (handlers/buckets/bucketValidation.py), invoked asynchronously by the bucket
 # routes for each requested run (the payload names the registration and the run, nothing else).

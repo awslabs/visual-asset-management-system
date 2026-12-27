@@ -10,8 +10,8 @@ the queue (`RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL`; no resource-name parameter p
 up: the lookup fails there and logged two WARNINGs for every asset it created.
 
 The tests run the real `get_default_bucket_details` and `create_asset` on a run-time row with a resolver that
-answers as the deployment's does: the environment override first, else the resolver's WARNING and a KeyError.
-They read what both logged.
+answers as the deployment's does (the environment override first, else the resolver's WARNING and a KeyError),
+and show it is never asked: the queue is read from the environment only. They read what both logged.
 """
 
 import os
@@ -112,7 +112,8 @@ class TestTheImportStillGetsTheQueue:
         assert _requests(m) == [(RUNTIME_QUEUE, {"vamsImportRequest": {
             "bucket": "rt-bucket", "location": "assets/synced/", "start": True,
             "owner": {"databaseId": "testdb1", "assetId": "asset-1", "bucketId": "b1"}}})]
-        assert resolver.asked == [RUNTIME_QUEUE_KEY] and resolver.warnings == []
+        # Read from the environment: no resource-name lookup.
+        assert resolver.asked == [] and resolver.warnings == []
         assert _warnings(m) == []
 
     def test_control_an_unresolved_runtime_queue_is_logged_where_the_import_needs_it(self, world):
@@ -120,10 +121,9 @@ class TestTheImportStillGetsTheQueue:
         response = _create(m, "assets/synced/")
         assert response.assetId == "asset-1"
         m.sqs_client.send_message.assert_not_called()
-        assert resolver.warnings == [
-            f"Resource name parameter not published under the deployment prefix: {RUNTIME_QUEUE_KEY}"]
+        assert resolver.asked == [] and resolver.warnings == []
         warnings = _warnings(m)
-        assert "The run-time bucket sync queue could not be resolved (KeyError)" in warnings
+        assert "The run-time bucket sync queue is not set on this function; no import is requested" in warnings
         assert any("names no bucket-sync queue" in warning for warning in warnings)
 
     def test_control_an_existing_key_on_a_configuration_registration_imports_through_its_own_queue(self, world):

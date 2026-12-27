@@ -176,16 +176,23 @@ class TestCreateAssetSendsTheImportToTheServingQueue:
     def test_a_runtime_registration_resolves_its_queue_only_when_an_import_is_requested(self, details_of,
                                                                                         monkeypatch):
         """The details carry no queue for a run-time row (its stale one is not used either), and the shared
-        run-time queue is resolved by the import itself."""
+        run-time queue is read by the import itself, from the function's environment: no parameter is
+        published for it, so no resource-name lookup is made."""
         create_asset, read = details_of
         monkeypatch.setenv("RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL", "https://sqs.example/runtime-created")
-        lookups = MagicMock(side_effect=lambda key: "https://sqs.example/runtime-created")
-        monkeypatch.setattr(create_asset, "get_resource_name", lookups)
         details = read(dict(self.RUNTIME))
         assert details["syncCreatedQueueUrl"] is None and details["source"] == "runtime"
-        lookups.assert_not_called()
-        assert create_asset.sync_created_queue_url(details) == "https://sqs.example/runtime-created"
-        assert lookups.call_count == 1
+        from common import resourceNames
+        with patch.object(resourceNames, "_refresh_cache", MagicMock(side_effect=AssertionError("no lookup"))):
+            assert create_asset.sync_created_queue_url(details) == "https://sqs.example/runtime-created"
+        assert not hasattr(create_asset, "get_resource_name")
+
+    def test_no_resource_name_key_is_declared_for_the_queue(self):
+        """Every resource-name key the backend declares is published; the queue's URL is an environment
+        variable only."""
+        from common import runtimeBucketEvents
+        assert not hasattr(runtimeBucketEvents, "RUNTIME_CREATED_QUEUE_RESOURCE_KEY")
+        assert runtimeBucketEvents.ENV_RUNTIME_CREATED_QUEUE_URL == "RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL"
 
     def test_control_a_configuration_registration_uses_the_queue_on_its_row(self, details_of, monkeypatch):
         _, read = details_of
@@ -199,8 +206,6 @@ class TestCreateAssetSendsTheImportToTheServingQueue:
     def test_an_unresolved_runtime_queue_sends_no_import(self, details_of, monkeypatch):
         create_asset, read = details_of
         monkeypatch.delenv("RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL", raising=False)
-        monkeypatch.setattr(create_asset, "get_resource_name", MagicMock(side_effect=KeyError("prefix")),
-                            raising=False)
         sqs = MagicMock()
         monkeypatch.setattr(create_asset, "sqs_client", sqs)
         details = read(dict(self.RUNTIME))

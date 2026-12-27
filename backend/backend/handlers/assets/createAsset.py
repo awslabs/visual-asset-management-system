@@ -49,7 +49,7 @@ from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import (
     REGISTRATION_SOURCE_FIELD, SOURCE_RUNTIME, registration_source, require_connected,
 )
-from common.runtimeBucketEvents import RUNTIME_CREATED_QUEUE_RESOURCE_KEY
+from common.runtimeBucketEvents import ENV_RUNTIME_CREATED_QUEUE_URL
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
 from common.constants import SYSTEM_USER_ID
@@ -70,7 +70,7 @@ logger = safeLogger(service_name="CreateAsset")
 
 # Load environment variables
 try:
-    from common.resourceNames import ResourceKeys, get_resource_name, get_table_name
+    from common.resourceNames import ResourceKeys, get_table_name
     s3_asset_buckets_table = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
     asset_storage_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     db_database = get_table_name(ResourceKeys.DATABASE_STORAGE_TABLE)
@@ -129,20 +129,19 @@ def sync_created_queue_url(bucket):
     """The created-events queue of the bucket sync that serves a registration (a row, or the details
     get_default_bucket_details built from it): the queue the deploy wrote on a configuration row (absent on
     rows from earlier releases), or for a registration added at run time the one run-time queue every such
-    registration shares, resolved from the deployment's resource names (RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL
-    overrides it). A run-time row stores no queue of its own, so a queue the deployment replaces is never left
-    stale on rows. None when it cannot be resolved.
+    registration shares, from the RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL environment variable (no parameter is
+    published for it). A run-time row stores no queue of its own, so a queue the deployment replaces is never
+    left stale on rows. None when the variable is not set.
 
     Called only when an import is requested (request_existing_files_import). The CDK sets the run-time queue on
     the createAsset API function alone, the one caller that requests an import; bucket sync, which imports
     create_asset for its own creates, never requests one, so it never looks the queue up."""
     if registration_source(bucket) != SOURCE_RUNTIME:
         return bucket.get('syncCreatedQueueUrl')
-    try:
-        return get_resource_name(RUNTIME_CREATED_QUEUE_RESOURCE_KEY) or None
-    except Exception as e:
-        logger.warning(f"The run-time bucket sync queue could not be resolved ({type(e).__name__})")
-        return None
+    queue_url = os.environ.get(ENV_RUNTIME_CREATED_QUEUE_URL) or None
+    if queue_url is None:
+        logger.warning("The run-time bucket sync queue is not set on this function; no import is requested")
+    return queue_url
 
 
 def get_default_bucket_details(databaseId):
