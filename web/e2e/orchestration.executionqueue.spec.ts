@@ -48,7 +48,9 @@ test.describe("Executions board: queued runs", () => {
         ).toBeVisible({ timeout: 60_000 });
         const count = await rows.count();
         test.skip(count === 0, "No queued executions in this environment");
-        await expect(rows.first().getByText("Queued")).toBeVisible();
+        // The badge alone: a bare text match also finds the badge's own label span and any other "Queued" text in
+        // the row, which strict mode refuses.
+        await expect(rows.first().getByTestId("execution-status-badge")).toHaveText("Queued");
         await rows.first().getByLabel("Execution actions").click();
         const abort = page.getByRole("menuitem", { name: "Abort" });
         // The entry is shown only when the API allowed the abort route for this user.
