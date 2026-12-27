@@ -227,8 +227,8 @@ USAGE_METRICS_DISABLED_MESSAGE = (
 FAVORITES_ROLE_MESSAGE = (
     "The user's role does not allow this favorites action (HTTP 403). A role built from a permission "
     "template older than the favorites feature can mark a favorite but cannot list favorites or remove one. "
-    "Tell the user to ask their VAMS administrator to add the favorites permissions to the role or to import "
-    "the current role template again; a change takes effect within about a minute."
+    "Tell the user to ask their VAMS administrator to add the favorites permissions to the role or to create "
+    "a new role from the current role template; a change takes effect within about a minute."
 )
 
 
