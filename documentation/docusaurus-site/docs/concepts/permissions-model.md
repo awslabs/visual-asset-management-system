@@ -93,7 +93,8 @@ adjusted between releases, and rewriting is how an existing deployment receives 
 
 The records rewritten are the `admin` and `basicReadOnly` role definitions (ids
 `initial_admin_role_creation` and `initial_basicro_role_creation`, including their `mfaRequired`
-setting) and every constraint whose id begins with `initial_admin_` or `initial_basicro_`. The `admin`
+setting), every constraint whose id begins with `initial_admin_` or `initial_basicro_`, and the user
+records for `app.adminUserId` (with `app.adminEmailAddress`) and `SYSTEM_USER`. The `admin`
 role assignments for `app.adminUserId` and `SYSTEM_USER` are not replaced in full: each is written only
 where it is missing, so an assignment that already exists is left as it is, and a removed one is
 re-created the next time the seed runs.
