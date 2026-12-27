@@ -588,14 +588,16 @@ def _is_condition_failure(error):
 def build_job(kind, source, dest, metadata, content_headers, database_id, asset_id, upload_id,
               upload_type, relative_key, change_user_id, scope_id, workflow_id="",
               workflow_execution_id="", workflow_database_id="", batch_id="",
-              delete_source_on_success=True):
+              delete_source_on_success=True, session_file_id=""):
     """The job document a copy execution carries. ``source``/``dest`` are {bucket, key, region}
     (source also versionId/etag/size when known); ``metadata`` is the complete user metadata of the
     final object, encoded here for storage (encode_metadata), and ``content_headers`` the system
-    headers to restate (both exactly what the synchronous path writes)."""
+    headers to restate (both exactly what the synchronous path writes). ``session_file_id`` names the
+    file of a resumable upload session the job copies: its outcome is recorded on that file item (R15),
+    not on the legacy upload record."""
     if kind not in JOB_KINDS:
         raise ValueError(f"Unknown copy job kind {kind}")
-    return {
+    job = {
         "jobId": job_id_for(scope_id, relative_key),
         "kind": kind,
         "source": dict(source),
@@ -614,6 +616,9 @@ def build_job(kind, source, dest, metadata, content_headers, database_id, asset_
         "batchId": batch_id or "",
         "deleteSourceOnSuccess": bool(delete_source_on_success),
     }
+    if session_file_id:
+        job["sessionFileId"] = session_file_id
+    return job
 
 
 def start_copy_job(table, sfn_client, machine_arn, job, max_wait_seconds=0, remaining_ms=None,

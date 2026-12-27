@@ -318,8 +318,12 @@ export class CoreVAMSStack extends cdk.Stack {
                     lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
                     vpc: this.vpc,
                     subnets: this.subnetsIsolated,
+                    // The finaliser invokes the subscription email function built in ApiBuilder, as
+                    // the upload function does (ApiBuilder never references ApiBuilder3: no cycle).
+                    sendEmailFunction: apiBuilderNestedStack.sendEmailFunction,
                 });
                 apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
+                apiBuilder3NestedStack.addStackDependency(apiBuilderNestedStack);
                 apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
                 if (auditSearchEnabled) {
                     this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);

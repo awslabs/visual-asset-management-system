@@ -4,6 +4,7 @@
 """Register files: idempotency, per-file rejections, caps and the time budget (#1528, R3 R4)."""
 
 import os
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -94,14 +95,16 @@ class TestRegister:
         assert env.files.scan()["Items"] == []
 
     def test_a_blocked_file_type_is_rejected(self, env, monkeypatch):
-        monkeypatch.setattr(svc, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)
+        checks = sys.modules[svc.check_session_file.__module__]
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)
         session = _session(env)
         result = env.register(session, [small_file("a.txt")])
         assert result[0]["status"] == "rejected" and result[0]["reason"] == "blockedFileType"
 
     def test_a_blocked_register_logs_no_key_or_file_name(self, env, monkeypatch):
         logger = MagicMock()
-        monkeypatch.setattr(svc, "validateUnallowedFileExtensionAndContentType", _real_blocklist_validator(logger))
+        checks = sys.modules[svc.check_session_file.__module__]
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", _real_blocklist_validator(logger))
         session = _session(env)
         result = env.register(session, [{"relativeKey": "/secret-dir/tool.exe", "sizeBytes": 5,
                                          "clientFileId": "cf-1"},
