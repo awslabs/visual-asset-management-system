@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { PartUploadError } from "./retry";
+import { PART_RETRY_WINDOW_MS, PartUploadError, RETRY_MAX_MS, RETRY_MIN_MS } from "./retry";
 import { PART, buildEngine, fakeServer, fileSource, until } from "./testHarness";
 
 const target = { databaseId: "db1", assetId: "a1" };
@@ -124,10 +124,18 @@ describe("TransferEngine retries", () => {
         expect(server.calls.filter((c) => c === "partUrls").length).toBeGreaterThanOrEqual(2);
     });
 
-    it("fails the file after five retries and offers Resume from the API flag", async () => {
+    it("keeps retrying a part for about three minutes on a fake clock, then fails the file", async () => {
         const server = fakeServer();
         let attempts = 0;
+        let clock = 1_000_000;
+        const waits: number[] = [];
         const { engine, store } = buildEngine(server, {
+            now: () => clock,
+            random: () => 0.5,
+            sleep: async (ms: number) => {
+                waits.push(ms);
+                clock += ms;
+            },
             putPart: async () => {
                 attempts += 1;
                 throw new PartUploadError("network", 0);
@@ -135,9 +143,37 @@ describe("TransferEngine retries", () => {
         });
         await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
         await until(() => itemOf(store).state === "failed", "failed");
-        expect(attempts).toBe(6); // the first try and five retries
+        const total = waits.reduce((a, b) => a + b, 0);
+        expect(total).toBeGreaterThanOrEqual(PART_RETRY_WINDOW_MS);
+        expect(total).toBeLessThan(PART_RETRY_WINDOW_MS + RETRY_MAX_MS);
+        expect(attempts).toBe(waits.length + 1);
+        expect(waits.every((w) => w >= RETRY_MIN_MS && w <= RETRY_MAX_MS)).toBe(true);
         expect(itemOf(store).files[0].state).toBe("failed");
         expect(itemOf(store).canResume).toBe(true);
+        expect(itemOf(store).message ?? "").not.toContain("Trying again");
+    });
+
+    it("shows the wait on the row while a part is retried", async () => {
+        const server = fakeServer();
+        let calls = 0;
+        const seen: string[] = [];
+        let store: any;
+        const built = buildEngine(server, {
+            putPart: async (url, body) => {
+                calls += 1;
+                if (calls === 1) throw new PartUploadError("network", 0);
+                seen.push(itemOf(store).message ?? "");
+                server.sent.push({ url, size: body.size });
+            },
+            sleep: async () => {
+                seen.push(`${itemOf(store).state}: ${itemOf(store).message}`);
+            },
+        });
+        store = built.store;
+        await built.engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(seen[0]).toMatch(/^retrying: A part did not go through\. Trying again in \d+ s\.$/);
+        expect(itemOf(store).message).toBeUndefined();
     });
 
     it("does not retry a request the server will always refuse", async () => {
