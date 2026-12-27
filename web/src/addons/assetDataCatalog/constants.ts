@@ -57,6 +57,28 @@ export function noTableRootFilesText(count: number | null | undefined, assetWord
     return `${files} directly at the root of this ${assetWord}, and a file at the root never forms a table. Put the data files in a sub-folder of the ${assetWord}, then reprocess.`;
 }
 
+/**
+ * Shown under "No data tables" when the status route reports `noTableReason: "dataFilesSkipped"`: data files sit in
+ * the asset's folders but the last run skipped them. The text is the server's reason, not a client-side decision.
+ */
+export function noTableSkippedFilesText(
+    count: number | null | undefined,
+    assetWord: string
+): string {
+    const files =
+        typeof count === "number" && count > 0
+            ? `${count} data file${count === 1 ? "" : "s"} in the folders of this ${assetWord} ${
+                  count === 1 ? "was" : "were"
+              }`
+            : `The data files in the folders of this ${assetWord} were`;
+    return `${files} skipped by the last catalog build, for example an empty or unreadable file. The catalog report in the build's execution results lists each file and why.`;
+}
+
+/** Shown under "No data tables" when the status route reports `noTableReason: "noLiveFiles"`. */
+export function noTableNoLiveFilesText(assetWord: string): string {
+    return `This ${assetWord} has no live file outside its catalog folder, for example because every file is archived. Unarchive the files, then reprocess.`;
+}
+
 /** Shown for a `failureReason` this web app has no text for. */
 export const UNKNOWN_FAILURE_REASON_TEXT = "The last catalog build failed.";
 
