@@ -8,6 +8,8 @@ import Box from "@cloudscape-design/components/box";
 import ProgressBar from "@cloudscape-design/components/progress-bar";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
+import { useWebRouteAllowed } from "../../hooks/useWebRouteAllowed";
+import { TRANSFERS_PAGE_TITLE } from "../../transfers/copy";
 import { useTransferSnapshot } from "../../transfers";
 import { itemBytes } from "../../transfers/store";
 import type { TransferItem } from "../../transfers/types";
@@ -51,6 +53,8 @@ const QueuedTransferStep: React.FC<{ transferId: string; fileCount: number }> = 
 }) => {
     const snapshot = useTransferSnapshot();
     const item = snapshot.items.find((entry) => entry.id === transferId);
+    // The page link shows only after the API's decision allows the /transfers web route.
+    const pageAllowed = useWebRouteAllowed("/transfers");
     const { type, text } = describe(item);
     const total = item?.files.length ?? fileCount;
     const finished = item
@@ -86,6 +90,13 @@ const QueuedTransferStep: React.FC<{ transferId: string; fileCount: number }> = 
                 {running && (
                     <Box variant="small" color="text-body-secondary">
                         You can leave this page. Follow the upload in Transfers in the top bar.
+                    </Box>
+                )}
+                {pageAllowed && (
+                    <Box variant="small">
+                        <a href="#/transfers/" data-testid="queued-transfer-page-link">
+                            Open {TRANSFERS_PAGE_TITLE} page
+                        </a>
                     </Box>
                 )}
             </SpaceBetween>

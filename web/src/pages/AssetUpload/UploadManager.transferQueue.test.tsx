@@ -11,7 +11,7 @@
  */
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import UploadManager from "./UploadManager";
 import AssetUploadService from "../../services/AssetUploadService";
 import { handOverToQueue } from "../../transfers/handover";
@@ -27,6 +27,10 @@ jest.mock("../../services/AssetUploadService", () => ({
 }));
 jest.mock("../../transfers/handover", () => ({ handOverToQueue: jest.fn() }));
 let mockItems: any[] = [];
+let mockPageAllowed = false;
+jest.mock("../../hooks/useWebRouteAllowed", () => ({
+    useWebRouteAllowed: () => mockPageAllowed,
+}));
 jest.mock("../../transfers", () => ({
     useTransferSnapshot: () => ({ items: mockItems }),
 }));
@@ -74,6 +78,7 @@ describe("UploadManager transfer step", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockItems = [];
+        mockPageAllowed = false;
     });
 
     it("hands the files to the queue and skips the direct upload", async () => {
@@ -176,6 +181,24 @@ describe("UploadManager steps while the queue holds the upload (S3-10)", () => {
         await mountQueued();
         expect((await screen.findByTestId("queued-transfer-step")).textContent).toContain(
             "Needs attention in Transfers"
+        );
+    });
+
+    it("links to the Transfers page only when the API allows the route", async () => {
+        mockItems = [queuedItem("active", 0)];
+        await mountQueued();
+        const step = await screen.findByTestId("queued-transfer-step");
+        expect(within(step).queryByRole("link")).toBeNull();
+    });
+
+    it("shows the link once the route is allowed", async () => {
+        mockPageAllowed = true;
+        mockItems = [queuedItem("active", 0)];
+        await mountQueued();
+        const step = await screen.findByTestId("queued-transfer-step");
+        expect(within(step).getByRole("link", { name: "Open Transfers page" })).toHaveAttribute(
+            "href",
+            "#/transfers/"
         );
     });
 
