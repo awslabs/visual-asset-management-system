@@ -1070,6 +1070,23 @@ Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. 
 
 -   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply`.
 
+### v2.8.0 and later: roles built from older permission templates and usage metrics
+
+The usage metrics and favorites routes are new, and an upgrade changes no existing role. What a role gains or lacks depends on the permission template it was built from, because a role keeps the constraints it was created with (importing a template again creates new constraints; it never edits the old ones). The seeded `admin` role has an allow-all API constraint and reaches every route. The seeded `basicReadOnly` role gets the two favorites constraints at the next deployment.
+
+| Role built from (before this release)                                   | Gains without any change                                                                                                                | Does not have until a constraint is added                                                                                 |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Database Admin                                                          | `GET .../metrics` and `.../metrics/files` (through `GET /database`); favorite `PUT` and `DELETE` (through its `/database` write prefix) | `GET /favorites` (the list route is outside `/database`), so the role can mark and unmark a favorite but cannot list them |
+| Database User                                                           | The metrics routes; favorite `PUT` (through `PUT /database/<id>/`)                                                                      | `GET /favorites` and the favorite `DELETE`: the role can mark a favorite and cannot unmark or list it                     |
+| Database Read-Only, Global Read-Only                                    | The metrics routes (through `GET /database`)                                                                                            | `GET /favorites` and the favorite `PUT` and `DELETE`: no favorites at all                                                 |
+| Other templates (tag admin, audit reader, compliance, EDH, deny-tagged) | The metrics routes, where the template grants `GET /database`                                                                           | Favorites                                                                                                                 |
+
+Every role also keeps what it had: no role loses access to an existing route. Each metrics route is still checked against the asset (`GET` on the asset), so a role sees counters only for assets it can read.
+
+To give an older role the favorites feature, add the two constraints `<role>-api-routes-favorites` (`GET /favorites`) and `<role>-api-routes-favorite` (`PUT` and `DELETE` on `/database/<databaseId>/assets/<assetId>/favorite`) with `vamscli role constraint create`; the exact commands are on the [Permissions](../developer/permissions.md) developer page, in the note on roles built from older templates. A grant takes effect within about a minute. Or import the current template again for a new role. The web app and the CLI explain this in their own words when the API answers `403` to a favorite remove or list.
+
+Older web apps and CLIs: a browser tab opened before the upgrade and a VAMS CLI older than this release send no `downloadContext`, so their preview, thumbnail and viewer fetches count as downloads until the page is reloaded and the CLI is updated.
+
 ### v2.6 to v2.7
 
 :::info[What this release changes for an existing deployment]
