@@ -51,6 +51,8 @@ Each row carries `canResume` and `canAbort`, the API's decisions for you, and `l
 
 Show one session with its counters. With `--files` it also lists the session's files and their states.
 
+`upload-session get` prints `continue from this machine with: vamscli upload-session resume <id> --root <dir>` when this machine has no saved state:
+
 ```bash
 vamscli upload-session get <SESSION_ID>
 vamscli upload-session get <SESSION_ID> --files --state FAILED
@@ -70,7 +72,7 @@ When a workflow trigger did not launch some files of the session (one `uploadSes
 
 ## upload-session resume
 
-Resume a session that stopped. The saved local state names the files, so you do not repeat the paths.
+Resume a session that stopped. The saved local state names the files, so you do not repeat the paths. A session this machine has no saved state for is continued with `--root` (see [Continue an upload started elsewhere](#continue-an-upload-started-elsewhere)).
 
 ```bash
 vamscli upload-session resume <SESSION_ID>
@@ -78,20 +80,38 @@ vamscli upload-session resume <SESSION_ID> --root /new/location/of/the/data
 vamscli upload-session resume <SESSION_ID> --restart-changed
 ```
 
-| Option               | Description                                                                                   |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| `--root`             | Local directory the files are under, when it moved since the upload started                   |
-| `--parallel-uploads` | Maximum parallel part uploads (default: 10)                                                   |
-| `--retry-attempts`   | Retry attempts per part (default: 3)                                                          |
-| `--slow-network`     | Use fewer parallel parts, more retries and longer timeouts                                    |
-| `--restart-changed`  | Upload files that changed since the session started in a new session, instead of failing them |
-| `--verify`           | Refuse to resume unless the session was started with checksums (`file upload --verify`)       |
-| `--force-skip`       | Complete the session over files that cannot be uploaded, skipping them                        |
-| `--async-timeout`    | Seconds to wait for the session to finish (default: 3600)                                     |
-| `--hide-progress`    | Hide the progress display                                                                     |
-| `--json-output`      | Output the result as JSON                                                                     |
+| Option               | Description                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root`             | Local directory the files are under: when it moved, or, for a session without saved state, the directory that holds each file at its relative key |
+| `--skip-missing`     | Without saved state: skip the files that are not under `--root` instead of leaving them pending                                                   |
+| `--parallel-uploads` | Maximum parallel part uploads (default: 10)                                                                                                       |
+| `--retry-attempts`   | Retry attempts per part (default: 3)                                                                                                              |
+| `--slow-network`     | Use fewer parallel parts, more retries and longer timeouts                                                                                        |
+| `--restart-changed`  | Upload files that changed since the session started in a new session, instead of failing them                                                     |
+| `--verify`           | Refuse to resume unless the session was started with checksums (`file upload --verify`)                                                           |
+| `--force-skip`       | Complete the session over files that cannot be uploaded, skipping them                                                                            |
+| `--async-timeout`    | Seconds to wait for the session to finish (default: 3600)                                                                                         |
+| `--hide-progress`    | Hide the progress display                                                                                                                         |
+| `--json-output`      | Output the result as JSON                                                                                                                         |
 
-Resume refuses when the API says you cannot resume the session (`canResume` is false: it is not open, or your role lacks the upload session grants). A local file that is missing, or whose size or modified time differs from when the session started, is reported as a `changed_file` failure and the session stays open; fix the file, or use `--restart-changed`. A path in the saved state that would leave the root is refused.
+Resume refuses when the API says you cannot resume the session (`canResume` is false: it is not open, or your role lacks the upload session grants). A local file that is missing, or whose size or modified time differs from when the session started, is reported as a `changed_file` failure and the session stays open; fix the file, or use `--restart-changed`. A path in the saved state that would leave the root is refused. Two `vamscli` processes cannot drive one session at once: a lock file (`upload-sessions/<session id>.lock`, holding the process id) makes the second one stop with a message. A lock left by a process that is gone, or older than a day, is taken over. The lock is advisory and only avoids duplicate transfers, because the server's part list stays authoritative.
+
+### Continue an upload started elsewhere
+
+A session survives a client restart, expired links and a changed device. When the session was started in the web app, on another computer, or by a CLI whose saved state is gone, `upload-session get` and `upload-session list` show `canResume` without saved state here, and the command to continue it needs the folder that holds the files:
+
+```bash
+vamscli upload-session get <SESSION_ID>
+vamscli upload-session resume <SESSION_ID> --root /data/shoot-42
+vamscli file upload -d <DATABASE> -a <ASSET> --resume --session-id <SESSION_ID> --root /data/shoot-42
+```
+
+The CLI reads the session and its files from the API and looks for each file at `<root>/<relative key>`. It sends only the parts the server lacks and then saves a local state, so a later `--resume` needs no `--root`.
+
+-   A file that is not under `--root` stays pending and is listed; the session stays open. `--skip-missing` marks it skipped so the rest can complete.
+-   A local file whose size differs from the one registered is reported as changed (`failure_class` `changed_file`) and is not sent; add `--restart-changed` to upload it in a new session.
+-   The API keeps no content fingerprint, so only the size is compared. A session started with `--verify` has S3 check every part; for a session without checksums the command says that only sizes were compared.
+-   With `--json-output` the result gains `adopted_session: true`.
 
 ---
 
@@ -103,7 +123,7 @@ Cancel a session. Its uploaded parts are discarded and it cannot be resumed. Fil
 vamscli upload-session cancel <SESSION_ID>
 ```
 
-Cancel is a `POST` to `/uploads/sessions/{uploadId}/cancel`. It needs the `canAbort` decision from the API; a role without the grant for that route gets a message that says so (HTTP 403). The saved local state is removed.
+Cancel is a `POST` to `/uploads/sessions/{uploadId}/cancel`. It needs the `canAbort` decision from the API; a role without the grant for that route gets a message that says so (HTTP 403). The saved local state is removed. A session that has already expired is cleared too: the command calls the cancel route (the API answers `EXPIRED`), removes the local state and says the session had expired. While the finaliser is moving the files of a completed session the API answers HTTP 409 `SESSION_COMPLETING`; the command then exits 1 with `error_type` `UploadSessionBusyError` and the text `The upload is being finalised; try again in a minute.`.
 
 ---
 
@@ -120,7 +140,11 @@ An upload that stops exits 1. With `--json-output` the result (or the error docu
 
 The summary also carries `session_status`. When files are left over, or an upload call answered that the session is no longer open (HTTP 409 `SESSION_NOT_OPEN`, 404 or 410), the CLI reads the session once before it prints the summary, so a cancelled session reads `CANCELLED` (with `session_status_reason` `userCancelled` when the user cancelled it), an expired one `EXPIRED`, and one the server no longer returns `NOT_FOUND` (reason `sessionNotFound`). `NOT_FOUND` also covers a session whose asset was archived or deleted during the upload, or that you can no longer read. `session_status_reason` holds the server's `cancelledReason` when the session carries one; it is left out for `OPEN`, `COMPLETING` and `COMPLETED`. A session that is no longer open has `resumable` `false`, no `resume_command`, and its local journal is closed. The text summary says `The upload session <id> is CANCELLED (reason: userCancelled). It cannot be resumed.`; for `NOT_FOUND` it says the session was not found, for example because its asset was archived or deleted or you can no longer read it.
 
-An expired sign-in saves the state, prints the sign-in and resume commands in text mode, and exits 1 with `failure_class` `auth`. After `vamscli auth login`, run the resume command.
+An expired sign-in saves the state, prints the sign-in command, the session id and the resume command in text mode (also with `--hide-progress`), and exits 1 with `failure_class` `auth`. After `vamscli auth login`, run the resume command.
+
+When two clients resume one session, the one that finishes second does not print Amazon S3's `NoSuchUpload`: it reads the session, counts the files the other client stored as uploaded, and says `Another client finished this upload session.` in `session_note`.
+
+Failure text in the local state and on the console has URL query strings and `X-Amz-` values masked.
 
 ---
 

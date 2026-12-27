@@ -175,3 +175,10 @@ def run_session_new(api_client, profile_manager, files, database_id: str, asset_
 def run_session_resume(api_client, profile_manager, state: JournalState, options: UploadSessionOptions,
                        root: Optional[str] = None) -> Dict[str, Any]:
     return SessionUploader(api_client, profile_manager, options).resume(state, Path(root) if root else None)
+
+
+def run_session_adopt(api_client, profile_manager, session_id: str, options: UploadSessionOptions,
+                      root: str, skip_missing: bool = False,
+                      expected=None) -> Dict[str, Any]:
+    """Continue a session this machine has no saved state for, from the API and ``root``."""
+    return SessionUploader(api_client, profile_manager, options).adopt(session_id, Path(root), skip_missing, expected)
