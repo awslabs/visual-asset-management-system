@@ -37,6 +37,9 @@ import {
 export const USAGE_METRICS_QUEUE_ID = "UsageMetricsQueue";
 export const USAGE_METRICS_DLQ_ID = "UsageMetricsDLQ";
 export const USAGE_METRICS_DLQ_ALARM_ID = "UsageMetricsDLQAlarm";
+export const USAGE_METRICS_AGE_ALARM_ID = "UsageMetricsQueueAgeAlarm";
+/** Seconds the oldest queued usage event may wait before the age alarm fires (15 minutes). */
+export const USAGE_METRICS_QUEUE_AGE_ALARM_SECONDS = 900;
 export const USAGE_METRICS_AGGREGATOR_NAME = "usageMetricsAggregator";
 export const USAGE_METRICS_EVENT_SOURCE_ID = "UsageMetricsSqsEventSource";
 
@@ -50,12 +53,15 @@ export const USAGE_METRICS_QUEUE_RETENTION = Duration.days(4);
 export const USAGE_METRICS_DLQ_RETENTION = Duration.days(14);
 /**
  * Event source mapping: a batch of up to 1,000 messages or the batching window, whichever comes
- * first, and at most 3 concurrent aggregator invocations, so a burst becomes about one write per key
- * per batch and a bounded number of writers on a hot database row.
+ * first, and at most 10 concurrent aggregator invocations, so a burst becomes about one write per key
+ * per batch and a bounded number of writers on a hot database row. The mapping's maximum concurrency
+ * counts against the account's Lambda concurrency (default 1,000 per Region, shared by every
+ * function without reserved concurrency): 10 is 1% of that default, and at most 10 writers share a
+ * hot row (each writes it once per batch), far below the 1,000 writes per second a partition takes.
  */
 export const USAGE_METRICS_BATCH_SIZE = 1000;
 export const USAGE_METRICS_BATCH_WINDOW = Duration.seconds(10);
-export const USAGE_METRICS_MAX_CONCURRENCY = 3;
+export const USAGE_METRICS_MAX_CONCURRENCY = 10;
 
 /**
  * The usage metrics queue and its dead-letter queue. Encrypted with the deployment key when there
@@ -113,6 +119,24 @@ export function buildUsageMetricsQueue(
         threshold: 0,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
         evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    new cloudwatch.Alarm(scope, USAGE_METRICS_AGE_ALARM_ID, {
+        alarmName: `${config.name}-${config.app.baseStackName}-usageMetricsQueueAge`,
+        alarmDescription:
+            "The oldest usage event has waited in the usage metrics queue longer than " +
+            `${
+                USAGE_METRICS_QUEUE_AGE_ALARM_SECONDS / 60
+            } minutes: the aggregator is not keeping up ` +
+            "(or is failing), so counters and last-activity times lag. Check the aggregator's " +
+            "errors and throttles and the dead-letter queue alarm.",
+        metric: queue.metricApproximateAgeOfOldestMessage({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: USAGE_METRICS_QUEUE_AGE_ALARM_SECONDS,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 2,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
     return { queue, deadLetterQueue };

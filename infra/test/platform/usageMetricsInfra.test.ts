@@ -193,6 +193,19 @@ describe("usage metrics queue", () => {
     });
 });
 
+describe("usage metrics queue age alarm", () => {
+    test.each(ALL_TEMPLATES)("%s: an alarm watches the age of the oldest message", (name) => {
+        const s = synthTemplate(name);
+        const alarms = s.where("AWS::CloudWatch::Alarm", (r) =>
+            SynthResult.flatten(r.properties.AlarmName).endsWith("-usageMetricsQueueAge")
+        );
+        expect(alarms).toHaveLength(1);
+        expect(alarms[0].properties.MetricName).toBe("ApproximateAgeOfOldestMessage");
+        expect(alarms[0].properties.Threshold).toBe(900);
+        expect(alarms[0].properties.ComparisonOperator).toBe("GreaterThanThreshold");
+    });
+});
+
 describe("usage metrics aggregator", () => {
     test.each(ALL_TEMPLATES)("%s: one function, with the row cap in its environment", (name) => {
         const s = synthTemplate(name);
