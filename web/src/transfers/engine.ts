@@ -1450,6 +1450,7 @@ export class TransferEngine {
         }
         item.canResume = false;
         item.canAbort = false;
+        item.remote = undefined;
         this.setState(item, state);
         if (state === "succeeded" || state === "cancelled" || state === "expired") {
             this.deps.persistence.markRemoved(item.id);
