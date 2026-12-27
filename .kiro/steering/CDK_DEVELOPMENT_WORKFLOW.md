@@ -521,8 +521,8 @@ export interface ConfigPublic {
         // auditLogging.recordReads: boolean; absent block or key -> true (resolveAuditLoggingConfig),
         // a non-boolean throws a Configuration Error; globalLambdaEnvironmentsAndPermissions passes it
         // to every Lambda as AUDIT_RECORD_READS, and the backend records reads unless it is "false"
-        // uploadSessions: resumable upload sessions (#1528); enabled (default true) gates the files table
-        // (TTL expiresAt, old-image stream, no GSIs), its SSM name, the UPLOADSESSIONS switch and the
+        // uploadSessions: resumable upload sessions (#1528); enabled (default true) gates the files table handles; the table itself is always built so its name
+        // is stable across off and on (TTL expiresAt, old-image stream, no GSIs); the switch gates its SSM name, the UPLOADSESSIONS switch and the
         // finaliser queue, DLQs and three alarms, which ApiBuilder3 builds (constructs/uploadSessionQueues.ts); expiryDays (7, 1-30) drives the asset bucket abort and
         // temp-uploads/ expiry rules (max(7, d) and max(30, d + 7)), which equal today's values at 7
         // (resolveUploadSessionsConfig, isUploadSessionsEnabled)
