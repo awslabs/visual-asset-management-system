@@ -36,7 +36,7 @@ from common.pagingToken import (
     read_token,
 )
 from common.resourceNames import ResourceKeys, get_table_name
-from common.usageMetrics import asset_key
+from common.usageMetrics import asset_key, usage_metrics_enabled
 from common.usageMetricsRead import metrics_table, serialize_entity_metrics
 from common.usageMetricsRegistry import ENTITY_ASSET, ENTITY_FILE
 from common.validators import validate
@@ -188,6 +188,9 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     try:
         if len(claims_and_roles["tokens"]) == 0:
             return authorization_error()
+        if not usage_metrics_enabled():
+            # Same answer as the favorites routes: with `app.usageMetrics.enabled` off nothing shows.
+            return general_error(status_code=404, body={"message": "Not found"}, event=event)
         enforcer = CasbinEnforcer(claims_and_roles)
         if not enforcer.enforceAPI(event):
             return authorization_error()

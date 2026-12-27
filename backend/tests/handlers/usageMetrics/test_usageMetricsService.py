@@ -69,7 +69,8 @@ FILES = f"/database/{DB}/assets/{ASSET}/metrics/files"
 
 
 @pytest.fixture
-def wired():
+def wired(monkeypatch):
+    monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
     m = _load()
     table = MagicMock()
     enforcer = MagicMock()
@@ -106,6 +107,19 @@ def _allow(state, tier2_get=True, put=True):
     def enforce(obj, action):
         return {"GET": tier2_get, "PUT": put}.get(action, False)
     state.enforcer.return_value.enforce.side_effect = enforce
+
+
+@pytest.mark.unit
+class TestSwitchOff:
+    @pytest.mark.parametrize("path", [METRICS, FILES])
+    @pytest.mark.parametrize("value", ["false", ""])
+    def test_with_the_switch_off_both_routes_answer_404_and_read_nothing(self, wired, monkeypatch, path, value):
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", value)
+        response, body = _call(wired, path)
+        assert response["statusCode"] == 404
+        assert body == {"message": "Not found"}
+        wired.table.get_item.assert_not_called()
+        wired.table.query.assert_not_called()
 
 
 @pytest.mark.unit

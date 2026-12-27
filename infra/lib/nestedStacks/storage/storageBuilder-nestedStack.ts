@@ -196,7 +196,7 @@ export interface storageResources {
         usageMetricsQueue: sqs.Queue;
         // The favorites cleanup queue (buildFavoritesCleanupQueue, #3103): subscribed to the asset
         // indexer topic, it tells the cleanup consumer of a permanently deleted asset.
-        // Absent with app.usageMetrics.enabled off.
+        // Built whatever app.usageMetrics.enabled says (it acts only on a permanent delete).
         favoritesCleanupQueue?: sqs.Queue;
         usageMetricsDLQ: sqs.Queue;
     };
@@ -3211,7 +3211,7 @@ export function storageResourcesBuilder(
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
             usageMetricsQueue: UsageMetricsQueues.queue,
-            favoritesCleanupQueue: FavoritesCleanupQueues?.queue,
+            favoritesCleanupQueue: FavoritesCleanupQueues.queue,
             usageMetricsDLQ: UsageMetricsQueues.deadLetterQueue,
         },
         cloudWatchAuditLogGroups: auditLogGroups,

@@ -102,30 +102,46 @@ describe("favorites service", () => {
         expect(actionsOf(statementsOf(s, fn)).filter((a) => a.startsWith("sqs:"))).toEqual([]);
     });
 
-    test("with usage metrics off the cleanup queue, subscription, alarm and consumer are not built", () => {
-        const s = synthTemplate("commercial", {
-            mutate: (c: any) => {
-                c.app.usageMetrics = { ...(c.app.usageMetrics ?? {}), enabled: false };
-            },
-            mutateKey: "favorites-switch-off",
-        });
-        expect(byHandler(s, CLEANUP)).toHaveLength(0);
-        const subs = s
-            .ofType("AWS::SNS::Subscription")
-            .filter((r) =>
-                JSON.stringify(r.properties.Endpoint ?? "").includes("FavoritesCleanupQueue")
-            );
-        expect(subs).toHaveLength(0);
-        const alarms = s
-            .ofType("AWS::CloudWatch::Alarm")
-            .filter((a) => String(a.properties.AlarmName ?? "").includes("favoritesCleanupDLQ"));
-        expect(alarms).toHaveLength(0);
-        // the tables stay deployed with the switch off
-        const tables = s
-            .ofType("AWS::DynamoDB::Table")
-            .filter((t) => JSON.stringify(t).includes("fav"));
-        expect(tables.length).toBeGreaterThan(0);
-    });
+    test.each(["commercial", "govcloud", "eusovereign"] as const)(
+        "%s: with usage metrics off the cleanup queue, subscription, alarm and consumer are still built",
+        (name) => {
+            const s = synthTemplate(name, {
+                mutate: (c: any) => {
+                    c.app.usageMetrics = { ...(c.app.usageMetrics ?? {}), enabled: false };
+                },
+                mutateKey: "favorites-switch-off",
+            });
+            // Orphaned favorites must not pile up while the switch is off: the cleanup acts only on a
+            // permanent delete and is inert otherwise.
+            expect(byHandler(s, CLEANUP)).toHaveLength(1);
+            const subs = s
+                .ofType("AWS::SNS::Subscription")
+                .filter((r) =>
+                    JSON.stringify(r.properties.Endpoint ?? "").includes("FavoritesCleanupQueue")
+                );
+            expect(subs).toHaveLength(1);
+            const alarms = s
+                .ofType("AWS::CloudWatch::Alarm")
+                .filter((a) =>
+                    String(JSON.stringify(a.properties.AlarmName ?? "")).includes(
+                        "favoritesCleanupDLQ"
+                    )
+                );
+            expect(alarms).toHaveLength(1);
+            // The cleanup sends nothing to the usage metrics queue with the switch off.
+            const [cleanup] = byHandler(s, CLEANUP);
+            expect(cleanup.properties.Environment.Variables.USAGE_METRICS_ENABLED).toBe("false");
+            expect(
+                actionsOf(statementsOf(s, cleanup)).filter(
+                    (a) => a === "sqs:SendMessage" || a === "sqs:SendMessage*"
+                )
+            ).toEqual([]);
+            const tables = s
+                .ofType("AWS::DynamoDB::Table")
+                .filter((t) => JSON.stringify(t).includes("fav"));
+            expect(tables.length).toBeGreaterThan(0);
+        }
+    );
 
     test("the cap follows the configuration", () => {
         const s = synthTemplate("commercial", {
