@@ -274,6 +274,9 @@ secrets** — just the command:
                 "check_subscription",
                 "list_zip_downloads",
                 "get_zip_download",
+                "list_favorites",
+                "get_asset_metrics",
+                "list_file_metrics",
                 "list_compliance_schemas",
                 "get_compliance_schema",
                 "get_compliance_bindings",
@@ -369,6 +372,19 @@ Pipelines, workflows, and executions: `list_pipelines`, `get_pipeline`,
 Comments, subscriptions, and API keys: `list_asset_comments`,
 `list_asset_version_comments`, `get_comment`, `list_subscriptions`,
 `check_subscription`, `get_api_key`, `get_user_api_key`, `list_api_keys`, `list_user_api_keys`.
+
+Favorites and usage metrics: `list_favorites`, `get_asset_metrics`, `list_file_metrics` (reads, always
+available) and `favorite_asset`, `unfavorite_asset` (writes). The favorites are the caller's own and the API
+decides what each call may do. `list_favorites` takes `database_id`, `include_metrics`, `max_items` and
+`starting_token`; assets the caller can no longer read are left out. `favorite_asset` and `unfavorite_asset`
+are idempotent (`changed` false: nothing to do); adding is refused at the per-user favorites limit and for an
+asset the caller cannot read. `get_asset_metrics` reads an asset's counters (`dl`, `dlViewer`: `count`,
+`fileCount`, `lastAt`, and `lastBy` only for a caller who may edit the asset); `list_file_metrics` lists them
+per file (`prefix`, `max_items`, `starting_token`; `filePath` is null when only `pathHash` is stored, and a row
+can outlive its file). `list_databases` and `list_asset_files` take `include_metrics` to add `metrics` to
+each row. Counters read zero while usage metrics is off, and the favorites tools then answer that favorites
+are not enabled (the deployment's `USAGEMETRICS` switch). `list_assets` takes no metrics or favorites
+parameters yet.
 
 Zip downloads: `list_zip_downloads`, `get_zip_download`. A zip download is a server-side job that archives part or
 all of one asset; jobs expire 7 days after they were created. Only the user who
