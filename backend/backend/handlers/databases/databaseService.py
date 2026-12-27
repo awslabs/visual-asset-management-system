@@ -572,7 +572,8 @@ def get_database_handler(event, path_parameters, query_parameters, claims_and_ro
         if database:
             log_action(event, "databaseGet", database_id=database_id,
                        request_parameters={"showDeleted": show_deleted})
-            return success(body=database.dict())
+            # `metrics` is part of a list answer to `includeMetrics` only: a single database has none.
+            return success(body=database.dict(exclude={'metrics'}))
         else:
             return validation_error(status_code=404, body={'message': 'Database not found'}, event=event)
     except VAMSGeneralErrorResponse as v:
@@ -581,6 +582,14 @@ def get_database_handler(event, path_parameters, query_parameters, claims_and_ro
     except Exception as e:
         logger.exception(f"Error in get_database_handler: {e}")
         return internal_error(event=event)
+
+def _include_metrics_requested(query_parameters) -> bool:
+    """Whether the request asked for usage metrics, read the way the request model reads it."""
+    try:
+        return bool(GetDatabasesRequestModel(includeMetrics=(query_parameters or {}).get('includeMetrics', False)).includeMetrics)
+    except Exception:
+        return False
+
 
 def get_databases_handler(event, query_parameters, claims_and_roles):
     """Handler for GET /databases"""
@@ -595,7 +604,11 @@ def get_databases_handler(event, query_parameters, claims_and_roles):
         databases = get_databases(query_parameters, show_deleted, claims_and_roles)
         log_action(event, "databaseList", item_count=len(databases.Items),
                    request_parameters={**query_parameters, "showDeleted": show_deleted})
-        return success(body=databases.dict())
+        # The `metrics` key is present only when the list asked for it (null there means the counters
+        # could not be read); a response to an older client's request carries the keys it always did.
+        if _include_metrics_requested(query_parameters):
+            return success(body=databases.dict())
+        return success(body=databases.dict(exclude={'Items': {'__all__': {'metrics'}}}))
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
