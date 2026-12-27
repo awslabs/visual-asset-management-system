@@ -235,6 +235,41 @@ describe("TransferPanel", () => {
     });
 });
 
+describe("TransferPanel rate while offline", () => {
+    afterEach(() => jest.useRealTimers());
+
+    it("shows Offline and no speed or time left while an upload waits for the connection", () => {
+        jest.useFakeTimers();
+        const at = (done: number, state: TransferState) => {
+            mockSnapshot = buildSnapshot([
+                item(state, {
+                    files: [
+                        {
+                            relativeKey: "a.bin",
+                            sizeBytes: 100_000_000,
+                            lastModified: 1,
+                            state: "uploading",
+                            partsDone: 0,
+                            bytesDone: done,
+                        },
+                    ],
+                }),
+            ]);
+        };
+        at(10_000_000, "active");
+        const view = render(<TransferPanel open onClose={() => undefined} />);
+        jest.advanceTimersByTime(3000);
+        at(40_000_000, "active");
+        view.rerender(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-aggregate").textContent).toMatch(/left/);
+        at(40_000_000, "offline");
+        view.rerender(<TransferPanel open onClose={() => undefined} />);
+        const text = screen.getByTestId("transfer-aggregate").textContent!;
+        expect(text).toContain("Offline");
+        expect(text).not.toMatch(/left|\/s/);
+    });
+});
+
 describe("transferUtility", () => {
     it("is absent with no transfers", () => {
         expect(transferUtility(buildSnapshot([]), false, jest.fn())).toBeNull();

@@ -113,8 +113,11 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     const rateLine = [
         `${aggregate.percent}%`,
         `${formatBytes(aggregate.done)} of ${formatBytes(aggregate.total)}`,
-        aggregate.speed ? formatRate(aggregate.speed) : null,
-        aggregate.etaSeconds !== null ? `${formatEta(aggregate.etaSeconds)} left` : null,
+        aggregate.offline ? PANEL_COPY.offlineRate : null,
+        !aggregate.offline && aggregate.speed ? formatRate(aggregate.speed) : null,
+        !aggregate.offline && aggregate.etaSeconds !== null
+            ? `${formatEta(aggregate.etaSeconds)} left`
+            : null,
     ]
         .filter(Boolean)
         .join(" · ");
