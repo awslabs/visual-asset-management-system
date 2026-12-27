@@ -134,6 +134,9 @@ describe("file usage", () => {
         const button = screen.getByTestId("file-usage-button");
         expect(button.tagName).toBe("BUTTON");
         expect(button.className).toMatch(/awsui_/);
+        // The variant sets the 24 px target and the focus ring; `link` or `normal` would lose both.
+        expect(button.className).toMatch(/variant-inline-icon/);
+        expect(button.className).not.toMatch(/variant-link/);
         expect(button.getAttribute("style")).toBeNull();
         expect(container.querySelector("[style*='var(--vams-color-info']")).toBeNull();
     });
