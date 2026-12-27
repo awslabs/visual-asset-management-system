@@ -8257,7 +8257,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /uploads/sessions:
         post:
             summary: "Create a resumable upload session."
-            description: "Creates a session for one asset. The caller is the requester for the life of the session; every other route is bound to that identity. Returns the session id, its absolute expiry and the server limits a client must follow. Optional clientRequestId makes a retried create return the same session. Answers 409 SESSION_LIMIT_REACHED at the per-user cap of open sessions. Requires POST on the asset. Available only while app.uploadSessions.enabled is true (the UPLOADSESSIONS feature)."
+            description: "Creates a session for one asset. The caller is the requester for the life of the session; every other route is bound to that identity. Returns the session id, its absolute expiry and the server limits a client must follow. Optional clientRequestId makes a retried create return the same open session (200) when the options match; different options answer 409 CLIENT_REQUEST_ID_CONFLICT (body names the option) and a session that is no longer open answers 409 CLIENT_REQUEST_ID_USED (body carries uploadId and status). Answers 409 SESSION_LIMIT_REACHED at the per-user cap of open sessions. Requires POST on the asset. Available only while app.uploadSessions.enabled is true (the UPLOADSESSIONS feature)."
             requestBody:
                 required: true
                 content:
@@ -8265,8 +8265,14 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         schema:
                             $ref: '#/components/schemas/uploadSessionCreateRequest'
             responses:
+                "200":
+                    description: "A repeated clientRequestId of the same requester with the same options: the open session is returned."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionCreateResponse'
                 "201":
-                    description: "Session created (or, for a repeated clientRequestId, returned)."
+                    description: "Session created."
                     content:
                         application/json:
                             schema:
@@ -8284,7 +8290,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "409":
-                    description: "SESSION_LIMIT_REACHED, or the asset bucket is not connected."
+                    description: "SESSION_LIMIT_REACHED (the message names the limit), CLIENT_REQUEST_ID_CONFLICT, CLIENT_REQUEST_ID_USED, or the asset bucket is not connected."
                     content:
                         application/json:
                             schema:
@@ -8436,7 +8442,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -8577,13 +8583,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "409":
-                    description: "FILES_NOT_READY with counts of pending, failed, uploaded and skipped files; NO_FILES; or RETRY when the check could not finish in the time limit."
+                    description: "FILES_NOT_READY with counts of pending, failed, uploaded and skipped files; NO_FILES; SESSION_NOT_OPEN with the status when the session was cancelled; or RETRY when the check could not finish in the time limit."
                     content:
                         application/json:
                             schema:
@@ -8663,7 +8669,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -8760,7 +8766,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -8840,7 +8846,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -8921,7 +8927,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -9008,7 +9014,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -9107,7 +9113,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -9193,7 +9199,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "410":
-                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED and cleanup (complete when its staged parts are already removed, continuing while they are still being removed); the call that noticed it cleans the session up."
                     content:
                         application/json:
                             schema:
@@ -20137,7 +20143,9 @@ components:
         uploadSessionCreateResponse:
             type: object
             properties:
-                sessionId: {type: string}
+                sessionId: {type: string, description: "The session id. Same value as uploadId."}
+                uploadId: {type: string, description: "The session id, the name list and get use."}
+                status: {type: string}
                 expiresAt: {type: string, format: date-time, description: "Absolute expiry; never extended."}
                 partSizeBytes: {type: integer}
                 completionMode: {type: string}

@@ -417,6 +417,8 @@ Every action below is recorded today, except `subscriptionUpdate` and `subscript
 | `uploadSessionExpired`             | Actions                  | file             | write    | (system: uploadSessionService) a session found expired and cleaned                                                                                                                                                            |
 | `uploadSessionCleanup`             | Actions                  | file             | write    | (system: uploadSessionCleanup) a file removed by time to live whose multipart upload and staged object were cleaned                                                                                                           |
 
+A file uploaded through an upload session writes no `fileUpload` or `fileUploadStart` record. To find every upload to an asset, search both `fileUpload` and `uploadSessionMove` (the finaliser writes it per file, with the file path); `uploadSessionSettle` carries the file count of the session.
+
 What the main records carry, beyond the [payload keys](#payload-keys) every record has:
 
 | Area                              | IDs                                                                                                          | Sizes and counts                                                                                                  | Values                                                                                                                                                                                                                                                                                                                     |

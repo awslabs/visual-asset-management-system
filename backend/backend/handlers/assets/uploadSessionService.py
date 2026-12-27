@@ -183,8 +183,13 @@ def _not_found(event):
     return _error(404, us.MSG_NOT_FOUND, event)
 
 
-def _gone(event):
-    return _error(410, us.MSG_EXPIRED, event, {"code": "SESSION_EXPIRED"})
+def _gone(event, cleaned: Optional[bool] = None):
+    """410. ``cleanup`` says whether the staged parts are already removed ("complete") or are still being
+    removed ("continuing"); a client must not claim more than that."""
+    extra = {"code": "SESSION_EXPIRED"}
+    if cleaned is not None:
+        extra["cleanup"] = "complete" if cleaned else "continuing"
+    return _error(410, us.MSG_EXPIRED, event, extra)
 
 
 def _throttled(event, retry_after: int = RATE_RETRY_AFTER_SECONDS):
@@ -337,10 +342,9 @@ def _load_session(req: Request, session_id: str, action: Optional[str], allow_ex
         if require_asset and not asset:
             raise _Respond(_not_found(req.event))
     if not allow_expired and head.get("status") in (us.SESSION_OPEN, us.SESSION_EXPIRING) and us.is_expired(head):
-        _reconcile_expired(req, head)
-        raise _Respond(_gone(req.event))
+        raise _Respond(_gone(req.event, _reconcile_expired(req, head)))
     if not allow_expired and head.get("status") == us.SESSION_EXPIRED:
-        raise _Respond(_gone(req.event))
+        raise _Respond(_gone(req.event, True))
     return Session(head, asset)
 
 
@@ -470,13 +474,14 @@ def create_session(req: Request, body: dict):
     if model.clientRequestId:
         existing = us.get_head(uploads_table, session_id)
         if existing and existing.get("UserId") == req.user_id:
-            return success(body=_create_body(req, existing))
+            return _repeat_create(req, model, existing)
 
     heads, complete = us.user_session_heads(uploads_table, req.user_id, LIMITS)
     open_heads = [h for h in heads if us.holds_cap_slot(h)]
     if not complete or len(open_heads) >= LIMITS.max_open_sessions_per_user:
         _reconcile_callers_expired(req, heads)
-        return _error(409, us.MSG_LIMIT_REACHED, req.event, {"code": "SESSION_LIMIT_REACHED",
+        return _error(409, f"{us.MSG_LIMIT_REACHED} ({LIMITS.max_open_sessions_per_user}). Finish or cancel an open "
+                      "upload session, then try again.", req.event, {"code": "SESSION_LIMIT_REACHED",
                                                               "maxOpenSessions": LIMITS.max_open_sessions_per_user})
 
     part_size = us.compute_part_size(0, model.partSizeBytes, LIMITS.default_part_size_bytes)
@@ -485,7 +490,7 @@ def create_session(req: Request, body: dict):
     if not us.put_head(uploads_table, head):
         existing = us.get_head(uploads_table, session_id)
         if existing and existing.get("UserId") == req.user_id:
-            return success(body=_create_body(req, existing))
+            return _repeat_create(req, model, existing)
         return _error(409, MSG_BAD_REQUEST, req.event)
     log_action(req.event, "uploadSessionCreate", database_id=model.databaseId, asset_id=model.assetId, entity_id=session_id,
               changes={"completionMode": model.completionMode, "partSizeBytes": part_size,
@@ -494,8 +499,41 @@ def create_session(req: Request, body: dict):
     return success(status_code=201, body=_create_body(req, head))
 
 
+def _differing_option(model: CreateUploadSessionRequestModel, head: dict) -> Optional[str]:
+    """The first create option of a repeated request that differs from the stored session, or None.
+    Only options the request states are compared (the part size is computed when it is left out)."""
+    if model.completionMode != head.get("completionMode", us.COMPLETION_MODE_AUTO_MOVE):
+        return "completionMode"
+    if (model.checksumAlgorithm or us.CHECKSUM_NONE) != head.get("checksumAlgorithm", us.CHECKSUM_NONE):
+        return "checksumAlgorithm"
+    if model.partSizeBytes is not None and \
+            us.compute_part_size(0, model.partSizeBytes, LIMITS.default_part_size_bytes) != us.to_int(head.get("partSizeBytes")):
+        return "partSizeBytes"
+    if (model.groupId or None) != (head.get("groupId") or None):
+        return "groupId"
+    return None
+
+
+def _repeat_create(req: Request, model: CreateUploadSessionRequestModel, head: dict):
+    """A create call that repeats a clientRequestId of the same requester. An OPEN session with the same
+    options is the answer (200). Different options answer 409 CLIENT_REQUEST_ID_CONFLICT naming the option;
+    a session that is no longer open answers 409 CLIENT_REQUEST_ID_USED with its id and status, never a
+    create answer for a dead session."""
+    status = us.effective_status(head)
+    if status != us.SESSION_OPEN:
+        return _error(409, "This clientRequestId belongs to an upload session that is no longer open", req.event,
+                      {"code": "CLIENT_REQUEST_ID_USED", "uploadId": head["uploadId"], "status": status})
+    differing = _differing_option(model, head)
+    if differing:
+        return _error(409, "This clientRequestId belongs to an open upload session created with a different "
+                      f"{differing}", req.event,
+                      {"code": "CLIENT_REQUEST_ID_CONFLICT", "uploadId": head["uploadId"], "option": differing})
+    return success(body=_create_body(req, head))
+
+
 def _create_body(req: Request, head: dict) -> dict:
-    body = {"sessionId": head["uploadId"], "expiresAt": us.iso(us.to_int(head["sessionExpiresAt"])),
+    body = {"sessionId": head["uploadId"], "uploadId": head["uploadId"], "status": us.effective_status(head),
+            "expiresAt": us.iso(us.to_int(head["sessionExpiresAt"])),
             "partSizeBytes": us.to_int(head["partSizeBytes"]), "completionMode": head["completionMode"],
             "checksumAlgorithm": head.get("checksumAlgorithm", us.CHECKSUM_NONE),
             "limits": LIMITS.advertised()}
@@ -1383,6 +1421,10 @@ def complete_session(req: Request, session_id: str, body: dict):
     head = session.head
     if session.status == us.SESSION_COMPLETING:
         return success(status_code=202, body={"uploadId": session_id, "status": us.SESSION_COMPLETING})
+    if session.status in (us.SESSION_CANCELLED, us.SESSION_EXPIRING, us.SESSION_FAILED):
+        # A client that reads only the HTTP code must not take "complete after cancel" for a success.
+        return _error(409, us.MSG_NOT_OPEN, req.event,
+                      {"code": "SESSION_NOT_OPEN", "status": us.effective_status(head)})
     if session.status != us.SESSION_OPEN:
         return success(body={"uploadId": session_id, "status": us.effective_status(head)})
     _rate_limit(req, "complete", req.user_id, LIMITS.api_calls_per_minute)
@@ -1472,16 +1514,24 @@ def skip_file(req: Request, session_id: str, file_id: str):
         return _error(409, us.MSG_NOT_OPEN, req.event, {"code": "SESSION_NOT_OPEN", "status": session.status})
     item = _usable_file(req, session_id, file_id)
     state = item.get("state")
-    if state in (us.FILE_SKIPPED, us.FILE_CANCELLED):
+    if state == us.FILE_SKIPPED:
+        # A repeat finishes a cleanup an earlier call could not complete.
+        if not us.cleanup_file_item(s3, item):
+            return _error(503, "The file could not be cleaned up. Retry shortly.", req.event,
+                          headers={"Retry-After": "5"})
+        return success(status_code=202, body={"fileId": file_id, "state": state})
+    if state == us.FILE_CANCELLED:
         return success(status_code=202, body={"fileId": file_id, "state": state})
     if state not in (us.FILE_PENDING, us.FILE_UPLOADED, us.FILE_FAILED):
         return _error(409, MSG_FILE_STATE, req.event, {"state": state})
-    if not us.cleanup_file_item(s3, item):
-        return _error(503, "The file could not be cleaned up. Retry shortly.", req.event, headers={"Retry-After": "5"})
+    # The conditional state write comes first: a file the finaliser claimed in the meantime refuses the
+    # skip (409) with its staged object untouched. The cleanup follows and a repeated call finishes it.
     moved = us.transition_file(files_table, session_id, file_id, (us.FILE_PENDING, us.FILE_UPLOADED, us.FILE_FAILED),
                                us.FILE_SKIPPED, {"expiresAt": us.now_epoch() + us.CANCELLED_ITEM_TTL_SECONDS})
     if moved is None:
         return _error(409, MSG_FILE_STATE, req.event)
+    if not us.cleanup_file_item(s3, item):
+        return _error(503, "The file could not be cleaned up. Retry shortly.", req.event, headers={"Retry-After": "5"})
     _bump(session.head, "filesSkipped", 1)
     log_action(req.event, "uploadSessionFileSkip", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, file_path=item.get("relativeKey"))
