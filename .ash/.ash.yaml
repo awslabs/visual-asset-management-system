@@ -2290,12 +2290,6 @@ global_settings:
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1454
-          line_end: 1454
-          value_sha1_prefix: "cd093950"
-          reason: example execution identifier in a response example, not a secret
-        - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
-          path: documentation/docusaurus-site/docs/api/workflows.md
           line_start: 1653
           line_end: 1653
           value_sha1_prefix: "b9c8722f"
@@ -2326,8 +2320,8 @@ global_settings:
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/deployment/configuration-reference.md
-          line_start: 2050
-          line_end: 2051
+          line_start: 2052
+          line_end: 2053
           value_sha1_prefix: "9e1748db c3d346ce"
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD
