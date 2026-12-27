@@ -242,6 +242,16 @@ def _format_status(body: Dict[str, Any]) -> str:
         files = f"{count} data file(s)" if isinstance(count, int) and count > 0 else "Data files"
         lines.append(f"No data table: {files} sit directly at the asset root, and a file at the root never "
                      "forms a table. Put the data files in a sub-folder of the asset.")
+    elif body.get("noTableReason") == "dataFilesSkipped":
+        count = body.get("folderDataFileCount")
+        files = f"{count} data file(s)" if isinstance(count, int) and count > 0 else "Data files"
+        run = body.get("lastCatalogExecutionId")
+        report = f" of execution {run}" if run else ""
+        lines.append(f"No data table: {files} in the asset's folders were skipped by the last catalog run (for "
+                     f"example an empty or unreadable file). The catalog report{report} lists each file and why.")
+    elif body.get("noTableReason") == "noLiveFiles":
+        lines.append("No data table: the asset has no live file outside catalog/ (for example every file is "
+                     "archived). Unarchive the files, then reprocess the asset.")
     return "\n".join(lines)
 
 
