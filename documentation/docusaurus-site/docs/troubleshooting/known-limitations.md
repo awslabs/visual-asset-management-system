@@ -73,6 +73,10 @@ A single upload-initialize request is bounded by three limits, each defined as a
 The upload-initialize response returns one presigned URL per part. The total-parts-per-request cap therefore directly bounds the response payload, keeping it under the **AWS Lambda synchronous response limit (6 MB)** and the **Amazon API Gateway payload limit**. This value is not purely a throttle — raising it requires re-checking the worst-case response size (total parts × presigned-URL length) against those limits.
 :::
 
+### Bulk Download Request Size Limits
+
+A bulk download request (`keys`) returns one presigned URL per file, and each URL carries the file's Amazon S3 key, percent-encoded, beside a signed query string. The 1,500-key cap bounds the number of URLs. The backend also measures the response it built and refuses one over **6 MiB less 64 KiB** (6,225,920 bytes) with `400` ("Download request too large; split the keys across several requests"), which keeps the response under the **AWS Lambda synchronous response limit (6 MB)**. A request of 1,500 files stays inside the budget with keys of letters and digits, even at the 1,024-byte Amazon S3 key limit. Keys with characters a URL percent-encodes reach it at fewer files, and keys of non-ASCII characters reach it soonest, because each such character costs up to twelve bytes in a URL. Send such a request as several smaller ones.
+
 ### Internal Pagination of Large Listings
 
 Several backend reads page through their data source **internally** (server-side), so callers always receive the complete result without supplying pagination parameters:
