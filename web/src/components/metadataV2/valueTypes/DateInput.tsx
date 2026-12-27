@@ -35,10 +35,18 @@ export const DateInput: React.FC<DateInputProps> = ({
                 // Try to parse ISO date string
                 const date = new Date(value);
                 if (!isNaN(date.getTime())) {
-                    // Convert to YYYY-MM-DD format for DatePicker
-                    const year = date.getFullYear();
-                    const month = String(date.getMonth() + 1).padStart(2, "0");
-                    const day = String(date.getDate()).padStart(2, "0");
+                    // A date field represents the written day, even if an API value
+                    // includes a time zone offset that crosses midnight in UTC.
+                    const writtenDate = value.match(/^\d{4}-\d{2}-\d{2}(?=$|[Tt ])/);
+                    if (writtenDate) {
+                        setDateValue(writtenDate[0]);
+                        return;
+                    }
+
+                    // Keep the UTC fallback for other parseable formats.
+                    const year = date.getUTCFullYear();
+                    const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+                    const day = String(date.getUTCDate()).padStart(2, "0");
                     setDateValue(`${year}-${month}-${day}`);
                 } else {
                     setDateValue("");
