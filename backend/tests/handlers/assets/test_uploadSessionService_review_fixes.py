@@ -339,3 +339,27 @@ class TestNextTokenPaging:
         token = _urls(env, sid, ids[0], {"missing": True, "count": 2})[1]["nextToken"]
         status, _, _ = _urls(env, sid, ids[1], {"missing": True, "count": 2, "nextToken": token})
         assert status == 400
+
+
+@pytest.mark.unit
+class TestOrphanedSessionReadsAsEnded:
+    """A session whose head counts files but whose file rows are gone is never reported as resumable."""
+
+    def test_a_session_with_its_file_rows_is_open_and_resumable(self, env):
+        sid, _fid = _setup(env)
+        status, body, _ = env.call("GET", f"/uploads/sessions/{sid}")
+        assert status == 200 and body["status"] == "OPEN" and body["canResume"] is True
+
+    def test_a_session_whose_file_rows_are_gone_reads_as_expired_and_not_resumable(self, env):
+        sid, fid = _setup(env)
+        env.files.delete_item(Key={"uploadId": sid, "fileId": fid})
+        status, body, _ = env.call("GET", f"/uploads/sessions/{sid}")
+        assert status == 200
+        assert body["status"] == "EXPIRED" and body["canResume"] is False
+        # The caller can still cancel it to free the open-session slot.
+        assert body["canAbort"] is True
+
+    def test_an_empty_open_session_is_unchanged(self, env):
+        sid = env.create(partSizeBytes=5 * MIB)
+        status, body, _ = env.call("GET", f"/uploads/sessions/{sid}")
+        assert status == 200 and body["status"] == "OPEN"

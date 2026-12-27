@@ -696,12 +696,27 @@ def _failed_files_view(session_id: str, deadline: float) -> Dict[str, Any]:
     return {"failedFiles": failed, "failedFilesMore": next_key is not None}
 
 
+def _file_rows_missing(head: dict) -> bool:
+    """True for an OPEN session whose head counts files but whose file rows are gone (the files table of an
+    earlier deployment was orphaned, or its items were removed). Such a session cannot be completed (the
+    complete call answers 409 NO_FILES), so it is reported as ended instead of resumable. One consistent
+    read of one row, only for an open session that holds files."""
+    if us.effective_status(head) != us.SESSION_OPEN or us.to_int(head.get("fileCount")) <= 0:
+        return False
+    rows, _next = us.query_files_page(files_table, head["uploadId"], None, 1, projection="fileId", consistent=True)
+    return not rows
+
+
 def get_session(req: Request, session_id: str):
     session = _load_session(req, session_id, "GET")
     _reconcile_stuck_completing(session.head)
     body = _session_body(req, session.head, with_trigger_gaps=True)
     if body.get("status") in (us.SESSION_COMPLETED_WITH_ERRORS, us.SESSION_FAILED):
         body.update(_failed_files_view(session_id, req.deadline))
+    if _file_rows_missing(session.head):
+        # Defence for a session whose file rows are gone: a terminal state and no resume, never OPEN.
+        body["status"] = us.SESSION_EXPIRED
+        body["canResume"] = False
     log_action(req.event, "uploadSessionGet", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id)
     return success(body=body)
