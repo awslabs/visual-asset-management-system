@@ -47,7 +47,6 @@ def _runtime_row(bucket_id, bucket_name, prefix, **attributes):
 
 
 def _seed(doubles, rows=()):
-    doubles["databaseStorage"].put_item(Item={"databaseId": "team-db", "description": "db"})
     for row in rows:
         doubles["s3AssetBucketsStorage"].put_item(Item=row)
 

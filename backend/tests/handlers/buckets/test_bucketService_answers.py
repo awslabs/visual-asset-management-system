@@ -43,7 +43,6 @@ class TestBucketAnswerFields:
         body = {"bucketName": "team-data", "baseAssetsPrefix": "projects/", "bucketRegion": "us-east-1",
                 "defaultSyncDatabaseId": "team-db", "bucketKmsKeyArn": KEY_ARN}
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
-            doubles["databaseStorage"].put_item(Item={"databaseId": "team-db", "description": "db"})
             status, answer = call(event("POST", "/buckets/register", body=body))
         assert status == 201, answer
         assert answer["bucket"]["bucketKmsKeyArn"] == KEY_ARN

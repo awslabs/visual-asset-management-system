@@ -23,7 +23,7 @@ from backend.backend.handlers.buckets import bucketService as service
 from backend.backend.handlers.buckets import crPopulateS3AssetBucketsTable as populator
 from backend.tests.handlers.buckets._world import RuleEnforcer, allow_all, event, world
 from backend.tests.handlers.buckets.test_bucketService import (
-    RUNTIME_ID, _passed_validation, _register, _runtime, _seed_database)
+    RUNTIME_ID, _passed_validation, _register, _runtime)
 from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption import (
     _configured, _runtime_row, deployment)
 
@@ -52,7 +52,6 @@ def _details(audit):
 class TestTheRoutesRequestARebuild:
     def test_register_requests_one_and_the_record_says_so(self, invokes):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
-            _seed_database(doubles)
             status, _ = _register(call)
         assert status == 201
         assert _requests(invokes) == [(FUNCTION, "Event", "register")]
@@ -60,7 +59,6 @@ class TestTheRoutesRequestARebuild:
 
     def test_a_revive_requests_one(self, invokes):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             _runtime(doubles, status="disabled", activatedAt="2026-01-01T00:00:00+00:00", retired=True,
                      retiredAt="2026-02-01T00:00:00+00:00")
             status, body = _register(call)
@@ -98,7 +96,6 @@ class TestTheRoutesRequestARebuild:
     def test_a_failed_request_never_fails_the_route(self, invokes):
         invokes.invoke.side_effect = ClientError({"Error": {"Code": "ServiceException"}}, "Invoke")
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
-            _seed_database(doubles)
             status, _ = _register(call)
         assert status == 201
         assert _details(audit) == {"rulesReconcileRequested": False}
@@ -109,7 +106,6 @@ class TestTheRoutesRequestARebuild:
         monkeypatch.delenv("RUNTIME_BUCKET_RULES_FUNCTION_NAME", raising=False)
         monkeypatch.setattr(service, "get_resource_name", MagicMock(side_effect=KeyError("VAMS_RESOURCE_PARAM_PREFIX")))
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
-            _seed_database(doubles)
             status, _ = _register(call)
         assert status == 201 and client.invoke.call_count == 0
         assert _details(audit) == {"rulesReconcileRequested": False}

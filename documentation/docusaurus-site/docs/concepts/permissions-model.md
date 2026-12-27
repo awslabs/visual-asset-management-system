@@ -383,6 +383,16 @@ The seeded `admin` role, the seeded read-only role and every shipped permission 
 bucket, so shipped roles keep what they had. The web application reads the route in one place, the
 default-bucket selector on the database create and edit form, and shows only what the API returned.
 
+Registering or changing a bucket at run time (`POST /buckets/register`, `PUT /buckets/{bucketId}`, with
+`app.assetBuckets.runtimeRegistration.enabled`) also decides on `database` objects, because bucket sync later
+acts on what the registration names. Turning `autoCreateDatabases` on needs `POST` on a `database` object with an
+empty `databaseId`, which stands for any new database, so only a create grant that no database constraint narrows
+allows it. The fallback database (`defaultSyncDatabaseId`) needs `GET` on it and an asset `PUT` there when it is a
+database on the registration, and the same `POST` on any new database when it names no database the role may read
+(bucket sync then creates a database from that name; a missing and an unreadable database get the same answer). A
+database the role may read that is on another bucket is refused. See
+[Databases API](../api/databases.md#register-a-bucket-at-run-time).
+
 ### Listings scoped to one database
 
 `GET /database/{databaseId}/assets`, `GET /metadataschema` with a `databaseId` (with or without

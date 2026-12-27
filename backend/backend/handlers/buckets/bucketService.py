@@ -75,10 +75,12 @@ from common.bucketRegistrations import (
     bucket_row_permissions,
     database_id_reserved_on,
     ever_active,
+    generated_fallback_database_id,
     is_retired,
     layout_of,
     location_prefix,
     prefixes_overlap,
+    primary_bucket_id,
     registration_source,
     registration_state,
     runtime_registration_pair,
@@ -184,6 +186,20 @@ MSG_OTHER_ACCOUNT = ("This bucket is configured as owned by another account; onl
                      "deployment's account can be registered at run time")
 MSG_DATABASE = "defaultSyncDatabaseId not found or not available"
 MSG_AUTO_CREATE_DATABASES = "autoCreateDatabases needs the {databaseId}/{assetId} layout"
+# autoCreateDatabases makes bucket sync create a database for each new first-level folder, so turning it on
+# needs the right to create any database (400, as the layout refusal; no database is named).
+MSG_AUTO_CREATE_DATABASES_DENIED = "autoCreateDatabases needs permission to create databases"
+# A fallback database the caller may read that is on another bucket: bucket sync never puts this
+# registration's files there (it creates `generated_fallback_database_id` on the registration instead).
+# A fallback id that names no database the caller may read is the base of the database bucket sync creates,
+# `<id>-<8 hex characters>`, which must still be a database id (at most 63 characters).
+FALLBACK_NEW_DATABASE_BASE_MAX = 63 - len("-12345678")
+MSG_FALLBACK_NEW_NAME_TOO_LONG = (f"defaultSyncDatabaseId names a new database, which bucket sync creates as "
+                                  f"<defaultSyncDatabaseId>-<8 hex characters>; use at most "
+                                  f"{FALLBACK_NEW_DATABASE_BASE_MAX} characters")
+MSG_FALLBACK_OTHER_BUCKET = ("A fallback database must use this bucket registration. Bucket sync would create a "
+                             "new database {generated} on it instead. Name a database on this registration, or "
+                             "a name for the new database.")
 MSG_IMMUTABLE = "bucketName, baseAssetsPrefix, bucketRegion and assetLayout cannot be changed"
 MSG_NOT_VALIDATED = ("Validate this registration and pass every check for its current settings (within "
                      "24 hours) before enabling it")
@@ -339,18 +355,52 @@ def _readable(enforcer: CasbinEnforcer, row: Dict[str, Any]) -> bool:
     return enforcer.enforce(bucket_authorization_object(row), "GET")
 
 
+def _may_create_databases(enforcer: CasbinEnforcer) -> bool:
+    """Tier 2 `database` POST on an object that stands for any new database: no id, so only a create grant
+    that no database constraint narrows allows it. Bucket sync creates the databases a registration needs
+    with ids it does not know when the registration is saved."""
+    return enforcer.enforce(database_authorization_object(None, ""), "POST")
+
+
+def _authorize_auto_create_databases(enforcer: CasbinEnforcer) -> None:
+    """Turning `autoCreateDatabases` on (register, revive or update) makes bucket sync create a database for
+    each new first-level folder, so it needs the right to create any database."""
+    if not _may_create_databases(enforcer):
+        raise BucketRefusal(MSG_AUTO_CREATE_DATABASES_DENIED)
+
+
 def _authorize_fallback_database(enforcer: CasbinEnforcer, database_id: str,
                                  registration: Dict[str, Any]) -> None:
-    """A stored reference the system later acts on is authorized when it is saved: the caller may read
-    the database and create an asset in it (bucket sync creates assets there). A database that does
-    not exist and one the caller may not use get the same answer."""
+    """A stored reference the system later acts on is authorized when it is saved. Bucket sync puts a file
+    that names no database in the fallback database only when that database is on the registration
+    (`defaultBucketId`); otherwise it creates `generated_fallback_database_id(...)` on the registration and
+    uses that. So `defaultSyncDatabaseId` is one of three:
+
+    1. a database the caller may read that is on this registration (only on update or revive): the caller
+       may create an asset in it, as bucket sync does;
+    2. an id that names no database the caller may read (it does not exist, or the caller may not read
+       it; both get the same answers): the base name of the database bucket sync creates, so the caller
+       needs the right to create any database (`_may_create_databases`); refused as a missing database;
+       the name bucket sync builds from it must be a database id, so it is at most
+       FALLBACK_NEW_DATABASE_BASE_MAX characters (a fixed answer that does not depend on whether it exists);
+    3. a database the caller may read that is on another bucket: refused with the rule and the name of the
+       database bucket sync would create instead.
+
+    A reserved folder name is refused on a `{databaseId}/{assetId}` layout in cases 1 and 2."""
     database = database_table.get_item(Key={"databaseId": database_id}).get("Item")
-    if not enforcer.enforce(database_authorization_object(database, database_id), "GET"):
-        raise BucketRefusal(MSG_DATABASE)
-    asset = {"object__type": "asset", "databaseId": database_id, "assetName": "", "tags": []}
-    if not enforcer.enforce(asset, "PUT"):
-        raise BucketRefusal(MSG_DATABASE)
-    if not database:
+    # Decided before existence is revealed: a missing id stands in for the object.
+    readable = enforcer.enforce(database_authorization_object(database, database_id), "GET") and bool(database)
+    if readable:
+        if str(database.get("defaultBucketId") or "") != primary_bucket_id(registration):
+            generated = generated_fallback_database_id(database_id, str(registration.get("bucketName") or ""),
+                                                       location_prefix(registration.get("baseAssetsPrefix")))
+            raise BucketRefusal(MSG_FALLBACK_OTHER_BUCKET.format(generated=generated))
+        asset = {"object__type": "asset", "databaseId": database_id, "assetName": "", "tags": []}
+        if not enforcer.enforce(asset, "PUT"):
+            raise BucketRefusal(MSG_DATABASE)
+    elif len(database_id) > FALLBACK_NEW_DATABASE_BASE_MAX:
+        raise BucketRefusal(MSG_FALLBACK_NEW_NAME_TOO_LONG)
+    elif not _may_create_databases(enforcer):
         raise BucketRefusal(MSG_DATABASE)
     if database_id_reserved_on(registration, database_id):
         raise BucketRefusal(RESERVED_DATABASE_ID_MESSAGE)
@@ -657,6 +707,8 @@ def _create(request: RegisterBucketRequestModel, prefix: str, enforcer, user_id:
         row["description"] = request.description
     if request.autoCreateDatabases and layout != ASSET_LAYOUT_DATABASE_ASSET_ID:
         raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
+    if request.autoCreateDatabases:
+        _authorize_auto_create_databases(enforcer)
     _authorize_fallback_database(enforcer, request.defaultSyncDatabaseId, row)
     row["transitions"] = _with_transition({}, f"{SOURCE_RUNTIME}:{STATE_PENDING}", user_id, at)
 
@@ -703,6 +755,8 @@ def _revive(request: RegisterBucketRequestModel, group: List[Dict[str, Any]], en
         raise BucketRefusal(MSG_REGION_STORED)
     if request.autoCreateDatabases and stored_layout != ASSET_LAYOUT_DATABASE_ASSET_ID:
         raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
+    if request.autoCreateDatabases:
+        _authorize_auto_create_databases(enforcer)
     _authorize_fallback_database(enforcer, request.defaultSyncDatabaseId, group[0])
     if len(group) > TRANSACT_MAX_ROWS:
         raise BucketRefusal(MSG_TOO_MANY_ROWS, status_code=409)
@@ -847,6 +901,8 @@ def update_bucket(event, enforcer, claims_and_roles):
     if request.autoCreateDatabases is not None and request.autoCreateDatabases != row.get("autoCreateDatabases"):
         if request.autoCreateDatabases and layout_of(row) != ASSET_LAYOUT_DATABASE_ASSET_ID:
             raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
+        if request.autoCreateDatabases:
+            _authorize_auto_create_databases(enforcer)
         changes["autoCreateDatabases"] = request.autoCreateDatabases
         previous["autoCreateDatabases"] = row.get("autoCreateDatabases")
     if request.defaultSyncDatabaseId is not None and request.defaultSyncDatabaseId != row.get("defaultSyncDatabaseId"):

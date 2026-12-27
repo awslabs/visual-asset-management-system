@@ -232,7 +232,6 @@ def routes_and_deployment(rows: List[Dict[str, Any]]):
     """The registration routes and the table populator on one moto buckets table."""
     enforcer = RuleEnforcer(allow_all())
     with world(service, enforcer) as (call, doubles, audit):
-        doubles["databaseStorage"].put_item(Item={"databaseId": "team-db", "description": "db"})
         table = doubles["s3AssetBucketsStorage"]
         for row in rows:
             table.put_item(Item=row)

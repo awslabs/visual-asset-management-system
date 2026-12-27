@@ -101,6 +101,19 @@ def database_id_reserved_on(registration: Optional[Dict[str, Any]], database_id:
     return names_database(registration) and str(database_id or "").strip().lower() in RESERVED_S3_PREFIX_FOLDERS
 
 
+def generated_fallback_database_id(fallback_database_id: str, bucket_name: str, prefix: Optional[str]) -> str:
+    """The id of the database bucket sync creates on a registration (and uses from then on) when the
+    registration's fallback database (`defaultSyncDatabaseId`) is not one of the databases on it:
+    `<fallback id>-<first 8 hex of md5("<bucket name>:<prefix without its trailing '/'>")>`, with `root` for an
+    empty prefix. `prefix` is the one bucket sync works with: `location_prefix` of the row for a registration
+    added at run time. Bucket sync (`handlers/indexing/sqsBucketSync._fallback_database`) and the bucket
+    registration routes, which name this id when they refuse a fallback database on another bucket, both call
+    this function."""
+    prefix_for_hash = prefix.rstrip('/') if prefix else 'root'
+    prefix_hash = hashlib.md5(f"{bucket_name}:{prefix_for_hash}".encode(), usedforsecurity=False).hexdigest()[:8]
+    return f"{fallback_database_id}-{prefix_hash}"
+
+
 # The one answer (409) an asset, file or workflow action gives when the registration its asset sits on is not
 # connected (disconnected, or a run-time registration that is pending or disabled). Raised by `require_connected`
 # after authorization.

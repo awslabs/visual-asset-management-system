@@ -147,7 +147,6 @@ class TestRegisterAnswer:
 
     def test_the_register_answer_carries_the_generated_access(self):
         def body(call, doubles, audit):
-            doubles["databaseStorage"].put_item(Item={"databaseId": "team-db", "description": "db"})
             return call(event("POST", "/buckets/register", body=self.REGISTER))
         status, answer = _in_world(RuleEnforcer(allow_all()), body)
         assert status == 201
@@ -159,7 +158,6 @@ class TestRegisterAnswer:
 
     def test_without_the_deployment_values_the_answer_names_the_route_instead(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            doubles["databaseStorage"].put_item(Item={"databaseId": "team-db", "description": "db"})
             with patch.dict(os.environ, {bap.ENV_ACCESS_POLICY_CONTEXT: ""}), \
                     patch.object(service, "_web_origin", lambda: None):
                 status, answer = call(event("POST", "/buckets/register", body=self.REGISTER))

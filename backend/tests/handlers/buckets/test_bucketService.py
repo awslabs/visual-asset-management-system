@@ -61,7 +61,6 @@ class TestRegister:
     def test_a_new_location_is_stored_as_a_pending_runtime_registration(self):
         enforcer = RuleEnforcer(allow_all())
         with world(service, enforcer) as (call, doubles, audit):
-            _seed_database(doubles)
             status, body = _register(call, description="Team data")
             rows = _rows(doubles)
         assert status == 201
@@ -82,7 +81,6 @@ class TestRegister:
 
     def test_the_prefix_is_stored_in_one_canonical_form(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             status, _ = _register(call, baseAssetsPrefix="/projects//")
             row = _rows(doubles)[0]
         assert status == 201
@@ -99,7 +97,6 @@ class TestRegister:
     ])
     def test_a_value_outside_the_allowlist_is_refused_before_anything_is_written(self, overrides, message):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             status, body = _register(call, **overrides)
             rows = _rows(doubles)
         assert status == 400
@@ -109,7 +106,6 @@ class TestRegister:
 
     def test_a_region_the_deployment_does_not_allow_is_refused(self):
         with world(service, RuleEnforcer(allow_all()), regions=("us-west-2",)) as (call, doubles, _audit):
-            _seed_database(doubles)
             refused = _register(call, bucketRegion="eu-west-1")
             allowed = _register(call, bucketRegion="us-west-2")
         assert refused == (400, {"message": service.MSG_REGION})
@@ -117,7 +113,6 @@ class TestRegister:
 
     def test_a_kms_key_of_another_account_or_region_is_refused(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             other_account = _register(call, bucketKmsKeyArn=KMS_KEY.replace(DEPLOYMENT_ACCOUNT, "210987654321"))
             other_region = _register(call, bucketKmsKeyArn=KMS_KEY.replace("us-east-1", "us-west-2"))
             same = _register(call, bucketKmsKeyArn=KMS_KEY)
@@ -127,7 +122,6 @@ class TestRegister:
 
     def test_a_bucket_vams_keeps_other_data_in_is_refused(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             auxiliary = _register(call, bucketName="vams-auxiliary-bucket")
             cdk_assets = _register(call, bucketName="cdk-hnb659fds-assets-x")
         assert auxiliary == (400, {"message": service.MSG_VAMS_BUCKET})
@@ -135,13 +129,11 @@ class TestRegister:
 
     def test_auto_create_databases_needs_the_database_layout(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             status, body = _register(call, assetLayout="{assetId}", autoCreateDatabases=True)
         assert (status, body) == (400, {"message": service.MSG_AUTO_CREATE_DATABASES})
 
     def test_the_most_runtime_registrations_is_enforced(self):
         with world(service, RuleEnforcer(allow_all()), max_count=1) as (call, doubles, _audit):
-            _seed_database(doubles)
             first = _register(call)
             second = _register(call, baseAssetsPrefix="other/")
         assert first[0] == 201
@@ -153,7 +145,6 @@ class TestRegisterAuthorization:
     def test_tier_one_refusal_answers_403_and_writes_nothing(self):
         enforcer = RuleEnforcer(allow_all(), api=False)
         with world(service, enforcer) as (call, doubles, audit):
-            _seed_database(doubles)
             status, _ = _register(call)
             rows = _rows(doubles)
         assert status == 403 and rows == []
@@ -165,7 +156,6 @@ class TestRegisterAuthorization:
         rules[("bucket", "POST")] = lambda obj: obj["bucketName"] != "team-data"
         enforcer = RuleEnforcer(rules)
         with world(service, enforcer) as (call, doubles, _audit):
-            _seed_database(doubles)
             status, _ = _register(call)
             rows = _rows(doubles)
         assert status == 403 and rows == []
@@ -174,24 +164,24 @@ class TestRegisterAuthorization:
         assert denied[0][2]["source"] == "runtime"
 
     def test_a_fallback_database_the_caller_may_not_use_answers_as_a_missing_one(self):
-        rules = allow_all()
-        rules[("database", "GET")] = lambda obj: obj["databaseId"] != "team-db"
-        with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
-            _seed_database(doubles)
-            unreadable = _register(call)
-        with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            missing = _register(call)
-            rows = _rows(doubles)
-        assert unreadable == missing == (400, {"message": service.MSG_DATABASE})
-        assert rows == []
-
-    def test_the_fallback_database_needs_an_asset_create_there(self):
-        rules = allow_all()
-        rules[("asset", "PUT")] = lambda obj: False
-        with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
-            _seed_database(doubles)
-            status, body = _register(call)
-        assert (status, body) == (400, {"message": service.MSG_DATABASE})
+        """An id that names no database the caller may read is the name of the database bucket sync creates:
+        it needs the right to create any database, and an unreadable database and a missing one get the
+        same answers, refused and allowed."""
+        answers = {}
+        for may_create in (False, True):
+            rules = allow_all()
+            rules[("database", "GET")] = lambda obj: obj["databaseId"] != "team-db"
+            rules[("database", "POST")] = lambda obj, may_create=may_create: may_create
+            with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
+                _seed_database(doubles)
+                unreadable = _register(call)
+            with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
+                missing = _register(call)
+                rows = _rows(doubles)
+            answers[may_create] = (unreadable[0], missing[0], len(rows))
+            if not may_create:
+                assert unreadable == missing == (400, {"message": service.MSG_DATABASE})
+        assert answers == {False: (400, 400, 0), True: (201, 201, 1)}
 
 
 @pytest.mark.unit
@@ -201,7 +191,6 @@ class TestRegisterOverlap:
         # equal, nested inside it, the bucket root over it; "proj/" does not overlap "projects/" and
         # is registered.
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(STATIC_ID, "team-data", "projects/"))
             status, body = _register(call, baseAssetsPrefix=prefix)
             rows = _rows(doubles)
@@ -215,14 +204,12 @@ class TestRegisterOverlap:
         rules = allow_all()
         rules[("bucket", "GET")] = lambda obj: obj["bucketId"] != STATIC_ID
         with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(STATIC_ID, "team-data", "/"))
             status, body = _register(call)
         assert (status, body) == (400, {"message": service.MSG_CANNOT_REGISTER})
 
     def test_a_containing_prefix_over_a_runtime_registration_is_refused(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 RUNTIME_ID, "team-data", "projects/a/", source="runtime", status="disabled"))
             status, body = _register(call)
@@ -230,7 +217,6 @@ class TestRegisterOverlap:
 
     def test_a_retired_registration_of_an_overlapping_prefix_still_blocks(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "projects/a/", retired=True))
             status, body = _register(call)
@@ -238,7 +224,6 @@ class TestRegisterOverlap:
 
     def test_the_same_location_registered_at_run_time_answers_409(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             first = _register(call)
             second = _register(call, baseAssetsPrefix="projects")
             rows = _rows(doubles)
@@ -257,7 +242,6 @@ class TestRegisterSameAccountOnly:
 
     def test_another_prefix_of_a_bucket_configured_with_another_owner_is_refused(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "vams/", bucketAccountId=self.OTHER_ACCOUNT))
             status, body = _register(call)
@@ -268,7 +252,6 @@ class TestRegisterSameAccountOnly:
 
     def test_a_removed_configured_row_of_another_owner_is_not_revived(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "projects/", bucketAccountId=self.OTHER_ACCOUNT, retired=True))
             status, body = _register(call)
@@ -280,7 +263,6 @@ class TestRegisterSameAccountOnly:
         rules = allow_all()
         rules[("bucket", "GET")] = lambda obj: obj["bucketId"] != STATIC_ID
         with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "vams/", bucketAccountId=self.OTHER_ACCOUNT))
             status, body = _register(call)
@@ -288,7 +270,6 @@ class TestRegisterSameAccountOnly:
 
     def test_a_bucket_configured_with_the_deployment_account_or_none_is_registered(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "vams/", bucketAccountId=DEPLOYMENT_ACCOUNT))
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(OTHER_ID, "team-data", "other/"))
@@ -300,7 +281,6 @@ class TestRegisterSameAccountOnly:
 class TestRevive:
     def test_a_removed_configuration_registration_comes_back_with_its_bucket_id(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "/projects/", retired=True, retiredAt="2026-01-01T00:00:00+00:00",
                 assetLayout="{assetId}", bucketRegion="us-east-1", syncCreatedQueueUrl="https://queue",
@@ -320,7 +300,6 @@ class TestRevive:
 
     def test_a_revive_keeps_the_stored_layout(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 STATIC_ID, "team-data", "projects/", retired=True, assetLayout="{assetId}"))
             status, body = _register(call, assetLayout="{databaseId}/{assetId}")
@@ -328,7 +307,6 @@ class TestRevive:
 
     def test_a_deleted_runtime_registration_comes_back(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
-            _seed_database(doubles)
             doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
                 RUNTIME_ID, "team-data", "projects/", source="runtime", status="disabled", retired=True,
                 activatedAt="2026-01-01T00:00:00+00:00", syncCreatedQueueUrl="https://runtime-queue"))
@@ -517,6 +495,7 @@ class TestUpdate:
     def test_a_new_fallback_database_is_authorized_when_saved(self):
         rules = allow_all()
         rules[("database", "GET")] = lambda obj: obj["databaseId"] != "other-db"
+        rules[("database", "POST")] = lambda obj: False
         with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
             _runtime(doubles)
             _seed_database(doubles, "other-db")
@@ -525,6 +504,16 @@ class TestUpdate:
             stored = _rows(doubles)[0]
         assert (status, body) == (400, {"message": service.MSG_DATABASE})
         assert stored["defaultSyncDatabaseId"] == "team-db"
+
+    def test_a_fallback_database_on_the_registration_needs_an_asset_create_there(self):
+        rules = allow_all()
+        rules[("asset", "PUT")] = lambda obj: False
+        with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
+            _runtime(doubles)
+            doubles["databaseStorage"].put_item(Item={"databaseId": "other-db", "defaultBucketId": RUNTIME_ID})
+            status, body = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID,
+                                      body={"defaultSyncDatabaseId": "other-db"}))
+        assert (status, body) == (400, {"message": service.MSG_DATABASE})
 
 
 @pytest.mark.unit

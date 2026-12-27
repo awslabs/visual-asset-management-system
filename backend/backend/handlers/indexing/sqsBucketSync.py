@@ -7,7 +7,6 @@ import json
 import os
 import boto3
 import time
-import hashlib
 import urllib.parse
 from common.timestamps import utc_now
 from customLogging.logger import safeLogger
@@ -44,6 +43,7 @@ from common.bucketRegistrations import (
     active_registrations,
     database_id_reserved_on,
     find_registration,
+    generated_fallback_database_id,
     is_retired,
     location_prefix,
     location_registration,
@@ -1573,10 +1573,8 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
         return None
     
     # No matching database found - need to create one
-    # Generate unique database ID based on bucket and prefix
-    prefix_for_hash = prefix.rstrip('/') if prefix else 'root'
-    prefix_hash = hashlib.md5(f"{bucket_name}:{prefix_for_hash}".encode(), usedforsecurity=False).hexdigest()[:8]
-    unique_db_id = f"{fallback_database_id}-{prefix_hash}"
+    # Generate unique database ID based on bucket and prefix (the bucket registration routes name the same id)
+    unique_db_id = generated_fallback_database_id(fallback_database_id, bucket_name, prefix)
     
     # Check cache for this specific database ID
     db_cache_key = f"database:{unique_db_id}"
