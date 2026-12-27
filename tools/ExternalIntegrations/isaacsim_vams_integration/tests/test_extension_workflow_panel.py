@@ -795,3 +795,11 @@ class TestWorkflowTextIsBounded:
     def test_a_short_execute_header_is_shown_whole(self, panel, label_tooltips):
         panel._show_wf_execute(_workflow())
         assert label_tooltips["  Execute: WF"] == ""
+
+
+@pytest.mark.parametrize("status", ["QUEUED", "Queued", "RUNNING", "PENDING", "STARTED"])
+def test_status_color_draws_a_waiting_or_running_execution_as_in_progress(status):
+    # A run the execution queue holds is in progress, so it is drawn in the running colour, never the
+    # failure colour.
+    assert extension_module._status_color(status) == extension_module._status_color("RUNNING")
+    assert extension_module._status_color(status) != extension_module._status_color("FAILED")
