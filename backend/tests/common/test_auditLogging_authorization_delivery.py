@@ -242,7 +242,8 @@ class TestApiAuthorizationDelivery:
 
     def test_a_flush_past_the_deadline_reports_the_record(self, clients, monkeypatch, capsys):
         monkeypatch.setattr(auditLogging, "AUDIT_FLUSH_DEADLINE_SECONDS", 0.05)
-        monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(delay=0.3))
+        flush_client = RecordingClient(delay=0.3)
+        monkeypatch.setattr(auditLogging, "audit_flush_client", flush_client)
         event = api_event()
         with auditLogging.audit_request(event, LAMBDA_CONTEXT):
             auditLogging.log_authorization_api(event, True, api_check(event))
@@ -250,6 +251,11 @@ class TestApiAuthorizationDelivery:
         assert [(line["logGroupKey"], line["reason"]) for line in fallbacks] == [
             ("auditAuthorization", "flushDeadlineExceeded")]
         assert fallbacks[0]["record"].startswith("[AUTHORIZATION][authorized: True]")
+        # Wait for the late write and its report, so they do not land in the next test's output.
+        deadline = time.monotonic() + 5
+        while not flush_client.calls and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)
 
     def test_a_rejected_flush_reports_the_record(self, clients, monkeypatch, capsys):
         monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(put_error=RuntimeError("throttled")))
