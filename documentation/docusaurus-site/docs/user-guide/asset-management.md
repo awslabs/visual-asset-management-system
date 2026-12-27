@@ -390,6 +390,8 @@ For distributable assets, you can generate shareable download URLs:
 
 ![Share files modal for generating presigned URLs](/img/share_files_modal_20261109_v2.7.png)
 
+With usage metrics on, a file shared as a presigned URL counts as a download when the URL is created. A streaming URL copied from **URLs (API Stream)** is a link for viewing and streaming: each file read through it counts as a viewer download (once per user and file in a short window), not as a normal download.
+
 Large uploads and downloads can be faster when your administrator has turned on Amazon S3 Transfer Acceleration for the asset bucket. Nothing changes in how you use VAMS.
 
 ### Downloading a Folder
