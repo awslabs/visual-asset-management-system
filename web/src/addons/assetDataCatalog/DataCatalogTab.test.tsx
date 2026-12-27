@@ -207,6 +207,30 @@ describe("empty state", () => {
         renderTab();
         expect(screen.getByText(/^1 data file sits directly at the root/)).toBeTruthy();
     });
+
+    test("says the last build skipped the folder data files when the status reports dataFilesSkipped", () => {
+        seed({
+            tables: [{ table: "file_index", source: "extract" }],
+            noTableReason: "dataFilesSkipped",
+            folderDataFileCount: 3,
+        });
+        renderTab();
+        expect(
+            screen.getByText(
+                /^3 data files in the folders of this asset were skipped by the last catalog build/
+            )
+        ).toBeTruthy();
+        expect(screen.queryByText(/directly at the root/)).toBeNull();
+    });
+
+    test("says the asset has no live file when the status reports noLiveFiles", () => {
+        seed({
+            tables: [{ table: "file_index", source: "extract" }],
+            noTableReason: "noLiveFiles",
+        });
+        renderTab();
+        expect(screen.getByText(/has no live file outside its catalog folder/)).toBeTruthy();
+    });
 });
 
 describe("links and controls", () => {

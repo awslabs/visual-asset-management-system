@@ -38,10 +38,14 @@ import { useAssetNames } from "../useAssetNames";
 import { useIncludedAssets } from "../useIncludedAssets";
 import {
     DATABASE_PAGE_TITLE,
+    DATABASE_NOT_ALLOWED_MESSAGE,
+    DATABASE_QUERY_SCOPE_TEXT,
     DATABASE_QUERY_DENIED_MESSAGE,
     DATA_CATALOG_API_ROUTES,
+    DATA_CATALOG_CAPABILITY_ID,
 } from "../constants";
 import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
+import { fetchDatabase } from "../../../services/APIService";
 
 type DatabaseView = "overview" | "tables" | "query";
 
@@ -62,6 +66,21 @@ const DatabaseDataCatalogPage: React.FC = () => {
     const { names, request: requestNames } = useAssetNames(databaseId);
     const [failure, setFailure] = useState<DataCatalogApiFailure | null>(null);
     const [reading, setReading] = useState(false);
+    // Whether the database's own record (as the API returned it) allows the capability: null until read, and
+    // left null when the record cannot be read, so the page never claims more than the API said.
+    const [databaseAllows, setDatabaseAllows] = useState<boolean | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        if (!databaseId) return undefined;
+        fetchDatabase({ databaseId }).then((record: any) => {
+            if (cancelled || !record || !Array.isArray(record.allowedAssetCapabilities)) return;
+            setDatabaseAllows(record.allowedAssetCapabilities.includes(DATA_CATALOG_CAPABILITY_ID));
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [databaseId]);
 
     // Nothing is read while the listing loads; a listing that cannot be read lets the API answer.
     const decided = !loading;
@@ -219,6 +238,16 @@ const DatabaseDataCatalogPage: React.FC = () => {
                         </Alert>
                     ) : (
                         <>
+                            {databaseAllows === false && (
+                                <Alert
+                                    type="info"
+                                    statusIconAriaLabel="Info"
+                                    header={`This ${Synonyms.database} does not allow Data Catalog`}
+                                    data-testid="data-catalog-database-not-allowed"
+                                >
+                                    {DATABASE_NOT_ALLOWED_MESSAGE}
+                                </Alert>
+                            )}
                             {failureText && (
                                 <Alert
                                     type="error"
@@ -296,6 +325,14 @@ const DatabaseDataCatalogPage: React.FC = () => {
                                     {/* Tables and Query mount when first shown, then stay mounted (hidden on Overview), so the form and results survive a switch. */}
                                     {panelOpened.current && (
                                         <div hidden={view === "overview"}>
+                                            {view === "query" && (
+                                                <Box
+                                                    color="text-body-secondary"
+                                                    data-testid="data-catalog-query-scope"
+                                                >
+                                                    {DATABASE_QUERY_SCOPE_TEXT}
+                                                </Box>
+                                            )}
                                             <DataCatalogPanel
                                                 scope={{ kind: "database", databaseId }}
                                                 tables={tables}

@@ -60,6 +60,12 @@ describe("AssetCapabilityBadges", () => {
 
     it("names each badge as a capability for assistive technology", () => {
         render(<AssetCapabilityBadges registry={registry} selected={["a"]} />);
-        expect(screen.getByLabelText("Capability: Label a")).toBeInTheDocument();
+        const badge = screen.getByTestId("capability-readonly-a");
+        // The name is real text, so every screen reader reads it; no aria-label on a role-less span.
+        expect(badge).toHaveTextContent("Capability: Label a");
+        expect(badge.querySelector("[aria-label]")).toBeNull();
+        expect(screen.getByText("Capability:", { exact: false })).toHaveStyle({
+            position: "absolute",
+        });
     });
 });
