@@ -128,9 +128,10 @@ def _execute_event(**overrides):
 
 @pytest.mark.parametrize("input_path, start_error, status", [
     ("s3://assets/a1/model.obj", None, 400),
+    ("s3://assets/a1/model." + "x" * 300, None, 400),
     ("s3://assets/a1/", None, 400),
     ("s3://assets/a1/model.usd", Exception("state machine unavailable"), 500),
-], ids=["rejected-extension", "folder-input", "start-execution-failure"])
+], ids=["rejected-extension", "long-extension", "folder-input", "start-execution-failure"])
 def test_a_run_that_does_not_start_fails_the_task_and_releases_the_claim(open_pipeline, input_path, start_error, status):
     with patch.object(open_pipeline, "sfn") as sfn, patch.object(open_pipeline, "s3_client") as s3:
         sfn.start_execution.side_effect = start_error
@@ -139,6 +140,7 @@ def test_a_run_that_does_not_start_fails_the_task_and_releases_the_claim(open_pi
 
     assert resp["statusCode"] == status
     sfn.send_task_failure.assert_called_once()
+    assert len(sfn.send_task_failure.call_args.kwargs["error"]) <= 256
     s3.delete_object.assert_called_once_with(Bucket="vams-aux-bucket", Key=CLAIM_KEY)
 
 

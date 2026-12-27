@@ -59,7 +59,7 @@ def _abort_external_workflow(error, task_token, claim=None):
         logger.error("Aborting external task")
         sfn.send_task_failure(
             taskToken=task_token,
-            error="Pipeline Failure: " + error,
+            error=("Pipeline Failure: " + error)[:256],
             cause="See AWS CloudWatch logs for error cause.",
         )
 

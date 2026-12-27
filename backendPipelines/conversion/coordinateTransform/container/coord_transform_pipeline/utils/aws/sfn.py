@@ -4,7 +4,7 @@
 import os
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ParamValidationError
 
 from ..logging import log
 from ..pipeline.objects import PipelineExecutionParams
@@ -47,16 +47,17 @@ def send_task_failure(error_message: str = "") -> None:
     if not task_token:
         logger.warning("No TASK_TOKEN set, skipping send_task_failure")
         return
-    logger.error(f"Sending Task Failure: {error_message}")
+    logger.error("Sending Task Failure: %s", error_message)
+    # Step Functions limits the entire error field, including our prefix.
+    error = ("Pipeline Failure: " + error_message)[:256]
+    cause = "See AWS CloudWatch logs for full error log."
     try:
-        client.send_task_failure(
-            taskToken=task_token,
-            error="Pipeline Failure: " + error_message,
-            cause="See AWS CloudWatch logs for full error log.",
-        )
-    except ClientError as e:
-        logger.exception(e)
-        raise
+        client.send_task_failure(taskToken=task_token, error=error, cause=cause)
+    except (ClientError, ParamValidationError) as exc:
+        if isinstance(exc, ClientError) and exc.response["Error"]["Code"] != "ValidationException":
+            raise
+        logger.warning("Step Functions rejected the failure payload; retrying with a fixed error")
+        client.send_task_failure(taskToken=task_token, error="PipelineFailure", cause=cause)
 
 
 def send_task_heartbeat(external_token: str) -> None:
