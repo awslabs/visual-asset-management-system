@@ -315,6 +315,7 @@ export const FileVersionsList: React.FC = () => {
             setDownloadStatus((prev) => ({ ...prev, [file.relativeKey]: "downloading" }));
 
             const response = await downloadAsset({
+                downloadContext: "standard",
                 assetId: assetId!,
                 databaseId: databaseId!,
                 key: versionFilePath(file.relativeKey),

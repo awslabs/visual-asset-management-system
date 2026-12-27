@@ -67,6 +67,7 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
                         const fileDatabaseId = multiFiles?.[i]?.databaseId || databaseId;
                         try {
                             const response = await downloadAsset({
+                                downloadContext: "viewer",
                                 assetId: fileAssetId,
                                 databaseId: fileDatabaseId,
                                 key: key,
@@ -107,6 +108,7 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
                     console.log("Loading single asset:", assetKey);
 
                     const response = await downloadAsset({
+                        downloadContext: "viewer",
                         assetId: assetId,
                         databaseId: databaseId,
                         key: assetKey || "",

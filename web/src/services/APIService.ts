@@ -18,6 +18,7 @@ import {
 import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
+import { DownloadContext, downloadContextBody } from "./downloadContext";
 
 // Components tell a blocked request from a permission denial through the service layer.
 export { isRequestBlocked };
@@ -224,9 +225,25 @@ export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; asset
  * @param {string} [params.versionId] - Optional version ID
  * @param {string} [params.assetVersionId] - Optional asset version ID
  * @param {string} [params.downloadType="assetFile"] - Download type: "assetFile" (default) or "assetPreview"
+ * @param {string} params.downloadContext - Required: "standard" (a user download action), "viewer" or "preview"
  * @returns {Promise<boolean|{message}|any>} `[true, url]` on success; `[false, message, status?]` on
  *   failure, where `status` is the HTTP status when the request itself was rejected (e.g. 403, 410).
  */
+export interface DownloadAssetParams {
+    databaseId: string;
+    assetId: string;
+    key?: string;
+    versionId?: string;
+    assetVersionId?: any;
+    downloadType?: "assetFile" | "assetPreview";
+    signal?: AbortSignal;
+    /**
+     * Why the file is read (usage metrics). Required: name `standard` only for a real user download
+     * action, `viewer` for a viewer's file reads, `preview` for thumbnails and previews.
+     */
+    downloadContext: DownloadContext;
+}
+
 export const downloadAsset = async ({
     databaseId,
     assetId,
@@ -235,11 +252,12 @@ export const downloadAsset = async ({
     assetVersionId = undefined,
     downloadType = "assetFile",
     signal = undefined,
-}: any) => {
+    downloadContext,
+}: DownloadAssetParams) => {
     try {
         // Build request body with new model structure
         // Only include one version parameter — assetVersionId takes priority over versionId
-        const body: any = { downloadType: downloadType };
+        const body: any = { downloadType: downloadType, ...downloadContextBody(downloadContext) };
         // An asset preview names no file: the API serves the preview the asset record stores
         if (downloadType !== "assetPreview") {
             body.key = key;

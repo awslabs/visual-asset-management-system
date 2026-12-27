@@ -43,6 +43,7 @@ describe("generateBulkDownloadUrlMap", () => {
             "db1",
             "asset1",
             ["a.glb", "b.glb"],
+            "standard",
             undefined,
             onChunkError
         );
@@ -63,6 +64,7 @@ describe("generateBulkDownloadUrlMap", () => {
             "db1",
             "asset1",
             ["a.glb"],
+            "standard",
             undefined,
             onChunkError
         );
@@ -82,6 +84,7 @@ describe("generateBulkDownloadUrlMap", () => {
             "db1",
             "asset1",
             ["a.glb", "b.glb"],
+            "standard",
             undefined,
             onChunkError
         );
@@ -100,7 +103,7 @@ describe("generateBulkDownloadUrlMap", () => {
     it("passes the asset version pin through on the re-check as well", async () => {
         mockPost.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(signed("a.glb"));
 
-        await generateBulkDownloadUrlMap("db1", "asset1", ["a.glb"], "v3");
+        await generateBulkDownloadUrlMap("db1", "asset1", ["a.glb"], "standard", "v3");
 
         for (const call of mockPost.mock.calls) {
             expect(call[1].body.assetVersionId).toBe("v3");

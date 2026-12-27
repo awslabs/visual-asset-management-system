@@ -222,6 +222,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         (async () => {
             try {
                 const response = await downloadAsset({
+                    downloadContext: "preview",
                     databaseId,
                     assetId: asset.assetId,
                     versionId: "",

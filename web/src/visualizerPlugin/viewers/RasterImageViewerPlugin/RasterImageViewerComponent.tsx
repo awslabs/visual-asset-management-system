@@ -109,6 +109,7 @@ const RasterImageViewerComponent: React.FC<ViewerPluginProps> = ({
     const signedUrl = useCallback(
         async (key: string, withVersion: boolean) => {
             const response: any = await downloadAsset({
+                downloadContext: "viewer",
                 assetId,
                 databaseId,
                 key,

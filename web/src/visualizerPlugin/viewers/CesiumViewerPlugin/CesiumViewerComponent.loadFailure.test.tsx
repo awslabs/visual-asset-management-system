@@ -90,7 +90,9 @@ beforeEach(() => {
     };
     cesium.Cesium3DTileset = {
         fromUrl: (resource: { url: string }) => {
-            const key = Object.keys(answers).find((k) => resource.url.endsWith(`/${k}`));
+            const key = Object.keys(answers).find((k) =>
+                resource.url.split("?")[0].endsWith(`/${k}`)
+            );
             if (!key) return Promise.reject(new Error(`unexpected tileset ${resource.url}`));
             return answers[key]();
         },

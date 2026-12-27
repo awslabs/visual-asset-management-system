@@ -781,6 +781,7 @@ export async function downloadFile(
 ): Promise<DownloadFileResult> {
     try {
         const response = await downloadAsset({
+            downloadContext: "standard",
             assetId: assetId,
             databaseId: databaseId,
             key: filePath,

@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from "./apiClient";
+import { DownloadContext, downloadContextBody } from "./downloadContext";
 import { isNetworkFailure, WRITE_OUTCOME_UNKNOWN_MESSAGE } from "./networkFailure";
 
 export interface MoveFileRequest {
@@ -48,6 +49,8 @@ export interface FileOperationResult {
 export interface GeneratePresignedUrlsRequest {
     databaseId: string;
     assetId: string;
+    /** Required: why the files are read (usage metrics); `standard` for a shared download link. */
+    downloadContext: DownloadContext;
     assetVersionId?: string;
     files: {
         key: string;
@@ -232,6 +235,7 @@ export const generateBulkDownloadUrlMap = async (
     databaseId: string,
     assetId: string,
     keys: string[],
+    downloadContext: DownloadContext,
     assetVersionId?: string,
     onChunkError?: (failure: BulkDownloadUrlChunkFailure) => void
 ): Promise<Map<string, string>> => {
@@ -241,6 +245,7 @@ export const generateBulkDownloadUrlMap = async (
         const downloadBody: any = {
             downloadType: "assetFile",
             keys: chunk,
+            ...downloadContextBody(downloadContext),
         };
         if (assetVersionId) {
             downloadBody.assetVersionId = assetVersionId;
@@ -306,6 +311,7 @@ export const generatePresignedUrls = async (
             try {
                 const downloadBody: any = {
                     downloadType: "assetFile",
+                    ...downloadContextBody(request.downloadContext),
                     // An asset-version pin covers all files; otherwise send each
                     // file's own versionId when present (bulk accepts {key, versionId})
                     keys: chunk.map((f) =>

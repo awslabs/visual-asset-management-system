@@ -47,6 +47,7 @@ describe("apiClient signal", () => {
         const controller = new AbortController();
 
         const result = await downloadAsset({
+            downloadContext: "standard",
             databaseId: "d",
             assetId: "a",
             key: "a/x",

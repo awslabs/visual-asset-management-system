@@ -50,6 +50,7 @@ const SuperSplatViewerComponent: React.FC<ViewerPluginProps> = ({
                     assetId,
                     key: assetKey,
                     downloadType: "assetFile",
+                    downloadContext: "viewer",
                 };
                 if (versionId) downloadParams.versionId = versionId;
                 if (assetVersionId) downloadParams.assetVersionId = assetVersionId;

@@ -167,6 +167,7 @@ const downloadSingleFile = async (
             } else {
                 // Get download URL — use assetVersionId if provided, otherwise fall back to versionId
                 const response = await downloadAsset({
+                    downloadContext: "standard",
                     databaseId,
                     assetId,
                     key: file.relativePath,
@@ -338,6 +339,7 @@ const downloadFilesInParallel = async (
             databaseId,
             assetId,
             toWrite.map((f) => f.relativePath),
+            "standard",
             assetVersionId
         );
     }

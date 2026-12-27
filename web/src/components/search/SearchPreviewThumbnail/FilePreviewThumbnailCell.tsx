@@ -244,6 +244,7 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                 // Cache miss - download the preview image
                 //console.log(`[Cache MISS] Preview image for ${fileName}`);
                 const response = await downloadAsset({
+                    downloadContext: "preview",
                     databaseId,
                     assetId,
                     key: keyToUse,

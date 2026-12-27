@@ -381,6 +381,7 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                 console.log("PlayCanvas Gaussian Splat Viewer: Downloading asset");
                 setLoadingMessage("Downloading asset...");
                 const response = await downloadAsset({
+                    downloadContext: "viewer",
                     assetId,
                     databaseId,
                     key: assetKey,
