@@ -61,9 +61,9 @@ In the web interface a user without execution-log access still sees the **Logs**
 and the tab reports that the logs are not viewable.
 
 :::warning[Default roles are rewritten when the seed content changes]
-When a release or a configuration change (for example enabling or disabling an add-on, an add-on that
-changes route criteria, or changing `app.adminUserId` or `app.adminEmailAddress`) changes the seed
-content, the deployment rewrites only the affected records among `admin`, `basicReadOnly`, and their
+When a release or a configuration change (for example enabling or disabling an add-on, including one
+that changes the route criteria of a default constraint) changes the seed content, the deployment
+rewrites only the affected records among `admin`, `basicReadOnly`, and their
 `initial_*` constraints. Edits to these records, including removed grants and
 added attributes, can be replaced, and deleted ones, including deletions made from the **Roles** and
 **Constraints** lists, are re-created. The editors show a notice when you open one of them. Put

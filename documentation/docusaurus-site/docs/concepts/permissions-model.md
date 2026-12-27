@@ -86,9 +86,9 @@ which makes it the reliable way to carve an exception out of a prefix grant.
 
 :::warning[The default roles and their constraints are rewritten when the seed content changes]
 The seeded authorization defaults are written to Amazon DynamoDB by the AWS CDK deployment. When a release
-or a configuration change changes the seed content, such as enabling or disabling an add-on, an add-on that
-changes route criteria, or changing `app.adminUserId` or `app.adminEmailAddress`, the deployment replaces
-the affected stored records in full and re-creates any that were deleted. This is deliberate: read-only role constraints are added and
+or a configuration change changes the seed content, such as enabling or disabling an add-on (including one
+that changes the route criteria of a default constraint) or changing `app.adminUserId` or
+`app.adminEmailAddress`, the deployment replaces the affected stored records in full and re-creates any that were deleted. This is deliberate: read-only role constraints are added and
 adjusted between releases, and rewriting is how an existing deployment receives those changes.
 
 The records rewritten are the `admin` and `basicReadOnly` role definitions (ids
