@@ -84,5 +84,7 @@ class TestTheRegistrationAnswerHidesWhatTheCallerMayNotSee:
         rules[("database", "GET")] = lambda obj: False
         answer, enforcer = self._get(rules)
         assert answer["defaultSyncDatabaseId"] is None and answer["bucketAccountId"] is None
+        # The route made its own (audited) decisions, and none of them was on the database.
+        assert enforcer.calls
         assert [c for c in enforcer.calls if c[0] == "database"] == []
         assert [(c[0], c[1], c[3]) for c in enforcer.unaudited if c[0] == "database"] == [("database", "GET", False)]

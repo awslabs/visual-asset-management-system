@@ -116,7 +116,7 @@ export function runtimeBucketRuleName(
  * name with its kind word and its pair index replaced by one `?` per character
  * (`<base>-rtBuckets???????-?`). No `*`: a pattern matches only names of its own length that start with the
  * deployment's base, so another deployment's rules (whose base is another string, longer or shorter, such as
- * `vams-dev` beside `vams`, or a base that itself continues with `-rtBuckets...`) never match. One pattern
+ * `vams-prod` beside `vams`, or a base that itself continues with `-rtBuckets...`) never match. One pattern
  * while the pair indexes are one digit (maxBuckets at most 250, so at most 10 pairs).
  */
 export function runtimeBucketRuleNamePatterns(config: Config.Config): string[] {

@@ -19,7 +19,7 @@
  *   overflow managed policy CDK splits off): its rule grant names one exact rule-name pattern per Region,
  *   not one ARN per rule.
  * - The trust's rule-name pattern matches every rule of its deployment and no rule of another
- *   deployment, a deployment whose name continues this one's (`vams` and `vams-dev`) included.
+ *   deployment, a deployment whose name continues this one's (`vams` and `vams-prod`) included.
  */
 
 import * as fs from "fs";
@@ -105,11 +105,11 @@ describe("the rule-name pattern of the forwarding role's trust", () => {
     });
 
     test.each([
-        ["vams", "dev-us-east-1", "vams", "dev-us-east-1-x"],
-        ["vams", "us-east-1", "vams-dev", "us-east-1"],
-        ["vams", "dev", "vams", "dev-rtBucketsCreated-0"],
-        ["vams", "dev", "vams", "dev-rtBucketsX"],
-        ["vams", "dev", "vams", "de"],
+        ["vams", "prod-us-east-1", "vams", "prod-us-east-1-x"],
+        ["vams", "us-east-1", "vams-prod", "us-east-1"],
+        ["vams", "prod", "vams", "prod-rtBucketsCreated-0"],
+        ["vams", "prod", "vams", "prod-rtBucketsX"],
+        ["vams", "prod", "vams", "pro"],
         ["vams", "x".repeat(70), "vams", "x".repeat(69) + "y"],
     ])(
         "deployment %s-%s matches no rule of deployment %s-%s",

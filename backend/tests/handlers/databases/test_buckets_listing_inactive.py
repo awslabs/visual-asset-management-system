@@ -120,10 +120,12 @@ class TestTheFallbackDatabaseIsAnsweredToItsReadersOnly:
         _listing({"showInactive": "true"}, rows=rows, enforcer=enforcer)
         database_decisions = [c.args for c in enforcer.service_object.enforce.call_args_list
                               if c.args[0].get("object__type") == "database"]
+        assert database_decisions
         assert sorted(d[0]["databaseId"] for d in database_decisions) == ["other-db", "team-db"]
         assert all(d == ({"databaseId": d[0]["databaseId"], "object__type": "database"}, "GET")
                    for d in database_decisions)
-        # Never an ordinary (audited) decision.
+        # Never an ordinary (audited) decision: the rows' bucket reads were, the database decisions were not.
+        assert enforcer.enforce.call_args_list
         assert not [c for c in enforcer.enforce.call_args_list if c.args[0].get("object__type") == "database"]
 
 
