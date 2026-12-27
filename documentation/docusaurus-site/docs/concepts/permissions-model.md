@@ -373,7 +373,10 @@ template and the seeded default administrator role include it, while the `databa
 `database-readonly` and `global-readonly` templates and the seeded default read-only role do not.
 Each registered bucket is then listed only when the role may `GET` it through a `bucket` constraint,
 so a role can be limited to its own team's buckets, for example with `bucketName` `starts_with`
-`team-a-`. A role without a `bucket` constraint lists no bucket.
+`team-a-`. A role without a `bucket` constraint lists no bucket. A listed row names its fallback database
+(`defaultSyncDatabaseId`) only when the role may `GET` that `database`, and answers `null` otherwise; the
+same holds for the `/buckets/{bucketId}` answers. These are advisory decisions, one per distinct database of a
+page, and a refusal is written as a probe-marked denial, as for the row's `permissions`.
 
 Choosing a database's bucket is checked the same way: `POST /database` needs `GET` on the
 `defaultBucketId` it names, and `PUT /database/{databaseId}` needs it when the update moves the

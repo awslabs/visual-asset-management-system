@@ -73,6 +73,7 @@ from common.bucketRegistrations import (
     advisory_permission_batch,
     bucket_listing_fields,
     bucket_row_permissions,
+    database_reader,
     database_id_reserved_on,
     ever_active,
     generated_fallback_database_id,
@@ -429,11 +430,12 @@ def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer, claims_and_roles: Dic
     advisory = advisory_permission_batch(claims_and_roles, enforcer, probe_endpoint)
     try:
         permissions = bucket_row_permissions(advisory, row, True)
+        # The fallback database id only when the caller may read that database (one more advisory decision).
+        fields = bucket_listing_fields(row, database_reader(advisory), DEPLOYMENT_ACCOUNT_ID)
     finally:
         if advisory is not None:
             advisory.flush()
-    return BucketDetailModel(**bucket_listing_fields(row), validation=_validation_answer(row),
-                             permissions=permissions)
+    return BucketDetailModel(**fields, validation=_validation_answer(row), permissions=permissions)
 
 
 def _validation_enables(row: Dict[str, Any]) -> bool:

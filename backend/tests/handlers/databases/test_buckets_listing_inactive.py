@@ -32,9 +32,11 @@ ROWS = [
 ]
 
 
-def _listing(query, rows=ROWS, readable=lambda obj: True):
-    enforcer = MagicMock()
+def _listing(query, rows=ROWS, readable=lambda obj: True, deployment_account_id="", enforcer=None):
+    enforcer = enforcer or MagicMock()
     enforcer.enforce.side_effect = lambda obj, action: readable(obj)
+    # The advisory decisions (row permissions, the fallback database) go through the unaudited service object.
+    enforcer.service_object.enforce.side_effect = lambda obj, action: readable(obj)
     with mock_aws():
         client = boto3.client("dynamodb", region_name="us-east-1")
         resource = boto3.resource("dynamodb", region_name="us-east-1")
@@ -51,7 +53,7 @@ def _listing(query, rows=ROWS, readable=lambda obj: True):
                 params = dict(query)
                 if token:
                     params["startingToken"] = token
-                result = databaseService.get_buckets(params, READER)
+                result = databaseService.get_buckets(params, READER, deployment_account_id)
                 pages.append(result)
                 token = result.NextToken
                 if not token:
@@ -90,3 +92,65 @@ class TestBucketsListingInactive:
         pages = _listing({"showInactive": "true", "pageSize": 2})
         assert len(pages) >= 3
         assert _ids(pages) == ["1", "2", "3", "4", "5"]
+
+
+DEPLOYMENT = "123456789012"  # public-text: fixture
+OTHER_ACCOUNT = "210987654321"  # public-text: fixture
+
+
+@pytest.mark.unit
+class TestTheFallbackDatabaseIsAnsweredToItsReadersOnly:
+    """`defaultSyncDatabaseId` is answered only when the caller may read that database (one advisory decision
+    per distinct id of a page, through the unaudited service object, so its refusal is a probe-marked denial),
+    else null; a reader of the registrations is not told other teams' database ids."""
+
+    ROWS = [{**row, "defaultSyncDatabaseId": "team-db"} for row in ROWS]
+
+    def test_a_reader_of_the_database_gets_the_id_and_another_reader_gets_null(self):
+        for may_read, expected in ((True, "team-db"), (False, None)):
+            pages = _listing({"showInactive": "true"}, rows=self.ROWS,
+                             readable=lambda obj, may_read=may_read: obj.get("object__type") != "database" or may_read)
+            answers = {item.defaultSyncDatabaseId for page in pages for item in page.Items}
+            assert answers == {expected}
+
+    def test_one_unaudited_decision_per_distinct_id_of_a_page(self):
+        enforcer = MagicMock()
+        rows = self.ROWS + [{"bucketId": "a0000000-0000-4000-8000-000000000006", "bucketName": "other",
+                             "baseAssetsPrefix": "/", "defaultSyncDatabaseId": "other-db"}]
+        _listing({"showInactive": "true"}, rows=rows, enforcer=enforcer)
+        database_decisions = [c.args for c in enforcer.service_object.enforce.call_args_list
+                              if c.args[0].get("object__type") == "database"]
+        assert sorted(d[0]["databaseId"] for d in database_decisions) == ["other-db", "team-db"]
+        assert all(d == ({"databaseId": d[0]["databaseId"], "object__type": "database"}, "GET")
+                   for d in database_decisions)
+        # Never an ordinary (audited) decision.
+        assert not [c for c in enforcer.enforce.call_args_list if c.args[0].get("object__type") == "database"]
+
+
+@pytest.mark.unit
+class TestTheOwningAccountIsAnsweredOnlyForAnotherAccount:
+    def test_a_runtime_row_and_a_row_of_the_deployment_account_answer_null(self):
+        rows = [
+            {**ROWS[0], "bucketAccountId": OTHER_ACCOUNT},
+            {**ROWS[4], "bucketAccountId": DEPLOYMENT},
+            {"bucketId": "a0000000-0000-4000-8000-000000000007", "bucketName": "own", "baseAssetsPrefix": "/",
+             "bucketAccountId": DEPLOYMENT},
+        ]
+        items = {item.bucketId[-1]: item for page in _listing({}, rows=rows, deployment_account_id=DEPLOYMENT)
+                 for item in page.Items}
+        assert (items["1"].bucketAccountId, items["5"].bucketAccountId, items["7"].bucketAccountId) == (
+            OTHER_ACCOUNT, None, None)
+
+    def test_without_the_deployment_account_a_runtime_row_still_answers_null(self):
+        rows = [{**ROWS[4], "bucketAccountId": DEPLOYMENT}, {**ROWS[0], "bucketAccountId": OTHER_ACCOUNT}]
+        items = {item.bucketId[-1]: item for page in _listing({}, rows=rows) for item in page.Items}
+        assert (items["5"].bucketAccountId, items["1"].bucketAccountId) == (None, OTHER_ACCOUNT)
+
+    def test_the_route_reads_the_deployment_account_from_its_own_function_arn(self):
+        context = MagicMock()
+        context.invoked_function_arn = f"arn:aws:lambda:us-east-1:{DEPLOYMENT}:function:vams-databaseService"
+        assert databaseService._account_of_function(context) == DEPLOYMENT
+        for arn in (None, "", "not-an-arn", MagicMock()):
+            context.invoked_function_arn = arn
+            assert databaseService._account_of_function(context) == ""
+

@@ -40,7 +40,7 @@ The helpers are pure: callers read the rows (bucketNameGSI, a scan, a get by `bu
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from common.assetLocations import normalize_base_prefix
 from models.common import BucketNotConnectedError
@@ -505,18 +505,52 @@ def with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
     return {**row, "transitions": with_transition(previous, removal)}
 
 
-def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def database_reader(decider: Any) -> Callable[[Optional[str]], bool]:
+    """Whether the caller may read (`database` GET) a database id, decided once per id for one answer (a page of
+    `GET /buckets`, or one `{bucketId}` answer). `decider` is the advisory batch of the answer
+    (`advisory_permission_batch`), so a refusal is a probe-marked denial written with the row permissions'
+    refusals, not an ordinary one. The object is the id alone (as `common.dynamodb.database_authorization_object`
+    builds it for an id with no record), so no database row is read and nothing tells whether it exists. Deny by
+    default: without a decider every id is refused."""
+    decided: Dict[str, bool] = {}
+
+    def may_read(database_id: Optional[str]) -> bool:
+        if not database_id or decider is None:
+            return False
+        if database_id not in decided:
+            decided[database_id] = decider.enforce({"databaseId": database_id, "object__type": "database"},
+                                                   "GET") is True
+        return decided[database_id]
+
+    return may_read
+
+
+def bucket_listing_fields(row: Optional[Dict[str, Any]],
+                          may_read_database: Optional[Callable[[Optional[str]], bool]] = None,
+                          deployment_account_id: str = "") -> Dict[str, Any]:
     """The fields of a registration a bucket answer carries (`models.databases.BucketModel`), from its row.
-    Attributes a row from an earlier version lacks read as that version behaved."""
+    Attributes a row from an earlier version lacks read as that version behaved.
+
+    `defaultSyncDatabaseId` is answered only when the caller may read that database (`may_read_database`, from
+    `database_reader`), else null: a registration reader is not told the database ids of other teams.
+    `bucketAccountId` names the owning account only when it is not the deployment account
+    (`deployment_account_id`); a row added at run time is always of the deployment account (run-time
+    registration is same-account only), so it answers null whatever is stored."""
     row = row or {}
     transitions = row.get("transitions")
+    owner = row.get("bucketAccountId") or None
+    if owner and (owner == deployment_account_id or registration_source(row) == SOURCE_RUNTIME):
+        owner = None
+    fallback = row.get("defaultSyncDatabaseId") or None
+    if fallback and not (may_read_database is not None and may_read_database(fallback)):
+        fallback = None
     return {
         "bucketId": row.get("bucketId"),
         "bucketName": row.get("bucketName", ""),
         "baseAssetsPrefix": row.get("baseAssetsPrefix", ""),
         "isDefault": bool(row.get("isDefault", False)),
         "bucketRegion": row.get("bucketRegion") or None,
-        "bucketAccountId": row.get("bucketAccountId") or None,
+        "bucketAccountId": owner,
         "isAccelerated": row.get("isAccelerated") is True,
         "source": registration_source(row),
         "status": registration_state(row),
@@ -526,7 +560,7 @@ def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
         # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
         "autoCreateDatabases": names_database(row) and row.get("autoCreateDatabases") is True,
-        "defaultSyncDatabaseId": row.get("defaultSyncDatabaseId") or None,
+        "defaultSyncDatabaseId": fallback,
         "tagSyncedObjects": row.get("tagSyncedObjects") is not False,
         "bucketKmsKeyArn": row.get("bucketKmsKeyArn") or None,
         "description": row.get("description") or None,

@@ -22,6 +22,7 @@ from common.bucketRegistrations import (
     bucket_listing_fields,
     bucket_row_permissions,
     choosable_registration,
+    database_reader,
     database_id_reserved_on,
     layout_of,
     names_database,
@@ -671,7 +672,7 @@ def delete_database_handler(event, path_parameters, claims_and_roles):
         return internal_error(event=event)
 
 
-def get_buckets(query_params, claims_and_roles=None):
+def get_buckets(query_params, claims_and_roles=None, deployment_account_id=""):
     """Get the S3 bucket registrations the caller may read, with pagination.
 
     Both tiers apply: the route (Tier 1, in lambda_handler) and, per row, a `bucket` GET check on the
@@ -715,6 +716,9 @@ def get_buckets(query_params, claims_and_roles=None):
         # Decisions and Permission-Check Endpoints").
         advisory = (advisory_permission_batch(claims_and_roles, casbin_enforcer, PROBE_ENDPOINT_BUCKETS)
                     if casbin_enforcer is not None else None)
+        # A row's fallback database id is answered only when the caller may read that database: one advisory
+        # decision per distinct id of the page, its refusals in the same probe-marked batch.
+        may_read_database = database_reader(advisory)
         try:
             with deferred_authorization_audit():
                 for item in response.get('Items', []):
@@ -738,7 +742,8 @@ def get_buckets(query_params, claims_and_roles=None):
                     # The caller's allowed actions on the row, computed server-side by the run-time routes' own
                     # Tier 2 decisions (deny by default; advisory, each route still decides its call).
                     bucket_model = BucketModel(
-                        **bucket_listing_fields(deserialized_document),
+                        **bucket_listing_fields(deserialized_document, may_read_database,
+                                                deployment_account_id),
                         permissions=bucket_row_permissions(advisory, deserialized_document,
                                                            runtime_registration_enabled()))
                     items.append(bucket_model)
@@ -762,7 +767,15 @@ def get_buckets(query_params, claims_and_roles=None):
         logger.exception(f"Error getting buckets: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting buckets.")
 
-def get_buckets_handler(event, query_parameters, claims_and_roles):
+def _account_of_function(context) -> str:
+    """The deployment account, from this function's own ARN (`arn:<partition>:lambda:<region>:<account>:...`);
+    empty when the context carries none (a local call)."""
+    arn = getattr(context, "invoked_function_arn", None)
+    parts = arn.split(":") if isinstance(arn, str) else []
+    return parts[4] if len(parts) > 4 and parts[4].isdigit() and len(parts[4]) == 12 else ""
+
+
+def get_buckets_handler(event, query_parameters, claims_and_roles, deployment_account_id=""):
     """Handler for GET /buckets"""
     try:
         # Validate pagination parameters
@@ -771,7 +784,7 @@ def get_buckets_handler(event, query_parameters, claims_and_roles):
         validate_pagination_info(query_parameters)
 
         # Get buckets
-        buckets = get_buckets(query_parameters, claims_and_roles)
+        buckets = get_buckets(query_parameters, claims_and_roles, deployment_account_id)
         return success(body=buckets.dict())
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
@@ -852,7 +865,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         elif API_BUCKETS.matches(path):
             # Route: /buckets
             if http_method == 'GET':
-                return get_buckets_handler(event, query_parameters, claims_and_roles)
+                return get_buckets_handler(event, query_parameters, claims_and_roles, _account_of_function(context))
             else:
                 return authorization_error(body={'message': 'Method not allowed for this route'})
         else:

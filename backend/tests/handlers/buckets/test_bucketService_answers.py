@@ -11,7 +11,8 @@ import pytest
 from backend.backend.common.bucketRegistrations import bucket_listing_fields
 from backend.backend.handlers.buckets import bucketService as service
 from backend.backend.models.databases import BucketModel
-from backend.tests.handlers.buckets._world import RuleEnforcer, allow_all, bucket_row, event, world
+from backend.tests.handlers.buckets._world import (
+    DEPLOYMENT_ACCOUNT, RuleEnforcer, allow_all, bucket_row, event, world)
 
 PRIMARY_ID = "11111111-1111-4111-8111-111111111111"
 DUPLICATE_ID = "55555555-5555-4555-8555-555555555555"
@@ -54,3 +55,34 @@ class TestBucketAnswerFields:
         plain = bucket_row(PRIMARY_ID, "team-data", "/", isDefault=True)
         listed = BucketModel(**bucket_listing_fields(plain)).dict()
         assert listed["bucketKmsKeyArn"] is None and listed["duplicateOfBucketId"] is None
+
+
+@pytest.mark.unit
+class TestTheRegistrationAnswerHidesWhatTheCallerMayNotSee:
+    """A `{bucketId}` answer carries `defaultSyncDatabaseId` only for a reader of that database (decided once,
+    probe-marked), and `bucketAccountId` null for a run-time row (always the deployment account)."""
+
+    def _get(self, rules):
+        enforcer = RuleEnforcer(rules)
+        row = bucket_row(PRIMARY_ID, "team-data", "projects/", source="runtime", status="pending",
+                         bucketRegion="us-east-1", bucketAccountId=DEPLOYMENT_ACCOUNT, defaultSyncDatabaseId="team-db",
+                         assetLayout="{databaseId}/{assetId}")
+        with world(service, enforcer) as (call, doubles, _audit):
+            doubles["s3AssetBucketsStorage"].put_item(Item=row)
+            status, answer = call(event("GET", f"/buckets/{PRIMARY_ID}", PRIMARY_ID))
+        assert status == 200, answer
+        return answer["bucket"] if "bucket" in answer else answer, enforcer
+
+    def test_a_reader_of_the_database_gets_its_id(self):
+        answer, enforcer = self._get(allow_all())
+        assert answer["defaultSyncDatabaseId"] == "team-db" and answer["bucketAccountId"] is None
+        assert [c[2] for c in enforcer.unaudited if c[0] == "database"] == [
+            {"databaseId": "team-db", "object__type": "database"}]
+
+    def test_another_reader_gets_null_and_the_refusal_is_probe_marked(self):
+        rules = allow_all()
+        rules[("database", "GET")] = lambda obj: False
+        answer, enforcer = self._get(rules)
+        assert answer["defaultSyncDatabaseId"] is None and answer["bucketAccountId"] is None
+        assert [c for c in enforcer.calls if c[0] == "database"] == []
+        assert [(c[0], c[1], c[3]) for c in enforcer.unaudited if c[0] == "database"] == [("database", "GET", False)]
