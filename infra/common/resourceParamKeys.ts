@@ -75,7 +75,7 @@ export const RESOURCE_PARAM_KEYS = {
         workflowStorageV2: "dynamoTables/workflowStorageV2",
         workflowTriggersStorage: "dynamoTables/workflowTriggersStorage",
         workflowExecutionLocksStorage: "dynamoTables/workflowExecutionLocksStorage",
-        // Deployed only with app.workflows.executionQueue.enabled
+        // Created in every deployment; read while app.workflows.executionQueue.enabled is on, and to abort a run left QUEUED
         workflowExecutionQueueStorage: "dynamoTables/workflowExecutionQueueStorage",
         // Vector search tables
         vectorEmbeddingsStorage: "dynamoTables/vectorEmbeddingsStorage",
