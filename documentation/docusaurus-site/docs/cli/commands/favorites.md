@@ -11,6 +11,10 @@ The `favorites` commands need a deployment with usage metrics enabled (`app.usag
 
 ---
 
+:::note Roles built from older permission templates
+A role created from a permission template imported before this feature can mark an asset as favorite (it already holds `PUT` on the database routes) but cannot list favorites or remove one: the command stops with "Permission Denied" and names the two constraints to add, `<role>-api-routes-favorites` and `<role>-api-routes-favorite`. An administrator adds them with `vamscli role constraint create` (the examples are on the [Permissions](../../developer/permissions.md) developer page, in the note on roles built from older templates) or imports the current role template again; a grant takes effect within about a minute.
+:::
+
 ## favorites add
 
 Add an asset to your favorites. You need read access to the asset. Adding an asset that is already a favorite changes nothing and says so. At the per-user favorites limit the API refuses the add (HTTP 409) and the command exits with an error that names the limit.

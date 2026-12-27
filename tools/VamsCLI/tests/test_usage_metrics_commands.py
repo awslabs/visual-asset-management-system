@@ -189,6 +189,43 @@ class TestIncludeMetricsOptions:
             result = cli_runner.invoke(cli, ['file', 'list', '-d', 'db1', '-a', 'a1', '--include-metrics'])
         assert 'Usage metrics: unavailable' in result.output
 
+    def test_database_list_against_an_older_server_says_the_deployment_has_no_metrics(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('database') as m:
+            m['api_client'].list_databases.return_value = {"Items": [
+                {"databaseId": "db1", "description": "d", "assetCount": 1},
+                {"databaseId": "db2", "description": "d", "assetCount": 2}]}
+            result = cli_runner.invoke(cli, ['database', 'list', '--include-metrics'])
+        assert 'does not return usage metrics' in result.output
+        assert 'could not be read' not in result.output
+
+    def test_database_list_with_one_unreadable_item_keeps_the_read_failure_notice(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('database') as m:
+            m['api_client'].list_databases.return_value = {"Items": [
+                {"databaseId": "db1", "description": "d", "assetCount": 1, "metrics": None},
+                {"databaseId": "db2", "description": "d", "assetCount": 2,
+                 "metrics": {"dl": {"count": 1}}}]}
+            result = cli_runner.invoke(cli, ['database', 'list', '--include-metrics'])
+        assert 'could not be read' in result.output
+        assert 'does not return usage metrics' not in result.output
+
+    def test_file_list_against_an_older_server_says_the_deployment_has_no_metrics(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('file') as m:
+            m['api_client'].list_asset_files.return_value = {"items": [
+                {"relativePath": "/a.glb", "size": 3, "isFolder": False}]}
+            result = cli_runner.invoke(cli, ['file', 'list', '-d', 'db1', '-a', 'a1', '--include-metrics'])
+        assert 'does not return usage metrics' in result.output
+
+    def test_metrics_commands_name_the_switch_when_the_routes_answer_not_found(self, cli_runner, generic_command_mocks):
+        from vamscli.utils.exceptions import UsageMetricsDisabledError
+        from vamscli.constants import USAGE_METRICS_UNAVAILABLE_MESSAGE
+        with generic_command_mocks('usage_metrics') as m:
+            m['api_client'].get_asset_metrics.side_effect = UsageMetricsDisabledError(USAGE_METRICS_UNAVAILABLE_MESSAGE)
+            result = cli_runner.invoke(cli, ['assets', 'metrics', 'a1', '-d', 'db1'])
+        assert result.exit_code != 0
+        assert 'Usage Metrics Unavailable' in result.output
+        assert 'usage metrics is off' in result.output
+        assert 'Asset Not Found' not in result.output
+
     def test_database_list_auto_paginate_sends_on_every_page(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('database') as m:
             m['api_client'].list_databases.side_effect = [

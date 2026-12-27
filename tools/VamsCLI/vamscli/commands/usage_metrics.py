@@ -11,10 +11,10 @@ from typing import Any, Dict, List, Optional
 
 import click
 
-from ..constants import USAGE_METRICS_FILES_MAX_ITEMS
+from ..constants import USAGE_METRICS_FILES_MAX_ITEMS, USAGE_METRICS_NOT_SUPPORTED_MESSAGE
 from ..utils.api_client import APIClient
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
-from ..utils.exceptions import APIError, AssetNotFoundError, DatabaseNotFoundError
+from ..utils.exceptions import APIError, AssetNotFoundError, DatabaseNotFoundError, UsageMetricsDisabledError
 from ..utils.json_output import output_error, output_result, output_status
 
 # Display names of the metric ids the API returns today. A metric id this list does not know is shown
@@ -53,18 +53,29 @@ def format_metrics_lines(metrics: Dict[str, Any], indent: str = "  ") -> List[st
 METRICS_UNAVAILABLE_TEXT = "unavailable (the counters could not be read)"
 
 
+def metrics_supported(items: Optional[List[Dict[str, Any]]]) -> bool:
+    """False when the API answered a request for metrics with items that have no `metrics` key at all: a
+    server that has the feature always sends the key (null for a counter read that failed), so its absence on
+    every item means the server does not know `includeMetrics` (a deployment older than this CLI). An empty
+    list says nothing and counts as supported."""
+    listed = [item for item in (items or []) if isinstance(item, dict)]
+    return not listed or any('metrics' in item for item in listed)
+
+
 def item_metrics_lines(item: Dict[str, Any], requested: bool, label: Optional[str] = None,
-                       indent: str = "  ") -> List[str]:
+                       indent: str = "  ", supported: bool = True) -> List[str]:
     """Metric lines of one listed item. When the caller asked for metrics (`--include-metrics`) and the API
-    left them out or sent null (a counter read that failed), a notice replaces them, so a failed read is not
-    mistaken for a flag that did nothing. The JSON output is never touched."""
+    sent null (a counter read that failed), a notice replaces them, so a failed read is not mistaken for a
+    flag that did nothing. When the whole listing carried no `metrics` key (`supported` False), the notice says
+    the deployment does not return usage metrics. The JSON output is never touched."""
     metrics = item.get('metrics')
     if metrics:
         if label:
             return [f"{indent}{label}"] + format_metrics_lines(metrics, indent=indent + "  ")
         return format_metrics_lines(metrics, indent=indent)
     if requested:
-        return [f"{indent}{label or 'Usage metrics:'} {METRICS_UNAVAILABLE_TEXT}"]
+        text = METRICS_UNAVAILABLE_TEXT if supported else USAGE_METRICS_NOT_SUPPORTED_MESSAGE
+        return [f"{indent}{label or 'Usage metrics:'} {text}"]
     return []
 
 
@@ -116,6 +127,8 @@ def _report(error: Exception, json_output: bool, database: str, asset: str) -> N
     elif isinstance(error, DatabaseNotFoundError):
         output_error(error, json_output, error_type="Database Not Found",
                      helpful_message="Use 'vamscli database list' to see available databases.")
+    elif isinstance(error, UsageMetricsDisabledError):
+        output_error(error, json_output, error_type="Usage Metrics Unavailable")
     else:
         output_error(error, json_output, error_type="API Error")
     raise click.ClickException(str(error))
@@ -145,7 +158,7 @@ def asset_metrics(ctx: click.Context, asset_id: str, database: str, json_output:
         result = api_client.get_asset_metrics(database, asset_id)
         output_result(result, json_output, cli_formatter=format_asset_metrics)
         return result
-    except (AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
+    except (UsageMetricsDisabledError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
         _report(e, json_output, database, asset_id)
 
 
@@ -229,5 +242,5 @@ def file_metrics(ctx: click.Context, database_id: str, asset_id: str, prefix: Op
             result = api_client.list_asset_file_metrics(database_id, asset_id, page_params(starting_token))
         output_result(result, json_output, cli_formatter=format_file_metrics)
         return result
-    except (AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
+    except (UsageMetricsDisabledError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
         _report(e, json_output, database_id, asset_id)

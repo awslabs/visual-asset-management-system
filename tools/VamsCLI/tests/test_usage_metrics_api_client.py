@@ -11,7 +11,7 @@ import requests
 from vamscli import constants
 from vamscli.utils.api_client import APIClient
 from vamscli.utils.exceptions import (
-    APIError, AssetNotFoundError, FavoriteLimitError, FavoritesDisabledError,
+    APIError, AssetNotFoundError, FavoriteLimitError, FavoritesDisabledError, UsageMetricsDisabledError,
 )
 
 BASE = "https://api.example.com"
@@ -84,6 +84,13 @@ class TestMetrics:
         client = _client()
         _Wire(monkeypatch, client, _response({"message": "Asset not found"}, status=404))
         with pytest.raises(AssetNotFoundError):
+            getattr(client, call)("db1", "a1")
+
+    @pytest.mark.parametrize("call", ["get_asset_metrics", "list_asset_file_metrics"])
+    def test_404_not_found_body_means_usage_metrics_are_off(self, monkeypatch, call):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Not found"}, status=404))
+        with pytest.raises(UsageMetricsDisabledError):
             getattr(client, call)("db1", "a1")
 
     def test_500_is_not_reported_as_zeros(self, monkeypatch):

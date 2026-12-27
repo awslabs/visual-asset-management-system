@@ -10,10 +10,12 @@ from typing import Any, Dict, List, Optional
 
 import click
 
-from ..constants import FAVORITES_MAX_ITEMS, FEATURE_USAGEMETRICS, USAGE_METRICS_DISABLED_MESSAGE
+from ..constants import (FAVORITES_MAX_ITEMS, FAVORITES_ROLE_TEMPLATE_HINT, FEATURE_USAGEMETRICS,
+                         USAGE_METRICS_DISABLED_MESSAGE)
 from ..utils.api_client import APIClient
 from ..utils.decorators import requires_feature, requires_setup_and_auth, get_profile_manager_from_context
-from ..utils.exceptions import APIError, AssetNotFoundError, DatabaseNotFoundError, FavoriteLimitError, FavoritesDisabledError
+from ..utils.exceptions import (APIError, AssetNotFoundError, DatabaseNotFoundError, FavoriteLimitError,
+                                FavoritesDisabledError, PermissionDeniedError)
 from ..utils.json_output import output_error, output_result, output_status
 from .usage_metrics import DEFAULT_AUTO_PAGINATE_MAX_ITEMS, item_metrics_lines
 
@@ -27,6 +29,8 @@ def _api_client(ctx: click.Context) -> APIClient:
 def _report(error: Exception, json_output: bool, database: Optional[str] = None, asset: Optional[str] = None) -> None:
     if isinstance(error, FavoritesDisabledError):
         output_error(error, json_output, error_type="Favorites Unavailable")
+    elif isinstance(error, PermissionDeniedError):
+        output_error(error, json_output, error_type="Permission Denied", helpful_message=FAVORITES_ROLE_TEMPLATE_HINT)
     elif isinstance(error, FavoriteLimitError):
         output_error(error, json_output, error_type="Favorites Limit Reached",
                      helpful_message="Remove a favorite first with 'vamscli favorites remove -d <database> -a <asset>'. "
@@ -109,7 +113,7 @@ def add(ctx: click.Context, database_id: str, asset_id: str, json_output: bool):
         result = api_client.add_favorite(database_id, asset_id)
         output_result(result, json_output, cli_formatter=format_favorite_state)
         return result
-    except (FavoritesDisabledError, FavoriteLimitError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
+    except (FavoritesDisabledError, FavoriteLimitError, PermissionDeniedError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
         _report(e, json_output, database_id, asset_id)
 
 
@@ -137,7 +141,7 @@ def remove(ctx: click.Context, database_id: str, asset_id: str, json_output: boo
         result = api_client.remove_favorite(database_id, asset_id)
         output_result(result, json_output, cli_formatter=format_favorite_state)
         return result
-    except (FavoritesDisabledError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
+    except (FavoritesDisabledError, PermissionDeniedError, AssetNotFoundError, DatabaseNotFoundError, APIError) as e:
         _report(e, json_output, database_id, asset_id)
 
 
@@ -223,5 +227,5 @@ def list_favorites(ctx: click.Context, database_id: Optional[str], include_metri
         output_result(result, json_output,
                       cli_formatter=lambda data: format_favorites_list(data, include_metrics))
         return result
-    except (FavoritesDisabledError, APIError, AssetNotFoundError, DatabaseNotFoundError) as e:
+    except (FavoritesDisabledError, PermissionDeniedError, APIError, AssetNotFoundError, DatabaseNotFoundError) as e:
         _report(e, json_output)

@@ -132,22 +132,22 @@ List files in an asset with prefix filtering, archived inclusion, asset-version 
 vamscli file list [OPTIONS]
 ```
 
-| Option               | Type    | Required | Description                                                                                     |
-| -------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `-d`, `--database`   | TEXT    | Yes      | Database ID                                                                                     |
-| `-a`, `--asset`      | TEXT    | Yes      | Asset ID                                                                                        |
-| `--prefix`           | TEXT    | No       | Filter files by prefix                                                                          |
-| `--include-archived` | FLAG    | No       | Include archived files                                                                          |
-| `--show-archived`    | FLAG    | No       | Also find an archived asset; its files are all archived and always listed                       |
-| `--asset-version-id` | TEXT    | No       | Return the file list from a specific asset version snapshot                                     |
-| `--include-metrics`  | FLAG    | No       | Add each file's usage counters (downloads); `--json-output` carries a `metrics` object per file |
-| `--basic`            | FLAG    | No       | Skip expensive lookups for faster listing                                                       |
-| `--page-size`        | INTEGER | No       | Items per page (passed to the API)                                                              |
-| `--starting-token`   | TEXT    | No       | Token for manual pagination (mutually exclusive with `--auto-paginate`)                         |
-| `--auto-paginate`    | FLAG    | No       | Automatically fetch all items (default limit: 10,000)                                           |
-| `--max-items`        | INTEGER | No       | Maximum total items to fetch; applies only with `--auto-paginate`                               |
-| `--json-input`       | TEXT    | No       | JSON parameters as a string or `@file` path                                                     |
-| `--json-output`      | FLAG    | No       | Output raw JSON response                                                                        |
+| Option               | Type    | Required | Description                                                                                                                                                                                                                             |
+| -------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--database`   | TEXT    | Yes      | Database ID                                                                                                                                                                                                                             |
+| `-a`, `--asset`      | TEXT    | Yes      | Asset ID                                                                                                                                                                                                                                |
+| `--prefix`           | TEXT    | No       | Filter files by prefix                                                                                                                                                                                                                  |
+| `--include-archived` | FLAG    | No       | Include archived files                                                                                                                                                                                                                  |
+| `--show-archived`    | FLAG    | No       | Also find an archived asset; its files are all archived and always listed                                                                                                                                                               |
+| `--asset-version-id` | TEXT    | No       | Return the file list from a specific asset version snapshot                                                                                                                                                                             |
+| `--include-metrics`  | FLAG    | No       | Add each file's usage counters (downloads); against a deployment older than this CLI the listing says "this deployment does not return usage metrics" instead of printing counters; `--json-output` carries a `metrics` object per file |
+| `--basic`            | FLAG    | No       | Skip expensive lookups for faster listing                                                                                                                                                                                               |
+| `--page-size`        | INTEGER | No       | Items per page (passed to the API)                                                                                                                                                                                                      |
+| `--starting-token`   | TEXT    | No       | Token for manual pagination (mutually exclusive with `--auto-paginate`)                                                                                                                                                                 |
+| `--auto-paginate`    | FLAG    | No       | Automatically fetch all items (default limit: 10,000)                                                                                                                                                                                   |
+| `--max-items`        | INTEGER | No       | Maximum total items to fetch; applies only with `--auto-paginate`                                                                                                                                                                       |
+| `--json-input`       | TEXT    | No       | JSON parameters as a string or `@file` path                                                                                                                                                                                             |
+| `--json-output`      | FLAG    | No       | Output raw JSON response                                                                                                                                                                                                                |
 
 ```bash
 vamscli file list -d my-db -a my-asset

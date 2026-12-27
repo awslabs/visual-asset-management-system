@@ -449,6 +449,19 @@ FEATURE_USAGEMETRICS = "USAGEMETRICS"
 # The favorites routes answer 404 with the body "Not found" while app.usageMetrics.enabled is off (a missing or
 # unreadable asset answers "Asset not found"), so a 404 of that body, or any 404 on remove and list, means the
 # deployment has favorites off even when the profile's feature list still says on.
+FAVORITES_ROLE_TEMPLATE_HINT = (
+    "Your role does not allow this favorites action (HTTP 403). A role built from a permission template imported "
+    "before the favorites feature has no grant for listing favorites or removing one (it may still add one). Ask an "
+    "administrator to add the two constraints '<role>-api-routes-favorites' and '<role>-api-routes-favorite' to the "
+    "role with 'vamscli role constraint create' (the examples are on the Permissions developer page, in the note "
+    "on roles built from older templates), or to import the current role template again.")
+USAGE_METRICS_UNAVAILABLE_MESSAGE = (
+    "Usage metrics are not available on this deployment (usage metrics is off). Check the deployment configuration "
+    "(app.usageMetrics.enabled); if it was turned off after you signed in, run 'vamscli auth login' to refresh "
+    "the feature switches.")
+USAGE_METRICS_NOT_SUPPORTED_MESSAGE = (
+    "this deployment does not return usage metrics (its API is older than this CLI, which asked with "
+    "--include-metrics)")
 FAVORITES_UNAVAILABLE_MESSAGE = (
     "Favorites are not available on this deployment (usage metrics is off). "
     "Check the deployment configuration (app.usageMetrics.enabled); if it was turned off after you signed in, "

@@ -519,6 +519,7 @@ A `--tree-view` listing walks at most 100 levels and 10,000 assets. When it reac
 ## assets metrics
 
 Show the usage counters of an asset: downloads (`dl`), viewer downloads (`dlViewer`), uploads (`ul`), workflow runs (`wf`) and favorites (`fav`). Each metric has a count, the number of files delivered where the metric counts files, and the time it last happened. The last user is shown only when you may also edit the asset. An asset with no recorded activity shows zero counts. You need read access to the asset; an asset you cannot read gives the same "not found" error as a missing one. For the per-file counters see `file metrics` in [File Commands](files.md). The asset is a positional argument here, as in the other `assets` commands (`assets get`, `assets archive`), and a `-a`/`--asset` option in `file metrics`, as in the other `file` commands.
+When the deployment has usage metrics turned off (`app.usageMetrics.enabled` false), the API answers "Not found" and the command stops with "Usage Metrics Unavailable" and the setting to check, not with an asset-not-found message. The same applies to `vamscli file metrics`.
 
 ```bash
 vamscli assets metrics ASSET_ID [OPTIONS]

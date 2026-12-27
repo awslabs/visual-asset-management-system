@@ -980,6 +980,11 @@ class FavoriteLimitError(FavoriteError):
     pass
 
 
+class UsageMetricsDisabledError(APIError):
+    """Raised when the deployment does not serve usage metrics (the metrics routes answer 404 "Not found")."""
+    pass
+
+
 class FavoritesDisabledError(FavoriteError):
     """Raised when the deployment does not offer favorites (the USAGEMETRICS switch is off)."""
     pass
