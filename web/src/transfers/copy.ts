@@ -41,7 +41,7 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
     },
     retrying: {
         label: "Retrying",
-        detail: "A part did not go through. It is being sent again after a short wait.",
+        detail: "A part did not go through. It is being sent again after a short wait; the upload stops only if the connection stays down for several minutes.",
         indicator: "warning",
     },
     paused: {
@@ -116,7 +116,7 @@ export const TRANSFERS_PAGE_COPY = {
     archiveLabel: "Archive",
     uploadsEmptyTitle: "No uploads",
     downloadsEmptyTitle: "No downloads",
-    uploadsEmpty: `Files you upload to an ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
+    uploadsEmpty: `Files you upload to the ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
     downloadsEmpty:
         "Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are under Archive.",
     downloadsLimited:
@@ -128,7 +128,7 @@ export const PANEL_COPY = {
     title: "Transfers",
     close: "Close transfers",
     emptyTitle: "No transfers",
-    emptyBody: `Files you upload to or download from an ${Synonyms.asset} appear here while they run.`,
+    emptyBody: `Files you upload to or download from the ${Synonyms.asset} appear here while they run.`,
     loadingTitle: "Loading transfers",
     errorTitle: "Transfers could not be loaded",
     errorBody: "Your transfers could not be read from this browser. Reload the page to try again.",
@@ -145,6 +145,7 @@ export const PANEL_COPY = {
     uploadCount: (count: number) => `${count} uploads`,
     fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
     sentLabel: "Sent",
+    offlineRate: "Offline",
     andMore: (count: number) => `and ${count} more`,
     failedFallback: "Failed",
     noResume: "The server does not allow resuming this upload.",

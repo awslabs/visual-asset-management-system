@@ -46,6 +46,13 @@ describe("transfers web standards", () => {
         expect(strings.filter((text) => /\b[Aa]ssets?\b|\b[Dd]atabases?\b/.test(text))).toEqual([]);
     });
 
+    it("puts no article before a Synonyms word: a customer synonym can start with any letter", () => {
+        const offenders = files.filter((file) =>
+            /\b[Aa]n?\s+\$\{\s*Synonyms\./.test(fs.readFileSync(file, "utf8"))
+        );
+        expect(offenders.map((file) => path.relative(SRC, file))).toEqual([]);
+    });
+
     it("hard-codes no Asset or Database word in the copy module's strings (section 9.4)", () => {
         const copy = fs.readFileSync(path.join(SRC, "transfers", "copy.ts"), "utf8");
         const withoutComments = copy.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");

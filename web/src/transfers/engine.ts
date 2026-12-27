@@ -10,6 +10,7 @@ import { matchesStored, TransferPersistence } from "./persistence";
 import type { PersistedItem } from "./persistence";
 import {
     MAX_PART_RETRIES,
+    PART_RETRY_WINDOW_MS,
     PartUploadError,
     fullJitterDelay,
     isRetryable,
@@ -170,6 +171,9 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
  * pauses for offline and sign-in, resumes, and finalizes. It has no React in it. A surface hands files
  * over with `enqueue`; the panel reads the store.
  */
+/** Start of the note a row shows while a part waits to be sent again. */
+const RETRY_NOTE = "A part did not go through.";
+
 export class TransferEngine {
     private sources = new Map<string, Map<string, FileSource>>();
     private controllers = new Map<string, AbortController>();
@@ -907,6 +911,7 @@ export class TransferEngine {
                         controller.abort();
                         return;
                     }
+                    if (item.message?.startsWith(RETRY_NOTE)) item.message = undefined;
                     file.state = "failed";
                     if (error instanceof ChangedFileError) file.changed = true;
                     file.error =
@@ -1097,8 +1102,12 @@ export class TransferEngine {
     ): Promise<void> {
         let url = part.url;
         let last = 0;
+        let firstFailureAt = 0;
         for (let attempt = 0; ; attempt++) {
+            // Time spent offline does not use up the retry window.
+            const waitStart = this.now();
             await this.waitOnline(signal);
+            if (firstFailureAt) firstFailureAt += this.now() - waitStart;
             const release = await this.deps.scheduler.acquire(signal);
             try {
                 const blob = await source.getFile();
@@ -1116,7 +1125,10 @@ export class TransferEngine {
                     },
                 });
                 this.deps.scheduler.reportSuccess();
-                if (item.state === "retrying") this.setState(item, "active");
+                if (item.state === "retrying") {
+                    item.message = undefined;
+                    this.setState(item, "active");
+                }
                 return;
             } catch (error) {
                 part.file.bytesDone = Math.max(0, part.file.bytesDone - last);
@@ -1124,7 +1136,14 @@ export class TransferEngine {
                 if (error instanceof ChangedFileError || isAbort(error)) throw error;
                 const kind = error instanceof PartUploadError ? error.kind : "network";
                 if (kind === "throttle" || kind === "network") this.deps.scheduler.reportFailure();
-                if (!isRetryable(kind) || attempt >= MAX_PART_RETRIES) throw error;
+                if (!firstFailureAt) firstFailureAt = this.now();
+                if (
+                    !isRetryable(kind) ||
+                    attempt >= MAX_PART_RETRIES ||
+                    this.now() - firstFailureAt >= PART_RETRY_WINDOW_MS
+                ) {
+                    throw error;
+                }
                 if (kind === "urlRefused") {
                     const fresh = await this.deps.api.partUrls(
                         sessionId,
@@ -1137,8 +1156,11 @@ export class TransferEngine {
             } finally {
                 release();
             }
+            const delay = fullJitterDelay(attempt + 1, this.random);
+            item.message = `${RETRY_NOTE} Trying again in ${Math.max(1, Math.round(delay / 1000))} s.`;
             if (item.state === "active") this.setState(item, "retrying");
-            await this.sleep(fullJitterDelay(attempt + 1, this.random), signal);
+            else this.deps.store.changed();
+            await this.sleep(delay, signal);
         }
     }
 
