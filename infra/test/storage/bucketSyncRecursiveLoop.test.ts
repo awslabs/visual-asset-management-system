@@ -257,6 +257,9 @@ describe.each(TEMPLATES)("%s: bucket-sync and indexer DLQ alarms", (templateName
             // The usage metrics dead-letter queue's alarm is pinned in
             // test/platform/usageMetricsInfra.test.ts.
             .filter((q) => !q.logicalId.startsWith("UsageMetricsDLQ"))
+            // The usage metrics queue's own alarm (the age of its oldest message) is pinned in
+            // test/platform/usageMetricsInfra.test.ts.
+            .filter((q) => !q.logicalId.startsWith("UsageMetricsQueue"))
             .filter((q) => alarmsFor(q).length > 0)
             .map((q) => q.logicalId);
         expect(others).toEqual([]);
