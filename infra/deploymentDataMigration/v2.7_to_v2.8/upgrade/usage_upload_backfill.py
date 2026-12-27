@@ -51,7 +51,7 @@ from botocore.exceptions import ClientError
 import usage_metrics_common as common
 from usage_metrics_common import (
     ARCHIVED_SUFFIX, ASSET_SORT_KEY, DATABASE_SORT_KEY, HISTORY_BY_ASSET_INDEX, HISTORY_BY_ASSET_PK,
-    HISTORY_CHANGE_SOURCE_UPLOAD, SYSTEM_USER_ID, UL_COUNT, UL_LAST_AT, UL_LAST_BY, Counters, RateLimiter, Report)
+    HISTORY_CHANGE_SOURCE_UPLOAD, SYSTEM_USER_ID, UL_COUNT, UL_FIRST_AT, UL_LAST_AT, UL_LAST_BY, Counters, RateLimiter, Report)
 from ssm_resource_lookup import ResourceParamKeys
 
 logger = logging.getLogger("usage_upload_backfill")
@@ -206,23 +206,31 @@ def existing_marker(client: Any, metrics_table_name: str, database_id: str, asse
     the live count and last upload time, which only live counting writes while there is no marker."""
     response = client.get_item(
         TableName=metrics_table_name, Key=_key(f"A#{database_id}#{asset_id}", ASSET_SORT_KEY), ConsistentRead=True,
-        ProjectionExpression="#m, #mc, #mn, #c, #at",
+        ProjectionExpression="#m, #mc, #mn, #c, #at, #fa",
         ExpressionAttributeNames={"#m": MARKER, "#mc": MARKER_CUTOVER, "#mn": MARKER_COUNT, "#c": UL_COUNT,
-                                  "#at": UL_LAST_AT})
+                                  "#at": UL_LAST_AT, "#fa": UL_FIRST_AT})
     item = response.get("Item") or {}
     marker = None
     if MARKER in item:
         marker = {"at": item[MARKER].get("S"), "cutover": item.get(MARKER_CUTOVER, {}).get("S"),
                   "count": item.get(MARKER_COUNT, {}).get("N")}
     return {"marker": marker, "liveCount": int(item.get(UL_COUNT, {}).get("N", 0)),
-            "liveLastAt": item.get(UL_LAST_AT, {}).get("S")}
+            "liveLastAt": item.get(UL_LAST_AT, {}).get("S"), "liveFirstAt": item.get(UL_FIRST_AT, {}).get("S")}
 
 
 def live_before_cutover(state: Dict[str, Any], cutover_text: str) -> bool:
-    """True for an asset with no marker whose live counter already holds a count with a last upload before the
-    cutover: live counting started before the cutover, so the history between the two would be counted twice."""
-    return (state["marker"] is None and state["liveCount"] > 0 and state["liveLastAt"] is not None
-            and state["liveLastAt"] < cutover_text)
+    """True for an asset with no backfill marker whose live counter proves live counting started before the cutover.
+
+    Exact when the row carries `ulFirstAt` (the first upload the live counters counted): flagged when it is before
+    the cutover, whatever came after. Otherwise a heuristic that sees only part of the cases: the newest live
+    upload (`lastUlAt`) is before the cutover. An asset that kept uploading after the cutover has a newest upload
+    after it and is NOT flagged by the heuristic, although its earlier live uploads are counted again."""
+    if state["marker"] is not None:
+        return False
+    first = state.get("liveFirstAt")
+    if first is not None:
+        return first < cutover_text
+    return state["liveCount"] > 0 and state["liveLastAt"] is not None and state["liveLastAt"] < cutover_text
 
 
 def process_asset(context: "Context", database_id: str, asset_id: str) -> None:
@@ -290,28 +298,35 @@ def database_and_asset(item: dict) -> Optional[Tuple[str, str]]:
     return database_id, asset_id
 
 
-def scan_live_counts(context: "Context", metrics_table: Any, cutover_text: Optional[str]) -> Tuple[int, Optional[str]]:
+def scan_live_counts(context: "Context", metrics_table: Any,
+                     cutover_text: Optional[str]) -> Tuple[int, Optional[str], Optional[str]]:
     """One streamed scan of the asset counter rows that carry a live upload count and no backfill marker.
-    Returns (rows whose last upload is before `cutover_text`, the earliest live last upload seen). It reads
+    Returns (rows that show live counting started before `cutover_text`, the earliest `ulFirstAt` seen or None, the
+    earliest newest-upload time seen). A row shows it by `ulFirstAt` when it carries one (exact), else by a newest
+    live upload before the cutover (a heuristic that misses an asset that uploaded again after the cutover). It reads
     only the counter table, so it costs a fraction of the backfill."""
-    found = {"flagged": 0, "first": None}
+    found = {"flagged": 0, "first": None, "newest": None}
 
     def page(items: list) -> None:
         for item in items:
-            moment = item.get(UL_LAST_AT)
-            if not isinstance(moment, str) or MARKER in item or common.number(item, UL_COUNT) <= 0:
+            newest = item.get(UL_LAST_AT)
+            first_at = item.get(UL_FIRST_AT)
+            if MARKER in item or common.number(item, UL_COUNT) <= 0 or not isinstance(newest, str):
                 continue
-            if found["first"] is None or moment < found["first"]:
-                found["first"] = moment
-            if cutover_text is not None and moment < cutover_text:
+            if found["newest"] is None or newest < found["newest"]:
+                found["newest"] = newest
+            if isinstance(first_at, str) and (found["first"] is None or first_at < found["first"]):
+                found["first"] = first_at
+            evidence = first_at if isinstance(first_at, str) else newest
+            if cutover_text is not None and evidence < cutover_text:
                 found["flagged"] += 1
 
     common.scan_segments(
         metrics_table, context.segments, None, page, context.limiter,
         FilterExpression="sk = :a", ExpressionAttributeValues={":a": ASSET_SORT_KEY},
-        ProjectionExpression="pk, #c, #at, #m",
-        ExpressionAttributeNames={"#c": UL_COUNT, "#at": UL_LAST_AT, "#m": MARKER})
-    return found["flagged"], found["first"]
+        ProjectionExpression="pk, #c, #at, #m, #fa",
+        ExpressionAttributeNames={"#c": UL_COUNT, "#at": UL_LAST_AT, "#m": MARKER, "#fa": UL_FIRST_AT})
+    return found["flagged"], found["first"], found["newest"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -326,11 +341,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "counted. When unsure choose the EARLIER time: a cutover earlier than the truth "
                              "misses the uploads in between (an undercount), a later one counts them twice.")
     parser.add_argument("--find-first-live-count", dest="find_first_live", action="store_true",
-                        help="print the earliest last-upload time the live counters hold (no marker) and exit: the "
-                             "first upload the live counters counted. Your --cutover must not be later than it.")
+                        help="print what the live counters show about when counting started and exit: the earliest "
+                             "first-upload time (only for rows that carry ulFirstAt, exact) and the earliest of each "
+                             "asset's NEWEST live upload (an upper bound only: the true start can be earlier).")
     parser.add_argument("--accept-double-count-risk", dest="accept_double_count", action="store_true",
                         help="with --apply: go on although some assets show live counting started before "
-                             "--cutover; their uploads between the two are counted twice")
+                             "--cutover; their uploads between the two are counted twice. The check sees only "
+                             "assets whose newest live upload (or first, with ulFirstAt) is before the cutover.")
     parser.add_argument("--skip-flagged", dest="skip_flagged", action="store_true",
                         help="with --apply: leave the assets that show live counting started before --cutover "
                              "untouched (report them; rerun with an earlier --cutover)")
@@ -364,8 +381,12 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
     report = Report(args.report_file)
     if args.find_first_live:
         probe = Context(segments=args.segments, limiter=limiter)
-        _, first = scan_live_counts(probe, tables.metrics()[1], None)
-        print(json.dumps({"step": STEP, "firstLiveUploadCount": first}, sort_keys=True))
+        _, first, newest = scan_live_counts(probe, tables.metrics()[1], None)
+        print(json.dumps({"step": STEP, "earliestFirstLiveUpload": first, "earliestNewestLiveUpload": newest,
+                          "note": "earliestFirstLiveUpload is exact but only present when rows carry ulFirstAt; "
+                                  "earliestNewestLiveUpload is the earliest of each asset's NEWEST live upload and can "
+                                  "be later than the first live count: a cutover before it is not proven safe"},
+                         sort_keys=True))
         return common.EXIT_OK
     cutover_text = common.format_event_time(args.cutover)
     fingerprint = {"step": STEP, "cutover": cutover_text, "segments": 1 if args.limit is not None else args.segments, "assets": assets_name,
@@ -392,11 +413,12 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
                 report.write(step=STEP, event="error", databaseId=pair[0], assetId=pair[1],
                              error=type(error).__name__)
 
-    flagged, first_live = scan_live_counts(context, tables.metrics()[1], cutover_text)
+    flagged, first_exact, first_newest = scan_live_counts(context, tables.metrics()[1], cutover_text)
     if flagged:
-        message = (f"{flagged} asset(s) already hold live upload counts from before the cutover (the earliest is "
-                   f"{first_live}), so live counting started before {cutover_text}. Uploads between the two would "
-                   "be counted twice. Choose an earlier --cutover (--find-first-live-count shows the bound).")
+        message = (f"{flagged} asset(s) show that live counting started before {cutover_text} (earliest evidence: "
+                   f"{first_exact or first_newest}). Their uploads between the two would be counted twice. Other "
+                   "assets that kept uploading after the cutover are not caught by this check. Choose an earlier "
+                   "--cutover.")
         print(message, file=sys.stderr)
         if args.apply and not (args.accept_double_count or args.skip_flagged):
             report.close()

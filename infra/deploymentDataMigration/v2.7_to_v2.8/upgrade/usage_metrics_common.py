@@ -57,6 +57,9 @@ DATABASE_PARTITION_PREFIX = "D#"
 
 # Counter attributes (backend/common/usageMetricsRegistry.py: `<id>Count`, `<id><Name>Count`, last-actor pairs).
 UL_COUNT, UL_LAST_AT, UL_LAST_BY = "ulCount", "lastUlAt", "lastUlBy"
+# The time of the first upload the live counters counted on an asset, set once. Not written by this release's
+# live writer yet (follow-up for slice 2b); the backfill uses it when an asset row carries it.
+UL_FIRST_AT = "ulFirstAt"
 WF_COUNT, WF_LAST_AT = "wfCount", "lastWfAt"
 FAV_COUNT = "favCount"
 # Every counter and last-actor attribute of the counter table (backend/common/usageMetricsRegistry.py
@@ -64,7 +67,7 @@ FAV_COUNT = "favCount"
 ALL_COUNTER_ATTRIBUTES = (
     "dlCount", "dlFileCount", "lastDlAt", "lastDlBy", "dlViewerCount", "dlViewerFileCount", "lastDlViewerAt",
     "lastDlViewerBy", "ulCount", "lastUlAt", "lastUlBy", "wfCount", "lastWfAt", "favCount",
-    "ulBackfillAt", "ulBackfillCutover", "ulBackfillCount",
+    "ulBackfillAt", "ulBackfillCutover", "ulBackfillCount", "ulFirstAt",
 )
 DOWNLOAD_COUNTERS = ("dlCount", "dlFileCount", "dlViewerCount", "dlViewerFileCount")
 # (count attribute, last-at attribute, last-by attribute or None) of the metrics whose roll-up the tool recomputes.

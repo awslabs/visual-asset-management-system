@@ -378,7 +378,97 @@ def test_backfill_finds_the_first_live_count(world, capsys):
     world.asset_metrics("db1", "a2", ulCount=1, lastUlAt="2026-12-07T05:00:00.000Z")
     world.asset_metrics("db1", "a3", ulCount=1, lastUlAt="2026-12-01T00:00:00.000Z", ulBackfillAt="x")  # not live
     code, summary = world.backfill(capsys, "--find-first-live-count")
-    assert code == 0 and summary["firstLiveUploadCount"] == "2026-12-07T05:00:00.000Z"
+    assert code == 0 and summary["earliestNewestLiveUpload"] == "2026-12-07T05:00:00.000Z"
+    assert summary["earliestFirstLiveUpload"] is None  # no row carries ulFirstAt
+    world.asset_metrics("db1", "a4", ulCount=3, lastUlAt="2026-12-20T00:00:00.000Z", ulFirstAt="2026-12-02T00:00:00.000Z")
+    code, summary = world.backfill(capsys, "--find-first-live-count")
+    assert summary["earliestFirstLiveUpload"] == "2026-12-02T00:00:00.000Z"
+
+
+def _three_uploads(world):
+    world.asset("db1", "a1")
+    world.history("db1", "a1", "/m", "v1", user="alice", when="2026-12-05T10:00:00Z")  # before live counting
+    world.history("db1", "a1", "/m", "v2", user="bob", when="2026-12-10T10:00:00Z")  # counted live
+    world.history("db1", "a1", "/m", "v3", user="bob", when="2026-12-12T10:00:00Z")  # counted live
+
+
+def test_backfill_heuristic_misses_an_asset_that_kept_uploading_after_the_cutover(world, capsys):
+    """Documented limit: without ulFirstAt, an asset whose newest live upload is after the cutover is not flagged,
+    and its earlier live uploads are counted again."""
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=3, lastUlAt="2026-12-20T10:00:00.000Z")
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+    assert world.num("A#db1#a1", "#A", "ulCount") == 6
+
+
+def test_backfill_ulfirstat_catches_the_asset_the_heuristic_misses(world, capsys):
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=3, lastUlAt="2026-12-20T10:00:00.000Z",
+                        ulFirstAt="2026-12-10T10:00:00.000Z")
+    before = world.snapshot()
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER)
+    assert summary["assets-live-before-cutover"] == 1
+    code, _ = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 2 and world.snapshot() == before
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, "--skip-flagged", *APPLY)
+    assert summary["assets-skipped-flagged"] == 1 and world.num("A#db1#a1", "#A", "ulCount") == 3
+    code, summary = world.backfill(capsys, "--cutover", "2026-12-10T00:00:00Z", *APPLY)  # earlier than ulFirstAt
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+    assert world.num("A#db1#a1", "#A", "ulCount") == 4
+
+
+def test_backfill_ulfirstat_after_the_cutover_is_not_flagged(world, capsys):
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=1, lastUlAt="2026-12-16T10:00:00.000Z",
+                        ulFirstAt="2026-12-16T10:00:00.000Z")
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+    assert world.num("A#db1#a1", "#A", "ulCount") == 4
+
+
+def test_backfill_a_live_last_upload_equal_to_the_cutover_is_not_flagged(world, capsys):
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=1, lastUlAt="2026-12-15T00:00:00.000Z")
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+
+
+def test_backfill_ulfirstat_equal_to_the_cutover_is_not_flagged(world, capsys):
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=1, lastUlAt="2026-12-15T00:00:00.000Z",
+                        ulFirstAt="2026-12-15T00:00:00.000Z")
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+
+
+def test_backfill_a_rerun_after_a_successful_run_is_not_refused(world, capsys):
+    """A backfilled asset carries ulCount and a lastUlAt before the cutover; the marker keeps it from being flagged,
+    with or without ulFirstAt."""
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=1, lastUlAt="2026-12-16T10:00:00.000Z",
+                        ulFirstAt="2026-12-10T10:00:00.000Z")
+    code, _ = world.backfill(capsys, "--cutover", "2026-12-10T00:00:00Z", *APPLY)
+    assert code == 0
+    snapshot = world.snapshot()
+    code, summary = world.backfill(capsys, "--cutover", "2026-12-10T00:00:00Z", *APPLY)
+    assert code == 0 and summary["assets-written"] == 0 and summary["assets-live-before-cutover"] == 0
+    assert world.snapshot() == snapshot
+    # the same for a row flagged by the heuristic only
+    world.asset("db1", "a2")
+    world.history("db1", "a2", "/m", "v1", user="alice", when="2026-12-05T10:00:00Z")
+    world.asset_metrics("db1", "a2", ulCount=1, lastUlAt="2026-12-06T10:00:00.000Z")
+    code, _ = world.backfill(capsys, "--cutover", "2026-12-04T00:00:00Z", *APPLY)
+    code, summary = world.backfill(capsys, "--cutover", "2026-12-04T00:00:00Z", *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
+
+
+def test_backfill_a_marked_asset_is_not_flagged_even_when_its_last_upload_is_before_the_cutover(world, capsys):
+    _three_uploads(world)
+    world.asset_metrics("db1", "a1", ulCount=2, lastUlAt="2026-12-05T10:00:00.000Z", ulBackfillAt="2026-12-30T00:00:00.000Z",
+                        ulBackfillCutover="2026-12-15T00:00:00.000Z", ulBackfillCount=2)
+    code, summary = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0 and summary["assets-live-before-cutover"] == 0
 
 
 def test_backfill_reports_a_marker_written_for_another_cutover(world, capsys):
@@ -709,7 +799,8 @@ def test_the_counter_attribute_list_matches_the_registry():
     registry = harness.load()["common.usageMetricsRegistry"]
     expected = set(registry.all_attribute_names())
     assert expected <= set(COMMON.ALL_COUNTER_ATTRIBUTES)
-    assert set(COMMON.ALL_COUNTER_ATTRIBUTES) - expected == {"ulBackfillAt", "ulBackfillCutover", "ulBackfillCount"}
+    assert set(COMMON.ALL_COUNTER_ATTRIBUTES) - expected == {"ulBackfillAt", "ulBackfillCutover", "ulBackfillCount",
+                                                              "ulFirstAt"}
 
 
 def test_rollup_dry_run_reports_how_much_a_repair_would_lower(world, capsys):
@@ -718,6 +809,31 @@ def test_rollup_dry_run_reports_how_much_a_repair_would_lower(world, capsys):
     assert lines[-1]["lowered-total"] > 0
     code, lines = world.reconcile(capsys, "database-favorite-counts")
     assert lines[-1]["lowered-total"] == 5
+
+
+def test_orphan_database_row_is_deleted_only_with_the_flag_and_the_condition(world, capsys):
+    world.asset("db1", "live")
+    world.database_metrics("dbgone", dlCount=9, ulCount=4)
+
+    def bump(key, **_info):
+        world.ddb.update_item(TableName="metrics", Key=key, UpdateExpression="ADD ulCount :o",
+                              ExpressionAttributeValues={":o": {"N": "1"}})
+
+    code, lines = world.reconcile(capsys, "orphan-metrics", *APPLY, "--delete-orphans", "--include-databases",
+                                  hooks={"before-orphan-delete": bump})
+    assert lines[-1]["changed-during-run"] == 1 and world.get("D#dbgone", "#D")
+    code, lines = world.reconcile(capsys, "orphan-metrics", *APPLY, "--delete-orphans", "--include-databases")
+    assert lines[-1]["deleted"] == 1 and not world.get("D#dbgone", "#D")
+
+
+def test_dry_run_of_all_writes_nothing(world, capsys):
+    _history_world(world)
+    world.asset_metrics("db1", "gone", dlCount=3)
+    world.favorite("u", "db1", "gone")
+    world.set_counter("u", 5)
+    before = world.snapshot()
+    code, _ = world.reconcile(capsys, "all", "--delete-orphans")
+    assert world.snapshot() == before
 
 
 def test_orphan_metrics_keep_a_soft_deleted_database(world, capsys):
