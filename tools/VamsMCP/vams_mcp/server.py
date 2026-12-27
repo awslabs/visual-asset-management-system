@@ -1993,7 +1993,7 @@ def list_executions(
 @mcp.tool(title="Get workflow queue status", annotations=READ)
 @tool_result
 def get_workflow_queue_status() -> Dict[str, Any]:
-    """Use to see why runs wait: per lane, in flight, QUEUED, caps, oldest wait."""
+    """Use to see why runs wait: per lane, in flight, QUEUED, caps, oldest wait; caps are per lane."""
     return CLIENT.unwrap_message(CLIENT.api.get_execution_queue_status())
 
 
@@ -3294,7 +3294,7 @@ if CONFIG.enable_writes:
         stageName, locator} per sub-process; in a group abort each carries the member's `executionId`).
         Either array non-empty means compute is still running: do NOT conclude that everything stopped.
         A run that was not running answers a `message` naming its status, not "Execution aborted": do NOT
-        report it aborted."""
+        report it aborted. A group abort lists only what this call aborted."""
         return _unwrap_message_with_warnings(
             CLIENT.api.abort_execution(execution_id, group_id=group_id), siblings=("warnings", "notAbortable"))
 
