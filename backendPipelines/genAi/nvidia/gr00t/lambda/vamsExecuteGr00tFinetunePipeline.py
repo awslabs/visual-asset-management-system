@@ -57,6 +57,87 @@ def allowed_base_model_owners():
     return tuple(owners)
 
 
+# Which GR00T model this deployment of the function launches: the job definition and image it hands the run to.
+# Set by the CDK construct (gr00tFinetuneFunctions.ts) for the N1.7 pipeline only; unset is the N1.5 pipeline, which
+# keeps its behaviour exactly as before the N1.7 pipeline existed.
+MODEL_VERSION_ENV = "GR00T_MODEL_VERSION"
+MODEL_VERSION_N1_5 = "N1.5"
+MODEL_VERSION_N1_7 = "N1.7"
+
+# GR00T N1.7's embodiment tags (Isaac-GR00T gr00t.data.embodiment_tags.EmbodimentTag at the image's commit): member
+# name and value, either accepted case-insensitively as upstream's EmbodimentTag.resolve does. Twin of
+# ../containerN1.7/n1_7_profile.py (the image build checks that copy against the clone, and
+# backendPipelines/tests/test_gr00t_n1_7_profile_twins.py holds this one equal to it).
+N1_7_EMBODIMENT_TAGS = (
+    ("OXE_DROID_RELATIVE_EEF_RELATIVE_JOINT", "oxe_droid_relative_eef_relative_joint"),
+    ("XDOF", "xdof_relative_eef_relative_joint"),
+    ("XDOF_SUBTASK", "xdof_relative_eef_relative_joint_subtask"),
+    ("REAL_G1", "real_g1_relative_eef_relative_joints"),
+    ("REAL_R1_PRO_SHARPA", "real_r1_pro_sharpa_relative_eef"),
+    ("REAL_R1_PRO_SHARPA_HUMAN", "real_r1_pro_sharpa_relative_eef_human"),
+    ("REAL_R1_PRO_SHARPA_MAXINSIGHTS", "real_r1_pro_sharpa_relative_eef_maxinsights"),
+    ("REAL_R1_PRO_SHARPA_MECKA", "real_r1_pro_sharpa_relative_eef_mecka"),
+    ("UNITREE_G1", "unitree_g1_full_body_with_waist_height_nav_cmd"),
+    ("UNITREE_G1_SONIC", "unitree_g1_sonic"),
+    ("SIMPLER_ENV_GOOGLE", "simpler_env_google"),
+    ("SIMPLER_ENV_WIDOWX", "simpler_env_widowx"),
+    ("LIBERO_PANDA", "libero_sim"),
+    ("NEW_EMBODIMENT", "new_embodiment"),
+    ("ROBOCASA_GR1_TABLETOP", "robocasa_gr1_tabletop"),
+    ("ROBOCASA_PANDA_OMRON", "robocasa_panda_omron"),
+)
+# The built-in modality configurations an N1.7 run may name (modalityConfig); the image maps each to a file of its
+# own Isaac-GR00T clone. Twin of N1_7_MODALITY_CONFIGS' keys in ../containerN1.7/n1_7_profile.py.
+N1_7_MODALITY_CONFIG_NAMES = ("rebot_b601_dm", "so100", "so101_mask")
+
+# Asset metadata and input-configuration fields only the N1.7 run reads, added to the N1.5 sets below when the
+# function launches N1.7.
+N1_7_METADATA_MAPPINGS = {
+    "GROOT_MODALITY_CONFIG": "modalityConfig",
+    "GROOT_STATE_DROPOUT_PROB": "stateDropoutProb",
+    "GROOT_GRADIENT_ACCUMULATION_STEPS": "gradientAccumulationSteps",
+    "GROOT_NUM_SHARDS_PER_EPOCH": "numShardsPerEpoch",
+    "GROOT_DATALOADER_NUM_WORKERS": "dataloaderNumWorkers",
+}
+N1_7_PARAM_FIELDS = (
+    "modalityConfig",
+    "stateDropoutProb",
+    "gradientAccumulationSteps",
+    "numShardsPerEpoch",
+    "dataloaderNumWorkers",
+    "executionHorizon",
+)
+
+
+def model_version():
+    """The GR00T model this function launches: N1.7 when the construct says so, otherwise N1.5."""
+    value = os.environ.get(MODEL_VERSION_ENV, "").strip()
+    return MODEL_VERSION_N1_7 if value == MODEL_VERSION_N1_7 else MODEL_VERSION_N1_5
+
+
+def validate_n1_7_config(groot_config):
+    """Refuse, before an AWS Batch job is queued, the merged values an N1.7 run cannot use; normalize the embodiment
+    tag to its value. The container repeats every check after it merges the asset's own gr00t_config.json."""
+    lora_rank = groot_config.get("loraRank")
+    if lora_rank is not None and str(lora_rank).strip() not in ("", "0", "0.0"):
+        raise Exception(
+            f"Gr00t loraRank '{lora_rank}' is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank "
+            "to 0 or leave it empty, or run the GR00T N1.5 pipeline.")
+    if "embodimentTag" in groot_config and str(groot_config["embodimentTag"] or "").strip():
+        text = str(groot_config["embodimentTag"]).strip().lower()
+        tag = next((value for name, value in N1_7_EMBODIMENT_TAGS if text in (name.lower(), value)), None)
+        if tag is None:
+            raise Exception(
+                f"Gr00t embodimentTag '{groot_config['embodimentTag']}' is not a GR00T N1.7 embodiment tag. "
+                f"Accepted: {', '.join(value for _, value in N1_7_EMBODIMENT_TAGS)}.")
+        groot_config["embodimentTag"] = tag
+    modality = str(groot_config.get("modalityConfig") or "").strip()
+    if modality and modality.lower() != "none" and modality.lower() not in N1_7_MODALITY_CONFIG_NAMES:
+        raise Exception(
+            f"Gr00t modalityConfig '{modality}' is not one of: {', '.join(N1_7_MODALITY_CONFIG_NAMES)}.")
+    return groot_config
+
+
 # The GPUs one job reserves: the Batch job definition's GPU resource requirement
 # (gr00tFinetune-construct.ts GPUS_PER_JOB). Without a reservation a job sees no further card, and a
 # job that reserved only one but claimed a second one's device would share it with another job (#1840).
@@ -335,6 +416,7 @@ def lambda_handler(event, context):
         # execute-time input configuration. The asset's own gr00t_config.json is applied last of
         # all by the container after download, so it stays the highest priority.
         groot_config = {}
+        version = model_version()
 
         # Extract from ASSET metadata -- applied FIRST so it is the fallback layer the input
         # configuration below can override.
@@ -365,6 +447,8 @@ def lambda_handler(event, context):
                     "GROOT_EMBODIMENT_TAG": "embodimentTag",
                     "GROOT_VIDEO_BACKEND": "videoBackend",
                 }
+                if version == MODEL_VERSION_N1_7:
+                    metadata_mappings.update(N1_7_METADATA_MAPPINGS)
                 for metadata_key, config_key in metadata_mappings.items():
                     val = asset_metadata.get(metadata_key, "")
                     if val:
@@ -411,6 +495,8 @@ def lambda_handler(event, context):
                     # can host a training template and an evaluation template.
                     "mode": "mode",
                 }
+                if version == MODEL_VERSION_N1_7:
+                    param_mappings.update({field: field for field in N1_7_PARAM_FIELDS})
                 for param_key, config_key in param_mappings.items():
                     if param_key in params_obj:
                         groot_config[config_key] = params_obj[param_key]
@@ -431,6 +517,11 @@ def lambda_handler(event, context):
         if "numGpus" in groot_config:
             if validate_num_gpus(groot_config["numGpus"]) is None:
                 groot_config.pop("numGpus")
+
+        # What the N1.7 image cannot run is refused here, before its GPU job is queued (the N1.5 run is unchanged).
+        if version == MODEL_VERSION_N1_7:
+            validate_n1_7_config(groot_config)
+            logger.info("Gr00t model: N1.7")
 
         # The MERGED baseModelPath is what the container loads, whichever source supplied it, so the
         # allowlist check runs here — inside the guarded region, so a rejection reaches

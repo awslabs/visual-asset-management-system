@@ -5,7 +5,7 @@
     "configFormat": "json",
     "configBody": "{\"mode\":\"evaluate\",\"datasetPath\":\"dataset\",\"dataConfig\":\"so100_dualcam\",\"baseModelPath\":\"nvidia/GR00T-N1.5-3B\",\"embodimentTag\":\"new_embodiment\",\"videoBackend\":\"torchvision_av\",\"checkpointFolder\":\"{{CHECKPOINT_FOLDER}}\",\"evalTrajectories\":{{EVAL_TRAJECTORIES}},\"evalSteps\":{{EVAL_STEPS}},\"evaluationKind\":\"sanity-check-on-training-data\"}",
     "allowCustomEdit": true,
-    "inputInstructions": "Scores an existing checkpoint on the asset. Leave Checkpoint folder blank to evaluate the most recent gr00tOutput_* folder, which is what an evaluation run straight after a fine-tuning run wants. The dataset evaluated is the one at 'dataset' within the asset -- when that is the dataset the checkpoint trained on, the reported MSE measures fit rather than generalization, and the metrics file records that caveat.",
+    "inputInstructions": "Deprecated in VAMS v2.8.0 and removed in the next feature release: use NVIDIA Gr00t N1.7 3B Fine-Tuning (nvidia-gr00t-finetune-n1-7-3b) instead. The GR00T N1.5 weights are licensed for non-commercial research or evaluation use only.\n\nScores an existing checkpoint on the asset. Leave Checkpoint folder blank to evaluate the most recent gr00tOutput_* folder, which is what an evaluation run straight after a fine-tuning run wants. The dataset evaluated is the one at 'dataset' within the asset -- when that is the dataset the checkpoint trained on, the reported MSE measures fit rather than generalization, and the metrics file records that caveat.",
     "tagSchema": [
         {
             "tagKey": "CHECKPOINT_FOLDER",

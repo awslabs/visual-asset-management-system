@@ -1,7 +1,7 @@
 {
     "pipelineName": "NVIDIA Gr00t N1.5 3B Fine-Tuning",
     "category": "VLA Training",
-    "description": "NVIDIA Gr00t N1.5 3B Fine-Tuning - Fine-tune the Gr00t foundation model on custom robot manipulation datasets for embodied AI",
+    "description": "Deprecated in VAMS v2.8.0 and removed in the next feature release: use NVIDIA Gr00t N1.7 3B Fine-Tuning (nvidia-gr00t-finetune-n1-7-3b) instead. The GR00T N1.5 weights are licensed for non-commercial research or evaluation use only. NVIDIA Gr00t N1.5 3B Fine-Tuning - Fine-tune the Gr00t foundation model on custom robot manipulation datasets for embodied AI",
     "executionConfig": {
         "executionType": "Lambda",
         "waitForCallback": "Enabled",
