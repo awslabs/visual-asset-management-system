@@ -180,7 +180,7 @@ const UploadRow: React.FC<{
     const pickFolder = async () => {
         const chosen = await pickFolderFiles();
         if (chosen === undefined) folderInput.current?.click();
-        else if (chosen.length) await useChosen(chosen);
+        else if (chosen.length) await continueWithChosen(chosen);
     };
 
     /** An expired row: a new session from the files this tab holds, else the user chooses them. */
@@ -190,7 +190,7 @@ const UploadRow: React.FC<{
     }
 
     /** Files the user chose. A session held elsewhere has its file list read first, so they can be matched. */
-    async function useChosen(chosen: File[]) {
+    async function continueWithChosen(chosen: File[]) {
         const engine = getTransferEngine();
         if (item.state === "expired") {
             await engine.startAgain(item.id, sourcesForItem(item, chosen));
@@ -211,7 +211,7 @@ const UploadRow: React.FC<{
     const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
         const chosen = Array.from(event.target.files ?? []);
         event.target.value = "";
-        void useChosen(chosen);
+        void continueWithChosen(chosen);
     };
 
     return (
