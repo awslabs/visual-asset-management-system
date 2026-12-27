@@ -8564,7 +8564,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /workflows/executions/queue:
         get:
             summary: "Workflow execution queue status."
-            description: "Aggregate figures of the workflow execution queue (app.workflows.executionQueue), per lane (user, system): the runs in flight, the runs waiting, the age of the oldest waiting run and the caps. No execution, workflow or asset is named, so the answer reveals nothing about runs the caller cannot read. The figures are advisory: the queue itself decides every launch. With the queue off the answer is enabled false with no lanes. A caller the route is not granted to gets 403; a queue read that fails gets 503 with a generic message."
+            description: "Aggregate figures of the workflow execution queue (app.workflows.executionQueue), per lane (user, system): the runs in flight, the runs waiting, the age of the oldest waiting run and the caps. No execution, workflow or asset is named, so the answer reveals nothing about runs the caller cannot read. The figures are advisory: the queue itself decides every launch. With the queue off the answer is enabled false with no lanes. The route is checked against the caller's API route constraints only (no database-level check), so any caller it is granted to sees the counts of every database and user. A caller the route is not granted to gets 403; a queue read that fails gets 503 with a generic message."
             responses:
                 "200":
                     description: The queue figures.

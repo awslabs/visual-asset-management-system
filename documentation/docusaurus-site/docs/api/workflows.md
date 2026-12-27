@@ -1365,7 +1365,7 @@ The aggregate figures of the workflow execution queue (`app.workflows.executionQ
 }
 ```
 
-With the queue off the answer is `{"enabled": false, "lanes": []}`. `maxInFlight` 0 is unlimited. A caller the route is not granted to gets `403`; a queue read that fails gets `503` with a generic message. The shipped global roles (administrator and global read-only) can read it. The database-scoped permission templates (database admin, database user, database read-only) deny it, because the figures cover every database; grant it to such a role with an API route constraint on `/workflows/executions/queue`.
+With the queue off the answer is `{"enabled": false, "lanes": []}`. `maxInFlight` 0 is unlimited. A caller the route is not granted to gets `403`; a queue read that fails gets `503` with a generic message. The shipped global roles (administrator and global read-only) can read it. The database-scoped permission templates (database admin, database user, database read-only) deny it, because the figures cover every database; grant it to such a role with an API route constraint on `/workflows/executions/queue`. The route is checked against the caller's API route constraints only, with no database-level check, so any caller the route is granted to sees the counts of every database and every user, whatever databases the caller can read.
 
 ## Execution identifiers
 
