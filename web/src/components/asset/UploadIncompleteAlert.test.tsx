@@ -10,6 +10,7 @@ import { uploadSessionsEnabled } from "../../transfers";
 import { fetchUploadIncomplete } from "../../transfers/uploadIncomplete";
 
 jest.mock("../../transfers", () => ({
+    currentUserKey: () => "user-a",
     uploadSessionsEnabled: jest.fn(),
     useTransferSnapshot: () => ({ items: [] }),
 }));
@@ -55,7 +56,7 @@ describe("UploadIncompleteAlert", () => {
         const { unmount } = render(<UploadIncompleteAlert databaseId="db" assetId="a" />);
         fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
         expect(screen.queryByText("Upload incomplete")).toBeNull();
-        const stored = window.localStorage.getItem("vams.uploadIncomplete.dismissed");
+        const stored = window.localStorage.getItem("vams.uploadIncomplete.dismissed.user-a");
         expect(JSON.parse(stored as string)).toEqual(["u1"]);
         unmount();
         render(<UploadIncompleteAlert databaseId="db" assetId="a" />);
@@ -65,7 +66,10 @@ describe("UploadIncompleteAlert", () => {
 
     it("shows again for a newer session id after a dismissal", async () => {
         enabled.mockReturnValue(true);
-        window.localStorage.setItem("vams.uploadIncomplete.dismissed", JSON.stringify(["u1"]));
+        window.localStorage.setItem(
+            "vams.uploadIncomplete.dismissed.user-a",
+            JSON.stringify(["u1"])
+        );
         fetchIncomplete.mockResolvedValue({ uploadId: "u2", status: "EXPIRED" });
         render(<UploadIncompleteAlert databaseId="db" assetId="a" />);
         expect(await screen.findByText("Upload incomplete")).toBeInTheDocument();

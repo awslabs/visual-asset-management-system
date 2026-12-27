@@ -8,6 +8,7 @@ import {
     UPLOAD_INCOMPLETE_MAX_DISMISSED,
 } from "../common/constants/transfers";
 import { listUploadSessions } from "../services/UploadSessionService";
+import { currentUserKey } from "./index";
 
 /** Session states that end without every file in the asset. The API reports them; the client never derives them. */
 export const INCOMPLETE_SESSION_STATUSES = [
@@ -29,12 +30,22 @@ export interface UploadIncomplete {
     endedAt?: string;
 }
 
-const DISMISSED_KEY = UPLOAD_INCOMPLETE_DISMISSED_KEY;
 const MAX_DISMISSED = UPLOAD_INCOMPLETE_MAX_DISMISSED;
 
+/**
+ * The storage key for the signed-in user: dismissals are kept per user, so a second person on the same
+ * browser does not inherit them. Empty when nobody is signed in, and then nothing is stored or read.
+ */
+function dismissedKey(): string {
+    const user = currentUserKey();
+    return user ? `${UPLOAD_INCOMPLETE_DISMISSED_KEY}.${encodeURIComponent(user)}` : "";
+}
+
 function readDismissed(): string[] {
+    const key = dismissedKey();
+    if (!key) return [];
     try {
-        const parsed = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) || "[]");
+        const parsed = JSON.parse(window.localStorage.getItem(key) || "[]");
         return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
     } catch {
         return [];
@@ -48,11 +59,12 @@ export function isUploadIncompleteDismissed(uploadId: string): boolean {
 
 /** Remember, in this browser, that the user dismissed the warning for this session id. */
 export function dismissUploadIncomplete(uploadId: string): void {
-    if (!uploadId) return;
+    const key = dismissedKey();
+    if (!uploadId || !key) return;
     try {
         const ids = readDismissed().filter((id) => id !== uploadId);
         ids.push(uploadId);
-        window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(ids.slice(-MAX_DISMISSED)));
+        window.localStorage.setItem(key, JSON.stringify(ids.slice(-MAX_DISMISSED)));
     } catch {
         // Storage can be unavailable; the warning then returns on the next visit.
     }
