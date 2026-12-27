@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import shlex
+import click
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable, NamedTuple
 from pathlib import Path
@@ -578,6 +579,7 @@ class DownloadManager:
         self.resume = resume
         self.progress_callback = progress_callback
         self.session = None
+        self._hint_given = False
         
     async def __aenter__(self):
         """Async context manager entry."""
@@ -739,6 +741,11 @@ class DownloadManager:
                         restarted_reason = restarted_reason or "the saved partial file could not be continued"
                         state = None
                 else:
+                    if state_path.exists() and not self._hint_given:
+                        # An earlier --resume run left a partial file. Say so once instead of silently starting over.
+                        self._hint_given = True
+                        click.echo("A partial download from an earlier run was found and is being discarded "
+                                   "because --resume was not given. Add --resume to continue it.", err=True)
                     _remove_quietly(state_path)
 
                 headers = {'Range': f'bytes={offset}-', 'If-Match': state['etag']} if offset else None

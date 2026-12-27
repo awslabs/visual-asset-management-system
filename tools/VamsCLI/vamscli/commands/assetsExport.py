@@ -619,7 +619,7 @@ def assets_export():
 @click.option('--download-timeout', type=int, default=DEFAULT_DOWNLOAD_TIMEOUT,
               help=f'[OPTIONAL, default: {DEFAULT_DOWNLOAD_TIMEOUT}] Seconds a download may go without receiving data before it fails and is retried (no limit on the total time)')
 @click.option('--resume', is_flag=True,
-              help='[OPTIONAL] Keep partial files and continue them on the next run (Range + If-Match); a file that changed in VAMS starts over')
+              help='[OPTIONAL] Keep partial files and continue them on the next run (Range + If-Match); a file that changed in VAMS starts over. Give it on the run that may be interrupted')
 @click.option('--hide-download-progress', is_flag=True,
               help='[OPTIONAL] Hide download progress display')
 @click.option('--include-folder-files', is_flag=True,

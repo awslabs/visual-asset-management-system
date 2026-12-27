@@ -124,6 +124,29 @@ class TestResume:
         assert 0 < kept_size < len(BODY) and state["etag"] == '"v1"' and state["bytesWritten"] == kept_size
         assert target.read_bytes() == BODY and result["resumed_from"] == kept_size
 
+    def test_a_run_without_resume_says_it_discards_a_partial_file_from_an_earlier_run(self, tmp_path, capsys):
+        target = tmp_path / "big.bin"
+        _partial(target, 40000)
+
+        async def run():
+            async with _Origin() as origin:
+                return await _download(origin.url(), target, resume=False)
+
+        asyncio.run(run())
+        assert target.read_bytes() == BODY
+        err = capsys.readouterr().err
+        assert "Add --resume to continue it" in err and err.count("--resume was not given") == 1
+
+    def test_a_run_without_a_partial_file_prints_no_hint(self, tmp_path, capsys):
+        target = tmp_path / "big.bin"
+
+        async def run():
+            async with _Origin() as origin:
+                return await _download(origin.url(), target, resume=False)
+
+        asyncio.run(run())
+        assert capsys.readouterr().err == ""
+
     def test_the_sidecar_holds_no_url_or_signature(self, tmp_path):
         target = tmp_path / "big.bin"
 

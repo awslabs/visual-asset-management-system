@@ -1288,7 +1288,8 @@ def history(ctx: click.Context, database: str, asset: str, page_size: int,
                    f'there is no limit on the total time (default: {DEFAULT_DOWNLOAD_TIMEOUT})')
 @click.option('--resume', is_flag=True,
               help='Keep a partial file and continue it on the next run (HTTP Range, pinned to the same file '
-                   'version with If-Match). A file that changed in VAMS starts over, and the result says so')
+                   'version with If-Match). A file that changed in VAMS starts over, and the result says so. Give it on the '
+                   'run that may be interrupted: a run without --resume keeps no partial file to continue')
 @click.option('--json-input', help='JSON input with all parameters')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.option('--hide-progress', is_flag=True, help='Hide download progress display')

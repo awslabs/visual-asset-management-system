@@ -541,7 +541,7 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
 @click.option('--timeout', type=int, default=DEFAULT_DOWNLOAD_TIMEOUT,
               help=f'Seconds a download may go without receiving data before it fails and is retried; no limit on the total time (default: {DEFAULT_DOWNLOAD_TIMEOUT})')
 @click.option('--resume', is_flag=True,
-              help='Keep partial files and continue them on the next run (Range + If-Match); a file that changed in VAMS starts over')
+              help='Keep partial files and continue them on the next run (Range + If-Match); a file that changed in VAMS starts over. Give it on the run that may be interrupted')
 @click.option('--json-input',
               help='JSON input with all parameters (file path with @ prefix or JSON string)')
 @click.option('--json-output', is_flag=True,
