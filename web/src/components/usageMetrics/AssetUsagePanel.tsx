@@ -5,8 +5,16 @@
 
 import React from "react";
 import Box from "@cloudscape-design/components/box";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import Spinner from "@cloudscape-design/components/spinner";
-import Synonyms from "../../synonyms";
+import {
+    USAGE_LABELS,
+    USAGE_TEXT,
+    filesDelivered,
+    lastActor,
+    usageSectionLabel,
+    usageUnavailableForAsset,
+} from "../../common/constants/usageMetricsLabels";
 import { SpokenValue } from "./ScreenReaderText";
 import {
     EM_DASH,
@@ -37,36 +45,42 @@ export function usageRows(metrics: AssetUsageState["metrics"]): Row[] {
     const dl = formatMetricCount(metricCount(metrics, METRIC_DOWNLOADS));
     return [
         {
-            label: "Downloads",
-            value: files === null ? dl : `${dl} (${files.toLocaleString()} files)`,
+            label: USAGE_LABELS.downloads,
+            value: files === null ? dl : `${dl} (${filesDelivered(files)})`,
         },
         {
-            label: "Viewer downloads",
+            label: USAGE_LABELS.viewerDownloads,
             value: formatMetricCount(metricCount(metrics, METRIC_VIEWER_DOWNLOADS)),
         },
-        { label: "Uploads", value: formatMetricCount(metricCount(metrics, METRIC_UPLOADS)) },
         {
-            label: "Workflow runs",
+            label: USAGE_LABELS.uploads,
+            value: formatMetricCount(metricCount(metrics, METRIC_UPLOADS)),
+        },
+        {
+            label: USAGE_LABELS.workflowRuns,
             value: formatMetricCount(metricCount(metrics, METRIC_WORKFLOWS)),
         },
-        { label: "Favorites", value: formatMetricCount(metricCount(metrics, METRIC_FAVORITES)) },
         {
-            label: "Last download",
+            label: USAGE_LABELS.favorites,
+            value: formatMetricCount(metricCount(metrics, METRIC_FAVORITES)),
+        },
+        {
+            label: USAGE_LABELS.lastDownload,
             value: formatMetricDate(metricLastAt(metrics, METRIC_DOWNLOADS)),
             by: metricLastBy(metrics, METRIC_DOWNLOADS),
         },
         {
-            label: "Last viewed",
+            label: USAGE_LABELS.lastViewed,
             value: formatMetricDate(metricLastAt(metrics, METRIC_VIEWER_DOWNLOADS)),
             by: metricLastBy(metrics, METRIC_VIEWER_DOWNLOADS),
         },
         {
-            label: "Last upload",
+            label: USAGE_LABELS.lastUpload,
             value: formatMetricDate(metricLastAt(metrics, METRIC_UPLOADS)),
             by: metricLastBy(metrics, METRIC_UPLOADS),
         },
         {
-            label: "Last workflow run",
+            label: USAGE_LABELS.lastWorkflowRun,
             value: formatMetricDate(metricLastAt(metrics, METRIC_WORKFLOWS)),
         },
     ];
@@ -80,41 +94,48 @@ export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage })
     if (usage.loading) {
         return (
             <Box margin={{ top: "s" }}>
-                <Spinner /> Loading usage
+                <Spinner /> {USAGE_TEXT.loadingUsage}
             </Box>
         );
     }
     if (usage.failed || !usage.metrics) {
         return (
             <Box margin={{ top: "s" }} color="text-status-inactive" data-testid="usage-unavailable">
-                <span role="status">
-                    Usage metrics are not available for this {Synonyms.asset}.
-                </span>
+                <span role="status">{usageUnavailableForAsset()}</span>
             </Box>
         );
     }
     return (
-        <section aria-label={`${Synonyms.Asset} usage`} data-testid="asset-usage-panel">
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 24px", marginTop: "8px" }}>
-                {usageRows(usage.metrics).map((row) => (
-                    <div key={row.label} style={{ minWidth: 0 }}>
-                        <Box variant="awsui-key-label">{row.label}</Box>
-                        <div>
-                            {row.value === EM_DASH ? (
-                                <SpokenValue visible={row.value} spoken="none recorded" />
-                            ) : (
-                                row.value
-                            )}
-                            {row.by && (
-                                <Box variant="small" color="text-body-secondary" display="inline">
-                                    {" "}
-                                    by {row.by}
-                                </Box>
-                            )}
+        <section aria-label={usageSectionLabel()} data-testid="asset-usage-panel">
+            <Box margin={{ top: "xs" }}>
+                <SpaceBetween direction="horizontal" size="l">
+                    {usageRows(usage.metrics).map((row) => (
+                        <div key={row.label}>
+                            <Box variant="awsui-key-label">{row.label}</Box>
+                            <div>
+                                {row.value === EM_DASH ? (
+                                    <SpokenValue
+                                        visible={row.value}
+                                        spoken={USAGE_TEXT.noneRecorded}
+                                    />
+                                ) : (
+                                    row.value
+                                )}
+                                {row.by && (
+                                    <Box
+                                        variant="small"
+                                        color="text-body-secondary"
+                                        display="inline"
+                                    >
+                                        {" "}
+                                        {lastActor(row.by)}
+                                    </Box>
+                                )}
+                            </div>
                         </div>
-                    </div>
-                ))}
-            </div>
+                    ))}
+                </SpaceBetween>
+            </Box>
         </section>
     );
 };

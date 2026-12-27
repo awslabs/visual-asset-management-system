@@ -127,6 +127,17 @@ describe("file usage", () => {
         expect(onRowClick).not.toHaveBeenCalled();
     });
 
+    it("uses a Cloudscape button as the trigger, with no raw button or inline layout styles", () => {
+        const { container } = render(
+            <FileUsagePopover fileName="pump.glb" metrics={METRICS as any} />
+        );
+        const button = screen.getByTestId("file-usage-button");
+        expect(button.tagName).toBe("BUTTON");
+        expect(button.className).toMatch(/awsui_/);
+        expect(button.getAttribute("style")).toBeNull();
+        expect(container.querySelector("[style*='var(--vams-color-info']")).toBeNull();
+    });
+
     it("shows a dash when no counters were returned for the selected file", () => {
         render(<FileUsageDetails metrics={null} />);
         expect(screen.getByText("Usage not available")).toBeInTheDocument();

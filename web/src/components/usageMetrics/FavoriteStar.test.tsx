@@ -143,7 +143,7 @@ describe("FavoriteStarButton", () => {
         expect(button).toHaveAttribute("aria-pressed", "false");
         await userEvent.click(button);
         await waitFor(() =>
-            expect(mockToastError).toHaveBeenCalledWith("Favorite not changed", {
+            expect(mockToastError).toHaveBeenCalledWith("Favorite update failed", {
                 description: "You have reached the limit of 5000 favorites.",
             })
         );

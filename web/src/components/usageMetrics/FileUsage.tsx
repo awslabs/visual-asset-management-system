@@ -5,8 +5,15 @@
 
 import React from "react";
 import Box from "@cloudscape-design/components/box";
-import Icon from "@cloudscape-design/components/icon";
+import Button from "@cloudscape-design/components/button";
+import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import Popover from "@cloudscape-design/components/popover";
+import {
+    USAGE_LABELS,
+    USAGE_TEXT,
+    lastActor,
+    usageOfFile,
+} from "../../common/constants/usageMetricsLabels";
 import { SpokenValue } from "./ScreenReaderText";
 import {
     EM_DASH,
@@ -32,42 +39,46 @@ export interface FileUsageRow {
  */
 export function fileUsageRows(metrics: MetricsById): FileUsageRow[] {
     return [
-        { label: "Downloads", value: formatMetricCount(metricCount(metrics, METRIC_DOWNLOADS)) },
         {
-            label: "Viewer downloads",
+            label: USAGE_LABELS.downloads,
+            value: formatMetricCount(metricCount(metrics, METRIC_DOWNLOADS)),
+        },
+        {
+            label: USAGE_LABELS.viewerDownloads,
             value: formatMetricCount(metricCount(metrics, METRIC_VIEWER_DOWNLOADS)),
         },
         {
-            label: "Last download",
+            label: USAGE_LABELS.lastDownload,
             value: formatMetricDate(metricLastAt(metrics, METRIC_DOWNLOADS)),
             by: metricLastBy(metrics, METRIC_DOWNLOADS),
         },
         {
-            label: "Last viewed",
+            label: USAGE_LABELS.lastViewed,
             value: formatMetricDate(metricLastAt(metrics, METRIC_VIEWER_DOWNLOADS)),
             by: metricLastBy(metrics, METRIC_VIEWER_DOWNLOADS),
         },
     ];
 }
 
-/** The rows as a compact definition list. */
+/** The rows as Cloudscape key-value pairs: two columns, wrapping with the container. */
 export const FileUsageList: React.FC<{ metrics: MetricsById }> = ({ metrics }) => (
-    <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "auto 1fr", gap: "2px 12px" }}>
-        {fileUsageRows(metrics).map((row) => (
-            <React.Fragment key={row.label}>
-                <dt style={{ fontWeight: "bold" }}>{row.label}</dt>
-                <dd style={{ margin: 0 }}>
+    <KeyValuePairs
+        columns={2}
+        items={fileUsageRows(metrics).map((row) => ({
+            label: row.label,
+            value: (
+                <>
                     {row.value}
                     {row.by && (
                         <Box variant="small" color="text-body-secondary" display="inline">
                             {" "}
-                            by {row.by}
+                            {lastActor(row.by)}
                         </Box>
                     )}
-                </dd>
-            </React.Fragment>
-        ))}
-    </dl>
+                </>
+            ),
+        }))}
+    />
 );
 
 /**
@@ -82,31 +93,25 @@ export const FileUsagePopover: React.FC<{ fileName: string; metrics: MetricsById
     <span
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
-        style={{ marginLeft: "6px" }}
     >
-        <Popover
-            header="Usage"
-            position="right"
-            size="medium"
-            triggerType="custom"
-            dismissAriaLabel="Close usage"
-            content={<FileUsageList metrics={metrics} />}
-        >
-            <button
-                type="button"
-                aria-label={`Usage of ${fileName}`}
-                data-testid="file-usage-button"
-                style={{
-                    background: "none",
-                    border: 0,
-                    padding: 0,
-                    cursor: "pointer",
-                    color: "var(--vams-color-info, inherit)",
-                }}
+        <Box display="inline-block" margin={{ left: "xs" }}>
+            <Popover
+                header={USAGE_TEXT.usage}
+                position="right"
+                size="medium"
+                triggerType="custom"
+                dismissAriaLabel={USAGE_TEXT.closeUsage}
+                content={<FileUsageList metrics={metrics} />}
             >
-                <Icon name="status-info" size="small" />
-            </button>
-        </Popover>
+                {/* inline-icon: a 24 px target with Cloudscape's own focus ring */}
+                <Button
+                    variant="inline-icon"
+                    iconName="status-info"
+                    ariaLabel={usageOfFile(fileName)}
+                    data-testid="file-usage-button"
+                />
+            </Popover>
+        </Box>
     </span>
 );
 
@@ -120,6 +125,6 @@ export const FileUsageDetails: React.FC<{ metrics?: MetricsById | null }> = ({ m
         <SpokenValue
             testId="file-usage-unavailable"
             visible={EM_DASH}
-            spoken="Usage not available"
+            spoken={USAGE_TEXT.usageNotAvailable}
         />
     );

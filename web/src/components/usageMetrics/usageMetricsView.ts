@@ -13,9 +13,10 @@
 
 import { featuresEnabled } from "../../common/constants/featuresEnabled";
 import { appCache } from "../../services/appCache";
+import { USAGE_TEXT } from "../../common/constants/usageMetricsLabels";
 import type { MetricEntry, MetricsById } from "../../services/UsageMetricsService";
 
-export const USAGE_UNAVAILABLE_LABEL = "Usage not available";
+export const USAGE_UNAVAILABLE_LABEL = USAGE_TEXT.usageNotAvailable;
 export const EM_DASH = "\u2014";
 
 /** Metric ids the API returns (usageMetricsRegistry). */

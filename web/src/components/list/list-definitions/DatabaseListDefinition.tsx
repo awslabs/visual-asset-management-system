@@ -10,6 +10,7 @@ import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
 import { SpokenValue } from "../../usageMetrics/ScreenReaderText";
+import { USAGE_LABELS, USAGE_TEXT } from "../../../common/constants/usageMetricsLabels";
 import {
     EM_DASH,
     USAGE_UNAVAILABLE_LABEL,
@@ -68,7 +69,7 @@ const UsageDate = ({ value, item }: { value: string | null | undefined; item: an
     ) : value ? (
         <>{formatMetricDate(value)}</>
     ) : (
-        <SpokenValue visible={EM_DASH} spoken="none recorded" />
+        <SpokenValue visible={EM_DASH} spoken={USAGE_TEXT.noneRecorded} />
     );
 
 export const createDatabaseListDefinition = (options: any = {}) => {
@@ -194,14 +195,14 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         columnDefinitions.splice(
             3,
             0,
-            countColumn("usageDownloads", "Downloads"),
-            countColumn("usageUploads", "Uploads"),
-            countColumn("usageFavorites", "Favorites"),
-            countColumn("usageViewerDownloads", "Viewer downloads"),
-            dateColumn("usageLastDownload", "Last download"),
+            countColumn("usageDownloads", USAGE_LABELS.downloads),
+            countColumn("usageUploads", USAGE_LABELS.uploads),
+            countColumn("usageFavorites", USAGE_LABELS.favorites),
+            countColumn("usageViewerDownloads", USAGE_LABELS.viewerDownloads),
+            dateColumn("usageLastDownload", USAGE_LABELS.lastDownload),
             // The last time a viewer pulled one of the database's files.
-            dateColumn("usageLastViewed", "Last viewed"),
-            dateColumn("usageLastUpload", "Last upload")
+            dateColumn("usageLastViewed", USAGE_LABELS.lastViewed),
+            dateColumn("usageLastUpload", USAGE_LABELS.lastUpload)
         );
     }
 

@@ -7,9 +7,18 @@ import React from "react";
 import ToggleButton from "@cloudscape-design/components/toggle-button";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import { SpokenValue } from "./ScreenReaderText";
 import { useToast } from "../../features/orchestration/components/ToastProvider";
 import Synonyms from "../../synonyms";
+import {
+    USAGE_TEXT,
+    addToFavorites,
+    favoriteCountSpoken,
+    favoriteStateUnknown,
+    removeFromFavorites,
+    retryFavoriteState,
+} from "../../common/constants/usageMetricsLabels";
 import { formatMetricCount, metricCount, METRIC_FAVORITES } from "./usageMetricsView";
 import type { AssetUsageState } from "./useAssetUsage";
 
@@ -31,18 +40,18 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
 
     const onChange = async () => {
         const refusal = await usage.toggleFavorite();
-        if (refusal) toast.error("Favorite not changed", { description: refusal });
+        if (refusal) toast.error(USAGE_TEXT.favoriteUpdateFailed, { description: refusal });
     };
 
     const unknown = usage.isFavorite === null;
     const label = unknown
-        ? `Your favorite state for ${name} is not known`
+        ? favoriteStateUnknown(name)
         : usage.isFavorite
-        ? `Remove ${name} from your favorites`
-        : `Add ${name} to your favorites`;
+        ? removeFromFavorites(name)
+        : addToFavorites(name);
 
     return (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+        <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
             <ToggleButton
                 variant="icon"
                 iconName="star"
@@ -59,8 +68,8 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
                     visible={formatMetricCount(count)}
                     spoken={
                         count === null
-                            ? "Favorite count not available"
-                            : `${count} ${count === 1 ? "favorite" : "favorites"}`
+                            ? USAGE_TEXT.favoriteCountNotAvailable
+                            : favoriteCountSpoken(count)
                     }
                 />
             </Box>
@@ -68,13 +77,13 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
                 <Button
                     variant="inline-link"
                     onClick={usage.retry}
-                    ariaLabel={`Retry reading your favorite state for ${name}`}
+                    ariaLabel={retryFavoriteState(name)}
                     data-testid="favorite-retry"
                 >
-                    Retry
+                    {USAGE_TEXT.retry}
                 </Button>
             )}
-        </span>
+        </SpaceBetween>
     );
 };
 

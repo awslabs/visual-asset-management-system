@@ -1,0 +1,68 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Every user-visible word of the usage metrics and favorites views (#3103) in one place: labels,
+ * tooltips, notices, toast titles and accessible names. The views import from here instead of
+ * writing the text in the component, so a wording change (or a translation) is one edit.
+ *
+ * Text that names the entity ("asset") is built by a function from `Synonyms`, as everywhere else in
+ * the app (web/CLAUDE.md section 9.4); the plain labels below name no entity.
+ */
+
+import Synonyms from "../../synonyms";
+
+/** Metric names, used by the asset panel, the file popover, the database columns and the sort. */
+export const USAGE_LABELS = {
+    downloads: "Downloads",
+    viewerDownloads: "Viewer downloads",
+    uploads: "Uploads",
+    workflowRuns: "Workflow runs",
+    favorites: "Favorites",
+    lastDownload: "Last download",
+    lastViewed: "Last viewed",
+    lastUpload: "Last upload",
+    lastWorkflowRun: "Last workflow run",
+} as const;
+
+export const USAGE_TEXT = {
+    /** Header of the file usage popover and the details-panel row. */
+    usage: "Usage",
+    loadingUsage: "Loading usage",
+    retry: "Retry",
+    /** Read by a screen reader in place of a dash. */
+    noneRecorded: "none recorded",
+    usageNotAvailable: "Usage not available",
+    favoriteCountNotAvailable: "Favorite count not available",
+    closeUsage: "Close usage",
+    /** Toast title when a favorite change is refused; neighbouring toasts read "<Noun> <verb> failed". */
+    favoriteUpdateFailed: "Favorite update failed",
+} as const;
+
+/** "5 files" beside a download count. */
+export const filesDelivered = (files: number): string => `${files.toLocaleString()} files`;
+
+export const favoriteCountSpoken = (count: number): string =>
+    `${count} ${count === 1 ? "favorite" : "favorites"}`;
+
+export const usageSectionLabel = (): string => `${Synonyms.Asset} usage`;
+
+export const usageUnavailableForAsset = (): string =>
+    `Usage metrics are not available for this ${Synonyms.asset}.`;
+
+/** Shown in place of the star and the usage block of an archived asset, which has no live counters. */
+export const usageHiddenForArchived = (): string =>
+    `Usage metrics and favorites are not shown for an archived ${Synonyms.asset}. Restore the ${Synonyms.asset} to see them.`;
+
+export const usageOfFile = (fileName: string): string => `Usage of ${fileName}`;
+
+export const lastActor = (actor: string): string => `by ${actor}`;
+
+export const favoriteStateUnknown = (name: string): string =>
+    `Your favorite state for ${name} is not known`;
+export const removeFromFavorites = (name: string): string => `Remove ${name} from your favorites`;
+export const addToFavorites = (name: string): string => `Add ${name} to your favorites`;
+export const retryFavoriteState = (name: string): string =>
+    `Retry reading your favorite state for ${name}`;

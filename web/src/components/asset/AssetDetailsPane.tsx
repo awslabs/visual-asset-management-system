@@ -41,6 +41,7 @@ import { usageMetricsEnabled } from "../usageMetrics/usageMetricsView";
 import { useAssetUsage } from "../usageMetrics/useAssetUsage";
 import FavoriteStarButton from "../usageMetrics/FavoriteStarButton";
 import AssetUsagePanel from "../usageMetrics/AssetUsagePanel";
+import { usageHiddenForArchived } from "../../common/constants/usageMetricsLabels";
 import { downloadRefusalReason } from "../../visualizerPlugin/core/streamFailure";
 import BellIcon from "../../resources/img/bellIcon.svg";
 import { useStatusMessage } from "../common/StatusMessage";
@@ -132,7 +133,8 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
     // Usage counts and the favorite star: only when the deployment lists the USAGEMETRICS switch, and
     // not for an archived asset (the API has no live counters for it). With it off nothing is
     // requested and nothing renders.
-    const usageOn = usageMetricsEnabled() && !isArchived;
+    const usageSwitchOn = usageMetricsEnabled();
+    const usageOn = usageSwitchOn && !isArchived;
     const usage = useAssetUsage(databaseId, assetId, usageOn);
 
     // The route listing also carries the signed-in user ID the API read it for. Each subscription
@@ -769,9 +771,18 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                         </div>
                     </div>
                     {usageOn && asset && recordIsRouteAsset && (
-                        <div style={{ marginTop: "8px" }}>
+                        <Box margin={{ top: "xs" }}>
                             <AssetUsagePanel usage={usage} />
-                        </div>
+                        </Box>
+                    )}
+                    {usageSwitchOn && isArchived && asset && recordIsRouteAsset && (
+                        <Box
+                            margin={{ top: "xs" }}
+                            color="text-status-inactive"
+                            data-testid="usage-archived-notice"
+                        >
+                            {usageHiddenForArchived()}
+                        </Box>
                     )}
                 </div>
             </Container>

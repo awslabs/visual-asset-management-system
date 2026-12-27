@@ -98,4 +98,22 @@ describe("asset details usage", () => {
         expect(mockFetchMetrics).not.toHaveBeenCalled();
         expect(screen.queryByTestId("asset-usage-panel")).toBeNull();
     });
+
+    it("says why the star and the usage block are missing for an archived asset", async () => {
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        renderPane({ isArchived: true });
+        expect(await screen.findByTestId("usage-archived-notice")).toHaveTextContent(/archived/i);
+    });
+
+    it("shows no archived notice with the switch off or for a live asset", async () => {
+        appCache.setItem("config", { featuresEnabled: [] });
+        const { unmount } = renderPane({ isArchived: true });
+        await screen.findByText("Widget");
+        expect(screen.queryByTestId("usage-archived-notice")).toBeNull();
+        unmount();
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        renderPane();
+        await screen.findByText("Widget");
+        expect(screen.queryByTestId("usage-archived-notice")).toBeNull();
+    });
 });
