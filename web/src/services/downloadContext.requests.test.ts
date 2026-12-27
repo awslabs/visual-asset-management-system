@@ -41,6 +41,36 @@ describe("download route requests carry the download context", () => {
         expect(bodyOf()).not.toHaveProperty("downloadContext");
     });
 
+    it("sends isResume only when true, and keeps the context", async () => {
+        await downloadAsset({
+            databaseId: "d",
+            assetId: "a",
+            key: "/k",
+            downloadContext: "standard",
+            isResume: true,
+        });
+        expect(bodyOf()).toMatchObject({ isResume: true });
+        expect(bodyOf()).not.toHaveProperty("downloadContext");
+        mockPost.mockClear();
+        await downloadAsset({
+            databaseId: "d",
+            assetId: "a",
+            key: "/k",
+            downloadContext: "viewer",
+            isResume: false,
+        });
+        expect(bodyOf()).not.toHaveProperty("isResume");
+        expect(bodyOf().downloadContext).toBe("viewer");
+        mockPost.mockClear();
+        await downloadAsset({
+            databaseId: "d",
+            assetId: "a",
+            key: "/k",
+            downloadContext: "standard",
+        });
+        expect(bodyOf()).not.toHaveProperty("isResume");
+    });
+
     it("sends the context on an asset preview download", async () => {
         await downloadAsset({
             databaseId: "d",

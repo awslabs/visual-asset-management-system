@@ -226,6 +226,7 @@ export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; asset
  * @param {string} [params.assetVersionId] - Optional asset version ID
  * @param {string} [params.downloadType="assetFile"] - Download type: "assetFile" (default) or "assetPreview"
  * @param {string} params.downloadContext - Required: "standard" (a user download action), "viewer" or "preview"
+ * @param {boolean} [params.isResume=false] - A link renewal for a download under way; not counted again. Sent only when true
  * @returns {Promise<boolean|{message}|any>} `[true, url]` on success; `[false, message, status?]` on
  *   failure, where `status` is the HTTP status when the request itself was rejected (e.g. 403, 410).
  */
@@ -242,6 +243,11 @@ export interface DownloadAssetParams {
      * action, `viewer` for a viewer's file reads, `preview` for thumbnails and previews.
      */
     downloadContext: DownloadContext;
+    /**
+     * The request renews a link for a download already under way (a resumed or retried download of
+     * the same file): the API then does not count it again. Sent only when true; the default is false.
+     */
+    isResume?: boolean;
 }
 
 export const downloadAsset = async ({
@@ -253,11 +259,16 @@ export const downloadAsset = async ({
     downloadType = "assetFile",
     signal = undefined,
     downloadContext,
+    isResume = false,
 }: DownloadAssetParams) => {
     try {
         // Build request body with new model structure
         // Only include one version parameter — assetVersionId takes priority over versionId
-        const body: any = { downloadType: downloadType, ...downloadContextBody(downloadContext) };
+        const body: any = {
+            downloadType: downloadType,
+            ...downloadContextBody(downloadContext),
+            ...(isResume ? { isResume: true } : {}),
+        };
         // An asset preview names no file: the API serves the preview the asset record stores
         if (downloadType !== "assetPreview") {
             body.key = key;
