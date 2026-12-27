@@ -35,7 +35,7 @@ REPO_ID = "nvidia/FoundationFlow"
 CHECKPOINT_FILENAME = "foundationflow_v1.pth"
 PINNED_REVISION = "099f320679a3a64c8564d6ceaf056211493aadd2"
 # The SHA-256 of foundationflow_v1.pth at PINNED_REVISION (1,268,619,147 bytes).
-PINNED_CHECKPOINT_SHA256 = ""
+PINNED_CHECKPOINT_SHA256 = "6e07176e01a659e5598d3b6a465dab65d247c2810aee8187c4d238a3d73f6389"
 CHECKPOINT_SIZE_BYTES = 1268619147
 
 # S3 prefix for the cache backup (separate from the Cosmos pipelines' prefixes)
