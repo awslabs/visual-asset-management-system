@@ -439,6 +439,41 @@ class TestExpiredCancelAndAdoptHints:
         mocks["api_client"].cancel_upload_session.assert_called_once()
         assert UploadJournal.list_states(tmp_path) == []
 
+    def test_cancel_text_does_not_claim_removal_while_the_api_says_cleanup_continues(
+            self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.return_value = {"uploadId": SESSION_ID, "status": "OPEN",
+                                                                   "canAbort": True}
+            mocks["api_client"].cancel_upload_session.return_value = {
+                "uploadId": SESSION_ID, "status": "CANCELLED", "cleanup": "continuing"}
+            result = cli_runner.invoke(cli, ["upload-session", "cancel", SESSION_ID])
+        assert result.exit_code == 0, result.output
+        assert "still being removed" in result.output
+
+    def test_cancel_text_of_a_clean_cancel_adds_nothing(self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.return_value = {"uploadId": SESSION_ID, "status": "OPEN",
+                                                                   "canAbort": True}
+            mocks["api_client"].cancel_upload_session.return_value = {
+                "uploadId": SESSION_ID, "status": "CANCELLED", "cleanup": "complete"}
+            result = cli_runner.invoke(cli, ["upload-session", "cancel", SESSION_ID])
+        assert result.exit_code == 0, result.output
+        assert "still being removed" not in result.output
+
+    def test_expired_cancel_message_follows_the_cleanup_field(self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.side_effect = UploadSessionExpiredError(
+                "expired", status_code=410, code="SESSION_EXPIRED")
+            mocks["api_client"].cancel_upload_session.return_value = {
+                "uploadId": SESSION_ID, "status": "EXPIRED", "cleanup": "continuing"}
+            result = cli_runner.invoke(cli, ["upload-session", "cancel", SESSION_ID, "--json-output"])
+        assert result.exit_code == 0, result.output
+        message = json.loads(result.output)["message"]
+        assert "still being removed" in message and "were removed" not in message
+
     def test_cancel_during_finalisation_is_a_stable_busy_error(self, cli_runner, session_mocks, tmp_path):
         from vamscli.utils.exceptions import UploadSessionBusyError
         with session_mocks as mocks:

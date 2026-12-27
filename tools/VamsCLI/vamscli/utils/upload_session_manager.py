@@ -79,6 +79,9 @@ _AUTH_ERRORS = (AuthenticationError, TokenExpiredError, OverrideTokenError)
 _NETWORK_GLOBAL_ERRORS = (APIUnavailableError, RetryExhaustedError, RateLimitExceededError)
 
 
+# Profiles whose feature list was already re-read in this process (see SessionUploader._refresh_session_switch).
+_SWITCH_REFRESHED: set = set()
+
 def tls_context():
     """The TLS context for part uploads: the default, or one that trusts the CA bundle the environment
     names (REQUESTS_CA_BUNDLE, then SSL_CERT_FILE), as the API calls do. None means the default."""
@@ -334,7 +337,33 @@ class SessionUploader:
                    source: str = "file upload") -> Dict[str, Any]:
         """Upload ``files`` through a new session. ``root`` is the directory their local paths are
         relative to in the journal."""
+        self._refresh_session_switch()
         return asyncio.run(self._guarded(self._new(files, database_id, asset_id, Path(root), source)))
+
+    def _refresh_session_switch(self) -> None:
+        """Read the deployment's feature list once per process before the first fresh session, so a switch turned
+        off after sign-in costs no denied ``POST /uploads/sessions``. A deployment that no longer lists
+        UPLOADSESSIONS raises UploadSessionsRefusedError (a fresh upload then uses the one-shot flow). On any
+        doubt (the config cannot be read, or lists no switches at all) the session create is tried as before."""
+        key = str(self.profile_dir)
+        if key in _SWITCH_REFRESHED:
+            return
+        _SWITCH_REFRESHED.add(key)
+        try:
+            data = self.api.get_secure_config()
+            raw = data.get("featuresEnabled") if isinstance(data, dict) else None
+            enabled = [f.strip() for f in str(raw or "").split(",") if f.strip()]
+            if not enabled:
+                return
+            try:
+                self.profile_manager.save_feature_switches(data)
+            except Exception:
+                pass
+        except Exception:
+            return
+        if FEATURE_UPLOADSESSIONS not in enabled:
+            raise UploadSessionsRefusedError(
+                "the deployment no longer has upload sessions (UPLOADSESSIONS is not in its feature list)")
 
     def resume(self, state: JournalState, root: Optional[Path] = None) -> Dict[str, Any]:
         """Resume the session a journal describes."""
