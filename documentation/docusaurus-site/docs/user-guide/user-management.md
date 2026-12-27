@@ -181,7 +181,7 @@ To fully revoke a user's access:
 :::note[With a default role, the identity is what ends access]
 When `app.authProvider.authorizerOptions.defaultUserRoleName` is set, a signed-in user whose role assignments are all removed receives that default role, so step 1 alone leaves them with its access; their access ends at step 2, when the identity is deleted or disabled. API keys of a user with no role assignments are already refused, but revoke them anyway (step 3). See [Authorizer options](../deployment/configuration-reference.md#authorizer-options-appauthproviderauthorizeroptions).
 
-The bootstrap administrator's assignment to the `admin` role (the user named by `app.adminUserId`) is written again on every deployment, so removing it on the **Users in Roles** page lasts only until the next deployment.
+The bootstrap administrator's assignment to the `admin` role (the user named by `app.adminUserId`) is written only where it is missing, so removing it on the **Users in Roles** page lasts until the next deployment whose seed content changes re-creates it; a redeploy that leaves the seed content unchanged does not restore it.
 :::
 
 :::tip[CLI alternative]

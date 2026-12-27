@@ -86,21 +86,25 @@ which makes it the reliable way to carve an exception out of a prefix grant.
 
 :::warning[The default roles and their constraints are rewritten when the seed content changes]
 The seeded authorization defaults are written to Amazon DynamoDB by the AWS CDK deployment. When a release
-or a configuration change changes the seed content, such as enabling an add-on that adds constraints or
-changing `app.adminUserId`, the deployment replaces the affected stored records in full and re-creates any that were deleted. This is deliberate: read-only role constraints are added and
+or a configuration change changes the seed content, such as enabling or disabling an add-on, an add-on that
+changes route criteria, or changing `app.adminUserId` or `app.adminEmailAddress`, the deployment replaces
+the affected stored records in full and re-creates any that were deleted. This is deliberate: read-only role constraints are added and
 adjusted between releases, and rewriting is how an existing deployment receives those changes.
 
 The records rewritten are the `admin` and `basicReadOnly` role definitions (ids
 `initial_admin_role_creation` and `initial_basicro_role_creation`, including their `mfaRequired`
-setting), the `admin` assignments for `app.adminUserId` and `SYSTEM_USER`, and every constraint whose id
-begins with `initial_admin_` or `initial_basicro_`.
+setting) and every constraint whose id begins with `initial_admin_` or `initial_basicro_`. The `admin`
+role assignments for `app.adminUserId` and `SYSTEM_USER` are not replaced in full: each is written only
+where it is missing, so an assignment that already exists is left as it is, and a removed one is
+re-created the next time the seed runs.
 
 **A hand-edit to any of those records, including a removed grant or an added attribute, can be replaced
 when a release or a configuration change changes the seed.** To customize permissions, create a separate role carrying its own
 constraints and assign users to it, rather than modifying a default role or one of its `initial_*`
 constraints. Roles, user-role assignments, and constraints created through the web interface, the API, or
-the CLI use their own identifiers and are not touched by a deployment. After an upgrade, re-check any edits
-made to the seeded `admin` and `basicReadOnly` roles and to the default constraints.
+the CLI use their own identifiers and are not touched by a deployment. After an upgrade or such a
+configuration change, re-check any edits made to the seeded `admin` and `basicReadOnly` roles and to the
+default constraints.
 :::
 
 :::note[MFA-aware roles]
