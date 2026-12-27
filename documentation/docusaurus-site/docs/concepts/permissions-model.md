@@ -579,9 +579,11 @@ Database Read-Only and Global Read-Only templates and the seeded `basicReadOnly`
 constraints for `GET /favorites` and for the favorite mark (`PUT` and `DELETE` on the one route, scoped to
 the role's database in Database User). The metrics routes follow the `GET /database` grant every one of
 these roles already has. A role built from an older template keeps what its patterns already match:
-the metrics routes through `GET /database`, and for Database User the favorite `PUT` through its
-`PUT /database/<id>/` prefix, but not `GET /favorites` or the favorite `DELETE`. Import the current
-template again, or add the two constraints (the `vamscli role constraint create` examples are on the
+the metrics routes through `GET /database`; Database Admin also keeps the favorite `PUT` and `DELETE`
+and Database User the favorite `PUT` (through its `PUT /database/<id>/` prefix). No older template
+matches `GET /favorites`, and an older Database User also lacks the favorite `DELETE`; Database
+Read-Only and Global Read-Only reach the metrics routes only. Import the current
+template again, or add the missing constraints (the `vamscli role constraint create` examples are on the
 [Permissions](../developer/permissions.md) page), to give such a role the feature. Seeded `basicReadOnly`
 receives the two constraints on the next deployment. The route listings (`GET /auth/routes/api` and the
 allowed-route listing) offer each of these routes only from the release that serves it.
