@@ -1239,6 +1239,14 @@ function auditSearchLongPollMax(c: ConfigShape): number {
     return Math.min(25, (typeof apiTimeout === "number" ? apiTimeout : 29) - 4);
 }
 
+const USAGE_METRICS_KEYS = [
+    "enabled",
+    "viewerDedupeWindowSeconds",
+    "maxViewerFileRowsPerWindow",
+    "maxFavoritesPerUser",
+    "maxFileRowsPerAction",
+];
+
 const AUDIT_SEARCH_RULES: Rule[] = [
     ...AUDIT_SEARCH_LIMITS.map(
         ([key, min, max]): Rule => ({
@@ -1456,6 +1464,60 @@ const CORE_RULES: Rule[] = [
         message:
             "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
     },
+    // ----- Usage metrics (config.ts resolveUsageMetricsConfig: absent = default, else a boolean for
+    // enabled and an integer in range for each limit) -----
+    {
+        id: "usage-metrics-known-keys",
+        severity: "error",
+        fieldPaths: ["app.usageMetrics"],
+        appliesWhen: (c) => {
+            const block = g(c, "app.usageMetrics");
+            return (
+                !!block &&
+                typeof block === "object" &&
+                !Array.isArray(block) &&
+                Object.keys(block as Record<string, unknown>).some(
+                    (key) => !USAGE_METRICS_KEYS.includes(key)
+                )
+            );
+        },
+        describe: (c) => {
+            const unknown = Object.keys(g(c, "app.usageMetrics") as Record<string, unknown>).filter(
+                (key) => !USAGE_METRICS_KEYS.includes(key)
+            );
+            return `app.usageMetrics.${
+                unknown[0]
+            } is not a known setting. Known settings: ${USAGE_METRICS_KEYS.join(", ")}.`;
+        },
+        message: "app.usageMetrics holds a key that is not a known setting.",
+    },
+    {
+        id: "usage-metrics-enabled-boolean",
+        severity: "error",
+        fieldPaths: ["app.usageMetrics.enabled"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.usageMetrics.enabled");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message:
+            "app.usageMetrics.enabled must be true or false (a JSON boolean). Leave it out to turn usage metrics on.",
+    },
+    ...(
+        [
+            ["viewerDedupeWindowSeconds", 60, 3600],
+            ["maxViewerFileRowsPerWindow", 0, 1000],
+            ["maxFavoritesPerUser", 1, 20000],
+            ["maxFileRowsPerAction", 0, 5000],
+        ] as ReadonlyArray<readonly [string, number, number]>
+    ).map(
+        ([key, min, max]): Rule => ({
+            id: `usage-metrics-${key}-in-range`,
+            severity: "error",
+            fieldPaths: [`app.usageMetrics.${key}`],
+            appliesWhen: (c) => outOfRange(g(c, `app.usageMetrics.${key}`), min, max),
+            message: `app.usageMetrics.${key} must be an integer from ${min} to ${max}. Leave it out for the default.`,
+        })
+    ),
     ...AUDIT_SEARCH_RULES,
     {
         id: "audit-search-enabled-boolean",

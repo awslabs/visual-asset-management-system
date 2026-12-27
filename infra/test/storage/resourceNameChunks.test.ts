@@ -34,6 +34,7 @@ import {
     EVENT_BUS_ARN_MAX_LENGTH,
     HTTPS_HOST_URL_MAX_LENGTH,
     LOCATION_API_KEY_ARN_MAX_LENGTH,
+    SQS_QUEUE_URL_MAX_LENGTH,
     TOKEN_MAX_LENGTH_BY_CATEGORY,
     TOKEN_MAX_LENGTH_BY_KEY,
     UNKNOWN_TOKEN_MAX_LENGTH,
@@ -136,6 +137,7 @@ describe("planResourceNameChunks", () => {
             [RESOURCE_PARAM_KEYS.openSearch.endpoint]: HTTPS_HOST_URL_MAX_LENGTH,
             [RESOURCE_PARAM_KEYS.web.deployedUrl]: HTTPS_HOST_URL_MAX_LENGTH,
             [RESOURCE_PARAM_KEYS.location.apiKeyArn]: LOCATION_API_KEY_ARN_MAX_LENGTH,
+            [RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue]: SQS_QUEUE_URL_MAX_LENGTH,
         });
         expect(worstCaseValueChars({ key: busKey, value: t })).toBe(EVENT_BUS_ARN_MAX_LENGTH + 2);
         // arn: + partition (16) + : + events + : + Region (25) + : + account (12) + : + event-bus/ +
@@ -636,12 +638,12 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         const s = synthFor("commercial", false);
         expect(layout(s)).toEqual({
             chunks: 7,
-            names: 84,
+            names: 87,
             perSource: { core: 7 },
             stacks: ["root"],
         });
         // The six late core names fill the last core chunk's spare room: no chunk is added.
-        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 13]);
+        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 12, 8, 15]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
         // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them.
@@ -662,7 +664,7 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         const s = synthFor("commercial", true);
         expect(layout(s)).toEqual({
             chunks: 8,
-            names: 86,
+            names: 89,
             perSource: { core: 7, addon: 1 },
             stacks: ["root"],
         });
@@ -688,8 +690,8 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
     });
 
     test.each([
-        ["govcloud", [13, 13, 13, 13, 10, 9, 12]],
-        ["eusovereign", [13, 13, 13, 13, 10, 10, 10]],
+        ["govcloud", [13, 13, 13, 13, 12, 8, 14]],
+        ["eusovereign", [13, 13, 13, 13, 11, 8, 14]],
     ] as [TemplateName, number[]][])("%s template", (name, perChunk) => {
         const s = synthFor(name, false);
         expect(namesPerChunk(s)).toEqual(perChunk);

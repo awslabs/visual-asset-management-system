@@ -416,11 +416,11 @@ describe("SSM integration surface", () => {
         // two legacy comment and subscription table names) + the three late-bound ones here (the
         // workflow role ARN, the import function and the copy engine function) + the deploy-time
         // values (the OpenSearch endpoint and two index names, the web URL and, with Amazon Location
-        // Service, the map key ARN), plus one reindexer name per enabled search engine.
+        // Service, the map key ARN), plus one reindexer name per enabled search engine, plus the usage metrics tables and queue URL (3).
         const searchOffCount = searchOff ? 1 : 0;
         const deployTimeValues = locationOff ? 4 : 5;
         expect(names.length).toBeGreaterThanOrEqual(81 + deployTimeValues - searchOffCount);
-        expect(names.length).toBeLessThanOrEqual(83 + deployTimeValues - searchOffCount);
+        expect(names.length).toBeLessThanOrEqual(86 + deployTimeValues - searchOffCount);
     });
 
     test.each(ALL_TEMPLATES)("%s binds the workflow role ARN parameter to the role", (name) => {

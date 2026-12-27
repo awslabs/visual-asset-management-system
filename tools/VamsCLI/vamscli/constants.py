@@ -426,6 +426,9 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
+# Usage metrics and favorites (#3103); present in the deployment's feature list while app.usageMetrics.enabled
+# is true. No CLI command reads it yet.
+FEATURE_USAGEMETRICS = "USAGEMETRICS"
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.

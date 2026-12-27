@@ -18,4 +18,6 @@ export enum VAMS_APP_FEATURES {
     VECTORSEARCH = "VECTORSEARCH",
     ZIPDOWNLOADS = "ZIPDOWNLOADS",
     AUDITLOGSEARCH = "AUDITLOGSEARCH",
+    // Usage metrics and favorites (app.usageMetrics.enabled, #3103)
+    USAGEMETRICS = "USAGEMETRICS",
 }

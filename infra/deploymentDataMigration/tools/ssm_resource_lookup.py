@@ -99,6 +99,11 @@ class ResourceParamKeys:
     COMPLIANCE_EVALUATION_STORAGE_TABLE = "dynamoTables/complianceEvaluationStorage"
     COMPLIANCE_CASCADE_STORAGE_TABLE = "dynamoTables/complianceCascadeStorage"
     COMPLIANCE_AUDIT_STORAGE_TABLE = "dynamoTables/complianceAuditStorage"
+    # Usage metrics and favorites (#3103)
+    USAGE_METRICS_STORAGE_TABLE = "dynamoTables/usageMetricsStorage"
+    USER_FAVORITES_STORAGE_TABLE = "dynamoTables/userFavoritesStorage"
+    # SQS queue URL a handler sends to
+    USAGE_METRICS_QUEUE = "sqsQueues/usageMetricsQueue"
 
     # Deprecated tables retained for data migration only
     LEGACY_ASSET_VERSIONS_STORAGE_TABLE_V1 = "dynamoTables/legacy/assetVersionsStorageV1"

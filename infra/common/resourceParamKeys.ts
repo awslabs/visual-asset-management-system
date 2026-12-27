@@ -86,6 +86,9 @@ export const RESOURCE_PARAM_KEYS = {
         complianceEvaluationStorage: "dynamoTables/complianceEvaluationStorage",
         complianceCascadeStorage: "dynamoTables/complianceCascadeStorage",
         complianceAuditStorage: "dynamoTables/complianceAuditStorage",
+        // Usage metrics and favorites (#3103)
+        usageMetricsStorage: "dynamoTables/usageMetricsStorage",
+        userFavoritesStorage: "dynamoTables/userFavoritesStorage",
     },
     // Deprecated tables retained for data migration only (no handler reads them)
     dynamoTablesLegacy: {
@@ -118,6 +121,10 @@ export const RESOURCE_PARAM_KEYS = {
     s3Buckets: {
         assetAuxiliary: "s3Buckets/assetAuxiliary",
         artefacts: "s3Buckets/artefacts",
+    },
+    // SQS queue URLs a handler sends to (a queue URL is not a secret: it carries no credential)
+    sqsQueues: {
+        usageMetricsQueue: "sqsQueues/usageMetricsQueue",
     },
     cloudwatchLogGroups: {
         auditAuthentication: "cloudwatchLogGroups/auditAuthentication",

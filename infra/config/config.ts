@@ -160,6 +160,24 @@ export const AUDIT_SEARCH_CEILINGS = {
 export const AUDIT_SEARCH_MIN_HANDLE_RETENTION_MINUTES = 5;
 export const AUDIT_SEARCH_POLL_HEADROOM_SECONDS = 4;
 
+// Usage metrics and favorites (`app.usageMetrics.*`, #3103): defaults and bounds. The backend reads
+// the same values from its environment (USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION, ...), and a value
+// outside its bounds is refused here. An absent block or key takes its default.
+export const USAGE_METRICS_DEFAULTS = {
+    enabled: true,
+    viewerDedupeWindowSeconds: 600,
+    maxViewerFileRowsPerWindow: 50,
+    maxFavoritesPerUser: 5000,
+    maxFileRowsPerAction: 1000,
+};
+export const USAGE_METRICS_BOUNDS = {
+    viewerDedupeWindowSeconds: { min: 60, max: 3600 },
+    maxViewerFileRowsPerWindow: { min: 0, max: 1000 },
+    maxFavoritesPerUser: { min: 1, max: 20000 },
+    // The queue message schema (backend models/usageMetrics.py) holds at most 5,000 paths per event.
+    maxFileRowsPerAction: { min: 0, max: 5000 },
+};
+
 // GPUs each NVIDIA Cosmos 3 job reserves, and therefore the minimum its tier's instance types must
 // carry. The container shards the checkpoint's parameters across the devices the job holds, so the
 // reservation is what makes a multi-GPU instance's memory usable; a tier pointed at a smaller
@@ -2012,6 +2030,61 @@ export function resolveAuditLoggingConfig(config: ConfigPublic): void {
     resolveAuditSearchConfig(block, config);
 }
 
+/**
+ * Defaults and validates `app.usageMetrics`: an absent block or key takes its default (`enabled` is
+ * `true`); a value that is not a JSON boolean (for `enabled`) or an integer inside its bounds, and any
+ * key that is not a known setting, is a configuration error. `enabled` gates the producers and the
+ * aggregator's event source mapping; the two tables and the queue deploy either way. Exported for the
+ * config tests.
+ */
+export function resolveUsageMetricsConfig(config: ConfigPublic): void {
+    const app = config.app as unknown as { usageMetrics?: unknown };
+    if (app.usageMetrics === undefined || app.usageMetrics === null) {
+        app.usageMetrics = { ...USAGE_METRICS_DEFAULTS };
+        return;
+    }
+    if (typeof app.usageMetrics !== "object" || Array.isArray(app.usageMetrics)) {
+        throw new Error(
+            "Configuration Error: app.usageMetrics must be an object, for example " +
+                '{"enabled": true}.'
+        );
+    }
+    const block = app.usageMetrics as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+        if (!(key in USAGE_METRICS_DEFAULTS)) {
+            throw new Error(
+                `Configuration Error: app.usageMetrics.${key} is not a known setting. Known ` +
+                    `settings: ${Object.keys(USAGE_METRICS_DEFAULTS).join(", ")}.`
+            );
+        }
+    }
+    if (block.enabled === undefined || block.enabled === null) {
+        block.enabled = USAGE_METRICS_DEFAULTS.enabled;
+    } else if (typeof block.enabled !== "boolean") {
+        throw new Error(
+            "Configuration Error: app.usageMetrics.enabled must be true or false (a JSON " +
+                `boolean), not ${JSON.stringify(block.enabled)}.`
+        );
+    }
+    for (const key of Object.keys(USAGE_METRICS_BOUNDS) as (keyof typeof USAGE_METRICS_BOUNDS)[]) {
+        const { min, max } = USAGE_METRICS_BOUNDS[key];
+        const value = block[key];
+        if (value === undefined || value === null) {
+            block[key] = USAGE_METRICS_DEFAULTS[key];
+        } else if (
+            typeof value !== "number" ||
+            !Number.isInteger(value) ||
+            value < min ||
+            value > max
+        ) {
+            throw new Error(
+                `Configuration Error: app.usageMetrics.${key} must be an integer from ${min} to ` +
+                    `${max}, not ${JSON.stringify(value)}.`
+            );
+        }
+    }
+}
+
 function auditSearchInteger(
     search: Record<string, unknown>,
     key: keyof typeof AUDIT_SEARCH_DEFAULTS,
@@ -3736,6 +3809,9 @@ export function getConfig(app: cdk.App): Config {
                 "app.compliance.autoLoadDefaultSchema to false."
         );
     }
+
+    // Usage metrics and favorites: defaults and bounds (#3103).
+    resolveUsageMetricsConfig(config);
 
     //Load S3 Policy statements JSON
     const s3AdditionalBucketPolicyFile: string = readFileSync(
@@ -7931,6 +8007,16 @@ export interface ConfigPublic {
         compliance: {
             autoLoadDefaultSchema: boolean;
             quarantineBlocksDownload: boolean;
+        };
+        // Usage metrics and favorites (#3103). The two tables and the queue deploy whatever `enabled`
+        // says; `enabled` gates the producers and the aggregator's event source mapping. Absent block
+        // or key = the default (USAGE_METRICS_DEFAULTS).
+        usageMetrics: {
+            enabled: boolean; // default true
+            viewerDedupeWindowSeconds: number; // a viewer file read counts once per user, file and window (default 600, 60 to 3600)
+            maxViewerFileRowsPerWindow: number; // per-file viewer rows per user and asset per window (default 50, 0 to 1000)
+            maxFavoritesPerUser: number; // favorites one user may hold (default 5000, 1 to 20000)
+            maxFileRowsPerAction: number; // per-file download rows one action writes (default 1000, 0 to 5000)
         };
     };
 }

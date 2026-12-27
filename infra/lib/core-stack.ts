@@ -415,6 +415,13 @@ export class CoreVAMSStack extends cdk.Stack {
 
             this.enabledFeatures.push(...addonBuilderNestedStack.enabledFeatures);
 
+            // Usage metrics and favorites (#3103): the tables and the queue deploy either way; the
+            // switch gates the producers, the aggregator's event source mapping and the features
+            // that show the counts.
+            if (props.config.app.usageMetrics.enabled) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.USAGEMETRICS);
+            }
+
             // The Lambdas that list API routes and permission object types (the constraint editor's
             // lists and the allowed-route checks) leave out the entries of an add-on this deployment
             // does not build. The value is a plain string, so it adds no cross-stack reference.
