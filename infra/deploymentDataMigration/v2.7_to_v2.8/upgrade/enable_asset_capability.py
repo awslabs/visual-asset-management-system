@@ -6,7 +6,7 @@
 No data migration is required to upgrade to v2.8: an asset row without ``assetCapabilities`` and a database
 row without ``allowedAssetCapabilities`` or ``defaultAssetCapabilities`` read as empty lists. No database
 allows a capability until an administrator adds it. This step is for an operator who turns a capability on
-(for example the Asset Data Catalog add-on's ``dataCatalogued``) over assets that exist already, instead of
+(an add-on's capability, for example) over assets that exist already, instead of
 one asset at a time.
 
 It works through the VAMS API with ``vamscli`` and never writes DynamoDB directly, so:
@@ -34,8 +34,8 @@ or listing error. Re-running after a partial run continues where it stopped.
 
 Example (dry run, then the real run):
 
-    python enable_asset_capability.py --capability dataCatalogued --database-id my-db
-    python enable_asset_capability.py --capability dataCatalogued --database-id my-db --allow-on-database --execute
+    python enable_asset_capability.py --capability <capabilityId> --database-id my-db
+    python enable_asset_capability.py --capability <capabilityId> --database-id my-db --allow-on-database --execute
 """
 import argparse
 import json
@@ -187,7 +187,7 @@ def process_database(cli: Callable, database_id: str, args, pacer: Pacer, out=pr
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--capability", required=True, help="capability id to turn on, e.g. dataCatalogued")
+    parser.add_argument("--capability", required=True, help="capability id to turn on")
     parser.add_argument("--database-id", action="append", required=True, dest="database_ids",
                         help="database to process (repeat for more than one)")
     parser.add_argument("--allow-on-database", action="store_true",
