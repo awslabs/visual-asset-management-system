@@ -153,25 +153,32 @@ EVENTBRIDGE_STEPS = (
     "{account} --notification-configuration file://notification.json. The call replaces the whole notification "
     "configuration, so a file without the existing entries removes them.",
 )
+# Each step that reads writes the file the step that writes back accepts: `get-bucket-cors` prints the CORS
+# configuration itself, and `get-bucket-policy` and `get-key-policy` print {"Policy": "<the policy as a string>"},
+# so `--query Policy --output text` writes the policy document. The policy, statements and rule are shown above
+# the steps in the web panel and the CLI, so the steps name them by that place, not by an answer field.
 CORS_STEPS = (
-    "Read the bucket's CORS rules: aws s3api get-bucket-cors --bucket {bucket} --expected-bucket-owner {account} "
-    "(NoSuchCORSConfiguration means there are none).",
-    "Add the rule below to the CORSRules list and keep the rules it already holds.",
+    "Save the bucket's CORS rules as cors.json: aws s3api get-bucket-cors --bucket {bucket} --expected-bucket-owner "
+    "{account} > cors.json (NoSuchCORSConfiguration means there are none: save {{\"CORSRules\": [the rule shown "
+    "above]}} as cors.json).",
+    "Add the rule shown above to the CORSRules list of cors.json and keep the rules it already holds.",
     "Write them back: aws s3api put-bucket-cors --bucket {bucket} --expected-bucket-owner {account} "
     "--cors-configuration file://cors.json. The call replaces every CORS rule of the bucket.",
 )
 CORS_NO_WEB = "This deployment has no web app; the bucket needs no CORS rule for VAMS."
 BUCKET_POLICY_STEPS = (
-    "Read the bucket policy: aws s3api get-bucket-policy --bucket {bucket} --expected-bucket-owner {account} "
-    "(NoSuchBucketPolicy means there is none).",
-    "Add every statement of bucketPolicy.Statement to the policy's Statement list. Statements whose Sid starts "
-    "with Vams are VAMS's; replace an older copy of the same Sid.",
+    "Save the bucket policy as policy.json: aws s3api get-bucket-policy --bucket {bucket} --expected-bucket-owner "
+    "{account} --query Policy --output text > policy.json (NoSuchBucketPolicy means there is none).",
+    "Merge every statement of the policy shown above into the Statement list of policy.json (no policy yet: save "
+    "the policy shown above as policy.json). Statements whose Sid starts with Vams are VAMS's; replace an older "
+    "copy of the same Sid.",
     "Write it back: aws s3api put-bucket-policy --bucket {bucket} --expected-bucket-owner {account} --policy "
     "file://policy.json",
 )
 KEY_POLICY_STEPS = (
-    "Read the key policy: aws kms get-key-policy --key-id {key} --policy-name default --region {region}",
-    "Add every statement of keyPolicyStatements to the policy's Statement list and keep the statements it holds. "
+    "Save the key policy as key-policy.json: aws kms get-key-policy --key-id {key} --policy-name default --region "
+    "{region} --query Policy --output text > key-policy.json",
+    "Merge the statements shown above into the Statement list of key-policy.json and keep the statements it holds. "
     "Every registration of this deployment on this key uses the same two statements with the same Sids, so when "
     "another registration on the key added them they are already in place and the policy is complete; replace an "
     "older copy of the same Sid.",
