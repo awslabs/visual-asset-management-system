@@ -61,6 +61,12 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, L
             item = _old_item(record)
             if not us.FILE_ID_REGEX.match(str(item.get("fileId", ""))):
                 continue
+            if item.get("state") == us.FILE_MOVING:
+                # The finaliser was moving this file: its staged object may be the only copy. It is kept and the
+                # record goes to the dead-letter queue, where its alarm asks an operator to look.
+                logger.error("An upload session file was still being moved when its record expired")
+                failures.append({"itemIdentifier": identifier})
+                continue
             if us.cleanup_file_item(s3, item):
                 cleaned += 1
                 log_action(event, "uploadSessionCleanup", asset_id=item.get("parentAssetId"),

@@ -312,8 +312,11 @@ class TestSessionComplete:
         status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/complete", {})
         assert status == 202 and body["status"] == "COMPLETING"
         assert env.head(sid)["status"] == "COMPLETING"
-        message = json.loads(env.queue.send_message.call_args.kwargs["MessageBody"])
-        assert message == {"v": 1, "type": "moveRange", "uploadId": sid, "afterFileId": "", "limit": 50}
+        sent = [json.loads(c.kwargs["MessageBody"]) for c in env.queue.send_message.call_args_list]
+        assert {"v": 1, "type": "moveRange", "uploadId": sid, "afterFileId": "", "limit": 50} in sent
+        # And a delayed look that re-drives the moves if this message is lost.
+        assert {"v": 1, "type": "settle", "uploadId": sid, "recheck": True} in sent
+        assert env.queue.send_message.call_args.kwargs["DelaySeconds"] == us.SETTLE_RECHECK_DELAY_SECONDS
         again = env.call("POST", f"/uploads/sessions/{sid}/complete", {})
         assert again[0] == 202
 

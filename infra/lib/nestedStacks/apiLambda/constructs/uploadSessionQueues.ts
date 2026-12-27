@@ -18,6 +18,7 @@
  * queue adds no Output anywhere. The dead-letter queues are read only in ApiBuilder3 and keep generated names.
  */
 
+import { createHash } from "crypto";
 import { Duration, Stack } from "aws-cdk-lib";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -42,9 +43,27 @@ export const UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT = Duration.minutes(30);
 /** Oldest-message age on the finaliser queue above which the age alarm fires (spec section 12). */
 export const UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES = 30;
 
-/** The finaliser queue's name: fixed, so a stack that deploys before ApiBuilder3 can address it. */
+/** SQS limit on a queue name. */
+export const SQS_QUEUE_NAME_MAX_LENGTH = 80;
+const FINALISER_QUEUE_SUFFIX = "-uploadSessionFinaliser";
+const FINALISER_QUEUE_HASH_LENGTH = 8;
+/** Characters of `<name>-<baseStackName>` kept readable: prefix + "-" + hash + suffix fits the 80 limit. */
+const FINALISER_QUEUE_PREFIX_LENGTH =
+    SQS_QUEUE_NAME_MAX_LENGTH - FINALISER_QUEUE_SUFFIX.length - FINALISER_QUEUE_HASH_LENGTH - 1;
+
+/**
+ * The finaliser queue's name: fixed, so a stack that deploys before ApiBuilder3 can address it, and bounded
+ * to the 80 characters SQS allows however long the base stack name is. It is a readable prefix of
+ * `<name>-<baseStackName>` plus a hash of the full stack-qualified name (the hash keeps two long names that
+ * share a prefix apart). The same config always gives the same name, so the name is stable across deploys.
+ */
 export function uploadSessionFinaliserQueueName(config: Config.Config): string {
-    return `${config.name}-${config.app.baseStackName}-uploadSessionFinaliser`;
+    const qualified = `${config.name}-${config.app.baseStackName}`;
+    const hash = createHash("sha256")
+        .update(`${qualified}|${config.env.region}`)
+        .digest("hex")
+        .slice(0, FINALISER_QUEUE_HASH_LENGTH);
+    return `${qualified.slice(0, FINALISER_QUEUE_PREFIX_LENGTH)}-${hash}${FINALISER_QUEUE_SUFFIX}`;
 }
 
 /** The alarm names of the queues (prefix `<name>-<baseStackName>-uploadSession`). */
