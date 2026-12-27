@@ -1,0 +1,49 @@
+[project]
+name = "nvidia-foundationflow-pipeline"
+version = "0.1.0"
+description = "NVIDIA FoundationFlow scene-flow pipeline container image: the Python set the image installs"
+# The Ubuntu 24.04 system CPython the image's virtual environment is made from (upstream needs 3.10 or newer).
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # The PyTorch build upstream's environment.yml pins, for CUDA 12.8. The correlation kernel is compiled
+    # against it in the builder stage.
+    "torch==2.9.1",
+    # Upstream's own dependencies (its pyproject.toml). FoundationFlow is installed from the pinned clone
+    # with --no-deps, so the lock holds what it declares.
+    "numpy>=2,<3",
+    "opencv-python-headless>=4.10,<5",
+    "pyyaml>=6",
+    # VAMS: image header checks and decoding (Pillow), the checkpoint download at a pinned revision
+    # (huggingface_hub).
+    "pillow>=11",
+    "huggingface_hub>=0.36,<1",
+]
+
+# The tools the pip steps and the source builds run with (they build with --no-build-isolation): installed
+# first from requirements-build.lock.
+[dependency-groups]
+build = [
+    "pip",
+    "setuptools>=68",
+    "wheel",
+    "ninja",
+]
+
+# The Dockerfile installs the committed, hashed requirements*.lock files with `pip install --require-hashes`.
+# They are exports of uv.lock (`uv export`, command in each header). uv is a development and CI tool here and
+# is not in the image.
+[tool.uv]
+package = false
+required-version = "==0.13.8"
+exclude-newer = "7 days"
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+# torch comes from the CUDA 12.8 index. The index is explicit, so no other package is taken from it: the NVIDIA
+# runtime wheels torch pins come from PyPI.
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
