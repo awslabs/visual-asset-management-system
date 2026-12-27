@@ -47,13 +47,13 @@ The N1.7 pipeline shares the GR00T model cache bucket and Amazon EFS file system
 
 ### N1.7 Run Times
 
-| Phase                          | Duration (g6e.4xlarge, 1 GPU)                  | Notes                                                                                          |
-| ------------------------------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Cold start (instance launch)   | 5-10 min                                       | Skipped if `useWarmInstances` is enabled                                                       |
-| Container image pull           | <!-- FILL-N17: measured image pull time -->    | The image is about 20.6 GB uncompressed                                                        |
-| Model download (first run)     | <!-- FILL-N17: measured first-run download --> | About 11.8 GB from Hugging Face (6.9 GB model, 4.9 GB backbone); later runs read the EFS cache |
-| Training (200 steps, batch 32) | <!-- FILL-N17: measured 200-step training -->  | Upstream measured 190 ms per step at batch size 1 on an L40                                    |
-| Checkpoint upload to S3        | <!-- FILL-N17: measured upload -->             | Depends on checkpoint size                                                                     |
+| Phase                          | Duration (g6e.4xlarge, 1 GPU)            | Notes                                                                                                            |
+| ------------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Cold start (instance launch)   | 3-10 min                                 | Skipped if `useWarmInstances` is enabled                                                                         |
+| Container image pull           | About 2 min, then about 1.5 min to start | The image is about 11.1 GB in Amazon ECR and 20.6 GB uncompressed                                                |
+| Model download (first run)     | About 1.5 min                            | About 11.8 GB from Hugging Face (6.9 GB model, 4.9 GB backbone); later runs read the EFS cache                   |
+| Training (200 steps, batch 32) | About 10 min                             | About 0.9 s per step on one L40S, plus model load, dataset statistics and two checkpoint saves (`saveSteps` 100) |
+| Checkpoint upload to S3        | About 3 min                              | 63.7 GB for that run: the final model (12.6 GB) and two checkpoints of 25.5 GB each, optimizer state included    |
 
 :::tip[GPU selection for N1.7]
 Isaac-GR00T's hardware recommendation for the default fine-tune (projector, diffusion model and VL layer norm tuned; language and vision backbones frozen) is one GPU with 40 GB of memory or more, with a peak under about 35 GB; tuning the language or vision backbone (`tuneLlm`, `tuneVisual`) needs 80 GB or more. Each AWS Batch job reserves one GPU. The default `instanceTypes` are `g6e.4xlarge` and `g6e.12xlarge` (48 GB NVIDIA L40S). Where G6e is not offered, list a P-family type: `p5.4xlarge` (1 H100, 80 GB) where offered, `p4de.24xlarge` (A100, 80 GB), or `p4d.24xlarge` (A100, 40 GB) for the default fine-tune only. The prebuilt flash-attn wheel needs an Ampere or newer GPU. Deployment configuration validation warns when `instanceTypes` names a type whose GPU has 24 GB or less (the `g4dn`, `g5`, `g6`, `gr6` and `p3` families).
@@ -181,14 +181,15 @@ The output folder `gr00tEval_N1.7-3B_evaljob_{TIMESTAMP}_{JOBID}/` holds `gr00tE
 
 ```
 gr00tOutput_N1.7-3B_trainingjob_20261228T101500_abc123/
-  config.json, model-*.safetensors, model.safetensors.index.json   # final model
-  experiment_cfg/                                                   # run configuration and dataset statistics
-  processor/                                                        # processor configuration the policy loads
-  checkpoint-1000/                                                  # intermediate saves (model, processor, experiment_cfg)
-  checkpoint-2000/
+  config.json, model-0000{1,2,3}-of-00003.safetensors, model.safetensors.index.json   # final model (about 12.6 GB)
+  experiment_cfg/              # conf.yaml, config.yaml, dataset_statistics.json, final_model_config.json, final_processor_config.json
+  processor/                   # embodiment_id.json, processor_config.json, statistics.json (what the policy loads)
+  training_args.bin, wandb_config.json
+  checkpoint-1000/             # an intermediate save: the model files, the processor files, experiment_cfg/,
+  checkpoint-2000/             #   optimizer.pt, scheduler.pt, rng_state.pth, trainer_state.json (about 25.5 GB each)
 ```
 
-<!-- FILL-N17: confirm the layout above against the first real N1.7 run's file list -->
+Each `checkpoint-N` folder carries the optimizer state, so it is about twice the size of the final model; upstream keeps the newest five.
 
 The folder naming, the periodic upload to the execution's staging prefix and the preservation of earlier outputs are as for N1.5 (see [Output Format](#output-format)).
 
