@@ -571,8 +571,8 @@ subscribe and unsubscribe themselves on tagged assets they can read.
 | ------------------------------------------------------- | ----------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `/favorites`                                            | GET         | `asset` (`GET`) per row | The caller's own favorite assets. The path is outside `/database`, so a role needs its own constraint.                              |
 | `/database/{databaseId}/assets/{assetId}/favorite`      | PUT, DELETE | `asset` (`GET`)         | Marks or unmarks the asset for the caller. A favorite is a personal preference and changes no asset data, so read access is enough. |
-| `/database/{databaseId}/assets/{assetId}/metrics`       | GET         | `asset` (`GET`)         | Usage counters of the asset.                                                                                                        |
-| `/database/{databaseId}/assets/{assetId}/metrics/files` | GET         | `asset` (`GET`)         | Usage counters per file.                                                                                                            |
+| `/database/{databaseId}/assets/{assetId}/metrics`       | GET         | `asset` (`GET`)         | Usage counters of the asset. The names of the users who acted last are returned only to a caller who also holds `PUT` on the asset. |
+| `/database/{databaseId}/assets/{assetId}/metrics/files` | GET         | `asset` (`GET`)         | Usage counters per file, with the same rule for the names.                                                                          |
 
 `admin` reaches all four through its allow-all API constraint. The Database Admin, Database User,
 Database Read-Only and Global Read-Only templates and the seeded `basicReadOnly` role carry explicit
