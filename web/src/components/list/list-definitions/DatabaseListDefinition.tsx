@@ -9,6 +9,7 @@ import { Link, StatusIndicator } from "@cloudscape-design/components";
 import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
+import { SpokenValue } from "../../usageMetrics/ScreenReaderText";
 import {
     EM_DASH,
     USAGE_UNAVAILABLE_LABEL,
@@ -56,18 +57,18 @@ const USAGE_HIDDEN_COLUMN_IDS = USAGE_COLUMN_IDS.slice(3);
 /** A usage count; a row whose metrics could not be read shows a dash, never zero. */
 const UsageCount = ({ value }: { value: number | null | undefined }) =>
     value === null || value === undefined ? (
-        <span aria-label={USAGE_UNAVAILABLE_LABEL}>{EM_DASH}</span>
+        <SpokenValue visible={EM_DASH} spoken={USAGE_UNAVAILABLE_LABEL} />
     ) : (
         <>{formatMetricCount(value)}</>
     );
 
 const UsageDate = ({ value, item }: { value: string | null | undefined; item: any }) =>
     item?.metrics === null || item?.metrics === undefined ? (
-        <span aria-label={USAGE_UNAVAILABLE_LABEL}>{EM_DASH}</span>
+        <SpokenValue visible={EM_DASH} spoken={USAGE_UNAVAILABLE_LABEL} />
     ) : value ? (
         <>{formatMetricDate(value)}</>
     ) : (
-        <span aria-label="none recorded">{EM_DASH}</span>
+        <SpokenValue visible={EM_DASH} spoken="none recorded" />
     );
 
 export const createDatabaseListDefinition = (options: any = {}) => {

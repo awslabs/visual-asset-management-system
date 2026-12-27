@@ -57,8 +57,16 @@ describe("fetchAssetMetrics", () => {
         expect(result).toEqual([true, { metrics: { dl: { count: 3 } }, isFavorite: true }]);
     });
 
-    it("reads a missing flag as not a favorite, never as an error", async () => {
+    it("reads a null or missing flag as unknown, never as not a favorite", async () => {
+        get.mockResolvedValue({ metrics: {}, isFavorite: null });
+        expect((await fetchAssetMetrics({ databaseId: "d", assetId: "a" }))[1]).toMatchObject({
+            isFavorite: null,
+        });
         get.mockResolvedValue({ metrics: {} });
+        expect((await fetchAssetMetrics({ databaseId: "d", assetId: "a" }))[1]).toMatchObject({
+            isFavorite: null,
+        });
+        get.mockResolvedValue({ metrics: {}, isFavorite: false });
         expect((await fetchAssetMetrics({ databaseId: "d", assetId: "a" }))[1]).toMatchObject({
             isFavorite: false,
         });

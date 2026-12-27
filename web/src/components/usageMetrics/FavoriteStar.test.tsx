@@ -133,7 +133,7 @@ describe("FavoriteStarButton", () => {
             name: "Remove Widget from your favorites",
         });
         expect(button).toHaveAttribute("aria-pressed", "true");
-        expect(screen.getByLabelText("4 favorites")).toBeInTheDocument();
+        expect(screen.getByText("4 favorites")).toBeInTheDocument();
     });
 
     it("adds, then shows a dismissible toast when the API refuses", async () => {
@@ -199,5 +199,118 @@ describe("AssetUsagePanel", () => {
         const rows = usageRows({ dl: { count: 0 } });
         expect(rows.find((r) => r.label === "Last upload")?.value).toBe("\u2014");
         expect(rows.find((r) => r.label === "Downloads")?.value).toBe("0");
+    });
+});
+
+describe("an unknown favorite state", () => {
+    it("is null from the API when the favorites row could not be read, with the counters kept", async () => {
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: null }]);
+        const { result } = renderHook(() => useAssetUsage("d", "a", true));
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(result.current.isFavorite).toBeNull();
+        expect(result.current.metrics?.dl.count).toBe(7);
+        await act(async () => {
+            expect(await result.current.toggleFavorite()).toBeNull();
+        });
+        expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("shows the star disabled with an accessible name and a Retry that reads again", async () => {
+        mockFetch
+            .mockResolvedValueOnce([true, { metrics: METRICS, isFavorite: null }])
+            .mockResolvedValueOnce([true, { metrics: METRICS, isFavorite: true }]);
+        render(<Star />);
+        const unknown = await screen.findByRole("button", {
+            name: "Your favorite state for Widget is not known",
+        });
+        expect(unknown).toBeDisabled();
+        await userEvent.click(
+            screen.getByRole("button", { name: "Retry reading your favorite state for Widget" })
+        );
+        expect(
+            await screen.findByRole("button", { name: "Remove Widget from your favorites" })
+        ).toHaveAttribute("aria-pressed", "true");
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("disables the star after a failed metrics read", async () => {
+        mockFetch.mockResolvedValue([false, "boom", 500]);
+        render(<Star />);
+        expect(
+            await screen.findByRole("button", {
+                name: "Your favorite state for Widget is not known",
+            })
+        ).toBeDisabled();
+    });
+});
+
+describe("moving between assets", () => {
+    const Wrapper = ({ asset }: { asset: string }) => {
+        const usage = useAssetUsage("d", asset, true);
+        return <FavoriteStarButton usage={usage} assetName={asset} />;
+    };
+
+    it("ignores a favorite answer for the asset that was left, and keeps the new asset's busy flag", async () => {
+        let finishA: (value: any) => void = () => {};
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: false }]);
+        mockSet.mockReturnValueOnce(new Promise((resolve) => (finishA = resolve)));
+        const { rerender } = render(<Wrapper asset="a1" />);
+        await userEvent.click(
+            await screen.findByRole("button", { name: "Add a1 to your favorites" })
+        );
+        rerender(<Wrapper asset="a2" />);
+        const second = await screen.findByRole("button", { name: "Add a2 to your favorites" });
+        // A late answer for a1 must not change a2's star or count.
+        mockSet.mockReturnValueOnce(new Promise(() => {}));
+        await userEvent.click(second);
+        await act(async () => {
+            finishA([true, { isFavorite: true, changed: true }]);
+        });
+        const pending = screen.getByRole("button", { name: /a2/ });
+        expect(pending).toBeDisabled();
+        expect(screen.getByText("5 favorites")).toBeInTheDocument();
+    });
+
+    it("does not show the first asset's state when the second asset's read fails", async () => {
+        mockFetch.mockResolvedValueOnce([true, { metrics: METRICS, isFavorite: true }]);
+        const { rerender } = render(<Wrapper asset="a1" />);
+        await screen.findByRole("button", { name: "Remove a1 from your favorites" });
+        mockFetch.mockResolvedValueOnce([false, "boom", 500]);
+        rerender(<Wrapper asset="a2" />);
+        const star = await screen.findByRole("button", {
+            name: "Your favorite state for a2 is not known",
+        });
+        expect(star).toHaveAttribute("aria-pressed", "false");
+    });
+});
+
+describe("the busy flag across assets", () => {
+    it("a late answer for the previous asset does not free the new asset's in-flight toggle", async () => {
+        let finishA: (value: any) => void = () => {};
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: false }]);
+        const { result, rerender } = renderHook(({ asset }) => useAssetUsage("d", asset, true), {
+            initialProps: { asset: "a1" },
+        });
+        await waitFor(() => expect(result.current.isFavorite).toBe(false));
+        mockSet.mockReturnValueOnce(new Promise((resolve) => (finishA = resolve)));
+        act(() => {
+            void result.current.toggleFavorite();
+        });
+        rerender({ asset: "a2" });
+        await waitFor(() => expect(result.current.isFavorite).toBe(false));
+        mockSet.mockReturnValueOnce(new Promise(() => {}));
+        act(() => {
+            void result.current.toggleFavorite();
+        });
+        expect(mockSet).toHaveBeenCalledTimes(2);
+        await act(async () => {
+            finishA([true, { isFavorite: true, changed: true }]);
+        });
+        // a2's toggle is still in flight: a further call is dropped, not sent.
+        await act(async () => {
+            await result.current.toggleFavorite();
+        });
+        expect(mockSet).toHaveBeenCalledTimes(2);
+        expect(result.current.favoriteBusy).toBe(true);
     });
 });

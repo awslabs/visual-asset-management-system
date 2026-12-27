@@ -27,8 +27,8 @@ export type MetricsById = Record<string, MetricEntry>;
 
 export interface AssetMetricsResult {
     metrics: MetricsById;
-    /** The caller's own favorite flag, from the metrics response. */
-    isFavorite: boolean;
+    /** The caller's own favorite flag; null when the API could not read it (unknown, never false). */
+    isFavorite: boolean | null;
 }
 
 export interface FavoriteResult {
@@ -72,7 +72,10 @@ export async function fetchAssetMetrics({
         if (!response || typeof response.metrics !== "object" || response.metrics === null) {
             return [false, METRICS_FAILED_MESSAGE];
         }
-        return [true, { metrics: response.metrics, isFavorite: response.isFavorite === true }];
+        // `isFavorite` is a boolean, or null when the API could not read the caller's row. A response
+        // without the key (an older API) is unknown as well, never "not a favorite".
+        const flag = typeof response.isFavorite === "boolean" ? response.isFavorite : null;
+        return [true, { metrics: response.metrics, isFavorite: flag }];
     } catch (error) {
         return failureOf(error, METRICS_FAILED_MESSAGE);
     }

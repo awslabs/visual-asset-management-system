@@ -7,6 +7,7 @@ import React from "react";
 import Box from "@cloudscape-design/components/box";
 import Icon from "@cloudscape-design/components/icon";
 import Popover from "@cloudscape-design/components/popover";
+import { SpokenValue } from "./ScreenReaderText";
 import {
     EM_DASH,
     formatMetricCount,
@@ -116,7 +117,9 @@ export const FileUsageDetails: React.FC<{ metrics?: MetricsById | null }> = ({ m
             <FileUsageList metrics={metrics} />
         </div>
     ) : (
-        <span aria-label="Usage not available" data-testid="file-usage-unavailable">
-            {EM_DASH}
-        </span>
+        <SpokenValue
+            testId="file-usage-unavailable"
+            visible={EM_DASH}
+            spoken="Usage not available"
+        />
     );

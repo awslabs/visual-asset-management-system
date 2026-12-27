@@ -6,6 +6,8 @@
 import React from "react";
 import ToggleButton from "@cloudscape-design/components/toggle-button";
 import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import { SpokenValue } from "./ScreenReaderText";
 import { useToast } from "../../features/orchestration/components/ToastProvider";
 import Synonyms from "../../synonyms";
 import { formatMetricCount, metricCount, METRIC_FAVORITES } from "./usageMetricsView";
@@ -32,34 +34,46 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
         if (refusal) toast.error("Favorite not changed", { description: refusal });
     };
 
+    const unknown = usage.isFavorite === null;
+    const label = unknown
+        ? `Your favorite state for ${name} is not known`
+        : usage.isFavorite
+        ? `Remove ${name} from your favorites`
+        : `Add ${name} to your favorites`;
+
     return (
         <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
             <ToggleButton
                 variant="icon"
                 iconName="star"
                 pressedIconName="star-filled"
-                pressed={usage.isFavorite}
-                disabled={usage.loading || usage.favoriteBusy}
+                pressed={usage.isFavorite === true}
+                disabled={usage.loading || usage.favoriteBusy || unknown}
                 onChange={onChange}
-                ariaLabel={
-                    usage.isFavorite
-                        ? `Remove ${name} from your favorites`
-                        : `Add ${name} to your favorites`
-                }
+                ariaLabel={label}
                 data-testid="favorite-star"
             />
             <Box variant="small" color="text-body-secondary">
-                <span
-                    aria-label={
+                <SpokenValue
+                    testId="favorite-count"
+                    visible={formatMetricCount(count)}
+                    spoken={
                         count === null
                             ? "Favorite count not available"
                             : `${count} ${count === 1 ? "favorite" : "favorites"}`
                     }
-                    data-testid="favorite-count"
-                >
-                    {formatMetricCount(count)}
-                </span>
+                />
             </Box>
+            {unknown && !usage.loading && (
+                <Button
+                    variant="inline-link"
+                    onClick={usage.retry}
+                    ariaLabel={`Retry reading your favorite state for ${name}`}
+                    data-testid="favorite-retry"
+                >
+                    Retry
+                </Button>
+            )}
         </span>
     );
 };

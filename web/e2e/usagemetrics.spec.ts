@@ -178,7 +178,7 @@ test.describe("Usage metrics: asset details", () => {
         await expect(button).toHaveAttribute("aria-pressed", "false");
         await button.click();
         await expect(star(page)).toHaveAttribute("aria-pressed", "true");
-        await expect(page.getByLabel("5 favorites")).toBeVisible();
+        await expect(page.getByText("5 favorites")).toBeVisible();
         expect(calls.favoritePuts).toBe(1);
         await star(page).click();
         await expect(star(page)).toHaveAttribute("aria-pressed", "false");

@@ -7,6 +7,7 @@ import React from "react";
 import Box from "@cloudscape-design/components/box";
 import Spinner from "@cloudscape-design/components/spinner";
 import Synonyms from "../../synonyms";
+import { SpokenValue } from "./ScreenReaderText";
 import {
     EM_DASH,
     formatMetricCount,
@@ -100,7 +101,7 @@ export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage })
                         <Box variant="awsui-key-label">{row.label}</Box>
                         <div>
                             {row.value === EM_DASH ? (
-                                <span aria-label="none recorded">{row.value}</span>
+                                <SpokenValue visible={row.value} spoken="none recorded" />
                             ) : (
                                 row.value
                             )}

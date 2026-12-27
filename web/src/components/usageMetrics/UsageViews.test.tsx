@@ -63,7 +63,8 @@ describe("database list definition", () => {
         const def = createDatabaseListDefinition({ items, showUsageMetrics: true });
         const [row] = withDatabaseUsageFields([{ databaseId: "d", metrics: null } as any]);
         cell(def, "usageDownloads", row);
-        expect(screen.getByLabelText("Usage not available")).toHaveTextContent("\u2014");
+        expect(screen.getByText("Usage not available")).toBeInTheDocument();
+        expect(screen.getByText("\u2014")).toHaveAttribute("aria-hidden", "true");
         expect(screen.queryByText("0")).toBeNull();
     });
 
@@ -109,7 +110,7 @@ describe("file usage", () => {
 
     it("shows a dash when no counters were returned for the selected file", () => {
         render(<FileUsageDetails metrics={null} />);
-        expect(screen.getByLabelText("Usage not available")).toBeInTheDocument();
+        expect(screen.getByText("Usage not available")).toBeInTheDocument();
     });
 });
 
