@@ -257,26 +257,67 @@ class TestRedeliveryDoesNotCountTwice:
         assert _item(table, "D#db1", "#D")["dlCount"] == 2
         assert _item(table, "A#db1#bad-asset", "#A")["dlCount"] == 1
 
+    @staticmethod
+    def _late_batch(real, last_only_error):
+        """The combined write loses its condition (a late batch); the last-only writes then fail."""
+        def call(**kwargs):
+            if "ConditionExpression" in kwargs and "ADD" in kwargs["UpdateExpression"]:
+                raise _client_error("ConditionalCheckFailedException")
+            if "ConditionExpression" in kwargs:
+                raise last_only_error
+            return real(**kwargs)
+        return call
+
     def test_a_failed_last_actor_write_does_not_fail_the_record(self, table):
-        is_last = lambda kw: "ConditionExpression" in kw  # noqa: E731
-        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_last, 99)):
+        call = self._late_batch(agg.dynamodb.update_item, _client_error())
+        with patch.object(agg.dynamodb, "update_item", side_effect=call):
             result = _call(_record("m1", _event("e1")))
         assert result == {"batchItemFailures": []}
         assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
 
     def test_a_non_client_error_in_the_last_actor_write_does_not_fail_the_record(self, table):
-        real = agg.dynamodb.update_item
-
-        def call(**kwargs):
-            if "ConditionExpression" in kwargs:
-                raise RuntimeError("connection reset")
-            return real(**kwargs)
-
+        call = self._late_batch(agg.dynamodb.update_item, RuntimeError("connection reset"))
         with patch.object(agg.dynamodb, "update_item", side_effect=call):
             result = _call(_record("m1", _event("e1")))
         assert result == {"batchItemFailures": []}
         assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
         assert _item(table, "D#db1", "#D")["dlCount"] == 1
+
+    def test_a_failed_combined_write_fails_the_record_and_wrote_nothing(self, table):
+        is_combined = lambda kw: "ConditionExpression" in kw and "ADD" in kw["UpdateExpression"]  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_combined, 99)):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+        assert _item(table, "A#db1#ast1", "#A") is None
+        assert _call(_record("m1", _event("e1"))) == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+
+@pytest.mark.unit
+class TestCallsPerKey:
+    """Perf D1: a key costs one UpdateItem in the usual case."""
+
+    def test_each_file_key_takes_one_call_for_counter_and_last_actor(self, table):
+        calls = []
+        real = agg.dynamodb.update_item
+
+        def spy(**kwargs):
+            calls.append(kwargs["UpdateExpression"])
+            return real(**kwargs)
+
+        paths = [f"/f{i}.glb" for i in range(10)]
+        with patch.object(agg.dynamodb, "update_item", side_effect=spy):
+            _call(*[_record(f"m{i}", _event(f"e{i}", paths=paths)) for i in range(20)])
+        # 1 asset + 1 database + 10 file keys, one call each.
+        assert len(calls) == 12
+        assert all("ADD" in c and "SET" in c for c in calls)
+
+    def test_a_late_batch_still_counts_but_does_not_move_last_backwards(self, table):
+        _call(_record("m1", _event("e1", time="2026-12-25T10:05:00.000Z", user="newer")))
+        _call(_record("m2", _event("e2", time="2026-12-25T10:00:00.000Z", user="older")))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["dlCount"] == 2
+        assert asset["lastDlBy"] == "newer"
 
 
 @pytest.mark.unit
