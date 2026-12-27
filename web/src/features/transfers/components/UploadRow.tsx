@@ -167,14 +167,7 @@ const UploadRow: React.FC<{
           )
         : "";
     const caption = remote
-        ? [
-              PANEL_COPY.fileCount(remote.fileCount),
-              formatBytes(remote.totalBytes),
-              PANEL_COPY.remote.filesSent(remote.filesDone, remote.fileCount),
-              expiry,
-          ]
-              .filter(Boolean)
-              .join(" · ")
+        ? [PANEL_COPY.fileCount(remote.fileCount), formatBytes(remote.totalBytes)].join(" · ")
         : terminal
         ? `${formatBytes(total)} · ${PANEL_COPY.fileCount(item.files.length)}`
         : `${formatBytes(done)} of ${formatBytes(total)} · ${PANEL_COPY.fileCount(
@@ -227,7 +220,13 @@ const UploadRow: React.FC<{
             stateLabel={remote ? PANEL_COPY.remote.label : STATE_COPY[item.state].label}
             stateDetail={
                 remote && !item.message
-                    ? PANEL_COPY.remote.detail
+                    ? [
+                          PANEL_COPY.remote.detail,
+                          `${PANEL_COPY.remote.filesSent(remote.filesDone, remote.fileCount)}.`,
+                          expiry ? `${expiry}.` : "",
+                      ]
+                          .filter(Boolean)
+                          .join(" ")
                     : saved.available && !item.message
                     ? HANDLE_COPY.detail
                     : detailFor(item)
