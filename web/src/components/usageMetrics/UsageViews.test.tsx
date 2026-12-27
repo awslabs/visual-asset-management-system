@@ -1,0 +1,124 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Where usage shows (#3103): the database list columns (a dash for unreadable metrics, never zero;
+ * three columns by default, the rest in the preferences), the per-file popover and the details
+ * panel block, and the asset details pane with the switch on and off.
+ */
+
+import React from "react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createDatabaseListDefinition } from "../list/list-definitions/DatabaseListDefinition";
+import { FileUsageDetails, FileUsagePopover, fileUsageRows } from "./FileUsage";
+import { usageMetricsEnabled, withDatabaseUsageFields } from "./usageMetricsView";
+import { appCache } from "../../services/appCache";
+
+const METRICS = {
+    dl: { count: 7, lastAt: "2026-12-26T10:00:00.000Z" },
+    dlViewer: { count: 2, lastAt: "2026-12-27T10:00:00.000Z" },
+    ul: { count: 1, lastAt: "2026-12-20T08:00:00.000Z" },
+    wf: { count: 0 },
+    fav: { count: 4 },
+};
+
+describe("database list definition", () => {
+    const items = [{ databaseId: "d" }];
+    it("has no usage column with the switch off", () => {
+        const def = createDatabaseListDefinition({ items });
+        expect(def.visibleColumns.some((c: string) => c.startsWith("usage"))).toBe(false);
+    });
+
+    it("shows downloads, uploads and favorites by default, the rest in the preferences", () => {
+        const def = createDatabaseListDefinition({ items, showUsageMetrics: true });
+        const shown = def.visibleColumns.filter(
+            (c: string) => !(def.hiddenColumns || []).includes(c)
+        );
+        expect(shown).toEqual(
+            expect.arrayContaining(["usageDownloads", "usageUploads", "usageFavorites"])
+        );
+        expect(def.hiddenColumns || []).toEqual(
+            expect.arrayContaining([
+                "usageViewerDownloads",
+                "usageLastDownload",
+                "usageLastViewed",
+                "usageLastUpload",
+            ])
+        );
+        expect(shown).not.toContain("usageViewerDownloads");
+        const labels = def.columnDefinitions.map((c: any) => c.header);
+        expect(labels).toEqual(expect.arrayContaining(["Last viewed", "Viewer downloads"]));
+    });
+
+    const cell = (def: any, id: string, row: any) => {
+        const column = def.columnDefinitions.find((c: any) => c.id === id);
+        const Cell = column.CellWrapper;
+        render(<Cell item={row}>{row[id]}</Cell>);
+    };
+
+    it("shows a dash with an accessible label for a database whose metrics are null", () => {
+        const def = createDatabaseListDefinition({ items, showUsageMetrics: true });
+        const [row] = withDatabaseUsageFields([{ databaseId: "d", metrics: null } as any]);
+        cell(def, "usageDownloads", row);
+        expect(screen.getByLabelText("Usage not available")).toHaveTextContent("\u2014");
+        expect(screen.queryByText("0")).toBeNull();
+    });
+
+    it("shows a real zero as 0 and the counts of a readable database", () => {
+        const def = createDatabaseListDefinition({ items, showUsageMetrics: true });
+        const [row] = withDatabaseUsageFields([
+            { databaseId: "d", metrics: { dl: { count: 0 }, fav: { count: 4 } } } as any,
+        ]);
+        cell(def, "usageDownloads", row);
+        expect(screen.getByText("0")).toBeInTheDocument();
+    });
+});
+
+describe("file usage", () => {
+    it("lists the four rows, with the actor only when sent", () => {
+        const rows = fileUsageRows({
+            ...METRICS,
+            dl: { ...METRICS.dl, lastBy: "alice" },
+        } as any);
+        expect(rows.map((r) => r.label)).toEqual([
+            "Downloads",
+            "Viewer downloads",
+            "Last download",
+            "Last viewed",
+        ]);
+        expect(rows[2].by).toBe("alice");
+        expect(rows[3].by).toBeNull();
+    });
+
+    it("opens a keyboard-reachable popover without selecting the row", async () => {
+        const onRowClick = jest.fn();
+        render(
+            <div onClick={onRowClick}>
+                <FileUsagePopover fileName="pump.glb" metrics={METRICS as any} />
+            </div>
+        );
+        const button = screen.getByRole("button", { name: "Usage of pump.glb" });
+        button.focus();
+        await userEvent.keyboard("{Enter}");
+        await waitFor(() => expect(screen.getByText("Viewer downloads")).toBeInTheDocument());
+        expect(onRowClick).not.toHaveBeenCalled();
+    });
+
+    it("shows a dash when no counters were returned for the selected file", () => {
+        render(<FileUsageDetails metrics={null} />);
+        expect(screen.getByLabelText("Usage not available")).toBeInTheDocument();
+    });
+});
+
+describe("the config switch", () => {
+    afterEach(() => localStorage.clear());
+    it("reads the app cache", () => {
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        expect(usageMetricsEnabled()).toBe(true);
+        appCache.setItem("config", { featuresEnabled: [] });
+        expect(usageMetricsEnabled()).toBe(false);
+    });
+});

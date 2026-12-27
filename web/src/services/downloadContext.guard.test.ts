@@ -78,6 +78,18 @@ describe("every call to the download API names a downloadContext", () => {
         expect(offenders).toEqual([]);
     });
 
+    it("gives every buildFileStreamUrl call a downloadContext", () => {
+        const offenders: string[] = [];
+        for (const { rel, source } of FILES) {
+            if (rel === path.join("services", "downloadContext.ts")) continue;
+            for (const match of source.matchAll(/\bbuildFileStreamUrl\(/g)) {
+                const argument = argumentText(source, match.index! + match[0].length - 1);
+                if (!/\bdownloadContext\b/.test(argument)) offenders.push(rel);
+            }
+        }
+        expect(offenders).toEqual([]);
+    });
+
     it("builds the download route only in the two service files, with the context body", () => {
         const offenders: string[] = [];
         for (const { rel, source } of FILES) {

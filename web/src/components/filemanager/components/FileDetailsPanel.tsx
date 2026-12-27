@@ -1,4 +1,6 @@
 import React, { useContext, useState, useEffect, useRef, useMemo } from "react";
+import { FileUsageDetails } from "../../usageMetrics/FileUsage";
+import { usageMetricsEnabled } from "../../usageMetrics/usageMetricsView";
 import {
     Alert,
     Box,
@@ -1806,6 +1808,19 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 </div>
                             </div>
                         )}
+
+                        {/* Usage counters: shown only with the USAGEMETRICS switch on and a file
+                            the API returned counters for (none for a folder or an archived asset). */}
+                        {!isFolder &&
+                            usageMetricsEnabled() &&
+                            selectedItem.metrics !== undefined && (
+                                <div className="file-info-item">
+                                    <div className="file-info-label">Usage:</div>
+                                    <div className="file-info-value">
+                                        <FileUsageDetails metrics={selectedItem.metrics} />
+                                    </div>
+                                </div>
+                            )}
 
                         {selectedItem.dateCreatedCurrentVersion && (
                             <div className="file-info-item">

@@ -37,6 +37,10 @@ import {
     complianceStateIndicator,
 } from "../compliance/complianceStateBadge";
 import PreviewModal from "../filemanager/components/PreviewModal";
+import { usageMetricsEnabled } from "../usageMetrics/usageMetricsView";
+import { useAssetUsage } from "../usageMetrics/useAssetUsage";
+import FavoriteStarButton from "../usageMetrics/FavoriteStarButton";
+import AssetUsagePanel from "../usageMetrics/AssetUsagePanel";
 import { downloadRefusalReason } from "../../visualizerPlugin/core/streamFailure";
 import BellIcon from "../../resources/img/bellIcon.svg";
 import { useStatusMessage } from "../common/StatusMessage";
@@ -125,6 +129,11 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
     const { showMessage } = useStatusMessage();
     const [subscribed, setSubscribed] = useState<boolean>(false);
     const [isSubscribing, setIsSubscribing] = useState<boolean>(false);
+    // Usage counts and the favorite star: only when the deployment lists the USAGEMETRICS switch, and
+    // not for an archived asset (the API has no live counters for it). With it off nothing is
+    // requested and nothing renders.
+    const usageOn = usageMetricsEnabled() && !isArchived;
+    const usage = useAssetUsage(databaseId, assetId, usageOn);
 
     // The route listing also carries the signed-in user ID the API read it for. Each subscription
     // route acts for that user only, so the toggle names it and nothing the browser stored.
@@ -398,6 +407,12 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                 </SpaceBetween>
                             ) : (
                                 <SpaceBetween direction="horizontal" size="xs">
+                                    {usageOn && asset && recordIsRouteAsset && (
+                                        <FavoriteStarButton
+                                            usage={usage}
+                                            assetName={asset?.assetName || ""}
+                                        />
+                                    )}
                                     <Button
                                         onClick={onOpenDeleteModal}
                                         disabled={!!deleteDisabledReason}
@@ -753,6 +768,11 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                             </Grid>
                         </div>
                     </div>
+                    {usageOn && asset && recordIsRouteAsset && (
+                        <div style={{ marginTop: "8px" }}>
+                            <AssetUsagePanel usage={usage} />
+                        </div>
+                    )}
                 </div>
             </Container>
 

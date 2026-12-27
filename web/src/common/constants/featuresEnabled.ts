@@ -13,6 +13,9 @@ export const featuresEnabled = {
     // Audit Log Search (the /audit API, page, CLI commands and MCP tools); present unless
     // app.auditLogging.search.enabled is false (off in the EU Sovereign template)
     AUDITLOGSEARCH: "AUDITLOGSEARCH",
+    // Usage metrics and favorites (download, viewer, upload, workflow and favorite counts, the favorite
+    // star); present unless app.usageMetrics.enabled is false. The API still enforces every call.
+    USAGEMETRICS: "USAGEMETRICS",
 };
 
 /**

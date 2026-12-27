@@ -110,7 +110,12 @@ test.describe("Databases list — width, navigation open", () => {
                 // page overflow above is asserted.
                 const hasMapColumn =
                     (await page.getByRole("columnheader", { name: /^Map\b/ }).count()) > 0;
-                if (!hasMapColumn) {
+                // With Usage metrics on (#3103) the list adds Downloads, Uploads and Favorites
+                // beside the seven; the page must still not widen, and the table is held to its box
+                // only on a deployment with the switch off.
+                const hasUsageColumns =
+                    (await page.getByRole("columnheader", { name: /^Downloads/ }).count()) > 0;
+                if (!hasMapColumn && !hasUsageColumns) {
                     expect(await tableOverflowX(page), "table wider than its container").toBe(0);
                 }
             });

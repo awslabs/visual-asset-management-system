@@ -8,6 +8,8 @@ import {
 } from "../types/FileManagerTypes";
 import Synonyms from "../../../synonyms";
 import { useAssetArchived } from "../../../context/ArchivedAssetContext";
+import { FileUsagePopover } from "../../usageMetrics/FileUsage";
+import { usageMetricsEnabled } from "../../usageMetrics/usageMetricsView";
 import "./FileTreeView.css";
 
 // Create a context that will be overridden by the main component
@@ -91,6 +93,9 @@ function TreeItem({ item }: TreeItemProps) {
                     )}
                     {!isFolder && item.primaryType && (
                         <span className="folder-count">({item.primaryType})</span>
+                    )}
+                    {!isFolder && item.metrics && usageMetricsEnabled() && (
+                        <FileUsagePopover fileName={item.displayName} metrics={item.metrics} />
                     )}
                     {item.isPermanentlyDeleted && (
                         <span className="deleted-icon" title="Permanently Deleted">

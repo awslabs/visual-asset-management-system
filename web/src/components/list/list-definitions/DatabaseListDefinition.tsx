@@ -9,6 +9,12 @@ import { Link, StatusIndicator } from "@cloudscape-design/components";
 import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
+import {
+    EM_DASH,
+    USAGE_UNAVAILABLE_LABEL,
+    formatMetricCount,
+    formatMetricDate,
+} from "../../usageMetrics/usageMetricsView";
 
 /**
  * Creates a DatabaseListDefinition with optional callbacks and map thumbnail support.
@@ -25,12 +31,44 @@ import Synonyms from "../../../synonyms";
  *   name links to: the database's assets (the default), its compliance page, or no link; a
  *   function decides it per row
  * @param {Array} options.items - The rows, read when showMetadata is a function
+ * @param {boolean} options.showUsageMetrics - Add the usage columns (downloads, uploads, favorites
+ *   shown by default; viewer downloads and the last-activity dates offered in the column
+ *   preferences). A row without `metrics` shows a dash, never zero.
  */
 // Bucket names, prefixes and extension lists are long single tokens; wrapping alone cannot break
 // them, so the table would still be wider than a laptop-width page.
 const BreakAnywhere = (props: any) => (
     <span style={{ overflowWrap: "anywhere" }}>{props.children}</span>
 );
+
+const USAGE_COLUMN_IDS = [
+    "usageDownloads",
+    "usageUploads",
+    "usageFavorites",
+    "usageViewerDownloads",
+    "usageLastDownload",
+    "usageLastViewed",
+    "usageLastUpload",
+];
+// Downloads, uploads and favorites are on by default; the rest are in the column preferences.
+const USAGE_HIDDEN_COLUMN_IDS = USAGE_COLUMN_IDS.slice(3);
+
+/** A usage count; a row whose metrics could not be read shows a dash, never zero. */
+const UsageCount = ({ value }: { value: number | null | undefined }) =>
+    value === null || value === undefined ? (
+        <span aria-label={USAGE_UNAVAILABLE_LABEL}>{EM_DASH}</span>
+    ) : (
+        <>{formatMetricCount(value)}</>
+    );
+
+const UsageDate = ({ value, item }: { value: string | null | undefined; item: any }) =>
+    item?.metrics === null || item?.metrics === undefined ? (
+        <span aria-label={USAGE_UNAVAILABLE_LABEL}>{EM_DASH}</span>
+    ) : value ? (
+        <>{formatMetricDate(value)}</>
+    ) : (
+        <span aria-label="none recorded">{EM_DASH}</span>
+    );
 
 export const createDatabaseListDefinition = (options: any = {}) => {
     const {
@@ -42,6 +80,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         showMetadata = true,
         nameLinkTarget = "assets",
         items = [],
+        showUsageMetrics = false,
     } = options;
     const perRow = (value: any, item: any) => (typeof value === "function" ? value(item) : value);
     const showMetadataColumn =
@@ -133,6 +172,38 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         }),
     ];
 
+    if (showUsageMetrics) {
+        const countColumn = (id: string, header: string) =>
+            new ColumnDefinition({
+                id,
+                header,
+                cellWrapper: (props: any) => <UsageCount value={props.item?.[id]} />,
+                sortingField: id,
+            });
+        const dateColumn = (id: string, header: string) =>
+            new ColumnDefinition({
+                id,
+                header,
+                cellWrapper: (props: any) => (
+                    <UsageDate value={props.item?.[id]} item={props.item} />
+                ),
+                sortingField: id,
+            });
+        // After the asset count, before the metadata link.
+        columnDefinitions.splice(
+            3,
+            0,
+            countColumn("usageDownloads", "Downloads"),
+            countColumn("usageUploads", "Uploads"),
+            countColumn("usageFavorites", "Favorites"),
+            countColumn("usageViewerDownloads", "Viewer downloads"),
+            dateColumn("usageLastDownload", "Last download"),
+            // The last time a viewer pulled one of the database's files.
+            dateColumn("usageLastViewed", "Last viewed"),
+            dateColumn("usageLastUpload", "Last upload")
+        );
+    }
+
     // Add map thumbnail column when enabled
     if (showMapThumbnails && MapThumbnailComponent && mapStyleUrl) {
         columnDefinitions.splice(
@@ -210,6 +281,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         "databaseId",
         "description",
         "assetCount",
+        ...(showUsageMetrics ? USAGE_COLUMN_IDS : []),
         ...(showMetadataColumn ? ["metadata"] : []),
         "restrictMetadataOutsideSchemas",
         "restrictFileUploadsToExtensions",
@@ -233,7 +305,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         wrapLines: true,
         // Eight columns do not fit a 1280 px page beside the navigation. The prefix is set once at
         // create time and the bucket name already says where files live, so it starts hidden.
-        hiddenColumns: ["baseAssetsPrefix"],
+        hiddenColumns: ["baseAssetsPrefix", ...(showUsageMetrics ? USAGE_HIDDEN_COLUMN_IDS : [])],
     });
 };
 

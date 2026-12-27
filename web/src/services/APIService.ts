@@ -444,9 +444,19 @@ export const createUpdateElements = async ({ pluralName, config }: any) => {
  * Returns array of all databases the current user can access, or false if error.
  * @returns {Promise<boolean|{message}|any>}
  */
-export const fetchAllDatabases = async () => {
+export const fetchAllDatabases = async (
+    options: { includeMetrics?: boolean } = {}
+): Promise<any> => {
+    // includeMetrics adds each database's usage counters (`metrics`, null when unreadable). It is
+    // sent only when asked, so every other caller's request is unchanged.
+    const metricsQuery: Record<string, string> = options?.includeMetrics
+        ? { includeMetrics: "true" }
+        : {};
     try {
-        let response = await apiClient.get("database", {});
+        let response = await apiClient.get(
+            "database",
+            options?.includeMetrics ? { queryStringParameters: metricsQuery } : {}
+        );
 
         // If response is directly an array, return it
         if (Array.isArray(response)) {
@@ -456,7 +466,7 @@ export const fetchAllDatabases = async () => {
         // If response has Items property, process it
         let items: any[] = [];
         const init: { queryStringParameters: Record<string, any> } = {
-            queryStringParameters: { startingToken: null },
+            queryStringParameters: { startingToken: null, ...metricsQuery },
         };
 
         if (response && response.Items) {
@@ -2319,6 +2329,7 @@ export const fetchAssetS3FilesPage = async ({
     assetVersionId = null,
     prefix = null,
     showArchived = false,
+    includeMetrics = false,
 }: any) => {
     try {
         if (!databaseId || !assetId) {
@@ -2356,6 +2367,11 @@ export const fetchAssetS3FilesPage = async ({
         // An archived asset is only found when asked for; a live asset's listing is unchanged.
         if (showArchived) {
             queryParams.showArchived = "true";
+        }
+
+        // Each file's usage counters (one batched read per page); sent only when asked for.
+        if (includeMetrics) {
+            queryParams.includeMetrics = "true";
         }
 
         const response = await apiClient.get(`database/${databaseId}/assets/${assetId}/listFiles`, {
@@ -2428,6 +2444,7 @@ export async function* fetchAssetS3FilesStreaming({
     pageSize,
     assetVersionId = null,
     showArchived = false,
+    includeMetrics = false,
 }: {
     databaseId: string;
     assetId: string;
@@ -2436,6 +2453,7 @@ export async function* fetchAssetS3FilesStreaming({
     pageSize?: any;
     assetVersionId?: string | null | undefined;
     showArchived?: boolean;
+    includeMetrics?: boolean;
 }) {
     let nextToken = null;
     let pageNumber = 0;
@@ -2451,6 +2469,7 @@ export async function* fetchAssetS3FilesStreaming({
             pageSize,
             assetVersionId,
             showArchived,
+            includeMetrics,
         });
 
         if (!result.success) {
