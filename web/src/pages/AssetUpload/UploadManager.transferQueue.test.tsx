@@ -11,7 +11,7 @@
  */
 
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import UploadManager from "./UploadManager";
 import AssetUploadService from "../../services/AssetUploadService";
 import { handOverToQueue } from "../../transfers/handover";
@@ -26,6 +26,10 @@ jest.mock("../../services/AssetUploadService", () => ({
     },
 }));
 jest.mock("../../transfers/handover", () => ({ handOverToQueue: jest.fn() }));
+let mockItems: any[] = [];
+jest.mock("../../transfers", () => ({
+    useTransferSnapshot: () => ({ items: mockItems }),
+}));
 jest.mock("./hooks/useAssetOperations", () => ({
     useAssetOperations: () => ({
         createAsset: jest.fn(),
@@ -67,7 +71,10 @@ function mount(fileItems: any[]) {
 }
 
 describe("UploadManager transfer step", () => {
-    beforeEach(() => jest.clearAllMocks());
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockItems = [];
+    });
 
     it("hands the files to the queue and skips the direct upload", async () => {
         handOver.mockResolvedValue({ kind: "queued", id: "t1" });
@@ -114,5 +121,69 @@ describe("UploadManager transfer step", () => {
         const direct = service.initializeUpload.mock.calls[0][0];
         expect(direct.uploadType).toBe("assetPreview");
         expect(direct.files.map((f: any) => f.relativeKey)).toEqual(["preview.png"]);
+    });
+});
+
+describe("UploadManager steps while the queue holds the upload (S3-10)", () => {
+    const queuedItem = (state: string, doneFiles: number) => ({
+        id: "t1",
+        state,
+        files: [
+            {
+                relativeKey: "a.bin",
+                sizeBytes: 100,
+                state: doneFiles > 0 ? "done" : "uploading",
+                bytesDone: doneFiles > 0 ? 100 : 25,
+            },
+            {
+                relativeKey: "b.bin",
+                sizeBytes: 100,
+                state: doneFiles > 1 ? "done" : "uploading",
+                bytesDone: doneFiles > 1 ? 100 : 25,
+            },
+        ],
+    });
+
+    async function mountQueued() {
+        handOver.mockResolvedValue({ kind: "queued", id: "t1" });
+        const done = mount([fileItem(0, "a.bin"), fileItem(1, "b.bin")]);
+        await waitFor(() => expect(done).toHaveBeenCalled());
+    }
+
+    it("shows Handed to the Transfers queue with a live count, never 0/0 parts or Completed", async () => {
+        mockItems = [queuedItem("active", 1)];
+        await mountQueued();
+        const step = await screen.findByTestId("queued-transfer-step");
+        expect(step.textContent).toContain("Handed to the Transfers queue");
+        expect(step.textContent).toContain("1 of 2 files complete");
+        expect(step.textContent).toContain("Transfers in the top bar");
+        expect(screen.queryByText(/parts completed/)).toBeNull();
+        expect(screen.queryByText("Upload Initialization")).toBeNull();
+        expect(screen.queryByText("Upload Completion")).toBeNull();
+        expect(screen.queryByText("Completed")).toBeNull();
+    });
+
+    it("says Completed only when the queue's upload succeeded", async () => {
+        mockItems = [queuedItem("succeeded", 2)];
+        await mountQueued();
+        const step = await screen.findByTestId("queued-transfer-step");
+        expect(step.textContent).toContain("Completed");
+        expect(step.textContent).toContain("2 of 2 files complete");
+    });
+
+    it("names a failed or expired upload instead of a Completed mark", async () => {
+        mockItems = [queuedItem("failed", 0)];
+        await mountQueued();
+        expect((await screen.findByTestId("queued-transfer-step")).textContent).toContain(
+            "Needs attention in Transfers"
+        );
+    });
+
+    it("keeps the step readable when the user has dismissed the row", async () => {
+        mockItems = [];
+        await mountQueued();
+        const step = await screen.findByTestId("queued-transfer-step");
+        expect(step.textContent).toContain("Handed to the Transfers queue");
+        expect(step.textContent).toContain("0 of 2 files complete");
     });
 });
