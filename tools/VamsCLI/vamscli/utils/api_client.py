@@ -502,7 +502,7 @@ from .exceptions import (
 from .exceptions import GlobalInfrastructureError, InvalidRequestPathError
 from .exceptions import (
     UploadSessionError, UploadSessionsUnavailableError, UploadSessionNotFoundError,
-    UploadSessionExpiredError, UploadSessionConflictError, UploadSessionNetworkError,
+    UploadSessionExpiredError, UploadSessionConflictError, UploadSessionBusyError, UploadSessionNetworkError,
 )
 from ..constants import (
     API_UPLOAD_SESSIONS, API_UPLOAD_SESSION, API_UPLOAD_SESSION_FILES, API_UPLOAD_SESSION_FILE_PART_URLS,
@@ -1711,6 +1711,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return UploadSessionExpiredError(
                 "The upload session has expired and its uploaded parts were removed. Upload the files again.",
                 **args)
+        if status == 409 and code == 'SESSION_COMPLETING':
+            return UploadSessionBusyError(
+                "The upload is being finalised; try again in a minute.", **args)
         if status == 409:
             return UploadSessionConflictError(f"Failed to {action}: {message}", **args)
         if status == 400:

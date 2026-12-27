@@ -49,6 +49,15 @@ _FIELDS = {
 }
 
 
+def _masked(text: Optional[str]) -> Optional[str]:
+    """Failure text for a record: URL query strings and ``X-Amz-`` values masked (the function every
+    printed failure reason goes through) and cut to 300 characters. None when there is nothing to keep."""
+    if not text:
+        return None
+    from .upload_manager import _failure_reason  # lazy: upload_manager is the heavier module
+    return _failure_reason(text)[:300] or None
+
+
 def valid_session_id(session_id: Any) -> bool:
     """True for a lowercase UUID, the only shape a session id has and the only one used in a path."""
     return isinstance(session_id, str) and bool(_SESSION_ID_RE.match(session_id))
@@ -202,10 +211,10 @@ class UploadJournal:
 
     def record_file_state(self, file_id: str, relative_key: str, state: str, error: Optional[str] = None) -> None:
         self.append(RECORD_FILE_STATE, {"file_id": file_id, "relative_key": relative_key, "state": state,
-                                        "error": (error or "")[:300] or None})
+                                        "error": _masked(error)})
 
     def record_interrupted(self, failure_class: Optional[str], message: str = "") -> None:
-        self.append(RECORD_INTERRUPTED, {"failure_class": failure_class, "message": message[:300] or None})
+        self.append(RECORD_INTERRUPTED, {"failure_class": failure_class, "message": _masked(message)})
 
     def record_final(self, status: str) -> None:
         self.append(RECORD_FINAL, {"status": status})
@@ -288,6 +297,82 @@ class UploadJournal:
             path.unlink()
         except OSError:
             pass
+
+
+LOCK_STALE_SECONDS = 24 * 3600
+
+
+def _process_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        return True  # cannot tell cheaply: the age limit frees a lock left by a dead process
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+class SessionLock:
+    """An advisory lock so two vamscli processes do not drive one session at once (``<id>.lock`` beside
+    the journal, holding the process id). A lock whose process is gone, or that is older than a day, is
+    taken over. The server's part list stays authoritative, so the lock only avoids duplicate transfers."""
+
+    def __init__(self, profile_dir: Path, session_id: str):
+        if not valid_session_id(session_id):
+            raise UploadJournalError("The upload session id is not a valid identifier.")
+        directory = journal_directory(profile_dir)
+        directory.mkdir(parents=True, exist_ok=True, mode=OWNER_ONLY_DIR_MODE)
+        self.path = directory / f"{session_id}.lock"
+        self._held = False
+
+    def acquire(self) -> "SessionLock":
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        for _attempt in range(2):
+            try:
+                fd = os.open(self.path, flags, OWNER_ONLY_FILE_MODE)
+            except FileExistsError:
+                if self._stale():
+                    try:
+                        self.path.unlink()
+                    except OSError:
+                        pass
+                    continue
+                raise UploadJournalError(
+                    "Another vamscli process is already working on this upload session. Wait for it to "
+                    "finish, or stop it and run the command again.")
+            try:
+                os.write(fd, str(os.getpid()).encode("ascii"))
+            finally:
+                os.close(fd)
+            self._held = True
+            return self
+        raise UploadJournalError("The upload session is locked by another vamscli process.")
+
+    def _stale(self) -> bool:
+        try:
+            age = time.time() - self.path.stat().st_mtime
+            pid = int(self.path.read_text().strip() or "0")
+        except (OSError, ValueError):
+            return True
+        return age > LOCK_STALE_SECONDS or not _process_alive(pid)
+
+    def release(self) -> None:
+        if self._held:
+            self._held = False
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *exc):
+        self.release()
 
 
 def check_binding(state: JournalState, profile: str, user: Optional[str], api_base: str) -> None:

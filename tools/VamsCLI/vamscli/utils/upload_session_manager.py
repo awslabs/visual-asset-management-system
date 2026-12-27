@@ -52,7 +52,7 @@ from .exceptions import (
 from .file_processor import FileInfo, format_file_size
 from .logging import log_debug, log_warning
 from .upload_journal import (
-    UploadJournal, JournalState, check_binding, resolve_local_path,
+    SessionLock, UploadJournal, JournalState, check_binding, resolve_local_path,
 )
 from .upload_manager import _failed_file_errors, _failure_reason, _s3_error_field
 
@@ -325,6 +325,8 @@ class SessionUploader:
         self._network_failures = 0
         self._part_checksums: Dict[Tuple[str, int], str] = {}
         self.restarted_session_id: Optional[str] = None
+        self._note: Optional[str] = None
+        self._adopted = False
 
     # ------------------------------------------------------------------ public entry points
 
@@ -336,7 +338,17 @@ class SessionUploader:
 
     def resume(self, state: JournalState, root: Optional[Path] = None) -> Dict[str, Any]:
         """Resume the session a journal describes."""
-        return asyncio.run(self._guarded(self._resume(state, Path(root) if root else None)))
+        with SessionLock(self.profile_dir, state.session_id):
+            return asyncio.run(self._guarded(self._resume(state, Path(root) if root else None)))
+
+    def adopt(self, session_id: str, root: Path, skip_missing: bool = False,
+              expected: Optional[Tuple[str, str]] = None) -> Dict[str, Any]:
+        """Continue a session this machine has no saved state for (started in the web app, by another
+        device, or by a CLI whose state is gone). The session and its files come from the API, each file
+        is looked for at ``<root>/<relative key>``, and a new local journal is written so a later resume
+        needs no ``--root``."""
+        with SessionLock(self.profile_dir, session_id):
+            return asyncio.run(self._guarded(self._adopt(session_id, Path(root), skip_missing, expected)))
 
     # ------------------------------------------------------------------ plumbing
 
@@ -361,7 +373,8 @@ class SessionUploader:
                              else FAILURE_CLASS_NETWORK if isinstance(error, _NETWORK_GLOBAL_ERRORS) else None)
             self._annotate(error, failure_class, resumable=True)
             self._note_interrupted(failure_class, str(error))
-            self._tell_how_to_resume(failure_class)
+            # The error handler prints the session id and the resume command from the error's fields,
+            # also under --hide-progress.
             raise
         except UploadSessionExpiredError as error:
             self._annotate(error, FAILURE_CLASS_EXPIRED, resumable=False)
@@ -489,16 +502,13 @@ class SessionUploader:
         self.files = {f.key: f for f in built}
         client_request_id = uuid.uuid4().hex
         try:
-            created = await self._call(
-                self.api.create_upload_session, database_id, asset_id,
-                part_size_bytes=self.options.part_size_bytes,
-                checksum_algorithm=self.options.verify_algorithm if self.options.verify else None,
-                client_request_id=client_request_id)
+            created = await self._create_session(database_id, asset_id, client_request_id)
         except (PermissionDeniedError, UploadSessionsUnavailableError, UploadSessionNotFoundError) as error:
             # No session exists yet, so nothing needs saving. The caller may use the one-shot upload.
             raise UploadSessionsRefusedError(
                 "the API refused to create an upload session (HTTP 403 or 404): the role may lack the "
                 "upload session routes, or the deployment has none") from error
+        client_request_id = created.pop("_clientRequestId", client_request_id)
         self.session_id = created["sessionId"]
         self._limits = effective_limits(self._stored_limits(), created.get("limits"))
         self.checksum_algorithm = created.get("checksumAlgorithm") or ""
@@ -518,7 +528,105 @@ class SessionUploader:
         await self._register(built)
         return await self._run(built, {})
 
+    async def _create_session(self, database_id: str, asset_id: str, client_request_id: str) -> Dict[str, Any]:
+        """Create the session. This run's request id is new, so an answer that the id belongs to an older,
+        finished session is safe to retry once with another id; an id used with different options is a
+        clear error."""
+        for attempt in (1, 2):
+            try:
+                created = await self._call(
+                    self.api.create_upload_session, database_id, asset_id,
+                    part_size_bytes=self.options.part_size_bytes,
+                    checksum_algorithm=self.options.verify_algorithm if self.options.verify else None,
+                    client_request_id=client_request_id)
+            except UploadSessionConflictError as error:
+                if error.code == "CLIENT_REQUEST_ID_USED" and attempt == 1:
+                    client_request_id = uuid.uuid4().hex
+                    continue
+                if error.code in ("CLIENT_REQUEST_ID_USED", "CLIENT_REQUEST_ID_CONFLICT"):
+                    raise UploadSessionError(
+                        "The server refused the request id of this upload (it belongs to another upload "
+                        "session). Run the command again.", status_code=409, code=error.code)
+                raise
+            created = dict(created)
+            created["_clientRequestId"] = client_request_id
+            return created
+        raise UploadSessionError("The upload session could not be created.")  # unreachable
+
     # ------------------------------------------------------------------ resume
+
+    async def _adopt(self, session_id: str, root: Path, skip_missing: bool,
+                     expected: Optional[Tuple[str, str]] = None) -> Dict[str, Any]:
+        """Build the journal of a session from the API and the local root, then resume it."""
+        self.session_id = session_id
+        self._adopted = True
+        self._limits = effective_limits(self._stored_limits())
+        validate_part_size(self.options.part_size_bytes, self._limits)
+        head = await self._call(self.api.get_upload_session, session_id)
+        status = head.get("status")
+        if status in ("EXPIRED", "EXPIRING"):
+            raise UploadSessionExpiredError("The upload session has expired and its uploaded parts were removed. "
+                                            "Upload the files again.", status_code=410, code="SESSION_EXPIRED")
+        if status in UPLOAD_SESSION_FINAL_STATES:
+            raise UploadSessionError(
+                f"The upload session is {status} and cannot be resumed.", status_code=409, code="SESSION_NOT_OPEN")
+        if status == "COMPLETING":
+            return await self._await_session()
+        if not head.get("canResume"):
+            raise UploadSessionError(
+                "This upload session cannot be resumed with your permissions. Ask an administrator for the "
+                "upload session grants, or cancel the session.", status_code=403)
+        self.database_id, self.asset_id = head.get("databaseId", ""), head.get("assetId", "")
+        if expected and expected != (self.database_id, self.asset_id):
+            raise UploadJournalError("That upload session belongs to a different asset.")
+        checksum = head.get("checksumAlgorithm")
+        checksum = None if checksum in (None, "", "none") else checksum
+        server_files = await self._server_files()
+        real_root = os.path.realpath(root)
+        records: List[Dict[str, Any]] = []
+        missing: List[Dict[str, Any]] = []
+        for key, row in server_files.items():
+            local = str(key).lstrip("/")
+            size = int(row.get("sizeBytes") or 0)
+            mtime = 0
+            if row.get("state") not in _FILE_STATES_UPLOADED + _FILE_STATES_TERMINAL_OTHER:
+                try:
+                    stat = os.stat(resolve_local_path(root, local))
+                except (UploadJournalError, OSError):
+                    missing.append(row)
+                else:
+                    # Only the size can be compared with what the server holds. A file of another size is
+                    # reported as changed; the modified time is fixed here so a change during this run is seen.
+                    mtime = stat.st_mtime_ns if stat.st_size == size else 0
+            records.append({"relative_key": key, "local": local, "size": size, "mtime_ns": mtime,
+                            "file_id": row.get("fileId"), "part_size_bytes": row.get("partSizeBytes"),
+                            "part_count": row.get("partCount")})
+        if not checksum:
+            self._status("This session has no checksums, so only the size of each local file is compared "
+                         "with what the session holds.")
+        journal = UploadJournal.create(self.profile_dir, {
+            "session_id": session_id, "profile": self.profile_name, "user": self._user_id(),
+            "api_base": self._api_base(), "database_id": self.database_id, "asset_id": self.asset_id,
+            "root": real_root, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "part_size_bytes": head.get("partSizeBytes"), "checksum": checksum,
+            "completion_mode": head.get("completionMode"), "source": "upload-session resume (adopted)",
+        })
+        try:
+            journal.append_many("file", records)
+        finally:
+            journal.close()
+        if skip_missing:
+            for row in missing:
+                try:
+                    await self._call(self.api.skip_upload_session_file, session_id, row["fileId"])
+                    self._status(f"Skipped {row.get('relativeKey')}: it is not under {real_root}.")
+                except UploadSessionError as error:
+                    log_debug(f"Skipping a missing file failed: {error}")
+        elif missing:
+            for row in missing[:20]:
+                self._status(f"Not found under {real_root}: {row.get('relativeKey')} (it stays pending).")
+        state = UploadJournal.load(self.profile_dir, session_id)
+        return await self._resume(state, root)
 
     async def _resume(self, state: JournalState, root_override: Optional[Path]) -> Dict[str, Any]:
         session = state.session
@@ -1104,8 +1212,13 @@ class SessionUploader:
                                 raise _FileFailed("the server returned no new part upload URL")
                             url = rows[0]["url"]
                             continue
+                        if code == "NoSuchUpload":
+                            # The staged upload is gone: another client completed or cancelled the session.
+                            self._session_closed_hint = True
+                            raise _FileFailed("the upload of this file is no longer open; another client may "
+                                              "have finished or cancelled this upload session")
                         if response.status in (400, 404):
-                            # NoSuchUpload (the file was reset or the session ended) or a refused part.
+                            # A refused part.
                             raise _FileFailed(last_error)
                 except (aiohttp.ClientError, asyncio.TimeoutError) as error:
                     network = True
@@ -1288,6 +1401,8 @@ class SessionUploader:
     async def _finish(self, files: List[_SessionFile], extra: Dict[str, Any]) -> Dict[str, Any]:
         if extra.get("restart_candidates"):
             await self._restart_changed(extra["restart_candidates"])
+        if self._session_closed_hint:
+            await self._reconcile_closed(files)
         blocking = [f for f in files if f.blocks_completion]
         session_status = "OPEN"
         resumable = False
@@ -1320,6 +1435,27 @@ class SessionUploader:
                 session_status, resumable = real, False
         return self._result(files, extra, session_status=session_status, resumable=resumable)
 
+    async def _reconcile_closed(self, files: List[_SessionFile]) -> None:
+        """An upload call said the session or a file's staged upload is gone. When the server says the
+        session is final, count the files it holds as stored (another client finished them) instead of
+        reporting S3's answer."""
+        self._status_read = None
+        status = await self._real_status("OPEN")
+        if status not in UPLOAD_SESSION_FINAL_STATES:
+            return
+        try:
+            remote = await self._server_files()
+        except UploadSessionError:
+            remote = {}
+        adopted = 0
+        for f in files:
+            row = remote.get(f.key)
+            if f.state != "uploaded" and row and row.get("state") in _FILE_STATES_UPLOADED:
+                f.state, f.error, f.failure_class, f.changed = "uploaded", None, None, False
+                adopted += 1
+        if status == "COMPLETED":
+            self._note = "Another client finished this upload session."
+
     async def _complete_session(self, skip_failed: bool, files: List[_SessionFile]) -> str:
         """Complete the session and wait for it to settle. Returns the final status, COMPLETING when the
         wait ran out, or OPEN when the server says files are not ready (the session stays resumable)."""
@@ -1334,6 +1470,13 @@ class SessionUploader:
             if error.code == "NO_FILES":
                 await self._cancel_quietly()
                 return "CANCELLED"
+            if error.code == "SESSION_NOT_OPEN":
+                # Another client already completed or cancelled it: report what the server says.
+                head = await self._call(self.api.get_upload_session, self.session_id)
+                status = head.get("status") or "OPEN"
+                if status == "COMPLETED":
+                    self._note = "Another client finished this upload session."
+                return status
             raise
         status = await self._wait_for_session()
         if status in ("COMPLETED_WITH_ERRORS", "FAILED"):
@@ -1464,9 +1607,13 @@ class SessionUploader:
             result["failure_class"] = failure_class
         if self._status_reason and session_status not in ("OPEN", "COMPLETED", "COMPLETING"):
             result["session_status_reason"] = self._status_reason
-        if session_status == "COMPLETING":
+        if self._note and session_status in ("COMPLETED", "COMPLETED_WITH_ERRORS"):
+            result["session_note"] = self._note
+        elif session_status == "COMPLETING":
             result["session_note"] = ("The session is still being finalised. Check it with "
                                       f"`vamscli upload-session get {self.session_id}`.")
+        if self._adopted:
+            result["adopted_session"] = True
         if self.restarted_session_id:
             result["restarted_upload_session_id"] = self.restarted_session_id
         return result

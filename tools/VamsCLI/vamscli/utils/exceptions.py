@@ -218,6 +218,12 @@ class UploadSessionConflictError(UploadSessionError):
     pass
 
 
+class UploadSessionBusyError(UploadSessionConflictError):
+    """Raised for a 409 SESSION_COMPLETING: the session is being finalised, so the call cannot be applied
+    now. Try again in a minute."""
+    pass
+
+
 class ProfileNotFoundError(BusinessLogicError):
     """Raised when required profile is not found."""
     pass
