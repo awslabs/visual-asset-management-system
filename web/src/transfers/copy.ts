@@ -41,7 +41,7 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
     },
     retrying: {
         label: "Retrying",
-        detail: "A part did not go through. It is being sent again after a short wait; the upload stops only if the connection stays down for several minutes.",
+        detail: "A part did not go through. It is being sent again after a short wait.",
         indicator: "warning",
     },
     paused: {
