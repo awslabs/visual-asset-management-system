@@ -167,8 +167,7 @@ export const PANEL_COPY = {
     noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
     remote: {
         label: "Started on another device",
-        detail:
-            "This upload was started in the command line or in another browser. Choose the same files or folder to continue it; only the files the server is missing are sent.",
+        detail: "This upload was started in the command line or in another browser. Choose the same files or folder to continue it; only the files the server is missing are sent.",
         choose: "Choose files to continue",
         chooseFolder: "Choose a folder to continue",
         expires: (when: string) => `Expires ${when}`,
