@@ -21,7 +21,6 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     grantExternalAssetBucketKmsKeys,
     grantPagingTokenSecretRead,
-    grantReadWritePermissionsToAllAssetBuckets,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagDynamoStreamListWildcard,
@@ -262,6 +261,77 @@ export function grantStagedUploadAccess(fun: lambda.Function, mode: "routes" | "
     grantExternalAssetBucketKmsKeys(fun);
 }
 
+/**
+ * The finaliser's access to the asset buckets: it reads the staged objects under `<prefix>temp-uploads/`,
+ * writes the final object, and removes the staged one, all under the key prefix of each registered bucket
+ * entry (an entry with a prefix reaches only that prefix; an entry at the bucket root reaches the bucket's
+ * keys). Named actions, not the whole read/write family: the copy and head reads (GetObject,
+ * GetObjectVersion), the final write (PutObject, PutObjectAcl for the bucket-owner-full-control ACL), the
+ * deletes of staged objects and landed leftovers, and the multipart abort and part listing of its cleanup.
+ * The bucket-level list actions have no prefix condition because HeadObject on a missing key needs them.
+ */
+export function grantFinaliserAssetBucketAccess(fun: lambda.Function): void {
+    const records = s3AssetBuckets.getS3AssetBucketRecords();
+    if (records.length > 0) {
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: FINALISER_OBJECT_ACTIONS,
+                resources: records.map((record) => {
+                    const normalized = s3AssetBuckets.normalizeAssetBucketPrefix(record.prefix);
+                    return record.bucket.arnForObjects(normalized === "/" ? "*" : `${normalized}*`);
+                }),
+            })
+        );
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: FINALISER_BUCKET_ACTIONS,
+                resources: records.map((record) => record.bucket.bucketArn),
+            })
+        );
+    }
+    grantExternalAssetBucketKmsKeys(fun);
+    suppressFinaliserBucketGrants(fun);
+}
+
+/** The bucket actions of the finaliser: head and version listing of a key, and the leftover multipart sweep. */
+export const FINALISER_BUCKET_ACTIONS = [
+    "s3:ListBucket",
+    "s3:ListBucketVersions",
+    "s3:ListBucketMultipartUploads",
+    "s3:GetBucketLocation",
+];
+
+/** The object actions of the finaliser (see grantFinaliserAssetBucketAccess). */
+export const FINALISER_OBJECT_ACTIONS = [
+    "s3:GetObject",
+    "s3:GetObjectVersion",
+    "s3:PutObject",
+    "s3:PutObjectAcl",
+    "s3:DeleteObject",
+    "s3:DeleteObjectVersion",
+    "s3:AbortMultipartUpload",
+    "s3:ListMultipartUploadParts",
+];
+
+function suppressFinaliserBucketGrants(scope: Construct): void {
+    suppressCdkNagErrorsByGrantReadWrite(scope);
+    addIamNagSuppressions(scope, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "Objects under the key prefix of one registered asset bucket entry: the finaliser moves staged " +
+                "upload files into the assets of that bucket, whose keys Amazon S3 expresses only as a prefix " +
+                "wildcard. The grant names its actions and no other bucket.",
+            appliesTo: [
+                { regex: "/^Resource::<.*Bucket.*\\.Arn>/.*\\*$/g" },
+                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/.*\\*$/g" },
+            ],
+        },
+    ]);
+}
+
 function suppressStagedObjectGrants(scope: Construct): void {
     suppressCdkNagErrorsByGrantReadWrite(scope);
     addIamNagSuppressions(scope, [
@@ -324,14 +394,32 @@ export function buildUploadSessionService(
         },
     });
 
-    // Session heads (and their per-user, per-asset and rate-limit items) and file items.
-    storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
-    sessions.filesStorageTable.grantReadWriteData(fun);
+    // Session heads (and their per-user, per-asset and rate-limit items) and file items: only the actions the
+    // handler calls (read from its code: heads are queried by id and by the user index, written with a
+    // conditional put and updated; file items are put, read, queried, updated and deleted, singly and in batches
+    // when an asset removal clears a session). No scan, no table-wide read or write grant.
+    grantTableActions(
+        fun,
+        storageResources.dynamo.assetUploadsStorageTable,
+        ["PutItem", "Query", "UpdateItem"],
+        true
+    );
+    grantTableActions(
+        fun,
+        sessions.filesStorageTable,
+        ["BatchWriteItem", "DeleteItem", "GetItem", "PutItem", "Query", "UpdateItem"],
+        false
+    );
     // Tier 2 reads the stored asset; registration reads the database's extension rule and the bucket
     // registration (the Region-routing S3 client also resolves a bucket's Region through that table).
-    storageResources.dynamo.assetStorageTable.grantReadData(fun);
-    storageResources.dynamo.databaseStorageTable.grantReadData(fun);
-    storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
+    grantTableActions(fun, storageResources.dynamo.assetStorageTable, ["GetItem"], false);
+    grantTableActions(fun, storageResources.dynamo.databaseStorageTable, ["GetItem"], false);
+    grantTableActions(
+        fun,
+        storageResources.dynamo.s3AssetBucketsStorageTable,
+        ["GetItem", "Query"],
+        true
+    );
     // The finaliser's work ranges. Only sends: the consumer is another function.
     sessions.finaliserQueue.grantSendMessages(fun);
     grantPagingTokenSecretRead(fun, storageResources);
@@ -556,7 +644,7 @@ export function buildUploadSessionFinaliser(
     // One subscription email per settled session, as the upload completion sends one (invoke of that one function).
     sendEmailFunction.grantInvoke(fun);
     grantLargeObjectCopyStart(fun, storageResources, config);
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantFinaliserAssetBucketAccess(fun);
 
     // GovCloud and EU Sovereign Lambda reject Tags on an event source mapping, which the high-level
     // addEventSource() stamps from the stack tags; there the mapping is built directly and its Tags

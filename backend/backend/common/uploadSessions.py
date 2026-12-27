@@ -130,6 +130,11 @@ MOVE_RANGE_LIMIT = 50
 CLEANUP_CHECK_DELAY_SECONDS = 900
 # A COMPLETING session read after this long without a new request for its moves is asked to move again.
 STUCK_SESSION_SECONDS = 15 * 60
+# A COMPLETING session is looked at again this often by a delayed `settle` message (the SQS maximum delay), so a
+# lost or dead-lettered move message is replaced by a surviving one and no staged file waits for a reader.
+SETTLE_RECHECK_DELAY_SECONDS = 900
+# The failed files a session view names (the rest are paged through the files route).
+FAILED_FILES_IN_VIEW = 20
 
 # ---------------------------------------------------------------------------
 # Limits (spec sections 10 and 12)

@@ -8496,6 +8496,12 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/uploadSessionStateResponse'
+                "409":
+                    description: "SESSION_COMPLETING: the session's files are moving into the asset. Try again when it has finished."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: "Not authorized to call this route."
                     content:
@@ -20180,6 +20186,15 @@ components:
                     description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
                 canResume: {type: boolean, description: "Advisory: the caller may continue the session."}
                 canAbort: {type: boolean, description: "Advisory: the caller may cancel the session."}
+                failedFiles:
+                    type: array
+                    description: "GET of one session only, when it ended COMPLETED_WITH_ERRORS or FAILED: up to 20 files that failed, each with relativeKey and a generic reason code. Page the rest with GET .../files?state=FAILED."
+                    items:
+                        type: object
+                        properties:
+                            relativeKey: {type: string}
+                            reason: {type: string}
+                failedFilesMore: {type: boolean, description: "True when more files failed than failedFiles lists."}
         uploadSessionListResponse:
             type: object
             properties:

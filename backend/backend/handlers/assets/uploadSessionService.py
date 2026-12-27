@@ -640,10 +640,29 @@ def _reconcile_stuck_completing(head: dict) -> None:
               "afterFileId": str(head.get("moveCursor") or ""), "limit": us.MOVE_RANGE_LIMIT})
 
 
+def _failed_files_view(session_id: str, deadline: float) -> Dict[str, Any]:
+    """Which files of a finished session failed and why: a bounded list; the rest through the files route
+    with ``state=FAILED``. Files that failed to move stay staged for the bucket's lifecycle period (30 days at
+    the defaults); cancelling the session or skipping the file removes them at once."""
+    try:
+        items, next_key = us.query_files_page(files_table, session_id, None, us.FAILED_FILES_IN_VIEW,
+                                              state=us.FILE_FAILED, deadline=deadline)
+    except Exception as error:
+        logger.warning(f"The failed files of a session were not listed: {type(error).__name__}")
+        return {}
+    failed = []
+    for item in items:
+        error = item.get("error") if isinstance(item.get("error"), dict) else {}
+        failed.append({"relativeKey": item.get("relativeKey", ""), "reason": error.get("code", "")})
+    return {"failedFiles": failed, "failedFilesMore": next_key is not None}
+
+
 def get_session(req: Request, session_id: str):
     session = _load_session(req, session_id, "GET")
     _reconcile_stuck_completing(session.head)
     body = _session_body(req, session.head)
+    if body.get("status") in (us.SESSION_COMPLETED_WITH_ERRORS, us.SESSION_FAILED):
+        body.update(_failed_files_view(session_id, req.deadline))
     log_action(req.event, "uploadSessionGet", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id)
     return success(body=body)
@@ -1401,6 +1420,9 @@ def complete_session(req: Request, session_id: str, body: dict):
         # Nothing will move the files: give the session back so the call can be repeated.
         us.set_head_status(uploads_table, head, us.SESSION_OPEN, (us.SESSION_COMPLETING,), remove=("completingAt",))
         return _error(503, us.MSG_RATE_UNAVAILABLE, req.event, headers={"Retry-After": "5"})
+    # A delayed look at the session: it re-drives the moves when no message is left to do it, and it
+    # schedules its own successor, so the chain lasts until the session settles.
+    _enqueue({"type": us.MESSAGE_SETTLE, "uploadId": session_id, "recheck": True}, us.SETTLE_RECHECK_DELAY_SECONDS)
     log_action(req.event, "uploadSessionComplete", database_id=head["databaseId"], asset_id=head["assetId"],
               entity_id=session_id, file_count=total, changes={"skipFailed": model.skipFailed,
                                                                "completionMode": head.get("completionMode")})
@@ -1420,8 +1442,12 @@ def cancel_session(req: Request, session_id: str):
     status = head.get("status")
     if status in (us.SESSION_COMPLETED, us.SESSION_COMPLETED_WITH_ERRORS, us.SESSION_FAILED, us.SESSION_EXPIRED):
         return success(status_code=202, body={"uploadId": session_id, "status": status})
-    if status in (us.SESSION_OPEN, us.SESSION_COMPLETING):
-        changed = us.set_head_status(uploads_table, head, us.SESSION_CANCELLED, (us.SESSION_OPEN, us.SESSION_COMPLETING),
+    if status == us.SESSION_COMPLETING:
+        # Files are moving into the asset; a cancel now would report a clean end while some files had landed.
+        return _error(409, "The session is moving its files into the asset. Try again when it has finished.",
+                      req.event, {"code": "SESSION_COMPLETING", "status": us.SESSION_COMPLETING})
+    if status == us.SESSION_OPEN:
+        changed = us.set_head_status(uploads_table, head, us.SESSION_CANCELLED, (us.SESSION_OPEN,),
                                      {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch(),
                                       "cancelledReason": us.CANCEL_REASON_USER})
         if changed is None:
