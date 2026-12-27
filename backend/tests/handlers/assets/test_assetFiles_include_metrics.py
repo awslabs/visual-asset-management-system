@@ -68,3 +68,35 @@ class TestAttachFileMetrics:
     def test_a_listing_without_files_reads_nothing(self, wired):
         af.attach_file_metrics(SimpleNamespace(items=[_item("/d/", folder=True)]), DB, ASSET, CLAIMS)
         wired.reader.assert_not_called()
+
+
+@pytest.mark.unit
+class TestMetricsKeyInTheAnswer:
+    """`metrics` is on a file item only when the listing asked for it (null = requested, unreadable)."""
+
+    @staticmethod
+    def _call(monkeypatch, query, attach_error=False):
+        import json
+        from backend.backend.models.assetsV3 import AssetFileItemModel, ListAssetFilesResponseModel
+        item = AssetFileItemModel(fileName="a.glb", key="k", relativePath="/a.glb", isFolder=False,
+                                  dateCreatedCurrentVersion="2026-01-01")
+        response = ListAssetFilesResponseModel(items=[item])
+        enforcer = MagicMock()
+        enforcer.return_value.enforceAPI.return_value = True
+        monkeypatch.setattr(af, "CasbinEnforcer", enforcer)
+        monkeypatch.setattr(af, "request_to_claims", MagicMock(return_value={"tokens": ["u1"], "roles": []}))
+        monkeypatch.setattr(af, "list_asset_files", MagicMock(return_value=response))
+        monkeypatch.setattr(af, "log_action", MagicMock())
+        monkeypatch.setattr(af, "attach_file_metrics", MagicMock())
+        event = {"pathParameters": {"databaseId": DB, "assetId": ASSET}, "queryStringParameters": query,
+                 "requestContext": {"http": {"path": "/p", "method": "GET"}}}
+        result = af.handle_list_files(event, None)
+        assert result["statusCode"] == 200
+        return json.loads(result["body"])["items"]
+
+    def test_without_the_flag_there_is_no_metrics_key(self, monkeypatch):
+        assert all("metrics" not in i for i in self._call(monkeypatch, {}))
+
+    def test_with_the_flag_the_key_is_there_even_when_null(self, monkeypatch):
+        items = self._call(monkeypatch, {"includeMetrics": "true"})
+        assert all("metrics" in i and i["metrics"] is None for i in items)

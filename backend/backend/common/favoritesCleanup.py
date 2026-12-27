@@ -31,6 +31,7 @@ reads the asset table; an id created again before that read keeps the old rows (
 """
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from boto3.dynamodb.conditions import Key
@@ -55,6 +56,9 @@ QUERY_PAGE = 100
 FILE_ROW_PREFIX = "F#"
 # The label of the roll-up event; it names no user (the roll-up has no last actor).
 ROLLUP_USER_LABEL = "favoritesCleanup"
+# Removals of one page that run at the same time. Each one is a two-item transaction on that user's own
+# rows (their favorite and their counter), so they do not contend; the asset's counter row is not touched.
+CLEANUP_WORKERS = 8
 
 
 class OutOfTime(Exception):
@@ -79,28 +83,41 @@ def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[flo
         "Limit": QUERY_PAGE,
     }
     table = favorites_table()
-    while True:
+    own_sort_key = f"A#{database_id}#{asset_id}"
+
+    def remove_one(row) -> bool:
+        user_id, sort_key = row.get("userId"), row.get("fav")
+        if not user_id or not sort_key or sort_key != own_sort_key:
+            # A file favorite (future) of this asset: its row is removed by the file-favorite code
+            # that writes it; nothing writes one today.
+            return False
         _check(deadline)
-        response = table.query(**query_kwargs)
-        page_removed = 0
-        try:
-            for row in response.get("Items", []):
-                _check(deadline)
-                user_id, sort_key = row.get("userId"), row.get("fav")
-                if not user_id or not sort_key or sort_key != f"A#{database_id}#{asset_id}":
-                    # A file favorite (future) of this asset: its row is removed by the file-favorite code
-                    # that writes it; nothing writes one today.
-                    continue
-                if remove_favorite(user_id, database_id, asset_id, rollup=False):
-                    page_removed += 1
-        finally:
-            # One roll-up event for what this page removed, also when the page was cut short.
-            if page_removed:
-                record_favorite_rollup(database_id, asset_id, ROLLUP_USER_LABEL, -page_removed)
-            removed += page_removed
-        if "LastEvaluatedKey" not in response:
-            return removed
-        query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+        return bool(remove_favorite(user_id, database_id, asset_id, rollup=False, count_asset=False))
+
+    with ThreadPoolExecutor(max_workers=CLEANUP_WORKERS) as pool:
+        while True:
+            _check(deadline)
+            response = table.query(**query_kwargs)
+            page_removed = 0
+            failure: Optional[BaseException] = None
+            try:
+                futures = [pool.submit(remove_one, row) for row in response.get("Items", [])]
+                for future in futures:
+                    try:
+                        if future.result():
+                            page_removed += 1
+                    except BaseException as error:  # the page is finished (or has stopped) before it propagates
+                        failure = failure or error
+            finally:
+                # One roll-up event for what this page removed, also when the page was cut short.
+                if page_removed:
+                    record_favorite_rollup(database_id, asset_id, ROLLUP_USER_LABEL, -page_removed)
+                removed += page_removed
+            if failure is not None:
+                raise failure
+            if "LastEvaluatedKey" not in response:
+                return removed
+            query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
 def _database_rollup_attributes() -> List[str]:

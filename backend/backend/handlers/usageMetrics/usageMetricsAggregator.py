@@ -7,13 +7,15 @@ A producer sends one message per action (`common/usageMetrics.py`). This handler
 (a batch size up to 1,000 messages and a batching window, set on the event source mapping), sums the
 events per table key and writes each key once:
 
-  1. One atomic `UpdateItem ... ADD` per key for all counters of the batch (no read-modify-write).
-     Asset and database roll-ups come from the same events in the same pass, so the hot database row
-     takes one write per batch, not one per event.
-  2. One conditional `UpdateItem ... SET` per key and metric for the last-time and last-actor
-     attributes: it applies only when the stored time is absent or older than the batch's newest
-     event of that key, so an older batch cannot move "last" backwards. A failed condition is the
-     normal outcome of a late batch and is ignored.
+  1. One atomic `UpdateItem` per key for all counters of the batch (no read-modify-write): the ADD
+     and the last-time and last-actor SET in the same expression, guarded by "the stored time is
+     absent or older than the batch's newest event of that key", so an older batch cannot move
+     "last" backwards. Asset and database roll-ups come from the same events in the same pass, so the
+     hot database row takes one write per batch, not one per event. A key costs ONE call in the usual
+     case (a bulk download of 10 files is 10 calls per batch, not 20).
+  2. If that condition fails (a late batch), nothing was written; the ADD is then applied alone and
+     each metric's last-actor attributes are tried on their own, conditionally. A failed condition is
+     the normal outcome of a late batch and is ignored.
 
 Delivery is at least once. A duplicate event id inside one batch is dropped before summing. The
 write order keeps a redelivery from counting twice what already succeeded:
@@ -73,7 +75,7 @@ usage_metrics_table_name = get_table_name(ResourceKeys.USAGE_METRICS_STORAGE_TAB
 logger = safeLogger(service_name="UsageMetricsAggregator")
 
 # Parallel writers inside one invocation. The boto3 client is thread safe.
-WRITE_WORKERS = max(1, int(os.environ.get("USAGE_METRICS_WRITE_WORKERS", "8") or 8))
+WRITE_WORKERS = max(1, int(os.environ.get("USAGE_METRICS_WRITE_WORKERS", "16") or 16))
 # File rows one event may write (the producer's cap, enforced again here).
 MAX_FILE_ROWS_PER_EVENT = max(0, int(os.environ.get("USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION", "1000") or 1000))
 # Seconds left in the invocation below which no further key is started; its records are redelivered.
@@ -213,7 +215,17 @@ class _OutOfTime(Exception):
     pass
 
 
-def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts: int):
+def _is_condition_failure(error: Exception) -> bool:
+    return isinstance(error, ClientError) and \
+        error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
+
+
+def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts: int,
+                     last: Optional[Dict[str, Tuple[str, str, str, Optional[str]]]] = None):
+    """One `UpdateItem` with the counters' ADD. With `last` it also carries the SET of each metric's
+    last-time and last-actor attributes, guarded by a condition that every one of them is absent or
+    older than the batch's newest event. A failed condition writes nothing (not even the ADD) and
+    raises `ConditionalCheckFailedException` to the caller; it is never retried here."""
     names = {}
     values = {}
     parts = []
@@ -221,37 +233,70 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
         names[f"#c{index}"] = attribute
         values[f":c{index}"] = {"N": str(amount)}
         parts.append(f"#c{index} :c{index}")
+    expression = "ADD " + ", ".join(parts)
+    kwargs = {}
+    if last:
+        sets = []
+        conditions = []
+        for index, (when, user_id, at_attr, by_attr) in enumerate(last.values()):
+            names[f"#at{index}"] = at_attr
+            values[f":t{index}"] = {"S": when}
+            sets.append(f"#at{index} = :t{index}")
+            conditions.append(f"(attribute_not_exists(#at{index}) OR #at{index} < :t{index})")
+            if by_attr:
+                names[f"#by{index}"] = by_attr
+                values[f":u{index}"] = {"S": user_id}
+                sets.append(f"#by{index} = :u{index}")
+        expression = "SET " + ", ".join(sets) + " " + expression
+        kwargs["ConditionExpression"] = " AND ".join(conditions)
     attempt = 0
     while True:
         try:
             dynamodb.update_item(
                 TableName=usage_metrics_table_name,
                 Key={"pk": {"S": pk}, "sk": {"S": sk}},
-                UpdateExpression="ADD " + ", ".join(parts),
+                UpdateExpression=expression,
                 ExpressionAttributeNames=names,
                 ExpressionAttributeValues=values,
+                **kwargs,
             )
             return
-        except Exception:
-            if attempt >= extra_attempts:
+        except Exception as error:
+            if _is_condition_failure(error) or attempt >= extra_attempts:
                 raise
             time.sleep(DATABASE_RETRY_SLEEP_SECONDS * (2 ** attempt))
             attempt += 1
 
 
 def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int = 0) -> Dict[str, int]:
-    """Write one key: the counters in one ADD, then each metric's last-actor attributes conditionally.
-    Returns the writes made. The counter write raises on failure; a failed last-actor write is logged
-    and ignored, because the counters are applied and failing the record would count them again."""
+    """Write one key. The usual case is ONE `UpdateItem`: the counters' ADD and the last-actor SET
+    together, guarded by "every last-time is absent or older". When that condition fails (a late
+    batch) nothing was written, so the counters are applied alone with a plain ADD and each metric's
+    last-actor attributes are then tried on their own, conditionally, so one metric whose stored time
+    is newer cannot hold back another. The counter write raises on failure; a failed last-actor write
+    is logged and ignored, because the counters are applied and failing the record would count them
+    again."""
     if time.monotonic() > deadline:
         raise _OutOfTime()
     pk, sk = key
     writes = 0
     skipped_last = 0
+    remaining_last = dict(entry.last)
     if entry.counters:
-        _update_counters(pk, sk, entry.counters, extra_attempts)
+        applied_with_last = False
+        if remaining_last:
+            try:
+                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last)
+                applied_with_last = True
+            except Exception as error:
+                if not _is_condition_failure(error):
+                    raise
+        if applied_with_last:
+            remaining_last = {}
+        else:
+            _update_counters(pk, sk, entry.counters, extra_attempts)
         writes += 1
-    for _metric_id, (when, user_id, at_attr, by_attr) in entry.last.items():
+    for _metric_id, (when, user_id, at_attr, by_attr) in remaining_last.items():
         names = {"#at": at_attr}
         values = {":t": {"S": when}}
         assignment = "SET #at = :t"
