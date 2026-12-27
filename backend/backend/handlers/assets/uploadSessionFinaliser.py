@@ -809,6 +809,11 @@ def _remove_own_object(item: dict) -> bool:
 def _handle_cleanup_check(message: dict, deadline: float) -> None:
     session_id = message["uploadId"]
     head = us.get_head(uploads_table, session_id)
+    if head is not None and head.get("status") == us.SESSION_COMPLETING:
+        # Files of this session may still be moving: nothing is cleaned while any file is not settled. Look
+        # again later; the settle chain ends the session.
+        _enqueue({"type": us.MESSAGE_CLEANUP_CHECK, "uploadId": session_id}, us.CLEANUP_CHECK_DELAY_SECONDS)
+        return
     if head is None or head.get("status") != us.SESSION_CANCELLED:
         return
     # The cleanup of cancel ran once; this repeats it: an abort can race parts in flight, and a part-URL call
@@ -833,7 +838,25 @@ def _handle_cleanup_check(message: dict, deadline: float) -> None:
            entity_id=session_id, on_behalf_of=head.get("UserId"), details={"cleaned": cleaned})
 
 
+def _recheck_completing(session_id: str, deadline: float) -> None:
+    """The delayed look at a session that was completed (queued by the complete call and by this function).
+    While the session is still COMPLETING it first queues its successor, so a crash below leaves a message
+    that looks again; then it settles the session when nothing is left to move, and otherwise asks for the
+    moves again (a move message that was dead-lettered or lost has no reader, and every move is repeat-safe)."""
+    head = us.get_head(uploads_table, session_id)
+    if head is None or head.get("status") != us.SESSION_COMPLETING:
+        settle_session(session_id, deadline)  # also sends the event of a session settled without one
+        return
+    _enqueue({"type": us.MESSAGE_SETTLE, "uploadId": session_id, "recheck": True}, us.SETTLE_RECHECK_DELAY_SECONDS)
+    if settle_session(session_id, deadline) == "waiting":
+        _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": session_id,
+                  "afterFileId": str(head.get("moveCursor") or ""), "limit": us.MOVE_RANGE_LIMIT})
+
+
 def _handle_settle(message: dict, deadline: float) -> None:
+    if message.get("recheck") is True:
+        _recheck_completing(message["uploadId"], deadline)
+        return
     settle_session(message["uploadId"], deadline)
 
 
@@ -865,8 +888,10 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, L
         try:
             message = json.loads(record.get("body") or "{}")
             if not _valid(message):
-                # A message nobody can fix by retrying: dropped (the queue holds only what this feature sends).
-                logger.warning("A finaliser message was invalid and was dropped")
+                # A message nobody can fix by retrying still must not vanish: it is reported as failed, so it
+                # is redelivered, reaches the dead-letter queue and raises its alarm (a producer bug is visible).
+                logger.error("A finaliser message was invalid and goes to the dead-letter queue")
+                failures.append({"itemIdentifier": identifier})
                 continue
             HANDLERS[message["type"]](message, deadline)
         except Retry as reason:

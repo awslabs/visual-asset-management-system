@@ -95,6 +95,37 @@ describe.each(TEMPLATES)("upload session finaliser (%s)", (name) => {
         expect(counts["dynamodb:GetItem"]).toBeGreaterThanOrEqual(1);
     });
 
+    test("its Amazon S3 grant names its actions: no read/write wildcard family, no object tagging", () => {
+        const actions = statementsOf(synth, finaliser).flatMap((s) => actionsOf(s));
+        const s3Actions = actions.filter((a: string) => a.startsWith("s3:"));
+        expect(s3Actions).toEqual(
+            expect.arrayContaining(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"])
+        );
+        for (const wildcard of [
+            "s3:GetObject*",
+            "s3:PutObject*",
+            "s3:DeleteObject*",
+            "s3:Abort*",
+            "s3:List*",
+            "s3:GetBucket*",
+            "s3:*",
+        ]) {
+            expect(s3Actions).not.toContain(wildcard);
+        }
+        expect(s3Actions).not.toContain("s3:PutObjectTagging");
+    });
+
+    test("the session service role holds named actions on the session tables", () => {
+        const service = functionOf(synth, SERVICE_HANDLER)!;
+        const lists = statementsOf(synth, service).map((s) => [...actionsOf(s)].sort().join(","));
+        expect(lists).toContain("dynamodb:PutItem,dynamodb:Query,dynamodb:UpdateItem");
+        expect(lists).toContain(
+            "dynamodb:BatchWriteItem,dynamodb:DeleteItem,dynamodb:GetItem,dynamodb:PutItem,dynamodb:Query,dynamodb:UpdateItem"
+        );
+        // The asset and database tables are read by key only (synth merges their statements).
+        expect(lists.filter((l) => l === "dynamodb:GetItem").length).toBeGreaterThanOrEqual(1);
+    });
+
     test("the queue mapping batches 5, reports partial failures and caps concurrency", () => {
         const mappings = mappingsOf(synth, finaliser);
         expect(mappings).toHaveLength(1);

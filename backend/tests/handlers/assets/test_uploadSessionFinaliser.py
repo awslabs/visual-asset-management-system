@@ -353,9 +353,10 @@ class TestPartialFailureRetryAndRedrive:
         env.run(env.message("moveFiles", sid, fileIds=[fid]))
         assert len(env.copies) == before and env.state(sid, fid) == "DONE"
 
-    def test_an_invalid_message_is_dropped_not_retried(self, env):
+    def test_an_invalid_message_is_reported_failed_so_it_reaches_the_dlq(self, env):
         result = env.run({"v": 2, "type": "moveFiles", "uploadId": "x"}, {"v": 1, "type": "nope", "uploadId": "y"})
-        assert result == {"batchItemFailures": []}
+        # A poison message is redelivered and dead-lettered (its alarm fires), never dropped silently.
+        assert len(result["batchItemFailures"]) == 2
 
     def test_a_message_that_cannot_send_its_next_range_is_retried(self, env, monkeypatch):
         sid, _ids = env.session_with(["a.txt", "b.txt", "c.txt"], completionMode="holdUntilComplete")
