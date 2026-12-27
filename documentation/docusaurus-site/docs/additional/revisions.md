@@ -48,6 +48,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Cosmos Transfer starts on its multi-GPU instances** — The NVIDIA Cosmos Transfer job definition no longer sets `NCCL_SOCKET_IFNAME=eth0`, which matched no network interface on the `ECS_AL2023_NVIDIA` hosts, so every Transfer job failed about 45 seconds after start with "Bootstrap : no socket interface found"; NCCL picks the host interface itself, as in the other NVIDIA Cosmos job definitions (issue #3159).
+
 **Other changes:**
 
 **Known issues:**

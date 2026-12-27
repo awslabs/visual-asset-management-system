@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines** The NVIDIA Cosmos Transfer pipeline runs on its multi-GPU instances again: its AWS Batch job definition no longer sets `NCCL_SOCKET_IFNAME=eth0`, which matched no network interface on the `ECS_AL2023_NVIDIA` hosts, so every Transfer job failed about 45 seconds after start with the NCCL error "Bootstrap : no socket interface found". NCCL now picks the host interface itself, as in the other NVIDIA Cosmos job definitions. ([#3159](https://github.com/awslabs/visual-asset-management-system/issues/3159))
+
 ### Chores
 
 ### Known Outstanding Issues
