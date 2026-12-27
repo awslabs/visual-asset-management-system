@@ -84,6 +84,16 @@ routes through broad prefixes such as `/workflows`, which also match those two p
 withheld by an explicit `deny` constraint on the path suffix. A `deny` overrides any matching `allow`,
 which makes it the reliable way to carve an exception out of a prefix grant.
 
+The workflow execution queue status route (`GET /workflows/executions/queue`) is checked against API
+route constraints only: it has no object-level check, and its figures count the runs of every database
+and user. Both seeded roles see every database and reach it with no seed row of their own (`admin`
+through its all-paths constraint, `basicReadOnly` through its `/workflows` GET prefix), and so does a role
+built from `global-readonly.json`. The database-scoped templates (`database-admin.json`,
+`database-user.json`, `database-readonly.json`) deny it with `{{ROLE_NAME}}-api-routes-execution-queue-deny`,
+and no other template grants a `/workflows` path that reaches it. A queued run itself (`QUEUED`) is an
+execution like any other: whoever may list, read or abort a workflow's executions may do so for its
+queued runs, with no new permission.
+
 :::warning[The default roles and their constraints are rewritten when the seed content changes]
 The seeded authorization defaults are written to Amazon DynamoDB by the AWS CDK deployment. When a release
 or a configuration change changes the seed content, such as enabling an add-on that adds constraints or
