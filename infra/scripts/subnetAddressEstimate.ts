@@ -253,8 +253,17 @@ function buildOptions(config: any): Option[] {
         if (supers.length) add("private", scaled(1, omni[supers[0]].maxVCpus, 192), "spread");
         cosmosModelCount += enabledModels(omni);
     }
-    if (on(gr00t))
-        add("private", scaled(12, maxV(gr00t.modelsFinetune, "gr00tN1_5_3B"), 192), "spread");
+    // One compute environment per enabled GR00T model (N1.5, N1.7), each sized by its own maxVCpus. A block
+    // without an `enabled` key counts as on, as the N1.5 estimate did before the N1.7 model existed.
+    const gr00tModels = on(gr00t)
+        ? ["gr00tN1_5_3B", "gr00tN1_7_3B"].filter((k) =>
+              k === "gr00tN1_5_3B"
+                  ? gr00t.modelsFinetune?.[k]?.enabled !== false
+                  : gr00t.modelsFinetune?.[k]?.enabled === true
+          )
+        : [];
+    for (const k of gr00tModels)
+        add("private", scaled(12, maxV(gr00t.modelsFinetune, k), 192), "spread");
     if (on(image)) {
         add("private", scaled(6, image.maxVCpus, 48), "spread");
         if (image.models?.blenderagent?.enabled === true)
@@ -303,7 +312,7 @@ function buildOptions(config: any): Option[] {
         if (sharedPrivate) add("private", 1);
         if (splat) add("private", 2);
         add("private", 2 * cosmosModelCount);
-        if (on(gr00t)) add("private", 2);
+        if (on(gr00t)) add("private", 2 * Math.max(1, gr00tModels.length));
         if (on(image)) add("private", 2);
         if (cadFargate) add("private", 5);
         // Lambda pairings in the isolated subnets of RapidPipeline on Amazon ECS and ModelOps

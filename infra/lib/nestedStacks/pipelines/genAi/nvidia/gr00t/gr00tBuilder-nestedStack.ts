@@ -11,7 +11,10 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as cdk from "aws-cdk-lib";
 import { NestedStack } from "aws-cdk-lib";
 import { Gr00tCommonConstruct } from "./constructs/gr00tCommon-construct";
-import { Gr00tFinetuneConstruct } from "./constructs/gr00tFinetune-construct";
+import {
+    Gr00tFinetuneConstruct,
+    GR00T_FINETUNE_MODELS,
+} from "./constructs/gr00tFinetune-construct";
 import { Gr00tCodeBuildConstruct } from "./constructs/gr00tCodeBuild-construct";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as Config from "../../../../../../config/config";
@@ -36,16 +39,18 @@ const defaultProps: Partial<Gr00tBuilderNestedStackProps> = {};
  *
  * Nested stack entry point for NVIDIA Gr00t fine-tuning pipeline.
  * Creates shared resources (S3 model cache, EFS) via Gr00tCommonConstruct,
- * then conditionally creates the fine-tuning construct for GR00T-N1.5-3B.
+ * then conditionally creates one fine-tuning construct per enabled model.
  *
  * Current model types:
- * - Finetune (GR00T-N1.5-3B fine-tuning for embodied AI robots)
+ * - Finetune GR00T-N1.7-3B (gr00tN1_7_3B, construct Gr00tFinetuneN17)
+ * - Finetune GR00T-N1.5-3B (gr00tN1_5_3B, construct Gr00tFinetune; deprecated in v2.8.0)
  *
  * Future model types (will be added here):
  * - Inference / Deployment pipelines for trained checkpoints
  */
 export class Gr00tBuilderNestedStack extends NestedStack {
     public pipelineGr00tFinetuneVamsLambdaFunctionName = "";
+    public pipelineGr00tFinetuneN17VamsLambdaFunctionName = "";
 
     constructor(parent: Construct, name: string, props: Gr00tBuilderNestedStackProps) {
         super(parent, name);
@@ -75,21 +80,33 @@ export class Gr00tBuilderNestedStack extends NestedStack {
             });
         }
 
-        // Create Fine-Tuning pipeline (conditional on gr00tN1_5_3B.enabled)
-        if (gr00tConfig.modelsFinetune.gr00tN1_5_3B.enabled) {
+        // What every fine-tune model's construct shares: the network, the Lambda layer, the registration function
+        // and the common model cache bucket and EFS file system.
+        const finetuneProps = {
+            config: props.config,
+            storageResources: props.storageResources,
+            vpc: props.vpc,
+            pipelineSubnets: props.pipelineSubnets,
+            pipelineSecurityGroups: props.pipelineSecurityGroups,
+            lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+            importGlobalPipelineWorkflowV2FunctionName:
+                props.importGlobalPipelineWorkflowV2FunctionName,
+            modelCacheBucket: gr00tCommon.modelCacheBucket,
+            efsFileSystem: gr00tCommon.efsFileSystem,
+            efsSecurityGroup: gr00tCommon.efsSecurityGroup,
+        };
+
+        // Create Fine-Tuning pipeline (conditional on gr00tN1_5_3B.enabled). Construct id unchanged since before the
+        // N1.7 model existed, so an N1.5 deployment keeps every logical id.
+        if (gr00tConfig.modelsFinetune.gr00tN1_5_3B?.enabled) {
+            // GR00T N1.5 is deprecated in v2.8.0 (getConfig() logs GR00T_N1_5_DEPRECATION_WARNING too).
+            cdk.Annotations.of(this).addWarningV2(
+                "vams:gr00tN1_5_3BDeprecated",
+                Config.GR00T_N1_5_DEPRECATION_WARNING
+            );
             const gr00tFinetune = new Gr00tFinetuneConstruct(this, "Gr00tFinetune", {
-                config: props.config,
-                storageResources: props.storageResources,
-                vpc: props.vpc,
-                pipelineSubnets: props.pipelineSubnets,
-                pipelineSecurityGroups: props.pipelineSecurityGroups,
-                lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
-                importGlobalPipelineWorkflowV2FunctionName:
-                    props.importGlobalPipelineWorkflowV2FunctionName,
-                // Shared resources from common construct
-                modelCacheBucket: gr00tCommon.modelCacheBucket,
-                efsFileSystem: gr00tCommon.efsFileSystem,
-                efsSecurityGroup: gr00tCommon.efsSecurityGroup,
+                ...finetuneProps,
+                model: GR00T_FINETUNE_MODELS.gr00tN1_5_3B,
                 // CodeBuild-built image (optional)
                 ...(codeBuildConstruct?.finetuneRepo
                     ? {
@@ -100,6 +117,23 @@ export class Gr00tBuilderNestedStack extends NestedStack {
 
             this.pipelineGr00tFinetuneVamsLambdaFunctionName =
                 gr00tFinetune.vamsExecuteFunctionName;
+        }
+
+        // GR00T N1.7 fine-tuning (conditional on gr00tN1_7_3B.enabled): its own image, compute environment, job queue,
+        // state machine, Lambda functions and registration, beside N1.5 when both are on.
+        if (gr00tConfig.modelsFinetune.gr00tN1_7_3B?.enabled) {
+            const gr00tFinetuneN17 = new Gr00tFinetuneConstruct(this, "Gr00tFinetuneN17", {
+                ...finetuneProps,
+                model: GR00T_FINETUNE_MODELS.gr00tN1_7_3B,
+                ...(codeBuildConstruct?.finetuneN17Repo
+                    ? {
+                          codeBuildImageUri: codeBuildConstruct.finetuneN17Repo.imageUri,
+                      }
+                    : {}),
+            });
+
+            this.pipelineGr00tFinetuneN17VamsLambdaFunctionName =
+                gr00tFinetuneN17.vamsExecuteFunctionName;
         }
 
         // Future: other Gr00t pipelines would be added here

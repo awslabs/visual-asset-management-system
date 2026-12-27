@@ -838,7 +838,19 @@ const ISAAC_LAB_UNSUPPORTED_FAMILIES: Record<string, string> = {
 // diffusion model tuned, AdamW) runs out of memory at step 0 on a 24 GB A10G even at batch size 2:
 // PyTorch had 21.29 GiB allocated of the 22.06 GiB usable. It runs on a 48 GB L40S (g6e). VAMS has not
 // measured a GPU between those sizes (V100 32 GB in p3dn, A100 40 GB in p4d), so those families are
-// not listed.
+// not listed. GR00T-N1.7-3B uses the same table: Isaac-GR00T's hardware recommendation for its default
+// fine-tune (projector, diffusion model and VL layer norm tuned) is one GPU with 40 GB or more.
+// GR00T N1.5 fine-tuning is deprecated in v2.8.0: upstream Isaac-GR00T supports N1.7 only (N1.5 is a frozen
+// previous-release branch), and the nvidia/GR00T-N1.5-3B weights are licensed for non-commercial research or
+// evaluation use only, while nvidia/GR00T-N1.7-3B is under the NVIDIA Open Model License. getConfig() logs this and
+// the GR00T nested stack adds it as a synth warning (vams:gr00tN1_5_3BDeprecated) when gr00tN1_5_3B is enabled.
+// Mirrored in documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GR00T_N1_5_DEPRECATION_WARNING =
+    "Configuration Warning: app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is deprecated in VAMS v2.8.0 " +
+    "and is removed in the next feature release. Use app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B " +
+    "(GR00T N1.7) instead. The GR00T N1.5 weights are licensed for non-commercial use only (research or " +
+    "evaluation), and a GR00T N1.5 checkpoint cannot be loaded by GR00T N1.7, so fine-tune again on N1.7.";
+
 export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     g4dn: "NVIDIA T4, 16 GB",
     g5: "NVIDIA A10G, 24 GB",
@@ -894,6 +906,7 @@ export const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
             ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", ["g6e"]],
+            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
         ] as const
     ).map(([pipeline, tier, sizedFor]) => ({
         block: `${pipeline}.${tier}`,
@@ -3095,11 +3108,33 @@ export function getConfig(app: cdk.App): Config {
                     instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
                     maxVCpus: 192,
                 },
+                gr00tN1_7_3B: {
+                    enabled: false,
+                    autoRegisterWithVAMS: true,
+                    instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
+                    maxVCpus: 192,
+                },
             },
         };
     }
     if (config.app.pipelines.useNvidiaGr00t.enabled == undefined) {
         config.app.pipelines.useNvidiaGr00t.enabled = false;
+    }
+    //A configuration written before GR00T N1.7 (v2.8.0) has no gr00tN1_7_3B block: it gets the block off, so an
+    //upgrade deploys exactly what it deployed before.
+    if (config.app.pipelines.useNvidiaGr00t.modelsFinetune == undefined) {
+        config.app.pipelines.useNvidiaGr00t.modelsFinetune =
+            {} as typeof config.app.pipelines.useNvidiaGr00t.modelsFinetune;
+    }
+    for (const key of ["gr00tN1_5_3B", "gr00tN1_7_3B"] as const) {
+        if (config.app.pipelines.useNvidiaGr00t.modelsFinetune[key] == undefined) {
+            config.app.pipelines.useNvidiaGr00t.modelsFinetune[key] = {
+                enabled: false,
+                autoRegisterWithVAMS: true,
+                instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
+                maxVCpus: 192,
+            };
+        }
     }
 
     // Image to 3D defaults
@@ -3414,6 +3449,7 @@ export function getConfig(app: cdk.App): Config {
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superText2Image64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superImage2Video64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaGr00t.modelsFinetune?.gr00tN1_5_3B);
+    defaultAutoRegisterFlags(config.app.pipelines.useNvidiaGr00t.modelsFinetune?.gr00tN1_7_3B);
     defaultAutoRegisterFlags(config.app.pipelines.useImageTo3d);
 
     //The upload trigger ships with the VamsSchemaRegistration custom resource, which is created only
@@ -4318,7 +4354,8 @@ export function getConfig(app: cdk.App): Config {
     // Gr00t Fine-Tuning validation
     if (config.app.pipelines.useNvidiaGr00t.enabled) {
         const gr00tModels = config.app.pipelines.useNvidiaGr00t.modelsFinetune;
-        const anyGr00tModelEnabled = gr00tModels.gr00tN1_5_3B.enabled;
+        const gr00tModelKeys = ["gr00tN1_5_3B", "gr00tN1_7_3B"] as const;
+        const anyGr00tModelEnabled = gr00tModelKeys.some((key) => gr00tModels[key]?.enabled);
 
         if (!anyGr00tModelEnabled) {
             throw new Error(
@@ -4327,40 +4364,57 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
+        //Both models download from Hugging Face; GR00T N1.7 also loads its gated nvidia/Cosmos-Reason2-2B backbone,
+        //so the token's account must have accepted that model's licence.
         validateHuggingFaceTokenSource("useNvidiaGr00t", config.app.pipelines.useNvidiaGr00t, true);
 
-        if (
-            gr00tModels.gr00tN1_5_3B.enabled &&
-            (!Array.isArray(gr00tModels.gr00tN1_5_3B.instanceTypes) ||
-                gr00tModels.gr00tN1_5_3B.instanceTypes.length === 0)
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes must be a non-empty array."
+        for (const key of gr00tModelKeys) {
+            const model = gr00tModels[key];
+            if (!model?.enabled) continue;
+            if (!Array.isArray(model.instanceTypes) || model.instanceTypes.length === 0) {
+                throw new Error(
+                    `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.instanceTypes must be a non-empty array.`
+                );
+            }
+            //N1.5 keeps its earlier behaviour (the construct raises a smaller value to 96); the N1.7 block is new.
+            if (
+                key === "gr00tN1_7_3B" &&
+                (typeof model.maxVCpus !== "number" || !(model.maxVCpus > 0))
+            ) {
+                throw new Error(
+                    `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.maxVCpus must be a number greater than 0.`
+                );
+            }
+
+            // A warning, not an error: a run with LoRA (N1.5) or a smaller set of tuned components may fit a
+            // 24 GB GPU, and a configuration that names one on purpose must keep deploying.
+            const undersized = model.instanceTypes.filter(
+                (t) =>
+                    typeof t === "string" &&
+                    GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]] !== undefined
             );
+            if (undersized.length > 0) {
+                const named = undersized
+                    .map((t) => `${t} (${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]]})`)
+                    .join(", ");
+                const finetuneNote =
+                    key === "gr00tN1_5_3B"
+                        ? `the default fine-tune (loraRank 0, projector and diffusion model tuned) runs out of GPU memory at step 0 ` +
+                          `on a 24 GB GPU, even at batch size 2`
+                        : `the default fine-tune (projector, diffusion model and VL layer norm tuned) needs a GPU with 40 GB ` +
+                          `or more (Isaac-GR00T's hardware recommendation)`;
+                console.warn(
+                    `Configuration Warning: useNvidiaGr00t.modelsFinetune.${key}.instanceTypes ` +
+                        `includes ${named}. Each fine-tune job uses one GPU, and ${finetuneNote}. AWS Batch ` +
+                        `(BEST_FIT_PROGRESSIVE) can place a job on any listed type, and it prefers the type with ` +
+                        `the lowest cost per vCPU, which can be one of these. Remove them and use GPUs with 48 GB ` +
+                        `(for example g6e.4xlarge), unless you have checked that your fine-tune settings fit.`
+                );
+            }
         }
 
-        // A warning, not an error: a run with LoRA or a smaller set of tuned components may fit a
-        // 24 GB GPU, and a configuration that names one on purpose must keep deploying.
-        const undersized = gr00tModels.gr00tN1_5_3B.enabled
-            ? gr00tModels.gr00tN1_5_3B.instanceTypes.filter(
-                  (t) =>
-                      typeof t === "string" &&
-                      GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]] !== undefined
-              )
-            : [];
-        if (undersized.length > 0) {
-            const named = undersized
-                .map((t) => `${t} (${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]]})`)
-                .join(", ");
-            console.warn(
-                `Configuration Warning: useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes ` +
-                    `includes ${named}. Each fine-tune job uses one GPU, and the default fine-tune ` +
-                    `(loraRank 0, projector and diffusion model tuned) runs out of GPU memory at step 0 ` +
-                    `on a 24 GB GPU, even at batch size 2. AWS Batch (BEST_FIT_PROGRESSIVE) can place ` +
-                    `a job on any listed type, and it prefers the type with the lowest cost per vCPU, ` +
-                    `which can be one of these. Remove them and use GPUs with 48 GB (for example ` +
-                    `g6e.4xlarge), unless you have checked that your fine-tune settings fit.`
-            );
+        if (gr00tModels.gr00tN1_5_3B?.enabled) {
+            console.warn(GR00T_N1_5_DEPRECATION_WARNING);
         }
     }
 
@@ -7766,7 +7820,14 @@ export interface ConfigPublic {
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
                 modelsFinetune: {
+                    /** Deprecated in v2.8.0 (non-commercial weights); removed in the next feature release. Use gr00tN1_7_3B. */
                     gr00tN1_5_3B: {
+                        enabled: boolean;
+                        autoRegisterWithVAMS: boolean;
+                        instanceTypes: string[];
+                        maxVCpus: number;
+                    };
+                    gr00tN1_7_3B: {
                         enabled: boolean;
                         autoRegisterWithVAMS: boolean;
                         instanceTypes: string[];

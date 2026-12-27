@@ -197,6 +197,7 @@ const TIERS: Array<[string, string, string, string[], string[]]> = [
         ["us-gov-west-1"],
     ],
     ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "G6e", ALL_RESTRICTED, []],
+    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "G6e", ALL_RESTRICTED, []],
 ];
 
 /** The P5 tiers refused in AWS GovCloud (US-East) name US-West, which offers P5. */
@@ -213,6 +214,7 @@ const ACCEPTED = TIERS.flatMap(([pipeline, tier, , , accepted]) =>
 /** Operator lists of an offered type for a tier sized for families the Region does not offer. */
 const UNTESTED: Array<[string, string, string, string[], string]> = [
     ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
+    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
     ["useNvidiaCosmos", "modelsReason.reason2B", "us-gov-west-1", ["g6.12xlarge"], "G6e and G5"],
     ["useNvidiaCosmos3", "modelsOmni.nano16B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
     [

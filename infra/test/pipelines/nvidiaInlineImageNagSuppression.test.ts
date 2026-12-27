@@ -28,7 +28,7 @@ import * as cxapi from "aws-cdk-lib/cx-api";
 import { AwsSolutionsChecks } from "cdk-nag";
 import { SynthResult, synthTemplate } from "../support/templateSynth";
 
-/** A construct path inside one of the five temporary task definitions. */
+/** A construct path inside one of the six temporary task definitions (GR00T N1.5 and N1.7 each have one). */
 const TEMP_TASK_DEF_PATH = /\/(?:TempTaskDef|TempTaskDefV2|ReasonTempTaskDef)\//;
 
 /** Every NVIDIA pipeline and model on, image built inline rather than by CodeBuild. */
@@ -102,7 +102,7 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
         }
     }, 900_000);
 
-    test("[control] each of the five temporary task definitions grants the ECR auth token on *", () => {
+    test("[control] each of the six temporary task definitions grants the ECR auth token on *", () => {
         // Without the grants there is no finding to suppress, and the assertions below hold vacuously.
         const grants = synth
             .ofType("AWS::IAM::Policy")
@@ -115,7 +115,7 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
                             [s.Resource].flat().includes("*")
                     )
             );
-        expect(grants.map((g) => g.logicalId)).toHaveLength(5);
+        expect(grants.map((g) => g.logicalId)).toHaveLength(6);
     });
 
     test("[control] cdk-nag ran and reports the auth token wildcard suppressed on each of them", () => {
@@ -129,7 +129,7 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
         const taskDefinitions = new Set(
             suppressed.map((m) => m.path.slice(0, m.path.search(TEMP_TASK_DEF_PATH)))
         );
-        expect(taskDefinitions.size).toBe(5);
+        expect(taskDefinitions.size).toBe(6);
     });
 
     test("cdk-nag reports no error anywhere in the app", () => {
