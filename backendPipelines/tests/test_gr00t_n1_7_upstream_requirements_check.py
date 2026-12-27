@@ -105,6 +105,8 @@ def test_the_committed_record_is_the_list_pyproject_toml_copies():
     with open(os.path.join(_CONTAINER, "pyproject.toml"), encoding="utf-8") as handle:
         pyproject = handle.read()
     block = pyproject.split("# --- Isaac-GR00T `dependencies` at the commit ---", 1)[1].split("\n]\n", 1)[0]
+    # The image's own requirements follow the copied list, after their own marker.
+    block = block.split("# --- the image's own requirements ---", 1)[0]
     copied = re.findall(r'^\s+"((?:[^"\\]|\\.)*)",\s*$', block, re.MULTILINE)
     assert copied == record["dependencies"]
     assert f"# Isaac-GR00T commit: {record['commit']}" in pyproject

@@ -135,11 +135,13 @@ RUN python -m pip install --no-cache-dir --no-deps --no-build-isolation -e . && 
     rm -rf /tmp/gr00t
 
 # The run's entry points import with this environment: fine-tuning (launch_finetune.py) and open-loop evaluation
-# (open_loop_eval.py), plus the GPU and video libraries they load later (flash-attn, torchcodec). A dependency the
-# lock leaves out, or a moved pin that breaks an import, fails the build here instead of a GPU job.
+# (open_loop_eval.py), plus the GPU and video libraries they load later (flash-attn, torchcodec) and the parquet
+# engine pandas looks up only when it reads the dataset (pyarrow). A dependency the lock leaves out, or a moved pin
+# that breaks an import, fails the build here instead of a GPU job.
 RUN python -c "import importlib, sys; sys.path.insert(0, '/workspace'); \
 [importlib.import_module(m) for m in ('gr00t.experiment.launch_finetune', 'gr00t.eval.open_loop_eval', \
-'gr00t.data.embodiment_tags', 'flash_attn', 'torchcodec', 'cv2')]; print('GR00T N1.7 entry points import')"
+'gr00t.data.embodiment_tags', 'flash_attn', 'torchcodec', 'cv2')]; \
+import pandas.io.parquet; pandas.io.parquet.get_engine('auto'); print('GR00T N1.7 entry points import')"
 
 # Copy VAMS container code
 RUN mkdir -p /opt/ml/code

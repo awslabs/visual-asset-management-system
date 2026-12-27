@@ -48,6 +48,11 @@ dependencies = [
     "tensorrt-cu13>=10.15.1.29; platform_machine == 'aarch64'",
     "tensorrt-cu12-libs>=10.15.1.29; platform_machine == 'x86_64'",
     "tensorrt-cu13-libs>=10.15.1.29; platform_machine == 'aarch64'",
+    # --- the image's own requirements ---
+    # pyarrow: pandas reads the dataset's parquet files with it (gr00t/data/stats.py and
+    # gr00t/data/dataset/lerobot_episode_loader.py). Upstream gets it through datasets, which override-dependencies
+    # below leaves out. 23.0.1 is the version upstream's own uv.lock resolves at the commit.
+    "pyarrow==23.0.1",
 ]
 
 # The build tools Isaac-GR00T's own package (setuptools build backend) installs with from the pinned clone. They
@@ -90,6 +95,7 @@ override-dependencies = [
     "gitpython==3.2.1",
     # datasets: upstream pins 3.6.0, which also caps fsspec at 2025.3.0. Nothing in gr00t imports it (the
     # LeRobot loaders are Isaac-GR00T's own), so the marker below, which no platform matches, leaves it out.
+    # pandas still needs the parquet engine datasets brought in: pyarrow is listed above as the image's own.
     "datasets ; sys_platform == 'never'",
     # tensorrt-cu12 and tensorrt-cu12-libs: upstream installs them for its ONNX/TensorRT policy export and the
     # TensorRT rollout path of closed-loop simulation (gr00t/eval/rollout_policy.py, scripts/deployment/).
