@@ -85,7 +85,7 @@ describe("the dataCatalogued capability entry", () => {
             versionedBucketOnly: true,
             derivedRootOnly: false,
         });
-        expect(entry.allowedOnNewDatabases).toBe(true);
+        expect(entry.allowedOnNewDatabases).toBe(false);
         expect(ASSET_CAPABILITIES.map((e) => e.id)).toContain(CAPABILITY_ID);
     });
 

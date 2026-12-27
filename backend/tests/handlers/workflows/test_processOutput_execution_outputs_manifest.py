@@ -278,8 +278,12 @@ class TestRowShape:
     def test_a_zero_size_is_kept(self):
         assert self._row(0)["fileSize"] == 0
 
-    def test_the_model_reads_a_sizeless_row_as_none(self):
-        assert PipelineExecutionOutputFileRecord.parse_obj(self._row(None)).fileSize is None
+    def test_the_model_reads_a_sizeless_row_as_zero(self):
+        # Clients have always read 0 for an output row without a size; null would break the ones that
+        # add or compare sizes.
+        record = PipelineExecutionOutputFileRecord.parse_obj(self._row(None))
+        assert record.fileSize == 0
+        assert record.dict()["fileSize"] == 0
 
 
 @pytest.mark.unit
