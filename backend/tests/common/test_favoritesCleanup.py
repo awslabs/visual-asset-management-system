@@ -3,6 +3,7 @@
 
 """Cleanup of a permanently deleted asset's favorites and usage counter rows (moto tables)."""
 
+import threading
 import time
 
 import pytest
@@ -22,6 +23,9 @@ def tables(monkeypatch):
         resource = fx.create_tables()
         fx.reset_module_clients(favorites, cleanup)
         monkeypatch.setattr(favorites.time, "sleep", lambda seconds: None)
+        # moto is not thread safe: one removal at a time here; TestParallelRemoval turns the pool on and
+        # serializes moto itself.
+        monkeypatch.setattr(cleanup, "CLEANUP_WORKERS", 1)
         ROLLUPS.clear()
         monkeypatch.setattr(favorites, "record_favorite_rollup",
                             lambda db, asset, user, delta: ROLLUPS.append((db, asset, delta)) or True)
@@ -128,11 +132,11 @@ class TestCleanupAsset:
         removed = {"n": 0}
         real = cleanup.remove_favorite
 
-        def stop_after_ten(user, db, asset, rollup=True):
+        def stop_after_ten(user, db, asset, rollup=True, count_asset=True):
             removed["n"] += 1
             if removed["n"] > 10:
                 raise cleanup.OutOfTime()
-            return real(user, db, asset, rollup=rollup)
+            return real(user, db, asset, rollup=rollup, count_asset=count_asset)
         monkeypatch.setattr(cleanup, "remove_favorite", stop_after_ten)
         with pytest.raises(cleanup.OutOfTime):
             cleanup.cleanup_asset(DB, ASSET)
@@ -175,6 +179,57 @@ class TestCleanupAsset:
 
 
 @pytest.mark.unit
+class TestParallelRemoval:
+    def test_users_are_removed_side_by_side_without_touching_the_asset_counter(self, tables, monkeypatch):
+        _seed(tables, users=40)
+        real = cleanup.remove_favorite
+        monkeypatch.setattr(cleanup, "CLEANUP_WORKERS", 8)
+        active, peak, lock, moto_lock, calls = [0], [0], threading.Lock(), threading.Lock(), []
+
+        def spy(user, db, asset, rollup=True, count_asset=True):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+                calls.append(count_asset)
+            threading.Event().wait(0.02)  # time.sleep is patched out by the fixture
+            try:
+                with moto_lock:
+                    return real(user, db, asset, rollup=rollup, count_asset=count_asset)
+            finally:
+                with lock:
+                    active[0] -= 1
+
+        monkeypatch.setattr(cleanup, "remove_favorite", spy)
+        assert cleanup.remove_all_favorites(DB, ASSET) == 40
+        assert peak[0] > 1, "removals ran one at a time"
+        assert peak[0] <= cleanup.CLEANUP_WORKERS
+        assert calls and not any(calls), "the cleanup must leave the asset's counter row out of each removal"
+        assert _fav_rows(tables, favorites.scope_key(DB, ASSET)) == []
+        assert all(_total(tables, f"user{i:02d}") == (1 if i == 0 else 0) for i in range(40))
+
+    def test_a_removal_that_can_skip_the_asset_row_leaves_its_count_alone(self, tables):
+        favorites.add_favorite("solo", DB, ASSET, 5000)
+        before = _row(tables, usage.asset_key(DB, ASSET))["favCount"]
+        assert favorites.remove_favorite("solo", DB, ASSET, rollup=False, count_asset=False) is True
+        assert _row(tables, usage.asset_key(DB, ASSET))["favCount"] == before
+        assert _total(tables, "solo") == 0
+
+    def test_a_failing_removal_does_not_stop_the_page_from_reporting_what_it_removed(self, tables, monkeypatch):
+        _seed(tables, users=10)
+        real = cleanup.remove_favorite
+
+        def flaky(user, db, asset, rollup=True, count_asset=True):
+            if user == "user03":
+                raise RuntimeError("boom")
+            return real(user, db, asset, rollup=rollup, count_asset=count_asset)
+
+        monkeypatch.setattr(cleanup, "remove_favorite", flaky)
+        with pytest.raises(RuntimeError):
+            cleanup.remove_all_favorites(DB, ASSET)
+        assert sum(delta for _db, _asset, delta in ROLLUPS if delta < 0) == -9
+        assert len(_fav_rows(tables, favorites.scope_key(DB, ASSET))) == 1
+
+
 class TestRollupEvents:
     def test_one_event_per_page_not_one_per_row(self, tables):
         for index in range(250):
@@ -191,11 +246,11 @@ class TestRollupEvents:
         real = cleanup.remove_favorite
         count = {"n": 0}
 
-        def stop_after_ten(user, db, asset, rollup=True):
+        def stop_after_ten(user, db, asset, rollup=True, count_asset=True):
             count["n"] += 1
             if count["n"] > 10:
                 raise cleanup.OutOfTime()
-            return real(user, db, asset, rollup=rollup)
+            return real(user, db, asset, rollup=rollup, count_asset=count_asset)
         monkeypatch.setattr(cleanup, "remove_favorite", stop_after_ten)
         with pytest.raises(cleanup.OutOfTime):
             cleanup.cleanup_asset(DB, ASSET)
@@ -234,10 +289,13 @@ class TestVeryLargeAsset:
         events = []
         monkeypatch.setattr(cleanup, "favorites_table", lambda: index)
 
-        def fake_remove(user, db, asset, rollup=True):
-            if len(removed_this_run) >= self.PER_RUN:
-                raise cleanup.OutOfTime()
-            removed_this_run.append(user)
+        lock = threading.Lock()
+
+        def fake_remove(user, db, asset, rollup=True, count_asset=True):
+            with lock:
+                if len(removed_this_run) >= self.PER_RUN:
+                    raise cleanup.OutOfTime()
+                removed_this_run.append(user)
             return True
 
         monkeypatch.setattr(cleanup, "remove_favorite", fake_remove)
