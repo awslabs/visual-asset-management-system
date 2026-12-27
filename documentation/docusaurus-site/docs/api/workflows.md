@@ -1443,18 +1443,18 @@ A single-execution abort may include a `warnings` array when a best-effort inner
 }
 ```
 
-When `groupId` is supplied, every active execution in the group is aborted and the response reports each member's outcome. If a member's sub-process abort is incomplete, the group abort response also includes a top-level `warnings` array; each warning is prefixed with that member's execution id (issue #445). When a member registered a sub-process of a type VAMS cannot stop, the response also includes a top-level `notAbortable` array: that member's own `notAbortable` entries, each with an added `executionId` naming the member. Both arrays are absent when every member stopped cleanly:
+When `groupId` is supplied, every active execution in the group is aborted and the response reports the outcome of each member this call acted on. If a member's sub-process abort is incomplete, the group abort response also includes a top-level `warnings` array; each warning is prefixed with that member's execution id (issue #445). When a member registered a sub-process of a type VAMS cannot stop, the response also includes a top-level `notAbortable` array: that member's own `notAbortable` entries, each with an added `executionId` naming the member. Both arrays are absent when every member stopped cleanly:
 
 ```json
 {
     "message": {
         "groupId": "nightly-batch-2026-07",
-        "results": [
-            { "executionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "status": "aborted" },
-            { "executionId": "b2c3d4e5f6a789011a2b3c4d5e6f7081", "status": "skipped-terminal" }
-        ],
+        "results": [{ "executionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "status": "aborted" }],
+        "abortedThisCall": 1,
+        "alreadyTerminalCount": 1,
         "skippedInaccessibleCount": 1,
-        "moreRemaining": true
+        "moreRemaining": true,
+        "remainingCount": 240
     },
     "warnings": [
         "a1b2c3d4e5f60718293a4b5c6d7e8f90: Sub-process of type 'slurmJob' (slurm-00042) could not be aborted: VAMS cannot stop this resource type; it may still be running."
@@ -1471,7 +1471,7 @@ When `groupId` is supplied, every active execution in the group is aborted and t
 }
 ```
 
-`skippedInaccessibleCount` (members the caller is not authorized on, counted but not identified) and `moreRemaining` (more active authorized members remain beyond this request's cap of 200 runs or about 18 seconds, whichever comes first — re-invoke to continue) are present only when non-zero/applicable.
+`results` lists only the members this call aborted (`aborted`) or failed to (`error`); `abortedThisCall` counts them. `alreadyTerminalCount` counts the members already finished (an earlier call's aborts, completed or `SKIPPED` runs), which are not listed, so repeating the call while `moreRemaining` is true answers in bounded size and does not read the finished rows again. Like `skippedInaccessibleCount`, it is a count of group members whatever the caller may read, and names none. `skippedInaccessibleCount` (active members the caller is not authorized on, counted but not identified) and `moreRemaining` with `remainingCount` (active members this call did not reach, beyond its cap of 200 runs or about 18 seconds, whichever comes first — re-invoke to continue) are present only when non-zero/applicable. Releases before 2.8.0 also listed every finished member as `skipped-terminal` on every call.
 
 :::note[Authorization]
 Aborting an execution requires `GET` permission on the execution's workflow, `POST` permission on every asset the run read **and** on the asset it wrote to whenever the run wrote to one, and `GET` on every database whose metadata the run captured. Because the abort does not modify the workflow definition, only read access to the workflow is required; because it changes the run's effect on the processed assets, write (`POST`) access to those assets is required — the output asset included, since aborting the run changes what ends up written into it.

@@ -608,7 +608,7 @@ class TestGroupAbortStaysOpaque:
     def test_a_member_denied_on_its_output_asset_is_counted_not_named(self):
         members = [{"workflowExecutionId": f"e{i}" + "0" * 29 + f"{i}",
                     "workflowId": "wf", "workflowDatabaseId": "wf-db",
-                    "executionStatus": "SUCCEEDED", "executionStopDate": "2026-01-01T00:00:00Z"}
+                    "executionStatus": "RUNNING", "executionStopDate": ""}
                    for i in (1, 2, 3)]
         denied_id = members[1]["workflowExecutionId"]
         configs = {m["workflowExecutionId"]: ({"outputLocationType": "none"}
@@ -622,6 +622,7 @@ class TestGroupAbortStaysOpaque:
         with patch(f"{MOD}.dynamodb") as ddb, \
              patch(f"{MOD}.CasbinEnforcer", return_value=h.enforcer), \
              patch(f"{MOD}._executions_in_group", return_value=members), \
+             patch(f"{MOD}.abort_execution", return_value={"statusCode": 200}), \
              patch(f"{MOD}.get_execution_input_assets", return_value=[INPUT_PAIR]), \
              patch(f"{MOD}.get_asset_details", h.per_item), \
              patch(f"{MOD}.get_workflow_execution_configuration_row",

@@ -7004,8 +7004,12 @@ def permanent_delete_execution(event, execution_id):
 # Abort-by-group
 # ---------------------------------------------------------------------------
 
-def _executions_in_group(group_id):
-    """All execution main rows in a group, via the sparse WorkflowExecutionsByGroupGSI (paginated)."""
+def _executions_in_group(group_id, counts=None):
+    """Execution main rows in a group, via the sparse WorkflowExecutionsByGroupGSI (paginated).
+
+    With ``counts`` (a dict), the query leaves out finished rows (a stop date, or a terminal status) on the
+    DynamoDB side and adds how many it left out to ``counts["terminal"]``, so a repeated group abort does
+    not carry every row an earlier call finished back into the function. Without it, every row is returned."""
     main_table = dynamodb.Table(workflow_execution_database_v2)
     items = []
     kwargs = {
@@ -7013,9 +7017,15 @@ def _executions_in_group(group_id):
         "KeyConditionExpression": Key("executionGroupId").eq(group_id),
         "ScanIndexForward": False,
     }
+    if counts is not None:
+        kwargs["FilterExpression"] = (Attr("executionStopDate").not_exists()
+                                      & ~Attr("executionStatus").is_in(list(TERMINAL_STATUSES)))
+        counts.setdefault("terminal", 0)
     resp = main_table.query(**kwargs)
     while True:
         items.extend(resp.get("Items", []))
+        if counts is not None:
+            counts["terminal"] += max(0, int(resp.get("ScannedCount", 0)) - int(resp.get("Count", 0)))
         if "LastEvaluatedKey" not in resp:
             break
         kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
@@ -7034,30 +7044,33 @@ def abort_group(event, group_id):
     present only when non-empty, so a group abort reports what it left running exactly as a single
     abort does."""
     started_at = time.monotonic()
-    executions = _executions_in_group(group_id)
-    if not executions:
+    counts = {"terminal": 0}
+    executions = _executions_in_group(group_id, counts=counts)
+    if not executions and not counts.get("terminal"):
         return validation_error(status_code=404, body={"message": "No executions found for group"}, event=event)
 
     results = []
+    already_terminal = int(counts.get("terminal") or 0)
+    remaining = 0
     warnings = []
     not_abortable = []
     skipped_inaccessible = 0
     aborted_this_pass = 0
     more_remaining = False
-    for main_item in executions:
+    for index, main_item in enumerate(executions):
         execution_id = main_item.get("workflowExecutionId", "")
         if not execution_id:
+            continue
+        # A finished member (SKIPPED included) is counted, never listed and never aborted: a repeated call
+        # would otherwise list every member an earlier call finished again. The query already leaves most
+        # out; this check covers a row that finished while the query read it.
+        if main_item.get("executionStopDate") or main_item.get("executionStatus", "") in TERMINAL_STATUSES:
+            already_terminal += 1
             continue
         # Authorize BEFORE anything else so an inaccessible member never surfaces its id/status.
         allowed, _reason = authorize_abort(execution_id, main_item)
         if not allowed:
             skipped_inaccessible += 1
-            continue
-        # Authorized: terminal members are reported (the caller can already see them via details). A
-        # SKIPPED member is terminal, so it is reported as skipped-terminal and never aborted, and the
-        # group call does not fail on it.
-        if main_item.get("executionStopDate") or main_item.get("executionStatus", "") in TERMINAL_STATUSES:
-            results.append({"executionId": execution_id, "status": "skipped-terminal"})
             continue
         # Bound the number of (expensive, multi-round-trip) aborts per request. Once the cap is hit,
         # stop and signal moreRemaining so the caller re-invokes to continue — rather than risk a
@@ -7065,6 +7078,9 @@ def abort_group(event, group_id):
         if (aborted_this_pass >= MAX_GROUP_ABORT_PER_REQUEST
                 or time.monotonic() - started_at >= GROUP_ABORT_TIME_BUDGET_SECONDS):
             more_remaining = True
+            # Active members this call did not reach, counted as the query returned them (access not
+            # checked), so the caller sees how far the group is from done.
+            remaining = len(executions) - index
             break
         resp = abort_execution(event, execution_id)
         aborted_this_pass += 1
@@ -7075,12 +7091,16 @@ def abort_group(event, group_id):
                                  for entry in member_body.get("notAbortable", []) if isinstance(entry, dict))
         results.append({"executionId": execution_id,
                         "status": "aborted" if resp.get("statusCode") == 200 else "error"})
-    message = {"groupId": group_id, "results": results}
+    # `results` lists only the members this call acted on (aborted or error), so a repeated call answers
+    # in bounded size; the counts say how the rest of the group stands.
+    message = {"groupId": group_id, "results": results, "abortedThisCall": aborted_this_pass,
+               "alreadyTerminalCount": already_terminal}
     if skipped_inaccessible:
         message["skippedInaccessibleCount"] = skipped_inaccessible
     if more_remaining:
         # More active, authorized members remain beyond this request's cap; re-invoke to continue.
         message["moreRemaining"] = True
+        message["remainingCount"] = remaining
     # AUDIT LOG: group abort — one call stops many runs. Each member's own abort is audited by
     # abort_execution, so this entry records the GROUP action: how many this pass stopped, how many were
     # withheld for access, and whether more remain beyond the per-request cap.
