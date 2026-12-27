@@ -649,14 +649,12 @@ The feature is on by default. A role that holds no `/uploads/sessions` route (a 
 
 Turn `enabled` off only after open sessions have ended. Parts of an open session on an external bucket stay until an abort rule applies.
 
-:::warning[Turning `enabled` off and on again]
-Setting `enabled` to `false` on a deployed stack removes the feature's resources from the stack in different ways:
+:::note[Turning `enabled` off and on again]
+The file-item table is part of the stack whether `enabled` is `true` or `false`, so it keeps its name and its items when you turn the feature off and on again, and sessions that were still open can be resumed after it is back on. While the feature is off the table is empty and idle (on-demand billing, no readers, items expire by their TTL). Like every VAMS table it has a retain policy.
 
--   The file-item table is **orphaned, not deleted**: like every VAMS table it has a retain policy, so it stays in the account with its data but is no longer part of the stack.
--   The finaliser queue, both dead-letter queues, the three Lambda functions and their roles, the two event source mappings, the upload session trigger rule, the six alarms, the resource-name parameter and the `UPLOADSESSIONS` switch are **deleted**. Messages still in the queues are lost, and staged files of a session that was still open stay under `temp-uploads/` until the bucket's lifecycle rule removes them.
--   While the feature is off, `POST /uploads/sessions` answers `403` from API Gateway, and `GET /uploads/sessions` is served by the older `GET /uploads/{uploadId}` route and answers `400`.
+Setting `enabled` to `false` deletes the rest of the feature's resources: the finaliser queue, both dead-letter queues, the three Lambda functions and their roles, the two event source mappings, the upload session trigger rule, the six alarms, the resource-name parameter and the `UPLOADSESSIONS` switch. Messages still in the queues are lost, and staged files of a session that was still open stay under `temp-uploads/` until the bucket's lifecycle rule removes them. Let open sessions end first.
 
-Setting `enabled` back to `true` creates a **new, empty** file-item table with a new automatically generated name. The retained table is not adopted: its items are not visible to the new deployment, and it keeps costing storage until you delete it. Sessions that were open when the feature was turned off are lost: they cannot be resumed after it is turned on again, `GET /uploads/sessions` still lists them with their file count but their file list is empty (the new table holds none of their files), and their staged objects stay in the bucket until the lifecycle rules above remove them. Let open sessions end first, and delete the orphaned table once you no longer need its data.
+While the feature is off, `POST /uploads/sessions` answers `403` from API Gateway, and `GET /uploads/sessions` is served by the older `GET /uploads/{uploadId}` route and answers `400`.
 :::
 
 ## Web distribution
