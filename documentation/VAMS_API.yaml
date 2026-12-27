@@ -2871,7 +2871,7 @@ paths:
                 "403":
                     description: Not authorized for the route.
                 "404":
-                    description: Asset not found, or not readable by the caller.
+                    description: Asset not found, or not readable by the caller. Also the answer on every call when usage metrics are switched off (app.usageMetrics.enabled false).
                 "500":
                     description: The counters could not be read. The response never carries zeros in place of a failed read.
                     content:
@@ -2935,7 +2935,7 @@ paths:
                 "403":
                     description: Not authorized for the route.
                 "404":
-                    description: Asset not found, or not readable by the caller.
+                    description: Asset not found, or not readable by the caller. Also the answer on every call when usage metrics are switched off (app.usageMetrics.enabled false).
                 "500":
                     description: The counter rows could not be read. The response never carries an empty page in place of a failed read.
                     content:
@@ -14507,6 +14507,23 @@ components:
                 constraintIds:
                     - "8d6c2b1e-6f8a-4a0e-9d2a-3f1b7c5e9a10"
                 timestamp: "2026-03-15T10:30:00.000000"
+        usageMetricsByMetricId:
+            type: object
+            nullable: true
+            readOnly: true
+            description: "Usage counters keyed by metric id (dl, dlViewer, ul, wf, fav for an asset or database; dl and dlViewer for a file). Each entry has count, optional fileCount, lastAt and, only for a caller who may also edit, lastBy. Present only when the request asked for it with includeMetrics=true; null there means the counters could not be read (never zeros). The key is absent when includeMetrics was not requested."
+            additionalProperties:
+                type: object
+                properties:
+                    count:
+                        type: integer
+                    fileCount:
+                        type: integer
+                    lastAt:
+                        type: string
+                    lastBy:
+                        type: string
+
         database:
             type: object
             properties:
@@ -14549,6 +14566,8 @@ components:
                     nullable: true
                     readOnly: true
                     description: "Whether the database's assets are evaluated automatically when created or updated, as set on the binding; null when the database has no binding."
+                metrics:
+                    $ref: "#/components/schemas/usageMetricsByMetricId"
             required:
                 - databaseId
                 - description
@@ -19504,6 +19523,8 @@ components:
                     type: string
                     description: "Primary type metadata for the file (e.g., primary, lod1-lod5, other). Only present for non-folder objects."
                     nullable: true
+                metrics:
+                    $ref: "#/components/schemas/usageMetricsByMetricId"
                 previewFile:
                     type: string
                     description: "Path to the preview file for this file: the newest non-archived `.previewFile.` object, or, in a listing with includeArchived=true, the newest archived one when the file has no other. Empty string if no preview file exists."

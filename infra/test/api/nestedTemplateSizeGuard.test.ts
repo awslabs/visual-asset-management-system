@@ -348,6 +348,40 @@ describe("the third API stack carries only the audit search and usage metrics se
         ]);
     });
 
+    test.each([
+        { audit: true, usage: true },
+        { audit: true, usage: false },
+        { audit: false, usage: true },
+        { audit: false, usage: false },
+    ])(
+        "ApiBuilder3 holds exactly the expected functions (audit search $audit, usage metrics $usage)",
+        ({ audit, usage }) => {
+            const result = synthTemplate("commercial", {
+                mutate: (c: any) => {
+                    c.app.auditLogging.search.enabled = audit;
+                    c.app.usageMetrics.enabled = usage;
+                },
+                mutateKey: `api3-audit-${audit}-usage-${usage}`,
+            });
+            const handlers = Object.values(
+                result.templates[nestedTemplateKeyFor(result, "ApiBuilder3")].Resources as Record<
+                    string,
+                    any
+                >
+            )
+                .filter((r: any) => r.Type === "AWS::Lambda::Function")
+                .map((r: any) => String(r.Properties?.Handler))
+                .sort();
+            // The usage metrics read service is built whatever the switch says (its routes answer
+            // 404 when off); the audit service only with audit search on.
+            const expected = [
+                ...(audit ? ["handlers.audit.auditLogService.lambda_handler"] : []),
+                "handlers.usageMetrics.usageMetricsService.lambda_handler",
+            ];
+            expect(handlers).toEqual(expected);
+        }
+    );
+
     test("the audit query table stays in the storage stack", () => {
         const result = s();
         const tablesIn = (key: string): string[] =>

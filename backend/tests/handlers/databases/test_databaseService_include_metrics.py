@@ -75,3 +75,34 @@ class TestIncludeMetrics:
     def test_a_false_flag_reads_nothing(self, listing):
         svc.get_databases({"includeMetrics": "false"}, claims_and_roles=AUTHENTICATED)
         listing.assert_not_called()
+
+
+@pytest.mark.unit
+class TestMetricsKeyInTheAnswer:
+    """The `metrics` key is on a database item only when the list asked for it."""
+
+    @staticmethod
+    def _items(monkeypatch, query):
+        monkeypatch.setattr(svc, "log_action", MagicMock())
+        response = svc.get_databases_handler({}, query, AUTHENTICATED)
+        assert response["statusCode"] == 200
+        import json
+        return json.loads(response["body"])["Items"]
+
+    def test_without_the_flag_no_item_has_a_metrics_key(self, listing, monkeypatch):
+        items = self._items(monkeypatch, {})
+        assert len(items) == 2
+        assert all("metrics" not in item for item in items)
+
+    def test_a_false_flag_has_no_metrics_key_either(self, listing, monkeypatch):
+        assert all("metrics" not in item for item in self._items(monkeypatch, {"includeMetrics": "false"}))
+
+    def test_with_the_flag_the_key_is_there(self, listing, monkeypatch):
+        items = self._items(monkeypatch, {"includeMetrics": "true"})
+        assert all(item["metrics"]["dl"]["count"] == 3 for item in items)
+
+    def test_a_failed_read_keeps_the_key_as_null(self, listing, monkeypatch):
+        monkeypatch.setattr(svc, "database_metrics_for", MagicMock(side_effect=svc.UsageMetricsReadError("down")))
+        items = self._items(monkeypatch, {"includeMetrics": "true"})
+        assert len(items) == 2
+        assert all("metrics" in item and item["metrics"] is None for item in items)

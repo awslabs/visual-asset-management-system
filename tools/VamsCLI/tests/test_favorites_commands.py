@@ -245,3 +245,19 @@ class TestMetricsUnavailable:
             m['api_client'].list_favorites.return_value = _page(1)
             result = cli_runner.invoke(cli, ['favorites', 'list'])
         assert 'unavailable' not in result.output
+
+
+class TestOlderRoleTemplate:
+    @pytest.mark.parametrize('args,method', [
+        (['add', '-d', 'd', '-a', 'a'], 'add_favorite'),
+        (['remove', '-d', 'd', '-a', 'a'], 'remove_favorite'),
+        (['list'], 'list_favorites'),
+    ])
+    def test_a_403_names_the_role_template_step(self, cli_runner, mocks, args, method):
+        from vamscli.utils.exceptions import PermissionDeniedError
+        with mocks as m:
+            getattr(m['api_client'], method).side_effect = PermissionDeniedError("Access forbidden.")
+            result = cli_runner.invoke(cli, ['favorites'] + args)
+        assert result.exit_code != 0
+        assert 'Permission Denied' in result.output
+        assert 'api-routes-favorites' in result.output and 'role constraint create' in result.output

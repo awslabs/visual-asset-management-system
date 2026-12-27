@@ -279,11 +279,15 @@ def add_favorite(user_id: str, database_id: str, asset_id: str, cap: Optional[in
     raise FavoriteBusy("favorite add did not settle")
 
 
-def remove_favorite(user_id: str, database_id: str, asset_id: str, rollup: bool = True) -> bool:
+def remove_favorite(user_id: str, database_id: str, asset_id: str, rollup: bool = True,
+                    count_asset: bool = True) -> bool:
     """Remove the favorite. Returns True when this call removed it, False when there was none. A counter
     that is already zero for a row that exists is left alone (never below zero) and the row is removed.
-    `rollup=False` leaves the database roll-up event to the caller (the cleanup sends one per page)."""
-    skip: Set[int] = set()
+    `rollup=False` leaves the database roll-up event to the caller (the cleanup sends one per page).
+    `count_asset=False` leaves the asset's `favCount` alone (two items, not three): for the cleanup of an
+    asset whose counter row is deleted right after, which also keeps the many removals of one asset off
+    that one hot row, so they can run side by side."""
+    skip: Set[int] = set() if count_asset else {2}
     for attempt in range(TRANSACTION_ATTEMPTS + 3):
         items, indexes = build_remove_transaction(user_id, database_id, asset_id, skip)
         try:

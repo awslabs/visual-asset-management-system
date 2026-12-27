@@ -21,15 +21,15 @@ List all databases in the VAMS system.
 vamscli database list [OPTIONS]
 ```
 
-| Option              | Type    | Required | Description                                                                                                                                                     |
-| ------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--show-deleted`    | Flag    | No       | List only deleted databases (active ones are not listed)                                                                                                        |
-| `--page-size`       | INTEGER | No       | Number of items per page                                                                                                                                        |
-| `--max-items`       | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000)                                                                                      |
-| `--starting-token`  | TEXT    | No       | Token for manual pagination                                                                                                                                     |
-| `--auto-paginate`   | Flag    | No       | Automatically fetch all items                                                                                                                                   |
-| `--include-metrics` | Flag    | No       | Add each database's usage counters (a `Usage Metrics` block, or `Usage Metrics: unavailable` when the counters could not be read; `metrics` in `--json-output`) |
-| `--json-output`     | Flag    | No       | Output raw JSON response                                                                                                                                        |
+| Option              | Type    | Required | Description                                                                                                                                                                                                                                                                |
+| ------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--show-deleted`    | Flag    | No       | List only deleted databases (active ones are not listed)                                                                                                                                                                                                                   |
+| `--page-size`       | INTEGER | No       | Number of items per page                                                                                                                                                                                                                                                   |
+| `--max-items`       | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000)                                                                                                                                                                                                 |
+| `--starting-token`  | TEXT    | No       | Token for manual pagination                                                                                                                                                                                                                                                |
+| `--auto-paginate`   | Flag    | No       | Automatically fetch all items                                                                                                                                                                                                                                              |
+| `--include-metrics` | Flag    | No       | Add each database's usage counters (against a deployment older than this CLI the listing says "this deployment does not return usage metrics"; a `Usage Metrics` block, or `Usage Metrics: unavailable` when the counters could not be read; `metrics` in `--json-output`) |
+| `--json-output`     | Flag    | No       | Output raw JSON response                                                                                                                                                                                                                                                   |
 
 ```bash
 vamscli database list

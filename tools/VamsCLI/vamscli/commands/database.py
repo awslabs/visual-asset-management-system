@@ -7,7 +7,7 @@ from typing import Dict, Any, Optional, List
 from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
-from .usage_metrics import item_metrics_lines
+from .usage_metrics import item_metrics_lines, metrics_supported
 from ..utils.json_output import output_status, output_result, output_error
 from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
@@ -302,6 +302,7 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
                 lines.append(f"⚠️  {data['note']}")
             lines.append("")
         
+        metrics_ok = metrics_supported(databases)
         lines.append(f"Found {len(databases)} database(s):")
         lines.append("-" * 80)
         
@@ -328,7 +329,8 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
                 lines.append(f"Restrict File Uploads To Extensions: (none)")
 
             # Present only with --include-metrics; null when the counters could not be read.
-            lines.extend(item_metrics_lines(database, include_metrics, label="Usage Metrics:", indent=""))
+            lines.extend(item_metrics_lines(database, include_metrics, label="Usage Metrics:", indent="",
+                                            supported=metrics_ok))
             
             lines.append("-" * 80)
         
