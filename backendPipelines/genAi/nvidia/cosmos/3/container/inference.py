@@ -66,6 +66,9 @@ REASONER_VIDEO_FPS = 2.0
 REASONER_TEXT_FILE = "reasoner_text.txt"
 JOB_LOG_TAIL_FILE = "_job_log_tail.txt"
 REASONER_VIDEO_EXTENSIONS = (".mp4", ".mov")
+# The video types the framework's sample check accepts (cosmos_framework/inference/common/args.py
+# VIDEO_EXTENSIONS at the pinned commit). Any other reasoning video is remuxed to .mp4 first.
+FRAMEWORK_VIDEO_EXTENSIONS = (".mp4",)
 DEFAULT_VIDEO_REASONING_PROMPT = "Caption the video in detail."
 DEFAULT_IMAGE_REASONING_PROMPT = "Describe the image in detail."
 
@@ -103,6 +106,28 @@ def default_reasoning_prompt(input_file_path: Optional[str]) -> str:
     if is_reasoner_video(input_file_path):
         return DEFAULT_VIDEO_REASONING_PROMPT
     return DEFAULT_IMAGE_REASONING_PROMPT
+
+
+def reasoner_vision_path(input_file_path: str) -> str:
+    """The path the reasoner reads: the input itself, or an .mp4 remux of a video the framework
+    refuses by extension (a .mov). Copies the streams; transcodes to H.264 when they cannot be copied."""
+    path = Path(input_file_path)
+    if not is_reasoner_video(input_file_path) or path.suffix.lower() in FRAMEWORK_VIDEO_EXTENSIONS:
+        return input_file_path
+    target = str(path.with_name(path.stem + "_reasoner.mp4"))
+    attempts = (
+        ["-c", "copy", "-movflags", "+faststart"],
+        ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"],
+    )
+    for codec_args in attempts:
+        result = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", input_file_path, *codec_args, target],
+                                capture_output=True, text=True, check=False)
+        if result.returncode == 0 and os.path.exists(target):
+            logger.info("Remuxed %s to %s for the reasoner (%s)", path.name, Path(target).name, " ".join(codec_args))
+            return target
+        logger.warning("ffmpeg %s on %s failed: %s", " ".join(codec_args), path.name, (result.stderr or "")[-400:])
+    raise RuntimeError(f"The input video {path.name} could not be converted to MP4 for the reasoner; "
+                       "upload it as .mp4.")
 
 
 def build_reasoner_sample(prompt: str, seed: int, input_file_path: str) -> dict:
@@ -279,7 +304,7 @@ def run_inference(
     if is_reasoner:
         if not prompt or not prompt.strip():
             effective_prompt = default_reasoning_prompt(input_file_path)
-        sample = build_reasoner_sample(effective_prompt, seed, input_file_path)
+        sample = build_reasoner_sample(effective_prompt, seed, reasoner_vision_path(input_file_path))
     else:
         sample = build_sample(
             model_mode=model_mode,

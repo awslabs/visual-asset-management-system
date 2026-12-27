@@ -174,9 +174,49 @@ class TestReasonerSample:
 
     def test_a_video_is_sampled_at_two_frames_a_second(self, inference, tmp_path):
         sample = run(inference, tmp_path, variant="edge-reason", prompt="What happens?",
-                     input_file_path=str(tmp_path / "clip.MOV"))["sample"]
+                     input_file_path=str(tmp_path / "clip.mp4"))["sample"]
         assert sample == {"model_mode": "reasoner", "prompt": "What happens?", "seed": 0,
-                          "vision_path": str(tmp_path / "clip.MOV"), "video_fps": 2.0}
+                          "vision_path": str(tmp_path / "clip.mp4"), "video_fps": 2.0}
+
+    def test_a_mov_is_remuxed_to_mp4_because_the_framework_takes_only_mp4_video(self, inference, tmp_path, monkeypatch):
+        # D1: at the pinned framework a .mov sample fails with "Invalid vision extension: .mov".
+        ffmpeg = []
+
+        def fake_run(cmd, **kwargs):
+            ffmpeg.append(cmd)
+            Path(cmd[-1]).write_bytes(b"mp4")
+            return inference.subprocess.CompletedProcess(cmd, 0, "", "")
+        monkeypatch.setattr(inference.subprocess, "run", fake_run)
+        sample = run(inference, tmp_path, variant="edge-reason", prompt="What happens?",
+                     input_file_path=str(tmp_path / "clip.MOV"))["sample"]
+        assert sample["vision_path"] == str(tmp_path / "clip_reasoner.mp4")
+        assert sample["video_fps"] == 2.0
+        assert len(ffmpeg) == 1 and ffmpeg[0][ffmpeg[0].index("-c") + 1] == "copy"
+
+    def test_a_mov_whose_streams_cannot_be_copied_is_transcoded(self, inference, tmp_path, monkeypatch):
+        ffmpeg = []
+
+        def fake_run(cmd, **kwargs):
+            ffmpeg.append(cmd)
+            if "copy" in cmd:
+                return inference.subprocess.CompletedProcess(cmd, 1, "", "codec not supported in mp4")
+            Path(cmd[-1]).write_bytes(b"mp4")
+            return inference.subprocess.CompletedProcess(cmd, 0, "", "")
+        monkeypatch.setattr(inference.subprocess, "run", fake_run)
+        sample = run(inference, tmp_path, variant="nano-reason", prompt="",
+                     input_file_path=str(tmp_path / "clip.mov"), num_gpus=4)["sample"]
+        assert sample["vision_path"] == str(tmp_path / "clip_reasoner.mp4")
+        assert [c[c.index("-i") + 2] for c in ffmpeg] == ["-c", "-c:v"]
+        assert "libx264" in ffmpeg[1]
+
+    def test_a_mov_that_cannot_be_converted_fails_naming_the_file(self, inference, tmp_path, monkeypatch):
+        monkeypatch.setattr(inference.subprocess, "run",
+                            lambda cmd, **kw: inference.subprocess.CompletedProcess(cmd, 1, "", "invalid data"))
+        with pytest.raises(RuntimeError, match="clip.mov could not be converted to MP4"):
+            inference.run_inference(
+                variant="edge-reason", task_mode="", prompt="", negative_prompt="", num_frames=121,
+                guidance=None, seed=0, input_file_path=str(tmp_path / "clip.mov"),
+                output_dir=str(tmp_path / "out"), hf_home=str(tmp_path / "hf"), hf_token=None, num_gpus=1)
 
     def test_an_image_carries_no_frame_rate(self, inference, tmp_path):
         sample = run(inference, tmp_path, variant="edge-reason", prompt="",
