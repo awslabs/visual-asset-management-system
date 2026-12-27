@@ -73,6 +73,30 @@ class TestLegacyGuards:
                                                 "status": "COMPLETING"})
         assert legacy_view["status"] == "COMPLETING"
 
+    def test_legacy_status_answers_the_sessions_segment_as_a_missing_upload(self, monkeypatch):
+        """With the session routes not deployed, GET /uploads/sessions lands on the status route: 404, as for any
+        missing upload, not a 400 for a malformed id. A real id still reads."""
+        class Allow:
+            def __init__(self, claims):
+                pass
+
+            def enforceAPI(self, event):
+                return True
+
+            def enforce(self, obj, action):
+                return True
+
+        table = MagicMock()
+        table.get_item.return_value = {}
+        monkeypatch.setattr(uf, "CasbinEnforcer", Allow)
+        monkeypatch.setattr(uf, "asset_upload_table", table)
+        monkeypatch.setattr(uf, "claims_and_roles", {"tokens": ["alice"]}, raising=False)
+        event = {"pathParameters": {"uploadId": "sessions"}, "queryStringParameters": None,
+                 "requestContext": {"http": {"method": "GET", "path": "/uploads/sessions"}}}
+        answer = uf.get_upload_status(event)
+        assert answer["statusCode"] == 404 and json.loads(answer["body"]) == {"message": uf.UPLOAD_NOT_FOUND_MESSAGE}
+        table.get_item.assert_not_called()
+
     def test_legacy_status_is_requester_only_for_a_session_record(self, monkeypatch):
         class Allow:
             def __init__(self, claims):
