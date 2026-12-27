@@ -174,6 +174,7 @@ test.describe("Upload session trigger form look and feel", () => {
                 expect(wired.map((w) => w.id).sort()).toEqual([
                     "trigger-asset-name",
                     "trigger-maxFiles",
+                    "trigger-minFiles",
                 ]);
                 for (const field of wired) expect(field.text, field.id).not.toBe("");
                 await expectNoHorizontalOverflow(page, page.getByTestId("triggers-page"));
