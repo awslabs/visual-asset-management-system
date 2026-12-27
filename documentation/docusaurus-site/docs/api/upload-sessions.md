@@ -32,20 +32,32 @@ File states are `PENDING`, `UPLOADED` (staged and verified), `MOVING`, `DONE`, `
 
 ## Endpoints
 
-| Method and path                                               | Purpose                                                                                                                                                                                                |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /uploads/sessions`                                      | Create a session. Answers `201` with `sessionId`, `expiresAt`, `partSizeBytes` and `limits`. `clientRequestId` makes a retry return the same session. `409 SESSION_LIMIT_REACHED` at the per-user cap. |
-| `GET /uploads/sessions`                                       | The caller's sessions, newest first, with `canResume` and `canAbort`. Filters `status`, `databaseId`, `assetId`; `pageSize`, `nextToken`.                                                              |
-| `GET /uploads/sessions/{uploadId}`                            | One session.                                                                                                                                                                                           |
-| `POST /uploads/sessions/{uploadId}/cancel`                    | Cancel: aborts multipart uploads, deletes staged objects, answers `202`. A delayed second pass re-verifies. Repeating it is a no-op, and on an expired session it answers `202` with `EXPIRED`.        |
-| `POST /uploads/sessions/{uploadId}/complete`                  | Complete the session. `skipFailed: true` skips files that are pending or failed. Answers `202`; `409` with counts while files are pending or failed.                                                   |
-| `GET /uploads/sessions/{uploadId}/files`                      | The session's files, paged by `nextToken`, filter `state`.                                                                                                                                             |
-| `POST /uploads/sessions/{uploadId}/files`                     | Register files (see below).                                                                                                                                                                            |
-| `POST /uploads/sessions/{uploadId}/files/complete`            | Complete up to 100 files in one call.                                                                                                                                                                  |
-| `POST /uploads/sessions/{uploadId}/files/{fileId}/skip`       | Skip a file and abort its upload.                                                                                                                                                                      |
-| `POST /uploads/sessions/{uploadId}/files/{fileId}/complete`   | Complete one file from `ListParts`.                                                                                                                                                                    |
-| `POST /uploads/sessions/{uploadId}/files/{fileId}/parts/urls` | Part URLs for one file: `partNumbers`, or `fromPart` with `count`, or `missing`.                                                                                                                       |
-| `POST /uploads/sessions/{uploadId}/parts/urls`                | Part URLs for several small files, each by `partNumbers` or `missing`.                                                                                                                                 |
+| Method and path                                               | Purpose                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /uploads/sessions`                                      | Create a session. Answers `201` with `sessionId` (also returned as `uploadId`, the name list and get use), `status`, `expiresAt`, `partSizeBytes` and `limits`. `409 SESSION_LIMIT_REACHED` at the per-user cap; the message names the cap.                                                                        |
+| `GET /uploads/sessions`                                       | The caller's sessions, newest first, with `canResume` and `canAbort`. Filters `status`, `databaseId`, `assetId`; `pageSize`, `nextToken`.                                                                                                                                                                          |
+| `GET /uploads/sessions/{uploadId}`                            | One session.                                                                                                                                                                                                                                                                                                       |
+| `POST /uploads/sessions/{uploadId}/cancel`                    | Cancel: aborts multipart uploads, deletes staged objects, answers `202`. A delayed second pass re-verifies. Repeating it is a no-op, and on an expired session it answers `202` with `EXPIRED`.                                                                                                                    |
+| `POST /uploads/sessions/{uploadId}/complete`                  | Complete the session. `skipFailed: true` skips files that are pending or failed. Answers `202`; `409` with counts while files are pending or failed. Repeating it on a session that is completing or completed answers the same state; on a cancelled session it answers `409 SESSION_NOT_OPEN` with the `status`. |
+| `GET /uploads/sessions/{uploadId}/files`                      | The session's files, paged by `nextToken`, filter `state`.                                                                                                                                                                                                                                                         |
+| `POST /uploads/sessions/{uploadId}/files`                     | Register files (see below).                                                                                                                                                                                                                                                                                        |
+| `POST /uploads/sessions/{uploadId}/files/complete`            | Complete up to 100 files in one call.                                                                                                                                                                                                                                                                              |
+| `POST /uploads/sessions/{uploadId}/files/{fileId}/skip`       | Skip a file and abort its upload.                                                                                                                                                                                                                                                                                  |
+| `POST /uploads/sessions/{uploadId}/files/{fileId}/complete`   | Complete one file from `ListParts`.                                                                                                                                                                                                                                                                                |
+| `POST /uploads/sessions/{uploadId}/files/{fileId}/parts/urls` | Part URLs for one file: `partNumbers`, or `fromPart` with `count`, or `missing`.                                                                                                                                                                                                                                   |
+| `POST /uploads/sessions/{uploadId}/parts/urls`                | Part URLs for several small files, each by `partNumbers` or `missing`.                                                                                                                                                                                                                                             |
+
+### Retrying a create
+
+`clientRequestId` (1 to 64 letters, digits, `_` or `-`) makes a retried create safe. The session id is derived from the requester, the asset and the `clientRequestId`, so a repeat of a create that already succeeded finds that session.
+
+| The repeated call finds                                                  | Answer                                                                                                                                                                    |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An open session of the same requester, same options                      | `200` with the session (`status` is `OPEN`).                                                                                                                              |
+| An open session created with other options                               | `409 CLIENT_REQUEST_ID_CONFLICT`; `option` names the first option that differs (`completionMode`, `checksumAlgorithm`, `partSizeBytes` or `groupId`). Nothing is changed. |
+| A session that is no longer open (cancelled, expired, completed, failed) | `409 CLIENT_REQUEST_ID_USED` with its `uploadId` and `status`. Use a new `clientRequestId` to start another session.                                                      |
+
+A `partSizeBytes` that is left out is not compared. The open-session cap is checked just before the session is written, not in one atomic step, so two creates that arrive at the same moment at the cap can both succeed; the 20 creates a minute limit keeps the overshoot small.
 
 ### Register files
 
@@ -75,6 +87,24 @@ Once a file is staged and verified, the finaliser moves it into the asset. Every
 ## Asset archive and delete
 
 Archiving or permanently deleting an asset cancels its open sessions first, before any file or record is touched, and without waiting for S3: the call marks each session `CANCELLED`, after which its `GET` answers `404`, and sends it a cleanup message. The upload session finaliser aborts the multipart uploads and deletes the staged objects, retrying until clean, and the session head and its file items expire by time to live a few hours later. If the message cannot be sent the session stays `CANCELLED` and the time to live of its file items and the bucket's lifecycle rules clean it. The cancel is the first step and stays when a later step fails: a failed archive or delete leaves the asset as it was, but the answer says that its open upload sessions were cancelled (generic text, no ids), and a client starts a new session to continue.
+
+## Why a session can disappear
+
+An asset archive or permanent delete cancels the asset's open sessions first, so a call that follows answers `404` and the session no longer appears in the list. The answer is the same as for a session that never existed, on purpose: a caller whose access to the asset has ended learns nothing about it. A soft archive can be undone, but the cancelled session cannot; upload the files again after the asset is restored.
+
+An expired session answers `410 SESSION_EXPIRED`. The body carries `cleanup`: `complete` when the staged parts are already removed, `continuing` while they are still being removed. A client must say only what the body says.
+
+## Permissions are checked on every call
+
+Every session call is checked again when it is made, with a short authorizer cache (the cache time of the API's authorizer). A user whose role is removed can finish calls that arrive inside that window, and files registered while the role was valid are still moved by the finaliser, which does not ask again at move time. Cancelling a session needs only that the caller is its requester.
+
+## Audit trail
+
+A session upload writes the audit actions `uploadSessionCreate`, `uploadSessionFilesRegister`, `uploadSessionPartUrls`, `uploadSessionFileComplete`, `uploadSessionFileSkip`, `uploadSessionComplete`, `uploadSessionCancel` and, from the finaliser, `uploadSessionMove` (carries the file path) and `uploadSessionSettle` (carries the file count). It writes no `fileUpload` entry, which the one-shot upload writes per file. To find every upload to an asset, search both `fileUpload` and `uploadSessionMove`.
+
+## Paths
+
+Registered paths follow the same rules as the one-shot upload, with one stricter rule: a path under `temp-uploads/` (the staging folder) is refused with `reservedPath`. The one-shot upload route accepts such a path. No session route changes how a one-shot upload behaves.
 
 ## Compatibility
 

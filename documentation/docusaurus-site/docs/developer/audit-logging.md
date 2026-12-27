@@ -421,6 +421,8 @@ Every action below is recorded today, except `subscriptionUpdate` and `subscript
 | `uploadSessionSettle`              | Actions                  | file             | write    | (system: uploadSessionFinaliser) a session ended with COMPLETED, COMPLETED_WITH_ERRORS or FAILED, with the file counts                                                                                                        |
 | `uploadSessionLeftoversRemoved`    | Actions                  | file             | write    | (system: uploadSessionFinaliser) objects a session wrote into an asset that was then removed or archived were deleted by the sweep of its cancelled session (the count is in the details)                                     |
 
+A file uploaded through an upload session writes no `fileUpload` or `fileUploadStart` record. To find every upload to an asset, search both `fileUpload` and `uploadSessionMove` (the finaliser writes it per file, with the file path); `uploadSessionSettle` carries the file count of the session.
+
 What the main records carry, beyond the [payload keys](#payload-keys) every record has:
 
 | Area                              | IDs                                                                                                          | Sizes and counts                                                                                                  | Values                                                                                                                                                                                                                                                                                                                     |
