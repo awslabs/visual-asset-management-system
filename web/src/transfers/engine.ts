@@ -36,6 +36,8 @@ import {
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Waits between asks for files the server could not complete yet. */
 const SETTLE_FIRST_WAIT_MS = 2000;
+/** Least wait between two complete calls of one item in add-as-finished mode. */
+const EAGER_COMPLETE_GAP_MS = 1500;
 const SETTLE_MAX_WAIT_MS = 15000;
 /** Rounds without any file finishing before the item stops and waits for Resume. */
 const SETTLE_MAX_IDLE_ROUNDS = 20;
@@ -396,6 +398,22 @@ export class TransferEngine {
             token = page.nextToken;
         } while (token);
         this.persist(item);
+    }
+
+    /**
+     * Re-read the server's state of every file of an item, so a count shown to the user (files already in
+     * the asset) comes from the server and not from the last answer this tab happened to see. Best
+     * effort: a failed read leaves the local states as they were.
+     */
+    async refreshFileStates(id: string): Promise<void> {
+        const item = this.deps.store.get(id);
+        if (!item?.sessionId || !item.files.length) return;
+        try {
+            await this.syncFilesFromServer(item.sessionId);
+            this.deps.store.changed();
+        } catch {
+            // The local states stand.
+        }
     }
 
     /** Ask the API what a stored entry can still do. A 403 or 404 shows the generic state and grants nothing. */
@@ -849,6 +867,14 @@ export class TransferEngine {
         const item = this.deps.store.get(id);
         if (!item || !item.sessionId) return;
         if (this.controllers.has(id) && !this.controllers.get(id)!.signal.aborted) return;
+        if (!item.files.length) {
+            // A session that holds no files has nothing to send or to complete: the server would refuse
+            // it, and trying again would loop. It can only be cancelled.
+            item.message = "This upload session has no files. Cancel it to remove it.";
+            item.canResume = false;
+            this.setState(item, "failed");
+            return;
+        }
         const missing = this.filesMissingSource(item);
         if (missing.length) {
             item.message = `${missing.length} of ${item.files.length} files need to be chosen again.`;
@@ -1061,19 +1087,40 @@ export class TransferEngine {
         const settle = new Set<TransferFile>();
         const queued = new Set<TransferFile>();
 
+        // In "add each file as it finishes" mode a finished file is completed at once, so the server can
+        // move it into the asset while the rest still upload. Files that finish while a call is in
+        // flight wait for it and go out together, so a folder of tiny files does not make one call each.
+        const eager = item.completionMode === "autoMove";
+        let inFlight = 0;
         const flushCompletions = (force: boolean) => {
             const batchSize = limits.maxFilesPerBatchComplete;
             if (!finishing.length) return;
             if (
                 !force &&
+                !(eager && inFlight === 0) &&
                 finishing.length < batchSize &&
                 !finishing.some((f) => (f.partCount ?? 0) > 1)
             )
                 return;
             const batch = finishing.splice(0, batchSize);
-            flushing = flushing.then(() =>
-                this.completeFiles(item, sessionId, batch, { revisit, settle, queued }, signal)
-            );
+            inFlight += 1;
+            flushing = flushing.then(async () => {
+                try {
+                    await this.completeFiles(
+                        item,
+                        sessionId,
+                        batch,
+                        { revisit, settle, queued },
+                        signal
+                    );
+                    if (eager && !signal.aborted) {
+                        await this.sleep(EAGER_COMPLETE_GAP_MS, signal).catch(() => undefined);
+                    }
+                } finally {
+                    inFlight -= 1;
+                    if (eager && !signal.aborted) flushCompletions(false);
+                }
+            });
         };
         const maybeDone = (file: TransferFile) => {
             if (file.state === "failed" || !exhausted.has(file) || (outstanding.get(file) ?? 0) > 0)
@@ -1161,7 +1208,8 @@ export class TransferEngine {
             exhausted.add(file);
             maybeDone(file);
         });
-        flushCompletions(true);
+        while (finishing.length) flushCompletions(true);
+        await flushing;
         await flushing;
         await this.settleCompletions(item, sessionId, limits, { revisit, settle, queued }, signal);
         // A file with parts the server still lacks is revisited in the next pass in missing mode.

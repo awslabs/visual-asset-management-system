@@ -86,46 +86,57 @@ def complete_staged_file(s3, uploads_table, files_table, head: dict, item: dict,
     if before_list_parts:
         before_list_parts()
     bucket, key = item["stagedBucket"], item["stagedKey"]
-    try:
-        parts, _marker, complete = us.list_parts(s3, bucket, key, upload_id, deadline=deadline)
-    except ClientError as error:
-        if us.is_no_such_upload(error):
-            return landed_or_lost(s3, uploads_table, files_table, item)
-        raise
-    if not complete:
-        return 202, {**base, "state": us.FILE_PENDING, "status": "pending"}
-    by_number = {us.to_int(p["PartNumber"]): p for p in parts}
-    extra = [n for n in by_number if n < 1 or n > count]
-    wrong = [n for n, p in by_number.items() if 1 <= n <= count and us.to_int(p.get("Size")) !=
-             us.part_length(size, part_size, n)]
-    absent = [n for n in range(1, count + 1) if n not in by_number]
-    total = sum(us.to_int(p.get("Size")) for p in parts)
-    if extra or wrong or (not absent and total != size):
-        us.abort_multipart(s3, bucket, key, upload_id)
-        _fail_file(uploads_table, files_table, head, item, "partMismatch", MSG_PART_MISMATCH)
-        return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
-    if absent:
-        return 409, {**base, "state": us.FILE_PENDING, "status": "incomplete", "missingParts": len(absent)}
-
-    algorithm = us.CHECKSUM_ALGORITHMS.get(head.get("checksumAlgorithm", ""))
-    parts_payload = []
-    for number in range(1, count + 1):
-        entry = {"PartNumber": number, "ETag": by_number[number]["ETag"]}
-        if algorithm:
-            field = f"Checksum{algorithm}"
-            if by_number[number].get(field):
-                entry[field] = by_number[number][field]
-        parts_payload.append(entry)
-    try:
-        response = s3.complete_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id,
-                                                MultipartUpload={"Parts": parts_payload})
-    except ClientError as error:
-        if us.is_no_such_upload(error):
-            return landed_or_lost(s3, uploads_table, files_table, item)
-        code = error.response.get("Error", {}).get("Code", "")
-        if code in ("InvalidPart", "InvalidPartOrder", "EntityTooSmall", "BadDigest"):
+    # S3 can answer InvalidPart when a part was rewritten between the listing and the completion (a late
+    # request of an earlier, killed client commits after the resumed one). The ETags are taken from the
+    # listing and never computed here: with SSE-KMS a part ETag is not the MD5 of its data. So the first
+    # rejection re-reads the parts and completes once more; the second one fails the file.
+    for attempt in (1, 2):
+        try:
+            parts, _marker, complete = us.list_parts(s3, bucket, key, upload_id, deadline=deadline)
+        except ClientError as error:
+            if us.is_no_such_upload(error):
+                return landed_or_lost(s3, uploads_table, files_table, item)
+            raise
+        if not complete:
+            return 202, {**base, "state": us.FILE_PENDING, "status": "pending"}
+        by_number = {us.to_int(p["PartNumber"]): p for p in parts}
+        extra = [n for n in by_number if n < 1 or n > count]
+        wrong = [n for n, p in by_number.items() if 1 <= n <= count and us.to_int(p.get("Size")) !=
+                 us.part_length(size, part_size, n)]
+        absent = [n for n in range(1, count + 1) if n not in by_number]
+        total = sum(us.to_int(p.get("Size")) for p in parts)
+        if extra or wrong or (not absent and total != size):
             us.abort_multipart(s3, bucket, key, upload_id)
-            _fail_file(uploads_table, files_table, head, item, "completeRejected", MSG_COMPLETE_REJECTED)
+            _fail_file(uploads_table, files_table, head, item, "partMismatch", MSG_PART_MISMATCH)
             return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
-        raise
+        if absent:
+            return 409, {**base, "state": us.FILE_PENDING, "status": "incomplete", "missingParts": len(absent)}
+
+        algorithm = us.CHECKSUM_ALGORITHMS.get(head.get("checksumAlgorithm", ""))
+        parts_payload = []
+        for number in range(1, count + 1):
+            entry = {"PartNumber": number, "ETag": by_number[number]["ETag"]}
+            if algorithm:
+                field = f"Checksum{algorithm}"
+                if by_number[number].get(field):
+                    entry[field] = by_number[number][field]
+            parts_payload.append(entry)
+        try:
+            response = s3.complete_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id,
+                                                    MultipartUpload={"Parts": parts_payload})
+            break
+        except ClientError as error:
+            if us.is_no_such_upload(error):
+                return landed_or_lost(s3, uploads_table, files_table, item)
+            code = error.response.get("Error", {}).get("Code", "")
+            if code in ("InvalidPart", "InvalidPartOrder", "EntityTooSmall", "BadDigest"):
+                # The code and the part numbers help find the cause; no ETag, key or upload id is logged.
+                logger.warning(f"S3 refused to complete a session file (attempt {attempt}): code {code}, "
+                               f"{len(parts_payload)} parts, expected {count}, listed {sorted(by_number)[:20]}")
+                if attempt == 1 and code in ("InvalidPart", "BadDigest"):
+                    continue
+                us.abort_multipart(s3, bucket, key, upload_id)
+                _fail_file(uploads_table, files_table, head, item, "completeRejected", MSG_COMPLETE_REJECTED)
+                return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
+            raise
     return mark_uploaded(uploads_table, files_table, head, item, response.get("VersionId"))
