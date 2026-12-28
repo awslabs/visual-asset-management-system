@@ -323,6 +323,18 @@ describe("TransferEngine stored entries", () => {
         expect(item.canResume).toBe(true);
     });
 
+    it("finishes without the failed files after a reload, without asking for any file", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        const item = itemOf(second.store);
+        item.files.forEach((file) => (file.state = "failed"));
+        item.state = "failed";
+        await second.engine.finishWithoutFailed(item.id);
+        await until(() => server.calls.includes("completeSession"), "completeSession");
+        expect(itemOf(second.store).state).not.toBe("needsFiles");
+    });
+
     it("drops entries of another user", async () => {
         const { second } = await storedEngine();
         const other = buildEngine(fakeServer(), { userId: () => "someone-else" });
