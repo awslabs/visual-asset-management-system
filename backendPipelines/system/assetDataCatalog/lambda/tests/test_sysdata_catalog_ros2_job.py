@@ -252,20 +252,6 @@ class TestWriterAndEntry:
         assert (result["status"], result["reason"]) == ("capped", "maxBytesPerRun")
         assert [o["key"] for o in result["outputs"]] == [PREFIX + "a"]
 
-    def test_the_bag_size_cap_refuses_before_any_read(self, job, monkeypatch):
-        client, version = self.world(monkeypatch)
-        env = {"CATALOG_ROS2_ENABLED_KINDS": "rangeRead", "CATALOG_ROS2_RANGEREADS_MAX_BAG_BYTES": "5",
-               "CATALOG_ROS2_RANGEREADS_MAX_SECONDS": "60"}
-
-        def handler(ctx):
-            ctx.source_size()
-
-        job.register("rangeRead")(handler)
-        result = job.run_request(client, request(kind="rangeRead",
-                                                 source={"bucket": BUCKET, "key": SOURCE_KEY, "versionId": version}),
-                                 env)
-        assert (result["status"], result["reason"]) == ("capped", "maxBagBytes")
-
     def test_main_writes_the_result_and_exits_zero_for_a_recorded_failure(self, job, monkeypatch):
         client, version = self.world(monkeypatch)
         monkeypatch.setenv("CATALOG_ROS2_JOB_S3_URI", f"s3://{AUX}/{FOLDER}job.json")

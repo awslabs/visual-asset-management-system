@@ -5,7 +5,7 @@
 
 /**
  * The isolated batch compute of the ROS 2 compute sub-switches (`ros2.cameraExtraction`, `pointCloudExtraction`,
- * `conversion`, `rangeReads`). Each cell synthesizes the whole app with the add-on on and the global VPC on, setting
+ * `conversion`). Each cell synthesizes the whole app with the add-on on and the global VPC on, setting
  * `ros2.<name>.enabled` together with the `catalog.useFargateExtractor` value `getConfig()` derives from it
  * (`assetDataCatalogConfig.test.ts` pins the derivation; the synth harness mutates the resolved configuration).
  * Pinned here:
@@ -27,7 +27,6 @@ const SUBSWITCHES = [
     ["cameraExtraction", "camera", "CATALOG_ROS2_CAMERA_MAX_SECONDS"],
     ["pointCloudExtraction", "pointCloud", "CATALOG_ROS2_POINTCLOUD_MAX_SECONDS"],
     ["conversion", "conversion", "CATALOG_ROS2_CONVERSION_MAX_SECONDS"],
-    ["rangeReads", "rangeRead", "CATALOG_ROS2_RANGEREADS_MAX_SECONDS"],
 ] as const;
 
 type Mutator = (c: any) => void;
@@ -115,9 +114,7 @@ describe("a compute sub-switch on", () => {
         expect(environment.CATALOG_ROS2_CAMERA_MAX_PIXELS).toBe("33177600");
         expect(environment.CATALOG_ROS2_CAMERA_MAX_BYTES).toBe(String(10 * 1024 ** 3));
         expect(environment.CATALOG_ROS2_CAMERA_MAX_SECONDS).toBe("3600");
-        expect(
-            Object.keys(environment).filter((k) => /POINTCLOUD|CONVERSION|RANGEREADS/.test(k))
-        ).toEqual([]);
+        expect(Object.keys(environment).filter((k) => /POINTCLOUD|CONVERSION/.test(k))).toEqual([]);
         // The extractor's own definition keeps its mode.
         expect(environmentOf(extractJobs[0]).CATALOG_RUN_MODE).toBe("batch");
     });
@@ -136,16 +133,19 @@ describe("a compute sub-switch on", () => {
         expect(actions.slice(-2)).toEqual(["EXIT", "EXIT"]);
     });
 
-    test("uses the extractor's roles and adds none", () => {
-        const roles = (s: SynthResult) =>
-            s
+    test("adds one job role of its own and shares only the task execution role", () => {
+        const roles = (r: SynthResult) =>
+            r
                 .ofType("AWS::IAM::Role")
-                .map((r) => r.logicalId)
+                .map((x) => x.logicalId)
                 .sort();
-        expect(roles(camera)).toEqual(roles(flagOnly));
-        expect(ros2Jobs[0].properties.ContainerProperties.JobRoleArn).toEqual(
-            extractJobs[0].properties.ContainerProperties.JobRoleArn
-        );
+        const added = roles(camera).filter((id) => !roles(flagOnly).includes(id));
+        expect(added).toHaveLength(1);
+        expect(added[0]).toMatch(/Ros2JobRole/);
+        const ros2Role = ros2Jobs[0].properties.ContainerProperties.JobRoleArn;
+        const extractorRole = extractJobs[0].properties.ContainerProperties.JobRoleArn;
+        expect(JSON.stringify(ros2Role)).toMatch(/Ros2JobRole/);
+        expect(ros2Role).not.toEqual(extractorRole);
         expect(ros2Jobs[0].properties.ContainerProperties.ExecutionRoleArn).toEqual(
             extractJobs[0].properties.ContainerProperties.ExecutionRoleArn
         );
@@ -155,62 +155,91 @@ describe("a compute sub-switch on", () => {
             );
         for (const role of camera
             .ofType("AWS::IAM::Role")
-            .filter((r) => /FargateExtract/.test(r.logicalId))) {
+            .filter((r) => /FargateExtract|Ros2JobRole/.test(r.logicalId))) {
             expect(trust(role)).toBe(JSON.stringify([{ Service: "ecs-tasks.amazonaws.com" }]));
         }
     });
 
-    test("the job role's new write is only under an asset's catalog/ros2 folder, and nothing is deleted", () => {
-        const statements = (s: SynthResult) => statementsOfRole(s, /FargateExtractJobRole/);
-        const writes = (list: any[], pattern: RegExp) =>
-            list.filter(
-                (st) =>
-                    st.Effect === "Allow" &&
-                    asArray(st.Action).some((a: string) => /^s3:Put/.test(a)) &&
-                    pattern.test(resourceText(st))
+    test("the extractor's job role is exactly as without the ROS 2 job", () => {
+        const norm = (r: SynthResult) =>
+            statementsOfRole(r, /FargateExtractJobRole/)
+                .map((st) => JSON.stringify(st))
+                .sort();
+        expect(norm(camera)).toEqual(norm(flagOnly));
+    });
+
+    test("the ROS 2 job role holds only the asset read, the catalog/ros2 write, its auxiliary prefix and the key", () => {
+        const statements = statementsOfRole(camera, /Ros2JobRole/);
+        const tuples = statements.flatMap((st) =>
+            asArray(st.Action).flatMap((action: string) =>
+                asArray(st.Resource).map((resource: unknown) => ({
+                    effect: st.Effect,
+                    action,
+                    resource: JSON.stringify(resource),
+                    condition: st.Condition,
+                }))
+            )
+        );
+        expect(tuples.every((t) => t.effect === "Allow")).toBe(true);
+        // Writes: only under an asset's catalog/ros2 folder, with the one ACL, and the auxiliary prefix.
+        const writes = tuples.filter((t) => /^s3:Put|AbortMultipart/.test(t.action));
+        expect(writes.length).toBeGreaterThan(0);
+        for (const w of writes) {
+            expect(w.resource).toMatch(
+                /\/catalog\/ros2\/\*|pipelines\/system-asset-data-catalog\/ros2\/\*/
             );
-        const after = statements(camera);
-        const before = statements(flagOnly);
-        const ros2Writes = writes(after, /catalog\/ros2\/\*/);
-        expect(ros2Writes.length).toBeGreaterThan(0);
-        for (const st of ros2Writes) {
-            expect(asArray(st.Action).sort()).toEqual(["s3:PutObject", "s3:PutObjectAcl"]);
-            expect(st.Condition).toEqual({
+            expect(w.resource).not.toMatch(/catalog\/tables|catalog\/\*"/);
+        }
+        const assetWrites = writes.filter((w) => /\*\/catalog\/ros2\/\*/.test(w.resource));
+        for (const w of assetWrites.filter((x) => /^s3:Put/.test(x.action))) {
+            expect(w.condition).toEqual({
                 StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" },
             });
         }
-        expect(writes(before, /catalog\/ros2\/\*/)).toEqual([]);
-        // Under catalog/tables the grant is the one the extractor already had.
-        expect(writes(after, /catalog\/tables\/\*/).length).toBe(
-            writes(before, /catalog\/tables\/\*/).length
+        // Reads of the auxiliary bucket name only the ROS 2 prefix.
+        const auxReads = tuples.filter(
+            (t) => t.action === "s3:GetObject" && /pipelines\//.test(t.resource)
         );
-        // No write to any other part of an asset bucket, and no delete or version delete anywhere.
-        for (const st of writes(after, /./)) {
-            const text = resourceText(st);
-            if (/catalog\/ros2\/\*|catalog\/tables\/\*/.test(text)) continue;
-            // The auxiliary bucket's own run objects are exact keys, never a wildcard over the asset buckets.
-            expect(text).not.toMatch(/\*\/catalog\/\*|\/\*"/);
+        expect(auxReads.length).toBeGreaterThan(0);
+        for (const r of auxReads)
+            expect(r.resource).toMatch(/pipelines\/system-asset-data-catalog\/ros2\/\*/);
+        // Nothing else: no delete, no DynamoDB, queue, Glue, Lambda, Step Functions or task-token action.
+        const services = new Set(tuples.map((t) => t.action.split(":")[0]));
+        expect([...services].every((service) => ["kms", "s3"].includes(service))).toBe(true);
+        expect(tuples.filter((t) => /Delete/.test(t.action))).toEqual([]);
+        // The key is used through Amazon S3 only.
+        const kms = statements.filter((st) =>
+            asArray(st.Action).some((a: string) => /^kms:/.test(a))
+        );
+        for (const st of kms) {
+            expect(JSON.stringify(st.Condition ?? {})).toMatch(/kms:ViaService/);
         }
-        const actions = after.flatMap((st) => asArray(st.Action));
-        expect(actions.filter((a: string) => /Delete/.test(a))).toEqual([]);
+    });
+});
+
+describe("the ROS 2 job role with the shared key on", () => {
+    const keyed = synth("commercial", "camera-kms", (c) => {
+        withSubswitches("cameraExtraction")(c);
+        c.app.useKmsCmkEncryption.enabled = true;
     });
 
-    test("every grant the extractor's job role had stays, and the only new ones name catalog/ros2", () => {
-        // CDK merges statements with equal actions, so compare one tuple per action and resource.
-        const tuples = (list: any[]): string[] =>
-            list.flatMap((st) =>
-                asArray(st.Action).flatMap((action: string) =>
-                    asArray(st.Resource).map((resource: unknown) =>
-                        JSON.stringify([st.Effect, action, resource, st.Condition ?? null])
-                    )
-                )
-            );
-        const before = tuples(statementsOfRole(flagOnly, /FargateExtractJobRole/));
-        const after = tuples(statementsOfRole(camera, /FargateExtractJobRole/));
-        expect(before.filter((t) => !after.includes(t))).toEqual([]);
-        const added = after.filter((t) => !before.includes(t));
-        expect(added.length).toBeGreaterThan(0);
-        for (const t of added) expect(t).toContain("/*/catalog/ros2/*");
+    test("uses the key only through Amazon S3", () => {
+        const statements = statementsOfRole(keyed, /Ros2JobRole/);
+        const kms = statements.filter((st) =>
+            asArray(st.Action).some((a: string) => /^kms:/.test(a))
+        );
+        expect(kms.length).toBeGreaterThan(0);
+        for (const st of kms) {
+            expect(JSON.stringify(st.Condition ?? {})).toMatch(/kms:ViaService/);
+            expect(JSON.stringify(st.Condition)).toMatch(/s3/);
+            expect(
+                asArray(st.Action).filter((a: string) => /CreateGrant|ListKeys|ListAliases/.test(a))
+            ).toEqual([]);
+        }
+        const services = new Set(
+            statements.flatMap((st) => asArray(st.Action).map((a: string) => a.split(":")[0]))
+        );
+        expect([...services].sort()).toEqual(["kms", "s3"]);
     });
 });
 
