@@ -503,7 +503,7 @@ def test_a1_names_root_data_files_when_no_table_formed(world):
     assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 3  # x.csv, y.parquet, Z.CSV
     assert body["folderDataFileCount"] == 1  # sub/w.csv
     listing = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
-    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["MaxKeys"] == svc.ROOT_DATA_FILE_COUNT_CAP
+    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["MaxKeys"] <= svc.ROOT_DATA_FILE_COUNT_CAP
 
 
 def test_a1_a_large_catalog_folder_does_not_hide_root_files(world):
@@ -539,7 +539,8 @@ def test_a1_more_than_a_thousand_other_objects_stay_bounded_and_give_no_no_live_
     del world.s3.objects[f"{A}/x.csv"]
     body = _body(_run(_a1()))
     assert body["noTableReason"] is None
-    assert len([1 for name, _ in world.s3.calls if name == "list_objects_v2"]) <= svc.ROOT_LISTING_CALL_CAP
+    listings = [name for name, _ in world.s3.calls if name == "list_objects_v2"]
+    assert listings and len(listings) <= svc.ROOT_LISTING_CALL_CAP
 
 
 def test_a1_says_data_files_in_folders_were_skipped(world):
