@@ -1,5 +1,5 @@
 {
-    "description": "Registration rows (GET /buckets) and the history line the web page (historyLine, web/src/features/buckets/bucketRegistrations.ts) and the CLI (history_line, tools/VamsCLI/vamscli/utils/bucket_registrations.py) show for each; both suites assert every case.",
+    "description": "Registration rows (GET /buckets) and the history line the web page (historyLine, web/src/features/buckets/bucketRegistrations.ts) and the CLI (history_line, tools/VamsCLI/vamscli/utils/bucket_registrations.py) show for each; both suites assert every case. `steps` is the step each `transitions` entry names (newest first, null for none), the rule the API trims a history by (transition_steps, backend common/bucketRegistrations.py) and the web reads (transitionStepKinds); the backend and web suites assert it.",
     "cases": [
         {
             "name": "a run-time registration enabled once",
@@ -24,7 +24,8 @@
                     }
                 ]
             },
-            "line": "Registered on 2027-01-05, enabled on 2027-01-06"
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06",
+            "steps": ["enabled", "registration"]
         },
         {
             "name": "a disable and a re-enable are not steps",
@@ -61,7 +62,8 @@
                     }
                 ]
             },
-            "line": "Registered on 2027-01-05, enabled on 2027-01-06"
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06",
+            "steps": [null, null, "enabled", "registration"]
         },
         {
             "name": "a trimmed history is filled from the timestamps",
@@ -76,7 +78,8 @@
                 "registeredAt": "2027-01-05T10:00:00Z",
                 "activatedAt": "2027-01-06T09:00:00Z"
             },
-            "line": "Registered on 2027-01-05, enabled on 2027-01-06"
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06",
+            "steps": []
         },
         {
             "name": "a row enabled before it was registered was brought back",
@@ -90,7 +93,8 @@
                 "registeredAt": "2027-03-01T09:00:00Z",
                 "activatedAt": "2027-01-06T09:00:00Z"
             },
-            "line": "Enabled on 2027-01-06, brought back at run time on 2027-03-01"
+            "line": "Enabled on 2027-01-06, brought back at run time on 2027-03-01",
+            "steps": []
         },
         {
             "name": "a configuration row the deployment created",
@@ -109,7 +113,8 @@
                     }
                 ]
             },
-            "line": "Added by the deployment on 2027-01-04"
+            "line": "Added by the deployment on 2027-01-04",
+            "steps": ["created"]
         },
         {
             "name": "a configuration row a person cannot create",
@@ -128,7 +133,8 @@
                     }
                 ]
             },
-            "line": null
+            "line": null,
+            "steps": [null]
         },
         {
             "name": "a configuration row removed and added again",
@@ -159,7 +165,8 @@
                     }
                 ]
             },
-            "line": "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01"
+            "line": "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01",
+            "steps": ["returned", "left", "created"]
         },
         {
             "name": "a configuration row removed, as an earlier version recorded it",
@@ -172,7 +179,8 @@
                 "transitions": [],
                 "retiredAt": "2027-03-01T09:00:00Z"
             },
-            "line": "Removed from the deployment configuration on 2027-03-01"
+            "line": "Removed from the deployment configuration on 2027-03-01",
+            "steps": []
         },
         {
             "name": "a deleted run-time registration brought back and enabled",
@@ -225,7 +233,8 @@
                 "activatedAt": "2027-01-06T09:00:00Z",
                 "retiredAt": null
             },
-            "line": "Registered on 2027-01-05, enabled on 2027-01-06, deleted on 2027-02-01, brought back at run time on 2027-03-02, enabled on 2027-03-03"
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06, deleted on 2027-02-01, brought back at run time on 2027-03-02, enabled on 2027-03-03",
+            "steps": ["enabled", "registration", "left", null, "enabled", "registration"]
         },
         {
             "name": "a run-time registration the deployment adopted",
@@ -257,7 +266,8 @@
                 ],
                 "adoptedAt": "2027-02-01T10:00:00Z"
             },
-            "line": "Added at run time on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01"
+            "line": "Added at run time on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01",
+            "steps": ["adopted", "enabled", "registration"]
         },
         {
             "name": "an adoption a rollback gave back",
@@ -294,7 +304,8 @@
                     }
                 ]
             },
-            "line": "Registered on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01, returned to run time by a rollback on 2027-02-01"
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01, returned to run time by a rollback on 2027-02-01",
+            "steps": ["rolledBack", "adopted", "enabled", "registration"]
         },
         {
             "name": "timestamps with microseconds and an offset name a step once",
@@ -322,7 +333,8 @@
                 "registeredAt": "2026-12-25T04:10:14+00:00",
                 "activatedAt": "2026-12-25T04:19:11.793Z"
             },
-            "line": "Registered on 2026-12-25, enabled on 2026-12-25"
+            "line": "Registered on 2026-12-25, enabled on 2026-12-25",
+            "steps": ["enabled", "registration"]
         },
         {
             "name": "a time late on a day is that UTC day",
@@ -341,7 +353,8 @@
                     }
                 ]
             },
-            "line": "Registered on 2027-01-06"
+            "line": "Registered on 2027-01-06",
+            "steps": ["registration"]
         },
         {
             "name": "a row without history",
@@ -353,7 +366,8 @@
                 "status": "active",
                 "transitions": []
             },
-            "line": null
+            "line": null,
+            "steps": []
         }
     ]
 }

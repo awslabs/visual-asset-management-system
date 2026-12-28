@@ -12,16 +12,19 @@
 
 import fs from "fs";
 import path from "path";
-import { BucketRegistration, historyLine } from "./bucketRegistrations";
+import { BucketRegistration, historyLine, transitionStepKinds } from "./bucketRegistrations";
 
 const FIXTURE = path.resolve(
     __dirname,
     "../../../../backend/tests/fixtures/bucketHistoryLines.json"
 );
 
-const cases: { name: string; row: BucketRegistration; line: string | null }[] = JSON.parse(
-    fs.readFileSync(FIXTURE, "utf8")
-).cases;
+const cases: {
+    name: string;
+    row: BucketRegistration;
+    line: string | null;
+    steps: (string | null)[];
+}[] = JSON.parse(fs.readFileSync(FIXTURE, "utf8")).cases;
 
 describe("the shared history line cases", () => {
     it("holds enough cases to cover every step kind", () => {
@@ -30,5 +33,26 @@ describe("the shared history line cases", () => {
 
     it.each(cases.map((entry) => [entry.name, entry]))("%s", (_name, entry) => {
         expect(historyLine(entry.row)).toBe(entry.line);
+    });
+});
+
+// The step each entry names is the rule the API trims a history by (the backend suite asserts the same
+// steps for transition_steps), so the line and the trim cannot drift apart.
+describe("the step each history entry names", () => {
+    it("names at least one step of every kind the cases hold", () => {
+        const kinds = new Set(cases.flatMap((entry) => entry.steps).filter(Boolean));
+        expect(Array.from(kinds).sort()).toEqual([
+            "adopted",
+            "created",
+            "enabled",
+            "left",
+            "registration",
+            "returned",
+            "rolledBack",
+        ]);
+    });
+
+    it.each(cases.map((entry) => [entry.name, entry]))("%s", (_name, entry) => {
+        expect(transitionStepKinds(entry.row)).toEqual(entry.steps);
     });
 });

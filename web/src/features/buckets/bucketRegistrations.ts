@@ -211,7 +211,7 @@ export interface HistoryStep {
  * What a step is, so a timestamp that names the same step at the same instant as a `transitions` entry is
  * not shown twice.
  */
-type StepKind =
+export type StepKind =
     | "created"
     | "registration"
     | "enabled"
@@ -275,6 +275,27 @@ const transitionStep = (
         };
     }
     return null;
+};
+
+/**
+ * For each `transitions` entry of a row (newest first, as the API answers them), the step it names, or
+ * null: the rule `historySteps` reads the entries by, and the one the API trims a history by
+ * (`transition_steps` in the backend's `common/bucketRegistrations.py`). The shared cases of
+ * backend/tests/fixtures/bucketHistoryLines.json hold the two to the same answer.
+ */
+export const transitionStepKinds = (row: BucketRegistration): (StepKind | null)[] => {
+    const transitions = Array.isArray(row.transitions) ? row.transitions : [];
+    const kinds: (StepKind | null)[] = transitions.map(() => null);
+    let awaitingEnable = false;
+    for (let index = transitions.length - 1; index >= 0; index -= 1) {
+        const entry = transitions[index];
+        if (!entry || typeof entry !== "object") continue;
+        const step = transitionStep(entry, row, awaitingEnable);
+        kinds[index] = step ? step.kind : null;
+        if (step?.kind === "registration") awaitingEnable = true;
+        if (entry.to === RUNTIME_ACTIVE || endsDisconnected(entry.to)) awaitingEnable = false;
+    }
+    return kinds;
 };
 
 /**
