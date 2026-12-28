@@ -911,10 +911,28 @@ def _parse_request(event: Any) -> Tuple[str, str]:
     return bucket_id, run_id
 
 
+def stored_versioning_value(checks: List[Dict[str, str]]) -> Optional[bool]:
+    """The `isVersioningEnabled` value a run's checks establish, or None to leave every row's value as it is.
+
+    Only a definite answer sets it: a `versioning` check that passed (True), or one that failed because versioning
+    is not enabled (False, VERSIONING_OFF). A refused read (VERSIONING_DENIED), a read that could not run (RETRY),
+    `notRun` and an absent check (a run that stopped on an error) tell nothing about the bucket. Bucket sync reads
+    the value on active registrations, so a refused read during a re-validation must not turn true into false."""
+    for check in checks:
+        if check.get("check") != CHECK_VERSIONING:
+            continue
+        if check.get("result") == PASS:
+            return True
+        if check.get("result") == FAIL and check.get("reason") == VERSIONING_OFF:
+            return False
+        return None
+    return None
+
+
 def write_result(members: List[Dict[str, Any]], run_id: str, result: Dict[str, Any],
                  versioning_enabled: Optional[bool]) -> List[str]:
     """Write the run's result on every run-time row of the location whose current run is this one.
-    `versioning_enabled` None leaves each row's `isVersioningEnabled` as it is (the versioning check did not run).
+    `versioning_enabled` None leaves each row's `isVersioningEnabled` as it is (`stored_versioning_value`).
     Returns the bucketIds written (a row with a newer run is left as it is)."""
     names = {"#v": VALIDATION_FIELD, "#runId": "runId"}
     values: Dict[str, Any] = {":runId": run_id}
@@ -976,10 +994,7 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
         checks = [_entry(CHECK_RUN, FAIL, RUN_ERROR)]
         outcome = "failed"
     state = STATE_FAILED if any(check["result"] == FAIL for check in checks) else STATE_PASSED
-    # Only a versioning check that answered `pass` or `fail` sets the stored value; one that did not run (`notRun`,
-    # or absent when the run stopped on an error) leaves every row's value as it was.
-    versioning = next((check["result"] == PASS for check in checks
-                       if check["check"] == CHECK_VERSIONING and check["result"] in (PASS, FAIL)), None)
+    versioning = stored_versioning_value(checks)
     result = {"state": state, "startedAt": started_at, "finishedAt": _now(), "settingsHash": settings_hash,
               "checks": checks}
     written = write_result(members, run_id, result, versioning)
