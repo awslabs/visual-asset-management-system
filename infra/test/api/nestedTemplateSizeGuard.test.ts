@@ -46,8 +46,8 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * stacks, so the headroom below the limit is room for that many more functions, or for CDK and cdk-nag
  * raising the metadata they stamp on each resource, before a deploy is refused. STANDARD_THRESHOLD_BYTES
  * (940,000) and LONG_NAME_THRESHOLD_BYTES (960,000) sit 6% and 4% below the limit. A template over it fails here, in the pull request that crossed it, with the table
- * printed below. The remedy is to build the new functions in a new nested stack (ApiBuilder3NestedStack
- * already exists, `infra/CLAUDE.md` "API Stack Ceilings"), not to raise the number. For the Cosmos cell,
+ * printed below. The remedy is to build the new functions in a new nested stack (ApiBuilder3NestedStack and
+ * ApiBuilder4NestedStack already exist, `infra/CLAUDE.md` "API Stack Ceilings"), not to raise the number. For the Cosmos cell,
  * check first that no suppression is stamped on resources cdk-nag does not read, then split the stack.
  */
 jest.setTimeout(900_000);
@@ -393,5 +393,45 @@ describe("the third API stack carries only the audit search service", () => {
         ]) {
             expect(paths).toContain(p);
         }
+    });
+});
+
+describe("the fourth API stack is the home of new routes and holds no existing API (#3165)", () => {
+    const s = (): SynthResult => synthCell(CELLS[0]);
+
+    test("ApiBuilder4 exists in every partition and holds one placeholder and no Lambda, role or route", () => {
+        for (const cell of CELLS.slice(0, PARTITIONS.length)) {
+            const result = synthCell(cell);
+            const key = nestedTemplateKeyFor(result, "ApiBuilder4");
+            const resources = Object.values(
+                result.templates[key].Resources as Record<string, any>
+            ) as any[];
+            expect(resources.map((r) => r.Type)).toEqual([
+                "AWS::CloudFormation::WaitConditionHandle",
+            ]);
+            expect(Object.keys(result.templates[key].Outputs ?? {})).toEqual([]);
+        }
+    });
+
+    test("the root orders ApiBuilder4 after storage and resource names, and the REST API after it", () => {
+        const result = s();
+        const rootKey = Object.keys(result.templates).find((k) => /^vams-core-/.test(k))!;
+        const stacks = Object.entries(result.templates[rootKey].Resources as Record<string, any>)
+            .filter(([, r]: [string, any]) => r.Type === "AWS::CloudFormation::Stack")
+            .map(([id, r]: [string, any]) => ({
+                id,
+                dependsOn: [r.DependsOn ?? []].flat() as string[],
+            }));
+        const byConstruct = (construct: string) =>
+            stacks.find((st) => st.id.startsWith(`${construct}NestedStack`))!;
+        const api4 = byConstruct("ApiBuilder4");
+        expect(api4.dependsOn).toEqual(
+            expect.arrayContaining([
+                byConstruct("StorageResourcesBuilder").id,
+                byConstruct("ResourceNamesBuilder").id,
+            ])
+        );
+        // Rule 9: the stack that renders the routes is created after every stack that registered one.
+        expect(byConstruct("RestApi").dependsOn).toContain(api4.id);
     });
 });

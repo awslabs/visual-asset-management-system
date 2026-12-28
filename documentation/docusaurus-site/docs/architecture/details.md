@@ -342,6 +342,9 @@ graph TD
     SRB --> APIBuild3["ApiBuilder3"]
     RNB --> APIBuild3
 
+    SRB --> APIBuild4["ApiBuilder4"]
+    RNB --> APIBuild4
+
     SRB --> APIBuild2["ApiBuilder2"]
     RNB --> APIBuild2
     APIBuild --> APIBuild2
@@ -367,6 +370,7 @@ graph TD
     APIBuild --> REST
     APIBuild2 --> REST
     APIBuild3 --> REST
+    APIBuild4 --> REST
     SearchB --> REST
     Addon --> REST
     Custom --> REST

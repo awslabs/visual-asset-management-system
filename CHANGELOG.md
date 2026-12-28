@@ -160,6 +160,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Infrastructure** An empty fourth API nested stack, ApiBuilder4, is added to every deployment as the place for new API route families; no existing API moved and no existing resource is replaced on upgrade. ([#3165](https://github.com/awslabs/visual-asset-management-system/issues/3165))
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
 -   **Security** Dependency update to resolve a security advisory: `aws-cdk-lib` 2.279.0, which bundles a fixed `minimatch` (GHSA-3924-r96c-gp9w). The role this CDK release creates for an AWS Step Functions state machine leaves out the `aws:SourceAccount` trust condition; a property injector in the core stack adds it back, so no state machine role's trust policy changes and the IAM roles tool's trust guard accepts every state machine role. The AWS CLI layer of the web app, artefact and pipeline schema deployments is republished from `@aws-cdk/asset-awscli-v1` 2.2.298, with the same AWS CLI version. (issue #2891)
 -   **Security** Dependency update: `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server). Lockfiles only.

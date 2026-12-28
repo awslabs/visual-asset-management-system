@@ -232,6 +232,7 @@ CoreVAMSStack (root)
   |     +-- ApiBuilder (primary API routes)                      -> storage, resourceNames
   |     +-- ApiBuilder2 (secondary routes)                       -> storage, resourceNames, ApiBuilder
   |     +-- ApiBuilder3 (audit log search, only when enabled)                     -> storage, resourceNames
+  |     +-- ApiBuilder4 (home of new API route families; always built)            -> storage, resourceNames
   |     +-- SearchBuilder (OpenSearch, vector indexing)          -> storage, resourceNames, ApiBuilder2,
   |     |                                                           PipelineBuilder (when the system-workflow reindexer exists)
   |     |                                                           (its system-workflow launcher invokes
@@ -250,7 +251,7 @@ CoreVAMSStack (root)
   |     |                                                            function: invokesVamsSchemaImportFunction)
   |     +-- CustomBuilder (fork extension point)                 -> storage, resourceNames
   |     +-- RestApi (ApiNestedStack: API Gateway + authorizer)   -> storage, AuthBuilder, ApiBuilder,
-  |     |                                                           ApiBuilder2, ApiBuilder3, SearchBuilder, AddonBuilder,
+  |     |                                                           ApiBuilder2, ApiBuilder3, ApiBuilder4, SearchBuilder, AddonBuilder,
   |     |                                                           CustomBuilder
   |     +-- StaticWeb (CloudFront or ALB hosting)                -> storage, RestApi, AuthBuilder
   +-- LocationService (conditional: useLocationService.enabled) -> StaticWeb (when the static
@@ -427,6 +428,10 @@ IAM refuses a role whose inline policies add up to more than 10,240 characters (
 ### Route Registration (attachFunctionToApi helper)
 
 Routes are registered via `attachFunctionToApi(this, lambdaFunction, { routePath, method, registry, allowAnonymous? })` from the nested stack that builds the route's Lambda. Most routes live in the two API builder stacks, `apiBuilder-nestedStack.ts` and `apiBuilder2-nestedStack.ts`; the pipeline, pipeline-template, workflow, workflow-trigger, execution, and compliance routes all live in `apiBuilder2`, and the five audit log search routes live in `apiBuilder3-nestedStack.ts`. The search stack (`lib/nestedStacks/searchAndIndexing/searchBuilder-nestedStack.ts`) registers `/search` and `/search/simple`, plus `POST /search/nlp` only when `app.vectorSearch.enabled` is on, and an add-on stack registers its routes only when its add-on is enabled (`lib/nestedStacks/addon/physna/physnaSyncBuilder-nestedStack.ts` registers `/addon/physna/viewer`), with `registry: props.registry` from `AddonBuilder`. A fork registers its routes from `lib/nestedStacks/custom/customResources.ts`, inside the `CustomBuilder` stack; a custom route cannot set `allowAnonymous` (synth fails), because an anonymous route also needs the core-owned authorizer ignored-path list. `grep -rlE "attachFunctionToApi\(|registry\.register\(" lib` lists every registering file (`apiRouteRegistry.ts` is the helper's definition). For each route the helper adds a descriptor (path, method, Lambda function, allow-anonymous flag) to `RouteRegistry`, which stores it as a frozen copy, and creates no API resource itself. `RestApiGatewayConstruct` (`constructs/rest-api-gateway-construct.ts`), which the `RestApi` stack builds after every other registering stack, registers the anonymous `/api/amplify-config` and `/api/version` with `registry.register(` directly, then renders all descriptors into a single OpenAPI spec, materializes them on the `SpecRestApi`, and adds one `lambda:InvokeFunction` permission for the API Gateway service principal per registered function. `test/api/apiRouteBackendCdkParity.test.ts` checks the synthesized routes against `backend/backend/common/apiRoutes.py` and the route lists it splices in (`addonApiRoutes.py`, `custom/customApiRoutes.py`).
+
+### Where new API routes go
+
+New API route families go in `ApiBuilder4` (`lib/nestedStacks/apiLambda/apiBuilder4-nestedStack.ts`, #3165), not in `ApiBuilder` or `ApiBuilder2`. It is built in every deployment and partition, depends on storage and resource names (Rule 9), and the REST API stack depends on it. It holds no Lambda today; its one resource is a `WaitConditionHandle` placeholder (CloudFormation rejects an empty nested template; the handle is free, has no name and no IAM role, and exists in every partition, like the CustomBuilder placeholder). Build the Lambdas in that stack's constructor and register routes with `apiBuilder4.attachRoutes(fn, routes)`, which writes into the shared `RouteRegistry` like `attachFunctionToApi`. Keep each function's nag suppressions in the same stack, scoped with `appliesTo`. Each API stack must stay under the thresholds in `test/api/nestedTemplateSizeGuard.test.ts` (940,000 bytes standard cells, 960,000 long base-name cells, against the 1,000,000 byte CloudFormation limit): check the guard after adding a family, and start a further stack when ApiBuilder4 nears them. An existing function is not moved between stacks without a reason: a move changes its logical id and replaces it on upgrade.
 
 ### API Stack Ceilings
 
