@@ -34,9 +34,10 @@ from models.addon.assetDataCatalog import (
     DataCatalogAggregateProjectionModel, DataCatalogBoolPredicateModel, DataCatalogBucketProjectionModel,
     DataCatalogColumnProjectionModel, DataCatalogNotPredicateModel, DataCatalogQueryRequestModel)
 
+from . import dataCatalogQueryCompiler as compiler  # the caps are read at call time, so one constant sets them
 from .dataCatalogGlueTypes import HiveType, parse_hive_type
 from .dataCatalogQueryCompiler import (
-    MAX_CHUNKS_PER_QUERY, UNION_LITERAL_COLUMNS, ColumnInfo, DataCatalogScopeTooLarge, ResolvedTable, UnionBranch,
+    UNION_LITERAL_COLUMNS, ColumnInfo, DataCatalogScopeTooLarge, ResolvedTable, UnionBranch,
     split_union_branches)
 
 MAX_DISTINCT_SCHEMAS = 64
@@ -257,10 +258,10 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
         union=tuple(branches), union_columns=tuple(chosen), union_database_id=database_id)
 
     chunks = split_union_branches(table)
-    if len(chunks) > MAX_CHUNKS_PER_QUERY:
+    if len(chunks) > compiler.MAX_CHUNKS_PER_QUERY:
         if request.mode == "aggregate":
             raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
-        keep = {key for chunk in chunks[:MAX_CHUNKS_PER_QUERY] for key in chunk}
+        keep = {key for chunk in chunks[:compiler.MAX_CHUNKS_PER_QUERY] for key in chunk}
         excluded[REASON_TRUNCATED] += len(branches) - len(keep)
         branches = [branch for branch in branches if branch.asset_key in keep]
         table = ResolvedTable(
