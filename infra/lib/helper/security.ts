@@ -1325,7 +1325,9 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
  *   never removes one).
  * - `catalogRos2Stage`: the isolated ROS 2 batch job's grant. It reads and lists versions like `catalogStage`
  *   and writes new objects only under a `catalog/ros2/` folder segment (the job's own run folder, which the job
- *   code confines to `catalog/ros2/<run>/`); it can write nothing under `catalog/tables/` and delete nothing.
+ *   code confines to `catalog/ros2/<run>/`); the mode writes nothing under `catalog/tables/` and deletes nothing. That holds for the role only if the role holds
+ *   no other catalog write: give this mode to a role of its own (the ROS 2 job's `Ros2JobRole` does), never to the
+ *   extractor's job role, which holds `catalogStage`.
  */
 export type CatalogBucketAccessMode =
     | "queryRead"
