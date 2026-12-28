@@ -1179,6 +1179,10 @@ class DataCatalogAssetSchemaResponseModel(BaseModel, extra="ignore"):
 class DataCatalogDatabaseSchemaTableModel(BaseModel, extra="ignore"):
     table: StrictStr
     columns: conlist(DataCatalogColumnModel, max_items=517)
+    # A logical table only (every entry after file_index): readable catalogued assets holding a table of the name,
+    # and True when the time budget made that count a lower bound. Absent on file_index.
+    assetCount: Optional[StrictInt] = None
+    assetCountTruncated: Optional[StrictBool] = None
 
 
 class DataCatalogDatabaseSchemaResponseModel(BaseModel, extra="ignore"):
@@ -1187,6 +1191,9 @@ class DataCatalogDatabaseSchemaResponseModel(BaseModel, extra="ignore"):
     catalogedAssetCount: StrictInt
     # True only when the cap or the time budget stopped the count (it is then a lower bound); absent otherwise.
     catalogedAssetCountTruncated: Optional[StrictBool] = None
+    # True when table discovery stopped early (time budget, the cap on readable assets, or more than 64 tables):
+    # a table held only by assets not read can be missing. Absent otherwise.
+    logicalTablesTruncated: Optional[StrictBool] = None
 
 
 class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):

@@ -151,6 +151,7 @@ from .dataCatalogQueryCompiler import (
     DataCatalogCompilerSelfCheckError,
     DataCatalogQueryInvalid,
     DataCatalogScopeTooLarge,
+    DataCatalogUnionAggregateTooLarge,
     ResolvedTable,
     compile_query,
     resolve_table,
@@ -1375,6 +1376,19 @@ def _empty_union_compiled(request: DataCatalogQueryRequestModel) -> CompiledQuer
                          mode=request.mode)
 
 
+def union_aggregate_refusal_body(refusal: DataCatalogUnionAggregateTooLarge) -> Dict[str, Any]:
+    """The 400 of a summary across assets above the one-statement limit: the usual code, a message that says how to
+    narrow it, and the two numbers (the limit, and how many readable assets in the range hold the table)."""
+    return {
+        "message": (f"A summary across assets reads at most {refusal.max_assets} assets, and "
+                    f"{refusal.assets_in_scope} readable assets hold this table in the query's range. Use a shorter "
+                    "time range on log_time_ns or publish_time_ns, or filter on asset_id."),
+        "code": ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE,
+        "maxAssetsPerSummary": refusal.max_assets,
+        "assetsInScope": refusal.assets_in_scope,
+    }
+
+
 def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str,
                        request: DataCatalogQueryRequestModel, warnings: List[str],
                        deadline: _Deadline) -> APIGatewayProxyResponseV2:
@@ -1826,6 +1840,8 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
     except DataCatalogQueryBodyError as error:
         return validation_error(body={"message": str(error), "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
                                 event=event)
+    except DataCatalogUnionAggregateTooLarge as refusal:
+        return general_error(status_code=400, body=union_aggregate_refusal_body(refusal), event=event)
     except DataCatalogScopeTooLarge:
         return general_error(
             status_code=400,
