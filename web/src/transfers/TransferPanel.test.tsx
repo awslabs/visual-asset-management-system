@@ -24,6 +24,7 @@ const mockEngine = {
     dismiss: jest.fn(),
     reselect: jest.fn(),
     finishWithoutFailed: jest.fn(),
+    refreshFileStates: jest.fn(),
     uploadAgain: jest.fn(),
 };
 let mockSnapshot = buildSnapshot([]);
