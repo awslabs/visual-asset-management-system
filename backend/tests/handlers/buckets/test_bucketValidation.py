@@ -717,6 +717,47 @@ class TestResultWrite:
             rows = [_stored(table), _stored(table, DUPLICATE_ID)]
         assert [row["validation"]["state"] for row in rows] == ["passed", "passed"]
 
+    @pytest.mark.parametrize("stored_versioning", [None, True], ids=["unset", "true"])
+    def test_a_run_whose_versioning_check_did_not_run_keeps_the_stored_versioning_value(self, stored_versioning):
+        """A run that stops at the owner and Region check (the bucket does not exist) answers `notRun` for
+        versioning: every row of the location keeps the versioning value it had, and an absent one stays absent."""
+        attributes = {} if stored_versioning is None else {"isVersioningEnabled": stored_versioning}
+        s3 = FakeS3(errors={"get_bucket_location": _client_error("NoSuchBucket", 404)})
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table, **attributes)
+            table.put_item(Item=_runtime_row(bucket_id=DUPLICATE_ID, duplicateOfBucketId=BUCKET_ID, **attributes))
+            answer = run()
+            rows = [_stored(table), _stored(table, DUPLICATE_ID)]
+        assert answer["state"] == "failed"
+        for row in rows:
+            checks = _checks(row)
+            assert checks["ownerAndRegion"]["reason"] == validation.OWNER_MISSING
+            assert checks["versioning"] == {"check": "versioning", "result": "notRun", "reason": validation.NOT_RUN}
+            assert ("isVersioningEnabled" in row) is (stored_versioning is not None)
+            assert row.get("isVersioningEnabled") == stored_versioning
+
+    def test_a_run_that_stopped_on_an_error_keeps_the_stored_versioning_value(self):
+        with run_world() as (run, table, s3, canary, audit, clock):
+            _ready(table, isVersioningEnabled=True)
+            with patch.object(validation, "run_checks", side_effect=RuntimeError("stopped")):
+                answer = run()
+            stored = _stored(table)
+        assert answer["state"] == "failed"
+        assert [check["check"] for check in stored["validation"]["checks"]] == ["run"]
+        assert stored["isVersioningEnabled"] is True
+
+    @pytest.mark.parametrize("settings, reason, stored_value", [
+        ({"versioning": "Suspended"}, validation.VERSIONING_OFF, False),
+        ({}, validation.VERSIONING_PASS, True),
+    ], ids=["fail", "pass"])
+    def test_control_a_versioning_check_that_answered_sets_the_stored_value(self, settings, reason, stored_value):
+        with run_world(FakeS3(**settings)) as (run, table, s3, canary, audit, clock):
+            _ready(table, isVersioningEnabled=not stored_value)
+            run()
+            stored = _stored(table)
+        assert _checks(stored)["versioning"]["reason"] == reason
+        assert stored["isVersioningEnabled"] is stored_value
+
     def test_a_run_superseded_before_it_starts_does_nothing(self):
         with run_world() as (run, table, s3, canary, audit, clock):
             _ready(table, run_id=NEWER_RUN)
