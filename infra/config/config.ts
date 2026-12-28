@@ -565,6 +565,17 @@ export const NVIDIA_CAD_CONVERTER_REGISTERED_MEMORY_SHARE = 0.9375;
 export const NVIDIA_CAD_CONVERTER_INSTANCE_TYPE_PATTERN =
     /^[a-z][a-z0-9-]*\d[a-z0-9-]*\.[a-z0-9]+$/;
 
+// GR00T N1.5 fine-tuning is deprecated in v2.8.0: upstream Isaac-GR00T supports N1.7 only (N1.5 is a frozen
+// previous-release branch), and the nvidia/GR00T-N1.5-3B weights are licensed for non-commercial research or
+// evaluation use only, while nvidia/GR00T-N1.7-3B is under the NVIDIA Open Model License. getConfig() logs this and
+// the GR00T nested stack (lib/) adds it as a synth warning (vams:gr00tN1_5_3BDeprecated) when gr00tN1_5_3B is enabled.
+// Mirrored in documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GR00T_N1_5_DEPRECATION_WARNING =
+    "Configuration Warning: app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is deprecated in VAMS v2.8.0 " +
+    "and is removed in the next feature release. Use app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B " +
+    "(GR00T N1.7) instead. The GR00T N1.5 weights are licensed for non-commercial use only (research or " +
+    "evaluation), and a GR00T N1.5 checkpoint cannot be loaded by GR00T N1.7, so fine-tune again on N1.7.";
+
 // ============================================================================================
 // Constants used only to check configuration
 //
@@ -839,16 +850,6 @@ const ISAAC_LAB_UNSUPPORTED_FAMILIES: Record<string, string> = {
 // PyTorch had 21.29 GiB allocated of the 22.06 GiB usable. It runs on a 48 GB L40S (g6e). VAMS has not
 // measured a GPU between those sizes (V100 32 GB in p3dn, A100 40 GB in p4d), so those families are
 // not listed. GR00T-N1.7-3B has its own, stricter table below (GR00T_N1_7_UNSUITED_GPU_FAMILIES).
-// GR00T N1.5 fine-tuning is deprecated in v2.8.0: upstream Isaac-GR00T supports N1.7 only (N1.5 is a frozen
-// previous-release branch), and the nvidia/GR00T-N1.5-3B weights are licensed for non-commercial research or
-// evaluation use only, while nvidia/GR00T-N1.7-3B is under the NVIDIA Open Model License. getConfig() logs this and
-// the GR00T nested stack adds it as a synth warning (vams:gr00tN1_5_3BDeprecated) when gr00tN1_5_3B is enabled.
-// Mirrored in documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
-export const GR00T_N1_5_DEPRECATION_WARNING =
-    "Configuration Warning: app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is deprecated in VAMS v2.8.0 " +
-    "and is removed in the next feature release. Use app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B " +
-    "(GR00T N1.7) instead. The GR00T N1.5 weights are licensed for non-commercial use only (research or " +
-    "evaluation), and a GR00T N1.5 checkpoint cannot be loaded by GR00T N1.7, so fine-tune again on N1.7.";
 
 export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     g4dn: "NVIDIA T4, 16 GB",
