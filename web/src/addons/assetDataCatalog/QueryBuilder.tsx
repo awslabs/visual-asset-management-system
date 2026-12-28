@@ -27,6 +27,7 @@ import {
     NOT_DISTRIBUTABLE_MESSAGE,
 } from "./constants";
 import type { DataCatalogScope } from "./DataCatalogPanel";
+import { holdingSentence } from "./assetCoverage";
 import { renderDslPreview } from "./dslPreview";
 import {
     TIME_RANGE_PICKER_STRINGS,
@@ -341,10 +342,24 @@ export default function QueryBuilder({
                 </Alert>
             )}
             <SpaceBetween size="s" direction="horizontal">
-                <FormField label="Table">
+                <FormField
+                    label="Table"
+                    description={
+                        scope.kind === "database"
+                            ? holdingSentence(currentTable?.assetCount)
+                            : undefined
+                    }
+                >
                     <Select
                         selectedOption={form.table ? opt(form.table, form.table) : null}
-                        options={tables.map((t) => opt(t.table, t.table))}
+                        options={tables.map((t) => ({
+                            value: t.table,
+                            label: t.table,
+                            description:
+                                scope.kind === "database"
+                                    ? holdingSentence(t.assetCount)
+                                    : undefined,
+                        }))}
                         onChange={({ detail }) => {
                             const value = detail.selectedOption.value as string;
                             onTableChange(value);

@@ -45,6 +45,11 @@ export interface DataCatalogColumn {
 export interface DataCatalogSchemaTable {
     table: string;
     source?: string;
+    /**
+     * Database schema route only: how many assets the caller may read hold this logical table.
+     * Unset for `file_index` and on the asset schema route.
+     */
+    assetCount?: number;
     columns: DataCatalogColumn[];
 }
 export interface DataCatalogQueryStatus {
@@ -53,6 +58,13 @@ export interface DataCatalogQueryStatus {
     scope: { databaseId: string; assetId: string | null; assetCount: number };
     mode?: string;
     dataScannedInBytes?: number | null;
+    /** Logical-table queries: the assets the statement read, and the counts left out by reason. */
+    assetsIncluded?: number | null;
+    assetsExcluded?: {
+        schemaMismatch?: number;
+        noSuchTable?: number;
+        outOfTimeRange?: number;
+    } | null;
     code?: string | null;
     message?: string | null;
     createdAt: string;

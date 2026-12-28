@@ -110,6 +110,21 @@ beforeEach(() => {
     allow();
 });
 
+describe("logical tables at database scope", () => {
+    test("the table field says how many readable assets hold the table", () => {
+        const { container } = setup({
+            scope: databaseScope,
+            tables: [{ ...tables[0], assetCount: 4 }],
+        });
+        expect(container.textContent).toContain("4 assets you may read hold this table.");
+    });
+
+    test("an asset scope shows no holding sentence", () => {
+        const { container } = setup({ tables: [{ ...tables[0], assetCount: 4 }] });
+        expect(container.textContent).not.toContain("you may read hold this table");
+    });
+});
+
 describe("QueryBuilder", () => {
     test("emits DSL only, never a SQL string", () => {
         const { wrapper, onSubmit } = setup();

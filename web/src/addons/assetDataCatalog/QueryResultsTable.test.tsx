@@ -457,3 +457,39 @@ describe("asset name column of a database query", () => {
         expect(screen.queryByRole("columnheader", { name: /asset name/i })).toBeNull();
     });
 });
+
+describe("logical-table coverage of a database query", () => {
+    const coveragePage = () =>
+        page({
+            columns: [
+                { name: "asset_id", type: "string" },
+                { name: "v", type: "bigint" },
+            ],
+            rows: [["a1", 1]],
+        });
+
+    it("says N of M assets and what was left out, as counts", async () => {
+        allow();
+        mockResults.mockResolvedValue(coveragePage());
+        await view(
+            {
+                scope: { databaseId: "db1" },
+                assetsIncluded: 2,
+                assetsHolding: 3,
+                assetsExcluded: { schemaMismatch: 1, noSuchTable: 0, outOfTimeRange: 0 },
+            },
+            "rows"
+        );
+        expect(screen.getByTestId("data-catalog-asset-coverage").textContent).toBe(
+            "2 of 3 assets queried."
+        );
+        expect(screen.getByText(/1 asset left out because a column type differs/)).toBeTruthy();
+    });
+
+    it("shows nothing for an asset query or a response without counts", async () => {
+        allow();
+        mockResults.mockResolvedValue(coveragePage());
+        await view({ assetsIncluded: 2, assetsHolding: 3 }, "rows");
+        expect(screen.queryByTestId("data-catalog-asset-coverage")).toBeNull();
+    });
+});

@@ -8,6 +8,8 @@ import { useToast } from "../../features/orchestration/components/ToastProvider"
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { onPresignedUrlCacheCleared } from "../../visualizerPlugin/core/presignedUrlCache";
 import Synonyms from "../../synonyms";
+import { readAssetsExcluded } from "./assetCoverage";
+import type { AssetsExcluded } from "./assetCoverage";
 import {
     DATA_CATALOG_BYTES_BUDGET_EXCEEDED,
     DATA_CATALOG_CONCURRENCY_LIMIT,
@@ -38,6 +40,8 @@ export interface DataCatalogQueryState {
     mode?: string;
     warnings: string[];
     dataScannedInBytes?: number;
+    assetsIncluded?: number;
+    assetsExcluded?: AssetsExcluded;
     error?: string;
     refreshError?: string;
     retryAt?: number;
@@ -251,6 +255,9 @@ export function useDataCatalogQuery(
                 refreshError: undefined,
                 mode: result.mode,
                 dataScannedInBytes: result.dataScannedInBytes ?? undefined,
+                assetsIncluded:
+                    typeof result.assetsIncluded === "number" ? result.assetsIncluded : undefined,
+                assetsExcluded: readAssetsExcluded(result.assetsExcluded),
             };
             if (result.status === "SUCCEEDED") {
                 update({ ...patch, phase: "succeeded" });

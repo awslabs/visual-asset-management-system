@@ -119,6 +119,23 @@ describe("useDataCatalogQuery", () => {
         expect(getQuery).toHaveBeenCalledTimes(calls);
     });
 
+    test("keeps the asset counts of a logical-table query, counts only", async () => {
+        const { result } = await begin();
+        getQuery.mockResolvedValue(
+            status("SUCCEEDED", {
+                assetsIncluded: 2,
+                assetsExcluded: { schemaMismatch: 1, ids: ["a9"] },
+            })
+        );
+        await flush(1000);
+        expect(result.current.state.assetsIncluded).toBe(2);
+        expect(result.current.state.assetsExcluded).toEqual({
+            schemaMismatch: 1,
+            noSuchTable: 0,
+            outOfTimeRange: 0,
+        });
+    });
+
     test("unmounting aborts the poll in flight", async () => {
         const { unmount } = await begin();
         await flush(1000);

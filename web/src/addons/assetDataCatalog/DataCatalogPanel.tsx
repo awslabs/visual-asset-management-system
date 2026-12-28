@@ -172,16 +172,13 @@ export default function DataCatalogPanel({
         <SchemaExplorer
             tables={schemaTables}
             selectedTable={table}
-            // Only an asset has several tables; the database has the one file_index, so a
-            // "Query this table" button there would do nothing.
-            onSelectTable={
-                scope.kind === "asset"
-                    ? (name) => {
-                          setTable(name);
-                          if (view) onViewChange?.("query");
-                      }
-                    : undefined
-            }
+            // An asset has several tables. A database has file_index, which the form already
+            // shows, and the logical tables its assets share; a button on file_index would do nothing.
+            onSelectTable={(name) => {
+                setTable(name);
+                if (view) onViewChange?.("query");
+            }}
+            canSelect={(name) => scope.kind === "asset" || name !== "file_index"}
         />
     );
 
@@ -285,6 +282,14 @@ export default function DataCatalogPanel({
                             scope={queryScope}
                             startWarnings={state.warnings}
                             dataScannedInBytes={state.dataScannedInBytes}
+                            assetsIncluded={state.assetsIncluded}
+                            assetsHolding={
+                                scope.kind === "database"
+                                    ? schemaTables.find((t) => t.table === state.request?.table)
+                                          ?.assetCount
+                                    : undefined
+                            }
+                            assetsExcluded={state.assetsExcluded}
                             assetNames={assetNames}
                             requestAssetNames={requestAssetNames}
                         />
