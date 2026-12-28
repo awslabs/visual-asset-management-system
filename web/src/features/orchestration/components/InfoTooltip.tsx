@@ -119,7 +119,8 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
             <Tooltip.Root open={open} onOpenChange={setOpen}>
                 <Tooltip.Trigger asChild>
                     {/* A span, not a button: a disabled fieldset disables its buttons, and the help
-                    stays readable on a locked form. */}
+                    stays readable on a locked form. `orch-outline` gives the circle its border style
+                    (preflight is off, so `border` alone draws nothing). */}
                     <span
                         role="button"
                         tabIndex={0}
@@ -127,7 +128,7 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
                         onKeyDown={onTriggerKeyDown}
                         onPointerDown={onTriggerPointerDown}
                         onClick={onTriggerClick}
-                        className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-text-secondary text-text-secondary text-[10px] leading-none align-middle cursor-default hover:bg-surface-secondary focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className="orch-outline inline-flex items-center justify-center w-4 h-4 rounded-full border border-text-secondary text-text-secondary text-[10px] leading-none align-middle cursor-default hover:bg-surface-secondary focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                         i
                     </span>
