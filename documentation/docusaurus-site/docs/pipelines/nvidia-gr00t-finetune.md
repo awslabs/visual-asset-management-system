@@ -52,7 +52,7 @@ The N1.7 pipeline shares the GR00T model cache bucket and Amazon EFS file system
 | Cold start (instance launch)   | 3-10 min                                 | Skipped if `useWarmInstances` is enabled                                                                         |
 | Container image pull           | About 2 min, then about 1.5 min to start | The image is about 11.1 GB in Amazon ECR and 20.6 GB uncompressed                                                |
 | Model download (first run)     | About 1.5 min                            | About 11.8 GB from Hugging Face (6.9 GB model, 4.9 GB backbone); later runs read the EFS cache                   |
-| Training (200 steps, batch 32) | About 10 min                             | About 0.9 s per step on one L40S, plus model load, dataset statistics and two checkpoint saves (`saveSteps` 100) |
+| Training (200 steps, batch 32) | 10-15 min                                | About 0.9 s per step on one L40S, plus model load, dataset statistics and two checkpoint saves (`saveSteps` 100) |
 | Checkpoint upload to S3        | About 3 min                              | 63.7 GB for that run: the final model (12.6 GB) and two checkpoints of 25.5 GB each, optimizer state included    |
 
 :::tip[GPU selection for N1.7]
