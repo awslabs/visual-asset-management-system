@@ -32,6 +32,7 @@ import Ros2JobsPanel, {
     NOT_YOUR_JOB_TEXT,
     bagPathOf,
     folderPathOf,
+    promoteDoneText,
     formatBytes,
     reportValueText,
     startBodyOf,
@@ -490,7 +491,8 @@ describe("the copy dialog", () => {
                 {
                     jobId: "j",
                     destinationFolder: "bags/run1-ros2",
-                    copied: 2,
+                    copied: ["images/0001.png", "images/0002.png"],
+                    total: 3,
                     skipped: [],
                     nextStart: 2,
                 },
@@ -500,7 +502,8 @@ describe("the copy dialog", () => {
                 {
                     jobId: "j",
                     destinationFolder: "bags/run1-ros2",
-                    copied: 0,
+                    copied: [],
+                    total: 3,
                     skipped: [{ key: "images/x.png", reason: "blockedExtension" }],
                 },
             ]);
@@ -518,7 +521,9 @@ describe("the copy dialog", () => {
             2,
         ]);
         expect(
-            screen.getByText("Copied 2 files to bags/run1-ros2; 1 skipped.")
+            screen.getByText(
+                "Copied 2 files to bags/run1-ros2: images/0001.png, images/0002.png; 1 skipped."
+            )
         ).toBeInTheDocument();
         expect(screen.getByText("blockedExtension")).toBeInTheDocument();
     });
@@ -558,7 +563,8 @@ describe("the copy dialog", () => {
                 {
                     jobId: "j",
                     destinationFolder: "f",
-                    copied: 1,
+                    copied: [`f${start ?? 0}.png`],
+                    total: 100,
                     skipped: [],
                     nextStart: (start ?? 0) + 1,
                 },
@@ -618,7 +624,13 @@ describe("stable test ids and the copy folder (round 5)", () => {
     test("the copy dialog sends a typed folder with its slashes and shows the result by test id", async () => {
         mockPromote.mockResolvedValueOnce([
             true,
-            { jobId: "j", destinationFolder: "/e2e-out/", copied: 3, skipped: [] },
+            {
+                jobId: "j",
+                destinationFolder: "/e2e-out/",
+                copied: ["a.png", "b.png", "c.png"],
+                skipped: [],
+                total: 3,
+            },
         ]);
         await renderPanel();
         fireEvent.click(screen.getByLabelText(/Copy the outputs/));
@@ -636,5 +648,86 @@ describe("stable test ids and the copy folder (round 5)", () => {
         expect(screen.getByTestId("ros2-promote-done").textContent).toContain(
             "Copied 3 files to /e2e-out/"
         );
+    });
+});
+
+describe("the promote answer as the API sends it (round 6, deploy smoke D2 and D3)", () => {
+    // The exact body of a recorded promote call on the deployed stack (deploy-D1 evidence, ros2/promote.txt):
+    // `copied` is the list of output keys this call copied, `total` the number of outputs.
+    const RECORDED_PROMOTE_ANSWER = {
+        jobId: "dda03d65938f44bc8e4524bcb57183b2",
+        destinationFolder: "/rec/sensors-conversion-dda03d65/",
+        copied: ["converted/sensors.mcap", "index.json"],
+        skipped: [],
+        total: 2,
+    };
+
+    test("the result counts the copied keys and names them, never prints the list as text", async () => {
+        mockPromote.mockResolvedValueOnce([true, RECORDED_PROMOTE_ANSWER]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Copy the outputs/));
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("ros2-promote-submit"));
+        });
+        const done = screen.getByTestId("ros2-promote-done").textContent ?? "";
+        expect(done).toContain(
+            "Copied 2 files to /rec/sensors-conversion-dda03d65/: converted/sensors.mcap, index.json."
+        );
+        expect(done).not.toMatch(/Copied 0/);
+        expect(done).not.toContain("converted/sensors.mcap,index.json");
+        expect(screen.getByText("Copied 2 of 3")).toBeInTheDocument(); // the job's outputCount is 3
+    });
+
+    test("batches add their lists; a long list names three and says how many more", async () => {
+        const keys = (from: number, count: number) =>
+            Array.from({ length: count }, (_, i) => `camera_image-abc/frame_${from + i}.png`);
+        mockPromote
+            .mockResolvedValueOnce([
+                true,
+                { ...RECORDED_PROMOTE_ANSWER, copied: keys(0, 200), total: 232, nextStart: 200 },
+            ])
+            .mockResolvedValueOnce([
+                true,
+                { ...RECORDED_PROMOTE_ANSWER, copied: keys(200, 32), total: 232 },
+            ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Copy the outputs/));
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("ros2-promote-submit"));
+        });
+        await waitFor(() => expect(mockPromote).toHaveBeenCalledTimes(2));
+        expect(screen.getByTestId("ros2-promote-done").textContent).toBe(
+            "Copied 232 files to /rec/sensors-conversion-dda03d65/: camera_image-abc/frame_0.png, " +
+                "camera_image-abc/frame_1.png, camera_image-abc/frame_2.png and 229 more."
+        );
+    });
+
+    test("promoteDoneText for none, one and skips", () => {
+        expect(promoteDoneText([], "/o/", 2)).toBe("Copied 0 files to /o/; 2 skipped.");
+        expect(promoteDoneText(["a.png"], "/o/", 0)).toBe("Copied 1 file to /o/: a.png.");
+    });
+
+    test("D3: a typed 'out' is sent as '/out/', and the field says what it accepts", async () => {
+        mockPromote.mockResolvedValueOnce([
+            true,
+            { ...RECORDED_PROMOTE_ANSWER, destinationFolder: "/out/" },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Copy the outputs/));
+        const dialog = screen.getByTestId("ros2-promote-dialog");
+        expect(dialog.textContent).toContain(
+            "A folder path of this asset, such as /recordings/run1-images/."
+        );
+        expect(dialog.textContent).toContain("A name without a leading or trailing / gets them.");
+        fireEvent.change(
+            within(dialog).getByTestId("ros2-promote-folder").querySelector("input")!,
+            {
+                target: { value: "out" },
+            }
+        );
+        await act(async () => {
+            fireEvent.click(within(dialog).getByTestId("ros2-promote-submit"));
+        });
+        expect(mockPromote.mock.calls[0][3]).toEqual({ destinationFolder: "/out/" });
     });
 });

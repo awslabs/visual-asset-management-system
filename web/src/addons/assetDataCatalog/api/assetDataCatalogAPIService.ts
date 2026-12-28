@@ -289,11 +289,17 @@ export interface Ros2PromoteSkip {
     key: string;
     reason: string;
 }
+/**
+ * One batch of the promote route, as `dataCatalogRos2Jobs._promote` answers it: `copied` is the list of output keys
+ * (relative to the job's folder) this call copied, `skipped` the outputs it left with their reason, and `total` the
+ * number of outputs the promotion covers (all calls together). `nextStart` is present while outputs remain.
+ */
 export interface Ros2PromoteBatch {
     jobId: string;
     destinationFolder: string;
-    copied: number;
+    copied: string[];
     skipped: Ros2PromoteSkip[];
+    total: number;
     nextStart?: number;
 }
 

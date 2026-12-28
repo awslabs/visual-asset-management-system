@@ -91,6 +91,23 @@ export const EMPTY_SEGMENT_HINT = "The path has an empty segment (//). Check the
 export const NOT_YOUR_JOB_TEXT =
     "Only the user who started this job, or a user who may also update this asset, can cancel it or copy its outputs.";
 export const MERGE_COUNT_HINT = "Choose 1 to 15 other bags of this asset to merge.";
+/** How many copied file names the result names before it says "and N more". */
+export const PROMOTE_NAMES_SHOWN = 3;
+
+/** The result line of a finished copy: the count, the folder, a few names and the skip count. */
+export function promoteDoneText(
+    copiedKeys: string[],
+    folder: string,
+    skippedCount: number
+): string {
+    const count = copiedKeys.length;
+    const shown = copiedKeys.slice(0, PROMOTE_NAMES_SHOWN).join(", ");
+    const more = count > PROMOTE_NAMES_SHOWN ? ` and ${count - PROMOTE_NAMES_SHOWN} more` : "";
+    const names = count > 0 ? `: ${shown}${more}` : "";
+    const skipped = skippedCount ? `; ${skippedCount} skipped` : "";
+    return `Copied ${count} file${count === 1 ? "" : "s"} to ${folder}${names}${skipped}.`;
+}
+
 export const PROMOTE_STOPPED_TEXT =
     "The copy stopped after the most batches one run sends. Copy again to continue.";
 
@@ -422,7 +439,8 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
         const folder = folderPathOf(destination);
         const body = folder ? { destinationFolder: folder } : {};
         let start: number | undefined;
-        let copied = 0;
+        // The keys every batch copied: the API answers each batch's copies as a list, never a count.
+        const copiedKeys: string[] = [];
         const skipped: Ros2PromoteSkip[] = [];
         let finalFolder = folder;
         for (let batch = 0; batch < ROS2_PROMOTE_MAX_BATCHES; batch += 1) {
@@ -444,18 +462,18 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                 setPromoting(false);
                 return;
             }
-            copied += answer.copied;
+            copiedKeys.push(
+                ...(Array.isArray(answer.copied)
+                    ? answer.copied.filter((key): key is string => typeof key === "string")
+                    : [])
+            );
             skipped.push(...(Array.isArray(answer.skipped) ? answer.skipped : []));
             finalFolder = answer.destinationFolder;
-            setPromoteCopied(copied);
+            setPromoteCopied(copiedKeys.length);
             setPromoteSkipped([...skipped]);
             if (answer.nextStart === undefined || answer.nextStart === null) {
                 setPromoting(false);
-                setPromoteDone(
-                    `Copied ${copied} file${copied === 1 ? "" : "s"} to ${finalFolder}${
-                        skipped.length ? `; ${skipped.length} skipped` : ""
-                    }.`
-                );
+                setPromoteDone(promoteDoneText(copiedKeys, finalFolder, skipped.length));
                 notify("success", `Job outputs were copied to ${finalFolder}.`);
                 if (selectedId === promoteJob.jobId) await readJob(promoteJob.jobId);
                 return;
@@ -992,7 +1010,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                 Folder <i>- optional</i>
                             </span>
                         }
-                        description="Leave empty for a folder beside the bag. It cannot be under catalog/."
+                        description="A folder path of this asset, such as /recordings/run1-images/. A name without a leading or trailing / gets them. Leave empty for a folder beside the bag. It cannot be under catalog/."
                     >
                         <Input
                             value={destination}
