@@ -49,6 +49,8 @@ export interface RegisterResult {
     fileId?: string;
     status: "registered" | "exists" | "rejected" | "conflict" | "limit" | "notAttempted" | "error";
     reason?: string;
+    /** The reserved folder name in the path, with reason `reservedPath`. */
+    segment?: string;
     partCount?: number;
     partSizeBytes?: number;
     state?: string;
