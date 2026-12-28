@@ -1538,7 +1538,8 @@ the camera together, so the orbit, pan and zoom controls keep working from the n
 no scale: the pace follows the orbit distance, with a floor taken from the opening distance. The keys act
 only while the canvas has the focus (`document.activeElement`, never `document.body`), the maintainers'
 choice under WCAG 2.1.4 Character Key Shortcuts, so the arrow keys scroll the page otherwise; a click into
-the scene focuses the canvas, and its blur stops walking. They are also ignored with Ctrl, Alt or Meta held.
+the scene focuses the canvas, and its blur stops walking. They are also ignored with Ctrl, Alt or Meta held,
+and a Meta (Cmd) press stops the walk, since macOS sends no keyup for a key released while Cmd is held.
 While the canvas has the focus the view draws a focus ring over it (a white edge with a blue band, on the
 canvas's fixed #1a1a1a, so it holds in both themes), and the canvas's `aria-describedby` names the keys
 (`WALK_KEYS_DESCRIPTION`).

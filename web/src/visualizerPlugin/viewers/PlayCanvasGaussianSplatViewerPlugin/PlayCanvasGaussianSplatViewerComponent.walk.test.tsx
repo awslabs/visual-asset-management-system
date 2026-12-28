@@ -293,6 +293,19 @@ describe("PlayCanvasGaussianSplatViewerComponent walking", () => {
         expect(frames.size).toBe(0);
     });
 
+    it("stops walking when Cmd is pressed, as macOS sends no keyup for a key released with it", async () => {
+        await open();
+        fireEvent.keyDown(window, { code: "KeyW" });
+        expect(frames.size).toBe(1);
+        // W is released while Cmd is held, so no keyup arrives for it
+        fireEvent.keyDown(window, { code: "MetaLeft", key: "Meta", metaKey: true });
+        expect(frames.size).toBe(0);
+        fireEvent.keyUp(window, { code: "MetaLeft", key: "Meta" });
+        pass(0.1);
+        expect(target()).toEqual([1, 2, 3]);
+        expect(frames.size).toBe(0);
+    });
+
     it("stops listening when the viewer closes", async () => {
         await open();
         const remove = jest.spyOn(window, "removeEventListener");

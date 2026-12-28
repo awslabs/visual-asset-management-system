@@ -93,6 +93,8 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
 
     const onKeyDown = (e: KeyboardEvent) => {
         fast = e.shiftKey;
+        // macOS sends no keyup for a key released while Cmd is held, so a Cmd press ends the walk
+        if (e.key === "Meta") stopWalking();
         if (!isWalkKey(e.code) || e.ctrlKey || e.metaKey || e.altKey) return;
         // The keys act only while the 3D view has the focus (WCAG 2.1.4, Character Key Shortcuts): a
         // click into it or Tab to it first. Otherwise they are the page's, and the arrow keys scroll it.
