@@ -163,6 +163,13 @@ class TestAdd:
         assert missing_body == unreadable_body == {"message": "Asset not found"}
         wired.m.add_favorite.assert_not_called()
 
+    def test_an_archived_asset_cannot_be_added_and_answers_like_a_missing_one(self, wired):
+        """An archived asset has no live row (it moved to `<db>#deleted`): adding it is the same 404."""
+        wired.asset = None
+        response, body = _call(wired, FAVORITE, method="PUT")
+        assert response["statusCode"] == 404 and body == {"message": "Asset not found"}
+        wired.m.add_favorite.assert_not_called()
+
     def test_the_verdict_is_reached_before_existence_for_a_missing_asset(self, wired):
         wired.asset = None
         _call(wired, FAVORITE, method="PUT")
