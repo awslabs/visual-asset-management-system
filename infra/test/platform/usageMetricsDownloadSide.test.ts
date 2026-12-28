@@ -23,12 +23,15 @@ import {
 import {
     ALL_QUEUE_SENDERS,
     DOWNLOAD_PRODUCERS,
+    FILE_ROW_PRODUCERS,
     FAVORITES_PRODUCERS,
 } from "../support/usageMetricsProducers";
 
 jest.setTimeout(900_000);
 
-const PRODUCERS = DOWNLOAD_PRODUCERS;
+// The download producers and the asset files function, which hands the rest of a folder-wide
+// archive or delete of file rows to the queue.
+const PRODUCERS = [...DOWNLOAD_PRODUCERS, ...FILE_ROW_PRODUCERS];
 const AGGREGATOR = "handlers.usageMetrics.usageMetricsAggregator.lambda_handler";
 const SERVICE_HANDLER = "handlers.usageMetrics.usageMetricsService.lambda_handler";
 const READERS = [
@@ -69,7 +72,12 @@ describe("producers", () => {
         for (const fn of lambdas(s)) {
             // One shared allow-list (support/usageMetricsProducers.ts): downloads, uploads and
             // workflow runs, and the favorites roll-up writers (favoritesInfra.test.ts pins those).
-            if (ALL_QUEUE_SENDERS.includes(fn.properties.Handler)) continue;
+            // The aggregator queues the next page of a folder-wide file operation.
+            if (
+                ALL_QUEUE_SENDERS.includes(fn.properties.Handler) ||
+                fn.properties.Handler === AGGREGATOR
+            )
+                continue;
             if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
             expect({
                 handler: fn.properties.Handler,

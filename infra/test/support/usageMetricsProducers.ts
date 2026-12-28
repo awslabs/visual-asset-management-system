@@ -17,6 +17,9 @@ export const DOWNLOAD_PRODUCERS = [
     "handlers.assets.assetExportService.lambda_handler",
 ];
 
+/** The asset files function queues the rest of a folder-wide archive or delete of file rows. */
+export const FILE_ROW_PRODUCERS = ["handlers.assets.assetFiles.lambda_handler"];
+
 /** Upload and workflow-run side: the functions that count an upload or a workflow run. */
 export const UPLOAD_WORKFLOW_PRODUCERS = [
     "handlers.assets.uploadFile.lambda_handler",
@@ -32,9 +35,14 @@ export const FAVORITES_PRODUCERS = [
     "handlers.usageMetrics.favoritesCleanup.lambda_handler",
 ];
 
+/** The aggregator queues the next page of a folder-wide file operation (it also consumes the queue). */
+export const AGGREGATOR_SENDER = ["handlers.usageMetrics.usageMetricsAggregator.lambda_handler"];
+
 /** Every function allowed to hold `sqs:SendMessage` on the usage metrics queue. */
 export const ALL_QUEUE_SENDERS = [
     ...DOWNLOAD_PRODUCERS,
+    ...FILE_ROW_PRODUCERS,
     ...UPLOAD_WORKFLOW_PRODUCERS,
     ...FAVORITES_PRODUCERS,
+    ...AGGREGATOR_SENDER,
 ];

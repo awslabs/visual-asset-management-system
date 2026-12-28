@@ -417,3 +417,75 @@ class TestFavoriteRollup:
         plain = _event("e1", metric="fav", delta=1)
         _call(_record("m1", plain))
         assert _item(table, "D#db1", "#D") is None and _item(table, "A#db1#ast1", "#A") is None
+# ---------------------------------------------------------------------------
+# Folder-wide file operation messages (the rest of an archive or delete of many file rows)
+# ---------------------------------------------------------------------------
+
+life = usageMetricsHarness.load()["common.usageMetricsLifecycle"]
+
+
+def _file_op_record(record_id, op="delete", cursor=None, prefix="/big/", at="2026-12-28T10:00:00.000Z"):
+    return {"messageId": record_id, "body": life.file_op_body(op, "db1", "ast1", prefix, at, cursor)}
+
+
+def _fill_rows(table, count, folder="/big/"):
+    with table.batch_writer() as batch:
+        for i in range(count):
+            batch.put_item(Item={"pk": "A#db1#ast1", "sk": f"F#{folder}f{i:04d}", "dlCount": 1})
+
+
+def _count_rows(table, folder="/big/"):
+    from boto3.dynamodb.conditions import Key
+    return table.query(KeyConditionExpression=Key("pk").eq("A#db1#ast1") & Key("sk").begins_with("F#" + folder),
+                       Select="COUNT")["Count"]
+
+
+@pytest.fixture
+def lifecycle_table(table, monkeypatch):
+    monkeypatch.setattr(life, "metrics_table", lambda: table)
+    return table
+
+
+@pytest.mark.unit
+class TestFileOperationMessages:
+    def test_a_delete_message_removes_the_rows_under_the_folder_only(self, lifecycle_table):
+        _fill_rows(lifecycle_table, 250)
+        _fill_rows(lifecycle_table, 5, "/keep/")
+        assert _call(_file_op_record("f1")) == {"batchItemFailures": []}
+        assert _count_rows(lifecycle_table) == 0 and _count_rows(lifecycle_table, "/keep/") == 5
+
+    def test_an_archive_message_flags_rows_and_a_rerun_is_harmless(self, lifecycle_table):
+        _fill_rows(lifecycle_table, 120)
+        for _ in range(2):
+            assert _call(_file_op_record("f1", "archive")) == {"batchItemFailures": []}
+        row = _item(lifecycle_table, "A#db1#ast1", "F#/big/f0007")
+        assert row["archived"] is True and row["dlCount"] == 1
+
+    def test_the_rest_is_queued_with_a_cursor_when_the_time_is_up(self, lifecycle_table, monkeypatch):
+        _fill_rows(lifecycle_table, 450)
+        queued = []
+        monkeypatch.setattr(agg, "send_file_op", lambda *args: queued.append(args) or True)
+        monkeypatch.setattr(agg, "_deadline", lambda context: 0)  # already past: one page, then hand over
+        assert _call(_file_op_record("f1")) == {"batchItemFailures": []}
+        assert len(queued) == 1
+        op, db, asset, prefix, at, cursor = queued[0]
+        assert (op, db, asset, prefix) == ("delete", "db1", "ast1", "/big/") and cursor.startswith("F#/big/")
+        assert 0 < _count_rows(lifecycle_table) < 450
+
+    def test_a_continuation_that_cannot_be_queued_redelivers_the_record(self, lifecycle_table, monkeypatch):
+        _fill_rows(lifecycle_table, 450)
+        monkeypatch.setattr(agg, "send_file_op", lambda *args: False)
+        monkeypatch.setattr(agg, "_deadline", lambda context: 0)
+        assert _call(_file_op_record("f1")) == {"batchItemFailures": [{"itemIdentifier": "f1"}]}
+
+    def test_a_failed_page_redelivers_the_record_and_an_invalid_message_is_failed(self, lifecycle_table, monkeypatch):
+        monkeypatch.setattr(lifecycle_table, "query", lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
+        bad = {"messageId": "f2", "body": json.dumps({"version": 1, "fileOp": {"op": "explode"}})}
+        result = _call(_file_op_record("f1"), bad)
+        assert {i["itemIdentifier"] for i in result["batchItemFailures"]} == {"f1", "f2"}
+
+    def test_events_and_file_operations_in_one_batch_are_both_applied(self, lifecycle_table):
+        _fill_rows(lifecycle_table, 30)
+        result = _call(_record("m1", _event("e1", paths=["/a.glb"])), _file_op_record("f1"))
+        assert result == {"batchItemFailures": []}
+        assert _item(lifecycle_table, "A#db1#ast1", "#A")["dlCount"] == 1 and _count_rows(lifecycle_table) == 0

@@ -40,6 +40,12 @@ a new metric are dropped without a trace in the dead-letter queue). An event tim
 `MAX_FUTURE_SKEW_SECONDS` ahead of the aggregator's clock is replaced by the clock's time, so a wrong
 clock cannot pin the last actor.
 
+A record whose body carries `fileOp` is not an event batch: it is the rest of a folder-wide archive,
+unarchive or permanent delete of file rows (`common/usageMetricsLifecycle.py`). After the events of the
+batch are written, each such record is applied page by page under the same time bound; when time is up
+the next page goes back to the queue as a new cursor message, and a failed page or send fails the record
+so it is redelivered (every page is idempotent).
+
 The user id in an event is a label for the last-actor attribute; this handler makes no access decision
 from it and never reads another table.
 """
@@ -57,6 +63,7 @@ from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
 from common.usageMetrics import asset_key, database_key, file_key
+from common.usageMetricsLifecycle import apply_prefix_page, send_file_op
 from common.usageMetricsRegistry import (
     ENTITY_ASSET,
     ENTITY_DATABASE,
@@ -67,7 +74,7 @@ from common.usageMetricsRegistry import (
 from models.usageMetrics import FAVORITE_METRIC_ID, ROLLUP_VARIANT
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
-from models.usageMetrics import UsageMetricMessage, format_event_time
+from models.usageMetrics import UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.client("dynamodb", config=retry_config)
@@ -123,6 +130,45 @@ class KeyUpdate:
         if current is None or when > current[0]:
             self.last[metric_id] = (when, user_id, at_attr, by_attr)
         self.records.add(record_id)
+
+
+def split_file_ops(records):
+    """(event records, file operation records): a record whose body carries `fileOp` is the rest of a
+    folder-wide file row update (common/usageMetricsLifecycle.py), not a batch of events."""
+    events, file_ops = [], []
+    for record in records or []:
+        try:
+            is_file_op = isinstance(record, dict) and '"fileOp"' in record.get("body", "") \
+                and "fileOp" in json.loads(record["body"])
+        except Exception:
+            is_file_op = False
+        (file_ops if is_file_op else events).append(record)
+    return events, file_ops
+
+
+def process_file_ops(records, deadline: float) -> Set[str]:
+    """Apply each folder-wide file operation message page by page until its rows end or the deadline
+    passes; the rest goes back to the queue as a new cursor message. Returns the ids of the records to
+    redeliver (an invalid message, a failed page, or a continuation that could not be queued). A page
+    applied twice changes nothing more, so redelivery is safe."""
+    failed: Set[str] = set()
+    for record in records:
+        record_id = record.get("messageId", "")
+        try:
+            op = UsageMetricFileOpMessage.parse_obj(json.loads(record["body"])).fileOp
+        except Exception as error:
+            logger.warning(f"Usage metrics record {record_id} is not a valid message ({type(error).__name__})")
+            failed.add(record_id)
+            continue
+        try:
+            cursor = apply_prefix_page(op.op, op.databaseId, op.assetId, op.prefix, op.at, op.cursor,
+                                       None, deadline)
+            if cursor is not None and not send_file_op(op.op, op.databaseId, op.assetId, op.prefix, op.at, cursor):
+                failed.add(record_id)
+        except Exception as error:
+            logger.warning(f"Usage metrics file operation page failed ({type(error).__name__})")
+            failed.add(record_id)
+    return failed
 
 
 def parse_records(records) -> Tuple[List[Tuple[str, UsageMetricMessage]], Set[str]]:
@@ -381,6 +427,7 @@ def _deadline(context) -> float:
 def lambda_handler(event, context):
     """Sum one SQS batch and write it. Returns `batchItemFailures` for the records to redeliver."""
     records = event.get("Records", []) if isinstance(event, dict) else []
+    records, file_op_records = split_file_ops(records)
     messages, failed = parse_records(records)
     events = dedupe_events(messages)
     deadline = _deadline(context)
@@ -393,6 +440,9 @@ def lambda_handler(event, context):
     # File rows last, for the records whose counters were applied; a lost file row fails nothing.
     _file_failed, file_totals = apply_plan(
         build_plan(events, [ENTITY_FILE], frozenset(asset_failed | database_failed)), deadline)
+
+    # Folder-wide file row updates last: the counters of the batch's events come first.
+    failed |= process_file_ops(file_op_records, deadline)
 
     logger.info(
         f"Usage metrics batch: records={len(records)} "
