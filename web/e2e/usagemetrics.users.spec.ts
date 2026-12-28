@@ -134,9 +134,7 @@ test.describe("Usage metrics: other roles through the UI", () => {
             await expect(page.getByText("Favorite update failed")).toBeVisible();
             await expect(page.getByText(/limit of .* favorites/i)).toBeVisible();
             await expect(star).toHaveAttribute("aria-pressed", "false");
-            await page.screenshot({
-                path: process.env.E2E_CAP_SHOT ?? "/dev/null",
-            });
+            if (process.env.E2E_CAP_SHOT) await page.screenshot({ path: process.env.E2E_CAP_SHOT });
             expect(await apiContext(page)).not.toBeNull();
         } finally {
             await context.close();
