@@ -15,6 +15,11 @@ Sub-commands (each is a dry run unless ``--apply`` is given; ``all`` runs the re
                             (``favTotal``, the cap) is made equal to the number of favorite rows the user holds.
   orphan-metrics            (d) the asset rows and file rows of assets that no longer exist, and with
                             ``--include-databases`` the database rows of databases that no longer exist.
+  orphan-file-rows          (d2) the file rows of assets that still exist whose file is no longer at that path
+                            (rows left by a move, rename or permanent delete from before the file operations kept
+                            their rows with the file). Needs read access to the asset buckets; a file that cannot
+                            be checked is reported as unverified and never deleted. An archived file counts as
+                            existing. Deleted only with ``--apply --delete-orphans``.
   database-favorite-counts  (b) each database row's ``favCount`` = the sum of its assets' ``favCount``.
   database-rollups          (e) each database row's ``ulCount`` and ``wfCount`` = the sum over its assets; the last
                             upload and last workflow run only move forward.
@@ -22,7 +27,7 @@ Sub-commands (each is a dry run unless ``--apply`` is given; ``all`` runs the re
                             Downloads cannot be recomputed from any table. ``--fix-rollups`` sums the asset rows
                             into the database row.
 
-Order when run by hand: user-favorites, orphan-metrics, favorite-counts, database-favorite-counts,
+Order when run by hand: user-favorites, orphan-metrics, orphan-file-rows, favorite-counts, database-favorite-counts,
 database-rollups, download-rollups. ``all`` does exactly that.
 
 An asset EXISTS when its row is in the asset table, live or under ``<databaseId>#deleted`` (archived). Archive and a
@@ -69,8 +74,8 @@ FAV_INDEX_SK = "entityUser"
 PASSES_FOR_ROLLUP = 2
 REPAIR_ATTEMPTS = 5
 
-COMMANDS = ("favorite-counts", "user-favorites", "orphan-metrics", "database-favorite-counts", "database-rollups",
-            "download-rollups")
+COMMANDS = ("favorite-counts", "user-favorites", "orphan-metrics", "orphan-file-rows", "database-favorite-counts",
+            "database-rollups", "download-rollups")
 
 
 class Context:
@@ -84,7 +89,8 @@ class Context:
         self.client = tables.client
         self.tables = tables
         self.metrics_name, self.metrics = tables.metrics()
-        self.assets_name, _ = tables.assets()
+        self.assets_name, self.assets = tables.assets()
+        self.file_checker: Optional[Any] = None
         self.existence = AssetExistence(self.assets_name, tables.client, limiter)
         self.settle = float(getattr(args, "settle_seconds", 1.0))
         self.sleep: Callable[[float], None] = time.sleep
@@ -99,6 +105,63 @@ class Context:
     def note_drift(self, counters: Counters, step: str, **fields: Any) -> None:
         self.drift_found += 1
         self.report.write(step=step, **fields)
+
+
+class S3FileChecker:
+    """Answers whether a file is still in its asset: True (a version or a delete marker exists at its key, so an
+    archived file counts), False (S3 answered and holds nothing at the key), None (cannot tell: no readable asset
+    location, an access error, a single-file location). Only False lets the tool delete a row."""
+
+    def __init__(self, ctx: "Context"):
+        self.ctx = ctx
+        self.s3 = ctx.tables.session.client("s3")
+        self._assets: Dict[Tuple[str, str], Optional[Tuple[str, str]]] = {}
+        self._buckets: Dict[str, Optional[str]] = {}
+        self._buckets_table = None
+
+    def _bucket_name(self, bucket_id: str) -> Optional[str]:
+        if bucket_id not in self._buckets:
+            if self._buckets_table is None:
+                self._buckets_table = self.ctx.tables.table(getattr(self.ctx.args, "buckets_table", None),
+                                                            ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)[1]
+            self.ctx.limiter.acquire(1)
+            row = self._buckets_table.get_item(Key={"bucketId": bucket_id}).get("Item") or {}
+            self._buckets[bucket_id] = row.get("bucketName")
+        return self._buckets[bucket_id]
+
+    def _location(self, database_id: str, asset_id: str, use_cache: bool) -> Optional[Tuple[str, str]]:
+        pair = (database_id, asset_id)
+        if use_cache and pair in self._assets:
+            return self._assets[pair]
+        found = None
+        for stored in (database_id, database_id + common.ARCHIVED_SUFFIX):
+            self.ctx.limiter.acquire(1)
+            row = self.ctx.assets.get_item(Key={"databaseId": stored, "assetId": asset_id}).get("Item")
+            if row:
+                key = (row.get("assetLocation") or {}).get("Key")
+                bucket = self._bucket_name(row.get("bucketId")) if row.get("bucketId") else None
+                # Only a folder location (ending in '/') maps a listed path to a key
+                if bucket and isinstance(key, str) and key.endswith("/"):
+                    found = (bucket, key.lstrip("/"))
+                break
+        self._assets[pair] = found
+        return found
+
+    def exists(self, database_id: str, asset_id: str, path: str, use_cache: bool = True) -> Optional[bool]:
+        try:
+            location = self._location(database_id, asset_id, use_cache)
+            if not location or not path.startswith("/"):
+                return None
+            bucket, prefix = location
+            key = prefix + path.lstrip("/")
+            self.ctx.limiter.acquire(1)
+            response = self.s3.list_object_versions(Bucket=bucket, Prefix=key, MaxKeys=5)
+            names = [v["Key"] for v in response.get("Versions", [])] + \
+                    [m["Key"] for m in response.get("DeleteMarkers", [])]
+            return key in names or (response.get("IsTruncated") and None)
+        except Exception as error:
+            logger.warning("orphan-file-rows: a file could not be checked (%s)", type(error).__name__)
+            return None
 
 
 def _metrics_key(pk: str, sk: str) -> dict:
@@ -481,6 +544,84 @@ def orphan_metrics(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dic
     return counters.snapshot()
 
 
+def orphan_file_rows(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dict[str, int]:
+    """(d2) File rows whose file is gone from an asset that still exists. A row is deleted only when S3 answered
+    that nothing is at the key (twice, the second time without the cache) and the row still holds the counters it
+    held when read."""
+    counters = Counters(("rows-scanned", "orphan-file-rows", "unverified", "hashed-skipped", "deleted",
+                         "changed-during-run", "download-counts-removed", "errors"))
+    if ctx.file_checker is None:
+        ctx.file_checker = S3FileChecker(ctx)
+    checker = ctx.file_checker
+
+    def delete(item: dict) -> None:
+        key = _metrics_key(item["pk"], item["sk"])
+        ctx.limiter.acquire(2)
+        stored = ctx.client.get_item(TableName=ctx.metrics_name, Key=key, ConsistentRead=True).get("Item")
+        if not stored:
+            return
+        ctx.hook("orphan-file-before-recheck", key=key)
+        pair = common.split_asset_partition(item["pk"])
+        path = item["sk"][len(FILE_SORT_PREFIX):]
+        if checker.exists(pair[0], pair[1], path, use_cache=False) is not False:
+            counters.add("unverified")
+            return
+        names: Dict[str, str] = {}
+        values: Dict[str, Any] = {}
+        clauses: List[str] = []
+        for index, attribute in enumerate(sorted(set(common.ALL_COUNTER_ATTRIBUTES) | set(stored) - {"pk", "sk"})):
+            names[f"#a{index}"] = attribute
+            if attribute in stored:
+                values[f":v{index}"] = stored[attribute]
+                clauses.append(f"#a{index} = :v{index}")
+            else:
+                clauses.append(f"attribute_not_exists(#a{index})")
+        ctx.hook("before-orphan-file-delete", key=key)
+        try:
+            ctx.client.delete_item(TableName=ctx.metrics_name, Key=key, ConditionExpression=" AND ".join(clauses),
+                                   ExpressionAttributeNames=names,
+                                   **({"ExpressionAttributeValues": values} if values else {}))
+            counters.add("deleted")
+        except ClientError as error:
+            if not common.is_conditional_failure(error):
+                raise
+            counters.add("changed-during-run")
+            ctx.report.write(step="orphan-file-rows", event="changed-during-run", key=item["pk"])
+
+    def page(items: List[dict]) -> None:
+        for item in items:
+            pk, sk = item.get("pk"), item.get("sk")
+            pair = common.split_asset_partition(pk)
+            if not pair or not (isinstance(sk, str) and sk.startswith(FILE_SORT_PREFIX)):
+                continue
+            counters.add("rows-scanned")
+            try:
+                if sk.startswith(FILE_SORT_PREFIX + "sha256:"):
+                    counters.add("hashed-skipped")  # a long path is stored as a hash: the path is unknown
+                    continue
+                if not ctx.existence.check([pair])[pair]:
+                    continue  # the asset is gone: orphan-metrics handles it
+                present = checker.exists(pair[0], pair[1], sk[len(FILE_SORT_PREFIX):])
+                if present is None:
+                    counters.add("unverified")
+                    continue
+                if present:
+                    continue
+                counters.add("orphan-file-rows")
+                counters.add("download-counts-removed", common.number(item, "dlCount"))
+                ctx.note_drift(counters, "orphan-file-rows", event="orphan-row", databaseId=pair[0],
+                               assetId=pair[1], kind="file")
+                if ctx.apply:
+                    delete(item)
+            except Exception as error:
+                counters.add("errors")
+                logger.error("orphan-file-rows: a row failed (%s)", type(error).__name__)
+
+    common.scan_segments(ctx.metrics, ctx.args.segments, checkpoint, page, ctx.limiter,
+                         ProjectionExpression="pk, sk, dlCount")
+    return counters.snapshot()
+
+
 # ---------------------------------------------------------------------------
 # (b) (e) (f) database roll-ups
 # ---------------------------------------------------------------------------
@@ -696,7 +837,10 @@ def build_parser() -> argparse.ArgumentParser:
                              help="do not require the usage metrics queue to be empty before a roll-up repair")
         command.add_argument("--fail-on-drift", dest="fail_on_drift", action="store_true",
                              help="exit 3 when drift was found (a dry run for a pipeline or a check)")
-        if name in ("orphan-metrics", "all"):
+        if name in ("orphan-file-rows", "all"):
+            command.add_argument("--buckets-table", dest="buckets_table", default=None,
+                                 help="override: the asset bucket registrations table name (orphan-file-rows)")
+        if name in ("orphan-metrics", "orphan-file-rows", "all"):
             command.add_argument("--delete-orphans", dest="delete_orphans", action="store_true",
                                  help="needed beside --apply to delete orphan rows: their download counts are "
                                       "removed for good (review the dry run first)")
@@ -716,10 +860,10 @@ def build_parser() -> argparse.ArgumentParser:
 def run_command(ctx: Context, name: str) -> Dict[str, int]:
     path = common.default_checkpoint_path(ctx.args, f"usageMetricsReconcile-{name}")
     fingerprint = {"command": name, "segments": ctx.args.segments, "metrics": ctx.metrics_name}
-    if name in ("favorite-counts", "user-favorites", "orphan-metrics"):
+    if name in ("favorite-counts", "user-favorites", "orphan-metrics", "orphan-file-rows"):
         checkpoint = common.Checkpoint(path, fingerprint, ctx.args.resume)
         function = {"favorite-counts": favorite_counts, "user-favorites": user_favorites,
-                    "orphan-metrics": orphan_metrics}[name]
+                    "orphan-metrics": orphan_metrics, "orphan-file-rows": orphan_file_rows}[name]
         result = function(ctx, checkpoint)
         if not result.get("errors"):
             checkpoint.finish()
@@ -755,13 +899,19 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
             print("The asset table holds no row, so every asset would look deleted. Check --assets-table or "
                   "--resource-prefix, or give --allow-empty-asset-table.", file=sys.stderr)
             return common.EXIT_USAGE
-    if args.apply and args.command in ("orphan-metrics", "all") and not args.delete_orphans:
+    if args.apply and args.command in ("orphan-metrics", "orphan-file-rows", "all") and not args.delete_orphans:
         # The flag is only needed when there is something to delete. Look first (a read-only pass, nothing is
         # written), so a run with no orphan rows applies as documented and a run with orphans is refused whole,
         # before any step writes.
         ctx.apply = False
+        found = {}
         try:
-            found = orphan_metrics(ctx, None)
+            if args.command in ("orphan-metrics", "all"):
+                found = orphan_metrics(ctx, None)
+            if args.command in ("orphan-file-rows", "all"):
+                found_files = orphan_file_rows(ctx, None)
+                found = {name: found.get(name, 0) + found_files.get(name, 0)
+                         for name in set(found) | set(found_files)}
         finally:
             ctx.apply = True
         orphans = sum(found.get(name, 0) for name in ("orphan-asset-rows", "orphan-file-rows", "orphan-database-rows"))
@@ -776,7 +926,7 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
                   "(download-counts-removed), then add --delete-orphans.", file=sys.stderr)
             report.close()
             return common.EXIT_USAGE
-    order = ("user-favorites", "orphan-metrics", "favorite-counts", "database-favorite-counts", "database-rollups",
+    order = ("user-favorites", "orphan-metrics", "orphan-file-rows", "favorite-counts", "database-favorite-counts", "database-rollups",
              "download-rollups") if args.command == "all" else (args.command,)
     errors = 0
     logger.info("%s: %s", "APPLY" if args.apply else "DRY RUN (nothing is written)", ", ".join(order))

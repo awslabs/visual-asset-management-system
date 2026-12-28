@@ -800,6 +800,84 @@ def test_documented_apply_command_is_refused_whole_when_orphans_exist(world, cap
     assert code == 0 and world.get("A#db1#gone", "#A") is None
 
 
+def _file_world(world):
+    """Asset `live` at `live/` in bucket `vams-b1` (registered as bucket id `reg`), with files /here.glb and
+    /archived.glb (archived: a delete marker) in S3; rows exist for those and for /moved.glb (no file)."""
+    world.ddb.create_table(TableName="buckets", BillingMode="PAY_PER_REQUEST",
+                           AttributeDefinitions=[_attr("bucketId")],
+                           KeySchema=[{"AttributeName": "bucketId", "KeyType": "HASH"}])
+    world.ddb.put_item(TableName="buckets", Item={"bucketId": {"S": "reg"}, "bucketName": {"S": "vams-b1"}})
+    world.ddb.put_item(TableName="assets", Item={
+        "databaseId": {"S": "db1"}, "assetId": {"S": "live"}, "bucketId": {"S": "reg"},
+        "assetLocation": {"M": {"Key": {"S": "live/"}}}})
+    world.ddb.put_item(TableName="assets", Item={
+        "databaseId": {"S": "db1"}, "assetId": {"S": "nolocation"}})
+    s3 = boto3.client("s3", region_name=REGION)
+    s3.create_bucket(Bucket="vams-b1")
+    s3.put_bucket_versioning(Bucket="vams-b1", VersioningConfiguration={"Status": "Enabled"})
+    s3.put_object(Bucket="vams-b1", Key="live/here.glb", Body=b"x")
+    s3.put_object(Bucket="vams-b1", Key="live/archived.glb", Body=b"x")
+    s3.delete_object(Bucket="vams-b1", Key="live/archived.glb")
+    for path in ("/here.glb", "/archived.glb", "/moved.glb"):
+        world.file_metrics("db1", "live", path, dlCount=3)
+    world.file_metrics("db1", "nolocation", "/x.glb", dlCount=3)
+    world.metrics_row("A#db1#live", "F#sha256:" + "ab" * 32, dlCount=1)
+    return s3
+
+
+def test_orphan_file_rows_report_then_delete_only_rows_whose_file_is_gone(world, capsys):
+    _file_world(world)
+    before = world.snapshot()
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets")
+    assert code == 0 and world.snapshot() == before
+    assert lines[-1]["orphan-file-rows"] == 1 and lines[-1]["download-counts-removed"] == 3
+    assert lines[-1]["unverified"] == 1 and lines[-1]["hashed-skipped"] == 1
+    code, _ = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets", *APPLY)
+    assert code == 2 and world.get("A#db1#live", "F#/moved.glb")  # needs --delete-orphans
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets", *APPLY,
+                                  "--delete-orphans")
+    assert code == 0 and lines[-1]["deleted"] == 1
+    assert world.get("A#db1#live", "F#/moved.glb") is None
+    assert world.get("A#db1#live", "F#/here.glb") and world.get("A#db1#live", "F#/archived.glb")
+    assert world.get("A#db1#nolocation", "F#/x.glb")  # could not be checked: kept
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets")
+    assert lines[-1]["orphan-file-rows"] == 0
+
+
+def test_orphan_file_rows_keep_every_row_when_the_bucket_cannot_be_read(world, capsys, monkeypatch):
+    _file_world(world)
+
+    def refused(self, *args, **kwargs):
+        raise RuntimeError("AccessDenied")
+    monkeypatch.setattr(RECONCILE.S3FileChecker, "__init__", lambda self, ctx: setattr(self, "ctx", ctx) or None)
+    monkeypatch.setattr(RECONCILE.S3FileChecker, "exists", lambda self, *a, **k: None)
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets", *APPLY,
+                                  "--delete-orphans")
+    assert code == 0 and lines[-1]["deleted"] == 0 and lines[-1]["orphan-file-rows"] == 0
+    assert world.get("A#db1#live", "F#/moved.glb")
+
+
+def test_orphan_file_rows_skip_a_file_that_came_back_before_the_delete(world, capsys):
+    s3 = _file_world(world)
+
+    def recreate(**info):
+        s3.put_object(Bucket="vams-b1", Key="live/moved.glb", Body=b"back")
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets", *APPLY,
+                                  "--delete-orphans", hooks={"orphan-file-before-recheck": recreate})
+    assert lines[-1]["deleted"] == 0 and world.get("A#db1#live", "F#/moved.glb")
+
+
+def test_orphan_file_rows_do_not_delete_a_row_a_live_counter_wrote_after_it_was_read(world, capsys):
+    _file_world(world)
+
+    def live_counter(**info):
+        world.ddb.update_item(TableName="metrics", Key={"pk": {"S": "A#db1#live"}, "sk": {"S": "F#/moved.glb"}},
+                              UpdateExpression="ADD dlCount :one", ExpressionAttributeValues={":one": {"N": "1"}})
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets", *APPLY,
+                                  "--delete-orphans", hooks={"before-orphan-file-delete": live_counter})
+    assert lines[-1]["changed-during-run"] == 1 and world.num("A#db1#live", "F#/moved.glb", "dlCount") == 4
+
+
 def test_orphan_metrics_skip_an_asset_created_again_between_the_page_check_and_the_delete(world, capsys):
     world.asset("db1", "live")
     world.asset_metrics("db1", "back", dlCount=3)
@@ -1014,7 +1092,7 @@ def test_all_runs_every_repair_in_order(world, capsys):
     world.asset_metrics("db1", "arch", favCount=1, ulCount=1, dlCount=2, dlFileCount=2)
     code, lines = world.reconcile(capsys, "all", *APPLY, "--fix-rollups", "--delete-orphans")
     assert code == 0
-    assert [line["step"] for line in lines] == ["user-favorites", "orphan-metrics", "favorite-counts",
+    assert [line["step"] for line in lines] == ["user-favorites", "orphan-metrics", "orphan-file-rows", "favorite-counts",
                                                  "database-favorite-counts", "database-rollups", "download-rollups"]
     assert world.get("A#db1#gone", "#A") is None
     assert world.counter("u1") == 3
