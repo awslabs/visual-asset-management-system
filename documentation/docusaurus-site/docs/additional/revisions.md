@@ -48,6 +48,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Diagrams in dark mode** — In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. (issue #3247)
+
 **Other changes:**
 
 **Known issues:**

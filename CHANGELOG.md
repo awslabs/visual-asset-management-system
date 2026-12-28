@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Documentation** In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. ([#3247](https://github.com/awslabs/visual-asset-management-system/issues/3247))
+
 ### Chores
 
 ### Known Outstanding Issues
