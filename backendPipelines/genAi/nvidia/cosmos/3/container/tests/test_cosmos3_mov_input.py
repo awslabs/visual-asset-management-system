@@ -157,6 +157,19 @@ class TestMovInputReachesTheFrameworkAsMp4:
         sample = run(inference, tmp_path, input_file_path=str(write_input(tmp_path, "clip.mov")))
         assert not Path(sample["vision_path"]).is_relative_to(tmp_path / "out")
 
+    def test_by_default_the_conversion_goes_to_a_new_private_temporary_folder(
+            self, inference, ffmpeg, tmp_path, monkeypatch):
+        ffmpeg("ok")
+        system_tmp = tmp_path / "system-tmp"
+        system_tmp.mkdir()
+        monkeypatch.setattr(inference, "VISION_WORK_DIR", None, raising=False)
+        monkeypatch.setattr(inference.tempfile, "tempdir", str(system_tmp), raising=False)
+        sample = run(inference, tmp_path, input_file_path=str(write_input(tmp_path, "clip.mov")))
+        folder = Path(sample["vision_path"]).parent
+        assert folder.parent == system_tmp and folder.name.startswith("cosmos3-vision-")
+        assert Path(sample["vision_path"]).name == "clip.mp4"
+        assert folder.stat().st_mode & 0o777 == 0o700
+
 
 class TestFfmpegArgumentList:
 
