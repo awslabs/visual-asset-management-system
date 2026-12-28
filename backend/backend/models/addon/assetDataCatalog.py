@@ -128,6 +128,12 @@ DATA_CATALOG_RUNTIME_CAP_MESSAGE = "The query exceeded the maximum runtime."
 DATA_CATALOG_QUERY_FAILED_MESSAGE = "The query failed."
 NESTED_ASSET_LOCATION_MESSAGE = (
     "This table reads a folder that another asset also holds, so it cannot be queried.")
+# A database query over one table across assets (``DATA_CATALOG_QUERY_INVALID``) where every readable asset that
+# holds the table holds it as a table that reads files in place: only extract tables join. ``reason`` tells it
+# apart from an unknown table; it names nothing the caller cannot read (the holders are the caller's own).
+TABLE_NOT_JOINABLE_REASON = "tableNotJoinable"
+TABLE_NOT_JOINABLE_MESSAGE = (
+    "This table reads files in place and cannot be queried across assets. Query it from its asset.")
 RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE = "path has an empty folder name (emptySegment)"
 RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE = "relativeFileKey names no file in this asset"
 
