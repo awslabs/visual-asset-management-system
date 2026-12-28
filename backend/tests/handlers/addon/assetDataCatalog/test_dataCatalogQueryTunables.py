@@ -4,7 +4,8 @@
 """The values spike S4 (the session policy against Athena, Glue, the results bucket and the key) sets. Each lives in
 ONE constant of ``dataCatalogQueryCredentials``, and the behaviour follows it: these tests change each one and check
 the code reads it, so a spike result is a one-line change. The pinned values are the reviewed ones; a spike result
-that changes one updates its line here in the same commit. The S1 values are in test_dataCatalogQueryUnionTunables.py."""
+that changes one updates its line here in the same commit. The S1 values are in
+test_dataCatalogQueryUnionTunables.py."""
 
 import json
 
