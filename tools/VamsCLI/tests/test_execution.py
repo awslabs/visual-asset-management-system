@@ -1297,6 +1297,20 @@ class TestExecutionAbort:
             assert 'Left running (VAMS cannot stop these sub-process types): ' \
                    'e2: Mock Slurm job (slurmJob, in MockTrain)' in result.output
 
+    def test_abort_group_cli_mode_shows_the_reason_a_member_abort_failed(
+            self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].abort_execution.return_value = {
+                'message': {'groupId': 'grp1', 'abortedThisCall': 1, 'alreadyTerminalCount': 2,
+                            'results': [{'executionId': 'e1', 'status': 'aborted'},
+                                        {'executionId': 'e2', 'status': 'error',
+                                         'message': 'Abort refused for this run'}]}}
+            result = cli_runner.invoke(cli, ['execution', 'abort', 'e1', '--group-id', 'grp1', '--yes'])
+            assert result.exit_code == 0, result.output
+            assert '  e1: aborted' in result.output
+            assert '  e2: error - Abort refused for this run' in result.output
+            assert 'Already finished: 2' in result.output
+
     NOT_RUNNING = 'Execution was not running (status SUCCEEDED), so it was not aborted.'
 
     def test_abort_of_a_finished_run_prints_the_not_running_message(self, cli_runner, generic_command_mocks):

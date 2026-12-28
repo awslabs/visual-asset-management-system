@@ -1346,7 +1346,8 @@ def abort(ctx: click.Context, execution_id: Optional[str], group_id: Optional[st
                 out = [f"Group: {message.get('groupId', group_id)}",
                        f"Processed {len(results)} member(s):"]
                 for r in results:
-                    out.append(f"  {r.get('executionId', '?')}: {r.get('status', '?')}")
+                    reason = f" - {r['message']}" if r.get('message') else ""
+                    out.append(f"  {r.get('executionId', '?')}: {r.get('status', '?')}{reason}")
                 # The API lists only the members this call acted on and counts the finished ones; an older
                 # API omits the counts and lists finished members as skipped-terminal instead.
                 if message.get('alreadyTerminalCount'):
