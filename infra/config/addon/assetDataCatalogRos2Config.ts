@@ -11,8 +11,10 @@
  *
  * `healthStats` runs inside the existing extraction and adds no compute, so it defaults on. The other four
  * (camera extraction, point-cloud extraction, conversion, range reads) are compute-heavy: each defaults off, has
- * numeric caps with a validated range, and needs the add-on's isolated batch compute (`catalog.useFargateExtractor`),
- * which `getConfig()` does not yet accept, so none of them can be switched on in this release.
+ * numeric caps with a validated range, and runs on the add-on's isolated batch compute (AWS Batch on Fargate in the
+ * isolated subnets). Any compute sub-switch that is on turns that compute on: `getConfig()` sets
+ * `catalog.useFargateExtractor` to true for it (`deriveFargateExtractor`), and refuses a hand-set true while every
+ * compute sub-switch is off. The batch compute is not offered in `aws-eusc`, where Batch on Fargate is unverified.
  */
 import type { Config } from "../config";
 import { ADDON_APP_FEATURES } from "../../common/addonAppFeatures";
@@ -185,6 +187,25 @@ export function applyAssetDataCatalogRos2Defaults(block: { ros2?: unknown }): vo
         filled[key] = own !== undefined && (own === null || typeof own !== "object") ? own : target;
     }
     block.ros2 = filled;
+    deriveFargateExtractor(block as unknown as DerivableBlock);
+}
+
+/** The part of the add-on block `deriveFargateExtractor` reads and sets. */
+interface DerivableBlock {
+    ros2: Record<string, { enabled?: unknown } | undefined>;
+    catalog?: { useFargateExtractor?: unknown };
+}
+
+/**
+ * The isolated batch compute runs while at least one compute sub-switch is on, so the catalog's
+ * `useFargateExtractor` is derived from them: true when one is on. A value the operator set stays untouched
+ * while every compute sub-switch is off, so validation can refuse it.
+ */
+function deriveFargateExtractor(block: DerivableBlock): void {
+    if (!block.catalog) return;
+    if (ROS2_COMPUTE_SWITCHES.some((name) => block.ros2[name]?.enabled === true)) {
+        block.catalog.useFargateExtractor = true;
+    }
 }
 
 /** The compute sub-switches that are on, named as `getConfig()` reports a VPC requirement. */
@@ -193,6 +214,74 @@ export function assetDataCatalogRos2VpcRequiringFeatures(config: Config): string
     if (!block.enabled) return [];
     return ROS2_COMPUTE_SWITCHES.filter((name) => block.ros2[name]?.enabled === true).map(
         (name) => `addons.useAssetDataCatalog.ros2.${name}`
+    );
+}
+
+/**
+ * The environment variable of each cap of each compute sub-switch, read by the batch job
+ * (`backendPipelines/system/assetDataCatalog/lambda/ros2Job.py`, `CAP_ENVIRONMENT`). The job refuses a request
+ * that asks for more than these deployment caps and treats an absent variable as "this kind is off".
+ */
+export const ROS2_JOB_ENVIRONMENT: Record<Ros2ComputeSwitch, Record<string, string>> = {
+    cameraExtraction: {
+        maxFramesPerRun: "CATALOG_ROS2_CAMERA_MAX_FRAMES",
+        maxPixelsPerFrame: "CATALOG_ROS2_CAMERA_MAX_PIXELS",
+        maxBytesPerRun: "CATALOG_ROS2_CAMERA_MAX_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_CAMERA_MAX_SECONDS",
+    },
+    pointCloudExtraction: {
+        maxPointsPerCloud: "CATALOG_ROS2_POINTCLOUD_MAX_POINTS",
+        maxCloudsPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_CLOUDS",
+        maxBytesPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_SECONDS",
+    },
+    conversion: {
+        maxBytesPerRun: "CATALOG_ROS2_CONVERSION_MAX_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_CONVERSION_MAX_SECONDS",
+    },
+    rangeReads: {
+        maxBagBytes: "CATALOG_ROS2_RANGEREADS_MAX_BAG_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_RANGEREADS_MAX_SECONDS",
+    },
+};
+
+/** The job `kind` each compute sub-switch runs, as `ros2Job.py` names it. */
+export const ROS2_JOB_KINDS: Record<Ros2ComputeSwitch, string> = {
+    cameraExtraction: "camera",
+    pointCloudExtraction: "pointCloud",
+    conversion: "conversion",
+    rangeReads: "rangeRead",
+};
+
+/**
+ * The environment of the ROS 2 batch job definition: the kinds that are on and each one's deployment caps. Empty
+ * while every compute sub-switch is off. A kind whose sub-switch is off has no variables, so the job refuses it.
+ */
+export function assetDataCatalogRos2JobEnvironment(config: Config): Record<string, string> {
+    const block = config.app.addons.useAssetDataCatalog;
+    const ros2 = block.ros2 as unknown as Record<string, Record<string, unknown>>;
+    const kinds = ROS2_COMPUTE_SWITCHES.filter((name) => ros2[name]?.enabled === true);
+    if (!block.enabled || kinds.length === 0) return {};
+    const environment: Record<string, string> = {
+        CATALOG_ROS2_ENABLED_KINDS: kinds.map((name) => ROS2_JOB_KINDS[name]).join(","),
+    };
+    for (const name of kinds) {
+        for (const [key, variable] of Object.entries(ROS2_JOB_ENVIRONMENT[name])) {
+            environment[variable] = String(ros2[name][key]);
+        }
+    }
+    return environment;
+}
+
+/** The wall-clock limit, in seconds, of one ROS 2 batch job attempt: the largest cap of the kinds that are on. */
+export function assetDataCatalogRos2AttemptSeconds(config: Config): number {
+    const block = config.app.addons.useAssetDataCatalog;
+    const ros2 = block.ros2 as unknown as Record<string, Record<string, unknown>>;
+    return Math.max(
+        0,
+        ...ROS2_COMPUTE_SWITCHES.filter((name) => ros2[name]?.enabled === true).map((name) =>
+            Number(ros2[name].maxSecondsPerRun)
+        )
     );
 }
 
@@ -263,11 +352,10 @@ export function validateAssetDataCatalogRos2Config(config: Config): void {
                 "A compute sub-switch needs the add-on. Set the sub-switch to false, or enable the add-on."
         );
     }
-    if (block.catalog.useFargateExtractor !== true) {
+    if (config.env.partition === "aws-eusc") {
         fail(
-            `${prefix}.${on[0]}.enabled needs app.addons.useAssetDataCatalog.catalog.useFargateExtractor, ` +
-                "which runs the isolated batch compute, and that flag is not supported in this release. " +
-                `Set ${prefix}.${on[0]}.enabled to false.`
+            `${prefix}.${on[0]}.enabled needs the isolated batch compute (AWS Batch on Fargate), whose ` +
+                "availability in the aws-eusc partition is unverified. Set it to false."
         );
     }
 }

@@ -1323,11 +1323,15 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
  * - `catalogStage`: `catalogWrite` without the versioning and encryption checks and without version deletes: it
  *   reads, lists versions and writes new objects under a `catalog/` folder segment (a step that stages parts and
  *   never removes one).
+ * - `catalogRos2Stage`: the isolated ROS 2 batch job's grant. It reads and lists versions like `catalogStage`
+ *   and writes new objects only under a `catalog/ros2/` folder segment (the job's own run folder, which the job
+ *   code confines to `catalog/ros2/<run>/`); it can write nothing under `catalog/tables/` and delete nothing.
  */
 export type CatalogBucketAccessMode =
     | "queryRead"
     | "catalogWrite"
     | "catalogStage"
+    | "catalogRos2Stage"
     | "subscriberRead";
 
 /**
@@ -1403,7 +1407,7 @@ export function grantCatalogAccessToAllAssetBuckets(
     if (records.length === 0) {
         return;
     }
-    const write = mode === "catalogWrite" || mode === "catalogStage";
+    const write = mode === "catalogWrite" || mode === "catalogStage" || mode === "catalogRos2Stage";
     const deletesVersions = mode === "catalogWrite";
     const listVersions = mode !== "queryRead";
     const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];
@@ -1430,7 +1434,12 @@ export function grantCatalogAccessToAllAssetBuckets(
         // catalogStage (the extractor Lambda and the Fargate job, which parse untrusted files) writes only the
         // staged parts, which the handlers put under `catalog/tables/<table>/<run>/`; the other write modes keep
         // the whole `catalog/` segment (the commit also writes the file index and copies, the prune deletes).
-        const catalogSegment = mode === "catalogStage" ? "/catalog/tables/*" : "/catalog/*";
+        const catalogSegment =
+            mode === "catalogStage"
+                ? "/catalog/tables/*"
+                : mode === "catalogRos2Stage"
+                ? "/catalog/ros2/*"
+                : "/catalog/*";
         const catalogObjects = records.map((record) =>
             record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*${catalogSegment}`)
         );
@@ -1489,10 +1498,10 @@ export function grantCatalogAccessToAllAssetBuckets(
             appliesTo.push(
                 // The base prefix is literal (no `*` or `?`), so a wildcard prefix stays a finding.
                 {
-                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/(?:tables/)?\\*$/g",
+                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/(?:tables/|ros2/)?\\*$/g",
                 },
                 {
-                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/(?:tables/)?\\*$/g",
+                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/(?:tables/|ros2/)?\\*$/g",
                 }
             );
         }
