@@ -42,6 +42,27 @@ from ..constants import (
 from ..utils.upload_journal import valid_session_id
 
 
+NOTICE_PATHS_SHOWN = 20
+
+
+def format_notice_lines(notices):
+    """Text lines for the server's per-file notices: one summary per folder name, then the paths."""
+    reserved = [n for n in notices if n.get("code") == "reservedFolderNotIndexed"]
+    if not reserved:
+        return []
+    names = sorted({n.get("segment", "") for n in reserved if n.get("segment")})
+    count = len(reserved)
+    lines = ["\nNotices:",
+             f"  {count} {'file is' if count == 1 else 'files are'} in folders named {' / '.join(names)} "
+             "(reserved for system data). They are stored but are not indexed, searchable or started by "
+             "workflow triggers automatically."]
+    for notice in reserved[:NOTICE_PATHS_SHOWN]:
+        lines.append(f"  - {notice.get('relative_key', '')}")
+    if count > NOTICE_PATHS_SHOWN:
+        lines.append(f"  ... and {count - NOTICE_PATHS_SHOWN} more (use --json-output for the full list)")
+    return lines
+
+
 class ProgressDisplay:
     """Display upload progress in the terminal."""
 
@@ -717,7 +738,8 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             # Upload session fields (additive)
             for extra_key in ('upload_session_id', 'session_status', 'resumable', 'resume_command',
                               'session_status_reason', 'failure_class', 'restarted_upload_session_id', 'session_note',
-                              'upload_session_fallback', 'upload_session_fallback_reason', 'adopted_session'):
+                              'upload_session_fallback', 'upload_session_fallback_reason', 'adopted_session',
+                              'notices'):
                 if extra_key in result:
                     clean_result[extra_key] = result[extra_key]
 
@@ -815,6 +837,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                 for failed_file in failed_files:
                     lines.append(f"  - {failed_file['relative_key']}: {failed_file['error']}")
 
+            lines.extend(format_notice_lines(data.get("notices") or []))
             lines.extend(format_async_ingestion_lines(data.get("async_ingestion") or []))
             lines.extend(format_resume_lines(data))
             

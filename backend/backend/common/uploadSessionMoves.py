@@ -37,7 +37,7 @@ MOVE_FAILURE_MESSAGES = {
     "blockedFileType": "The file type is not allowed.",
     "previewExtension": "The preview file type is not allowed.",
     "extensionNotAllowed": "The database does not accept this file type.",
-    "reservedPath": "The file path is not allowed.",
+    "reservedPath": "The file path is reserved for system data.",
     "invalidPath": "The file path is not allowed.",
     "sharedLocation": "The file path is not allowed.",
     "nestedAssetPath": "The file path is not allowed.",
@@ -51,6 +51,13 @@ MOVE_FAILURE_MESSAGES = {
     "moveFailed": "The file could not be moved into the asset.",
     "copyFailed": "The file could not be copied into the asset.",
 }
+
+
+def failure_message(code: str, item: Optional[dict] = None) -> str:
+    """The generic message of a failure code. ``item`` is accepted for callers that pass the file; no key or
+    file name is ever put in the message. A reserved folder name below the asset is not a failure (#1528):
+    the file is stored and carries a notice instead."""
+    return MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])
 
 
 def _code(error: ClientError) -> str:
@@ -123,7 +130,7 @@ def fail_move(files_table, item: dict, code: str, message: Optional[str] = None)
     rule remove it)."""
     failed = us.transition_file(
         files_table, item["uploadId"], item["fileId"], (us.FILE_UPLOADED, us.FILE_MOVING), us.FILE_FAILED,
-        {"error": {"code": code, "message": message or MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])},
+        {"error": {"code": code, "message": message or failure_message(code, item)},
          "failedAt": us.iso()}, remove=("moveClaimedAt",))
     return failed is not None
 
@@ -133,7 +140,7 @@ def skip_move(files_table, item: dict, code: str) -> bool:
     ``skipFailed``. The generic reason stays on the item so the requester can read why."""
     skipped = us.transition_file(
         files_table, item["uploadId"], item["fileId"], (us.FILE_UPLOADED, us.FILE_MOVING), us.FILE_SKIPPED,
-        {"error": {"code": code, "message": MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])},
+        {"error": {"code": code, "message": failure_message(code, item)},
          "skippedAt": us.iso(), "expiresAt": us.now_epoch() + us.CANCELLED_ITEM_TTL_SECONDS},
         remove=("moveClaimedAt",))
     return skipped is not None
