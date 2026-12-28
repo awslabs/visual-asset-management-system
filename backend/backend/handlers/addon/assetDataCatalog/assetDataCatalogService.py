@@ -206,6 +206,8 @@ NO_TABLE_REASON_FILES_SKIPPED = "dataFilesSkipped"
 # The asset has no live file outside its catalog/ folder (every file archived or deleted).
 NO_TABLE_REASON_NO_LIVE_FILES = "noLiveFiles"
 ROOT_DATA_FILE_COUNT_CAP = 1000
+# Listing requests per status read: enough to step over a large catalog/ folder, never a walk of the asset.
+ROOT_LISTING_CALL_CAP = 3
 
 
 def _is_data_file(name: str) -> bool:
@@ -221,12 +223,38 @@ def _in_read_folder(folders: List[str]) -> bool:
     return not any(folder.startswith(("_", ".")) for folder in folders)
 
 
+def _list_outside_catalog(client: Any, bucket: str, prefix: str) -> Tuple[List[str], bool]:
+    """Keys under ``prefix`` outside the asset's own ``catalog/`` folder, at most ``ROOT_DATA_FILE_COUNT_CAP`` of
+    them, and whether the listing is complete. Keys list in byte order, so once a page reaches ``catalog/`` the next
+    request starts after the whole folder (``StartAfter`` the key ``catalog0``, the character after ``/``): a
+    ``catalog/`` folder of any size neither fills the page nor hides the root files that sort after it."""
+    skip_to = f"{prefix}catalog0"
+    folder = f"{prefix}catalog/"
+    keys: List[str] = []
+    start_after = ""
+    for _ in range(ROOT_LISTING_CALL_CAP):
+        request = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": ROOT_DATA_FILE_COUNT_CAP}
+        if start_after:
+            request["StartAfter"] = start_after
+        page = client.list_objects_v2(**request)
+        contents = page.get("Contents") or []
+        keys.extend(str(item.get("Key", "")) for item in contents if not str(item.get("Key", "")).startswith(folder))
+        if not page.get("IsTruncated"):
+            return keys[:ROOT_DATA_FILE_COUNT_CAP], len(keys) <= ROOT_DATA_FILE_COUNT_CAP
+        if len(keys) >= ROOT_DATA_FILE_COUNT_CAP or not contents:
+            return keys[:ROOT_DATA_FILE_COUNT_CAP], False
+        last = str(contents[-1].get("Key", ""))
+        start_after = skip_to if last.startswith(folder) else last
+    return keys[:ROOT_DATA_FILE_COUNT_CAP], False
+
+
 def _no_table_reason(row: Dict[str, Any]) -> Tuple[Optional[str], int, int]:
     """``(reason, root data file count, folder data file count)`` for a ready catalog with no table beyond
-    ``file_index``, from one ``ListObjectsV2`` page of the asset's folder (at most ``ROOT_DATA_FILE_COUNT_CAP``
-    objects, so a large asset is never walked). Data files at the root come first (``dataFilesAtAssetRoot``), then
-    data files in folders the catalog reads (``dataFilesSkipped``), then an asset with no live file outside
-    ``catalog/`` (``noLiveFiles``, only when the page is complete). ``(None, 0, 0)`` when the asset's location is not a
+    ``file_index``, from a bounded listing of the asset's folder that leaves out its own ``catalog/`` folder (at most
+    ``ROOT_DATA_FILE_COUNT_CAP`` other objects, so a large asset is never walked). Data files at the root come first
+    (``dataFilesAtAssetRoot``), then data files in folders the catalog reads (``dataFilesSkipped``), then an asset with
+    no live file outside ``catalog/`` (``noLiveFiles``, only when the listing is complete). Files of another asset
+    stored in a folder of this one count as this asset's files. ``(None, 0, 0)`` when the asset's location is not a
     folder, none applies, or the listing fails: the hint is advisory, so a failure never fails the status read."""
     try:
         details = asset_bucket_details(row, buckets_table=buckets_table)
@@ -234,14 +262,13 @@ def _no_table_reason(row: Dict[str, Any]) -> Tuple[Optional[str], int, int]:
             return None, 0, 0
         root = asset_root_key(row, details).strip("/")
         prefix = f"{root}/" if root else ""
-        page = s3_client_for_bucket(details).list_objects_v2(
-            Bucket=details["bucketName"], Prefix=prefix, MaxKeys=ROOT_DATA_FILE_COUNT_CAP)
+        keys, complete = _list_outside_catalog(s3_client_for_bucket(details), details["bucketName"], prefix)
     except Exception as error:  # noqa: BLE001 - advisory only
         logger.warning(f"The asset folder could not be listed for the status: {exception_log_summary(error)}")
         return None, 0, 0
     root_count = folder_count = live = 0
-    for item in page.get("Contents") or []:
-        relative = str(item.get("Key", ""))[len(prefix):]
+    for key in keys:
+        relative = key[len(prefix):]
         if not relative or relative.endswith("/"):
             continue
         *folders, name = relative.split("/")
@@ -258,7 +285,7 @@ def _no_table_reason(row: Dict[str, Any]) -> Tuple[Optional[str], int, int]:
         return NO_TABLE_REASON_ROOT_FILES, root_count, folder_count
     if folder_count:
         return NO_TABLE_REASON_FILES_SKIPPED, 0, folder_count
-    if not live and not page.get("IsTruncated"):
+    if not live and complete:
         return NO_TABLE_REASON_NO_LIVE_FILES, 0, 0
     return None, 0, 0
 
