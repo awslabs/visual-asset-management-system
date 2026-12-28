@@ -45,181 +45,21 @@ from backend.backend.common.bucketRegistrations import validation_settings_hash
 from backend.tests.handlers.buckets._world import (
     DEPLOYMENT_ACCOUNT, DEPLOYMENT_REGION, USER_ID, RuleEnforcer, allow_all, bucket_row, event, world)
 from backend.tests.handlers.compliance import _cdkTables
+from backend.tests.handlers.buckets._validationHarness import (
+    _client_error, ACCESS_DEPLOYMENT, BUCKET, CORS_RULE, DENIED, FakeS3, generated_policy_text,
+    generated_statements, PREFIX, WEB_ORIGIN)
 
 BUCKET_ID = "22222222-2222-4222-8222-222222222222"
 DUPLICATE_ID = "55555555-5555-4555-8555-555555555555"
 OTHER_ID = "33333333-3333-4333-8333-333333333333"
 RUN_ID = "0b6c8f8e-3f7a-4d2b-9c1e-5a4b3c2d1e0f"
 NEWER_RUN = "1c7d9f9f-4a8b-4e3c-8d2f-6b5c4d3e2f10"
-BUCKET = "team-data"
-PREFIX = "projects/"
 PROBE_KEY = f"{PREFIX}.vams-validation/{RUN_ID}"
 # A made-up key id (not a credential): the tests name the key in its three forms from this one constant.
 KMS_KEY_ID = "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
 KMS_KEY = f"arn:aws:kms:us-east-1:{DEPLOYMENT_ACCOUNT}:key/{KMS_KEY_ID}"
 CANARY_ROLE = f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:role/vams-validation-canary"
-WEB_ORIGIN = "https://web.example.com"
 OWNED = ["vams-auxiliary", "vams-access-logs", "vams-web", "vams-web-access-logs"]
-CORS_RULE = {"AllowedOrigins": [WEB_ORIGIN], "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
-             "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag", "Content-Range"]}
-
-
-ACCESS_DEPLOYMENT = bap.AccessPolicyDeployment(
-    partition="aws", account_id=DEPLOYMENT_ACCOUNT, stack_name="vams-core-example-us-east-1",
-    validation_role_arn=f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:role/vams-validation",
-    rules_role_arn=f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:role/vams-rules")
-
-
-def generated_statements():
-    return bap.bucket_policy_statements({"bucketName": BUCKET, "baseAssetsPrefix": PREFIX,
-                                         "bucketRegion": "us-east-1"}, ACCESS_DEPLOYMENT)
-
-
-def generated_policy_text(extra=()):
-    """A bucket policy holding the generated statements (and `extra` ones of the owner)."""
-    return json.dumps({"Version": "2012-10-17", "Statement": generated_statements() + list(extra)})
-
-
-def _client_error(code, status=400, operation="Operation"):
-    return ClientError({"Error": {"Code": code, "Message": "x"}, "ResponseMetadata": {"HTTPStatusCode": status}},
-                       operation)
-
-
-DENIED = _client_error("AccessDenied", 403)
-
-
-class FakeS3:
-    """A versioned bucket that records every call; `errors[op]` (a ClientError, or a callable of the
-    call's arguments answering one or None) refuses an operation; `on_put(key)` runs after a write."""
-
-    def __init__(self, **settings):
-        self.location = settings.get("location", "")  # us-east-1
-        self.versioning = settings.get("versioning", "Enabled")
-        self.encryption = settings.get("encryption", [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}])
-        self.public = settings.get("public", False)
-        self.notification = settings.get("notification", {"EventBridgeConfiguration": {}})
-        self.cors = settings.get("cors", [CORS_RULE])
-        self.logging = settings.get("logging", {"LoggingEnabled": {"TargetBucket": "logs", "TargetPrefix": "x/"}})
-        # The bucket policy text: by default the statements VAMS generates for the registration, and more.
-        self.policy = settings.get("policy", generated_policy_text())
-        # The Object Lock configuration (GetObjectLockConfiguration's ObjectLockConfiguration); None: none set.
-        self.object_lock = settings.get("object_lock")
-        self.errors = dict(settings.get("errors", {}))
-        self.on_put = settings.get("on_put")
-        self.versions = {}  # key -> [{"VersionId", "Body", "marker"}]
-        self.calls = []
-        self._next = 0
-        # Outside the registered prefix the bucket policy refuses a list (the generated policy's condition).
-        self.errors.setdefault("list_objects_v2", lambda kw: None if kw["Prefix"].startswith(PREFIX) else DENIED)
-
-    def seed(self, key, marker=False):
-        self._add(key, b"data", marker)
-
-    def _add(self, key, body, marker=False):
-        self._next += 1
-        version = {"VersionId": f"v{self._next}", "Body": body, "marker": marker}
-        self.versions.setdefault(key, []).append(version)
-        return version
-
-    def _call(self, op, kwargs):
-        self.calls.append((op, dict(kwargs)))
-        error = self.errors.get(op)
-        if callable(error):
-            error = error(kwargs)
-        if error is not None:
-            raise error
-
-    def get_bucket_location(self, **kw):
-        self._call("get_bucket_location", kw)
-        return {"LocationConstraint": self.location}
-
-    def get_bucket_versioning(self, **kw):
-        self._call("get_bucket_versioning", kw)
-        return {"Status": self.versioning} if self.versioning else {}
-
-    def get_bucket_encryption(self, **kw):
-        self._call("get_bucket_encryption", kw)
-        if self.encryption is None:
-            raise _client_error("ServerSideEncryptionConfigurationNotFoundError", 404)
-        return {"ServerSideEncryptionConfiguration": {"Rules": self.encryption}}
-
-    def get_bucket_policy_status(self, **kw):
-        self._call("get_bucket_policy_status", kw)
-        return {"PolicyStatus": {"IsPublic": self.public}}
-
-    def get_bucket_notification_configuration(self, **kw):
-        self._call("get_bucket_notification_configuration", kw)
-        return dict(self.notification)
-
-    def get_bucket_cors(self, **kw):
-        self._call("get_bucket_cors", kw)
-        if self.cors is None:
-            raise _client_error("NoSuchCORSConfiguration", 404)
-        return {"CORSRules": self.cors}
-
-    def get_bucket_logging(self, **kw):
-        self._call("get_bucket_logging", kw)
-        return dict(self.logging)
-
-    def get_object_lock_configuration(self, **kw):
-        self._call("get_object_lock_configuration", kw)
-        if self.object_lock is None:
-            raise _client_error("ObjectLockConfigurationNotFoundError", 404)
-        return {"ObjectLockConfiguration": self.object_lock}
-
-    def get_bucket_policy(self, **kw):
-        self._call("get_bucket_policy", kw)
-        if self.policy is None:
-            raise _client_error("NoSuchBucketPolicy", 404)
-        return {"Policy": self.policy}
-
-    def list_object_versions(self, **kw):
-        self._call("list_object_versions", kw)
-        items = []
-        for key in sorted(self.versions):
-            if not key.startswith(kw.get("Prefix", "")) or (kw.get("KeyMarker") and key <= kw["KeyMarker"]):
-                continue
-            items += [(key, version) for version in self.versions[key]]
-        items = items[:kw.get("MaxKeys", 1000)]
-        return {"Versions": [{"Key": k, "VersionId": v["VersionId"]} for k, v in items if not v["marker"]],
-                "DeleteMarkers": [{"Key": k, "VersionId": v["VersionId"]} for k, v in items if v["marker"]]}
-
-    def put_object(self, **kw):
-        self._call("put_object", kw)
-        version = self._add(kw["Key"], kw["Body"])
-        if self.on_put:
-            self.on_put(kw["Key"])
-        return {"VersionId": version["VersionId"]}
-
-    def _current(self, key):
-        versions = self.versions.get(key) or []
-        return versions[-1] if versions and not versions[-1]["marker"] else None
-
-    def get_object(self, **kw):
-        self._call("get_object", kw)
-        current = self._current(kw["Key"])
-        if current is None:
-            raise _client_error("NoSuchKey", 404)
-        return {"Body": io.BytesIO(current["Body"])}
-
-    def list_objects_v2(self, **kw):
-        self._call("list_objects_v2", kw)
-        keys = [key for key in sorted(self.versions) if key.startswith(kw["Prefix"]) and self._current(key)]
-        return {"Contents": [{"Key": key} for key in keys[:kw.get("MaxKeys", 1000)]]}
-
-    def delete_object(self, **kw):
-        self._call("delete_object", kw)
-        versions = self.versions.get(kw["Key"]) or []
-        if kw.get("VersionId"):
-            self.versions[kw["Key"]] = [v for v in versions if v["VersionId"] != kw["VersionId"]]
-            if not self.versions[kw["Key"]]:
-                del self.versions[kw["Key"]]
-        else:
-            self._add(kw["Key"], b"", marker=True)
-        return {}
-
-    def ops(self):
-        return [op for op, _ in self.calls]
 
 
 class FakeCanary:

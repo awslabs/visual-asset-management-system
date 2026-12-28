@@ -26,34 +26,20 @@ from backend.backend.common.bucketRegistrations import validation_settings_hash
 from backend.tests.handlers.buckets._world import (
     RuleEnforcer, allow_all, bucket_row, event, probe_denial_writes, probe_summary, world, DEPLOYMENT_ACCOUNT,
     USER_ID)
+from backend.tests.handlers.buckets._routesHarness import _passed_validation, _register, _runtime, RUNTIME_ID
 
 STATIC_ID = "11111111-1111-4111-8111-111111111111"
-RUNTIME_ID = "22222222-2222-4222-8222-222222222222"
 OTHER_ID = "33333333-3333-4333-8333-333333333333"
 MISSING_ID = "44444444-4444-4444-8444-444444444444"
 KMS_KEY = f"arn:aws:kms:us-east-1:{DEPLOYMENT_ACCOUNT}:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
-
-REGISTER = {"bucketName": "team-data", "baseAssetsPrefix": "projects/", "bucketRegion": "us-east-1",
-            "defaultSyncDatabaseId": "team-db"}
 
 
 def _seed_database(doubles, database_id="team-db"):
     doubles["databaseStorage"].put_item(Item={"databaseId": database_id, "description": "db"})
 
 
-def _register(call, **overrides):
-    body = {**REGISTER, **overrides}
-    return call(event("POST", "/buckets/register", body=body))
-
-
 def _rows(doubles):
     return doubles["s3AssetBucketsStorage"].scan()["Items"]
-
-
-def _passed_validation(row):
-    return {"runId": "run-1", "state": "passed", "settingsHash": validation_settings_hash(row),
-            "startedAt": datetime.now(timezone.utc).isoformat(),
-            "finishedAt": datetime.now(timezone.utc).isoformat(), "checks": []}
 
 
 @pytest.mark.unit
@@ -360,14 +346,6 @@ class TestGet:
             malformed = call(event("GET", "/buckets/not-a-uuid", "not-a-uuid"))
         assert unreadable == missing == malformed == (404, {"message": service.MSG_NOT_FOUND})
         assert [(d[0], d[1]) for d in enforcer.denials()] == [("bucket", "GET")]
-
-
-def _runtime(doubles, status="pending", **attributes):
-    row = bucket_row(RUNTIME_ID, "team-data", "projects/", source="runtime", status=status,
-                     bucketRegion="us-east-1", defaultSyncDatabaseId="team-db",
-                     assetLayout="{databaseId}/{assetId}", **attributes)
-    doubles["s3AssetBucketsStorage"].put_item(Item=row)
-    return row
 
 
 @pytest.mark.unit

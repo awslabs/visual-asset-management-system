@@ -24,48 +24,22 @@ What each case pins:
 """
 
 from datetime import datetime, timezone
-from typing import Any, Dict
 
 import boto3
 import pytest
 
 from backend.backend.handlers.buckets import crPopulateS3AssetBucketsTable as populator
 from backend.tests.handlers.buckets._world import bucket_row, event
-from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption import (
-    BUCKET, REGION, REGISTER, RUNTIME_ID, _configured, _items, routes_and_deployment)
-from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_rollback import Deployments
+from backend.tests.handlers.buckets._adoptionHarness import (
+    BUCKET, REGION, REGISTER, RUNTIME_ID, _items, routes_and_deployment)
+from backend.tests.handlers.buckets._adoptionHarness import (
+    DEFAULT_ENTRY, DEFAULT_ID, Deployments, _chain, _default_row, _projects_entry, _projects_row)
 
-DEFAULT_ID = "44444444-4444-4444-8444-444444444444"
 ADOPTION_FIELDS = ("adoptedAt", populator.ADOPTED_BY_DEPLOYMENT_FIELD, populator.ADOPTION_UNDO_FIELD)
-
-
-def _default_row() -> Dict[str, Any]:
-    return bucket_row(DEFAULT_ID, "vams-default", "/", source="static", isDefault=True, bucketRegion=REGION,
-                      assetLayout="{assetId}")
-
-
-DEFAULT_ENTRY = {"bucketName": "vams-default", "prefix": "/", "bucketRegion": REGION, "isDefault": True,
-                 "defaultSyncDatabaseId": "team-db", "assetLayout": "{assetId}", "layoutExplicit": True}
-
-
-def _projects_entry() -> Dict[str, Any]:
-    return _configured("projects/", isDefault=False)
-
-
-def _projects_row(table) -> Dict[str, Any]:
-    rows = [row for row in _items(table).values() if row["bucketName"] == BUCKET]
-    assert len(rows) == 1, rows
-    return rows[0]
 
 
 def _at(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def _chain(transitions):
-    """The states the entries walk through, oldest first."""
-    oldest_first = list(reversed(transitions))
-    return [oldest_first[0]["from"]] + [entry["to"] for entry in oldest_first]
 
 
 def _creation(entry):

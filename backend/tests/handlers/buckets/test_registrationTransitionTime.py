@@ -24,10 +24,10 @@ import pytest
 from backend.backend.common import bucketRegistrations as registrations
 from backend.backend.common.bucketRegistrations import validation_settings_hash
 from backend.tests.handlers.buckets._world import bucket_row, event
-from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption import (
+from backend.tests.handlers.buckets._adoptionHarness import (
     BUCKET, REGION, REGISTER, RUNTIME_ID, _items, routes_and_deployment)
-from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_rollback import Deployments
-from backend.tests.handlers.buckets.test_registrationHistory import (
+from backend.tests.handlers.buckets._adoptionHarness import Deployments
+from backend.tests.handlers.buckets._adoptionHarness import (
     DEFAULT_ENTRY, _chain, _default_row, _projects_entry, _projects_row)
 
 SORT = f"{BUCKET}:projects/"

@@ -22,9 +22,9 @@ from botocore.exceptions import ClientError
 from backend.backend.handlers.buckets import bucketService as service
 from backend.backend.handlers.buckets import crPopulateS3AssetBucketsTable as populator
 from backend.tests.handlers.buckets._world import RuleEnforcer, allow_all, event, world
-from backend.tests.handlers.buckets.test_bucketService import (
+from backend.tests.handlers.buckets._routesHarness import (
     RUNTIME_ID, _passed_validation, _register, _runtime)
-from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption import (
+from backend.tests.handlers.buckets._adoptionHarness import (
     _configured, _runtime_row, deployment)
 
 FUNCTION = "vams-runtime-bucket-rules"

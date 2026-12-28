@@ -21,67 +21,23 @@ successful deployment's and whose OldResourceProperties are the failed one's. Wh
   never enabled in use (its layout check still needs an empty prefix).
 """
 
-import json
-from typing import Any, Dict, List
+from typing import Any, Dict
 from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
 
 from backend.backend.handlers.buckets import crPopulateS3AssetBucketsTable as populator
-from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption import (
-    ACCOUNT, ASSET_TABLE, REGION, REGISTER, RUNTIME_ID, SWITCH_ENV, _configured, _items, _runtime_row, deployment,
-    routes_and_deployment)
+from backend.tests.handlers.buckets._adoptionHarness import (
+    REGION, REGISTER, RUNTIME_ID, _configured, _items, _runtime_row, deployment, routes_and_deployment,
+    Deployments)
 from backend.tests.handlers.buckets._world import bucket_row, event
 from backend.backend.common.bucketRegistrations import ever_active
 from backend.backend.handlers.buckets import bucketValidation as validation
-from backend.tests.handlers.buckets.test_bucketValidation import FakeS3
+from backend.tests.handlers.buckets._validationHarness import FakeS3
 
 CONFIG_ID = "66666666-6666-4666-8666-666666666666"
 OTHER_RUNTIME_ID = "77777777-7777-4777-8777-777777777777"
-
-
-def _properties(table_name: str, buckets: List[Dict[str, Any]], timestamp: str) -> Dict[str, Any]:
-    return {"ServiceToken": "token", "tableName": table_name, "buckets": json.dumps(buckets),
-            "deploymentAccountId": ACCOUNT, "assetTableName": ASSET_TABLE, "assetTableBucketIdIndex": "BucketIdGSI",
-            "timestamp": timestamp}
-
-
-class Deployments:
-    """Runs the populator as CloudFormation does across deployments: each forward Update with its own
-    timestamp, and the rollback of the last one with the previous properties as ResourceProperties."""
-
-    def __init__(self, table_name: str):
-        self.table_name = table_name
-        self.audit = MagicMock(name="log_action")
-        self.history: List[Dict[str, Any]] = []
-
-    def _run(self, request: Dict[str, Any], rolling_back: bool) -> Dict[str, Any]:
-        with patch.object(populator, "dynamodb", boto3.resource("dynamodb", region_name=REGION)), \
-                patch.object(populator, "s3_clients_by_region", {}), \
-                patch.object(populator, "is_rollback", lambda _event: rolling_back), \
-                patch.dict("os.environ", {SWITCH_ENV: "true"}), \
-                patch.object(populator, "log_action", self.audit, create=True):
-            try:
-                return {"ok": True, "data": populator.lambda_handler(request, None)["Data"]}
-            except Exception as error:  # noqa: BLE001 - the case reports what the handler raised
-                return {"ok": False, "error": str(error)}
-
-    def forward(self, buckets: List[Dict[str, Any]], timestamp: str) -> Dict[str, Any]:
-        properties = _properties(self.table_name, buckets, timestamp)
-        request = {"RequestType": "Update", "ResourceProperties": properties,
-                   "OldResourceProperties": self.history[-1] if self.history else {}}
-        self.history.append(properties)
-        return self._run(request, rolling_back=False)
-
-    def roll_back(self) -> Dict[str, Any]:
-        failed = self.history.pop()
-        request = {"RequestType": "Update", "ResourceProperties": self.history[-1] if self.history else {},
-                   "OldResourceProperties": failed}
-        return self._run(request, rolling_back=True)
-
-    def records(self, action: str):
-        return [call for call in self.audit.call_args_list if call.args[1] == action]
 
 
 def _config_row(bucket_id: str = CONFIG_ID, bucket_name: str = "config-data") -> Dict[str, Any]:
@@ -323,7 +279,6 @@ class TestRetireAndReviveDropTheAdoption:
         s3.seed(after["baseAssetsPrefix"] + "asset-1/model.glb")
         assert validation.check_layout(s3, after["bucketName"], after) == {
             "check": "layout", "result": "fail", "reason": validation.LAYOUT_NOT_EMPTY}
-
 
 
 class _RewritesAdoptedAtAfterTheScan:
