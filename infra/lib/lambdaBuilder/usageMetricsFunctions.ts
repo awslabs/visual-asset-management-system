@@ -9,6 +9,7 @@ import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -287,12 +288,43 @@ export function grantUsageMetricsFileRowWrite(
     fun: lambda.Function,
     storageResources: storageResources
 ): void {
-    storageResources.dynamo.usageMetricsStorageTable.grant(
+    // File rows only: the partition key of a file row is `A#<databaseId>#<assetId>`. The function never
+    // writes a database row (`D#`), a favorites row or any other key, and the LeadingKeys condition keeps
+    // it so. TransactWriteItems (a move) is authorized by the Put and Delete it contains.
+    grantUsageMetricsTableWriteScoped(
         fun,
-        "dynamodb:PutItem",
-        "dynamodb:DeleteItem",
-        "dynamodb:UpdateItem",
-        "dynamodb:BatchWriteItem"
+        storageResources,
+        [
+            "dynamodb:PutItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:BatchWriteItem",
+        ],
+        "A#*"
+    );
+}
+
+/**
+ * Write actions on the usage metrics table limited to items whose partition key matches
+ * `leadingKeyPattern` (a `dynamodb:LeadingKeys` condition). Used where the function's access pattern
+ * touches one kind of row only. The aggregator is not scoped this way: it writes asset (`A#`), file
+ * (`A#`) and database (`D#`) rows in one batch and also reads across them.
+ */
+export function grantUsageMetricsTableWriteScoped(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    actions: string[],
+    leadingKeyPattern: string
+): void {
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions,
+            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn],
+            conditions: {
+                "ForAllValues:StringLike": { "dynamodb:LeadingKeys": [leadingKeyPattern] },
+            },
+        })
     );
 }
 

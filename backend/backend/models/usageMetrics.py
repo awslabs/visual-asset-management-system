@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel
-from pydantic import Field, validator
+from pydantic import Field, root_validator, validator
 
 MESSAGE_VERSION = 1
 
@@ -111,7 +111,11 @@ class UsageMetricMessage(BaseModel):
 FILE_OP_ARCHIVE = "archive"
 FILE_OP_UNARCHIVE = "unarchive"
 FILE_OP_DELETE = "delete"
-FILE_OPS = (FILE_OP_ARCHIVE, FILE_OP_UNARCHIVE, FILE_OP_DELETE)
+# A file written (created again) at a path: clears the archive flag of the row at that exact path, which
+# `prefix` then carries (not a folder). Sent by the bucket sync for every created object, so every write
+# path (upload, large copy, copy, move, revert, direct bucket write) is covered.
+FILE_OP_REVIVE = "revive"
+FILE_OPS = (FILE_OP_ARCHIVE, FILE_OP_UNARCHIVE, FILE_OP_DELETE, FILE_OP_REVIVE)
 MAX_FILE_OP_PREFIX_LENGTH = 1024
 MAX_FILE_OP_CURSOR_LENGTH = 1100
 
@@ -140,11 +144,17 @@ class UsageMetricFileOp(BaseModel):
             raise ValueError("id is not a valid database or asset id")
         return value
 
-    @validator("prefix")
-    def _prefix_shape(cls, value):
-        if not (value.startswith("/") and value.endswith("/")) or "\x00" in value:
+    @root_validator(skip_on_failure=True)
+    def _prefix_shape(cls, values):
+        value = values.get("prefix", "")
+        if "\x00" in value or not value.startswith("/"):
+            raise ValueError("prefix is not a path")
+        if values.get("op") == FILE_OP_REVIVE:
+            if value.endswith("/"):
+                raise ValueError("a revive carries a file path")
+        elif not value.endswith("/"):
             raise ValueError("prefix is not a folder path")
-        return value
+        return values
 
     @validator("at")
     def _canonical_at(cls, value):

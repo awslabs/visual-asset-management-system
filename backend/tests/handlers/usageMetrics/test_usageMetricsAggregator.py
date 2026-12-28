@@ -458,6 +458,24 @@ class TestFileOperationMessages:
         result = _call(_file_op_record("f1"), bad)
         assert {i["itemIdentifier"] for i in result["batchItemFailures"]} == {"f1", "f2"}
 
+    def test_a_revive_message_clears_the_flag_of_that_path_only(self, lifecycle_table):
+        for name in ("a", "b"):
+            lifecycle_table.put_item(Item={"pk": "A#db1#ast1", "sk": f"F#/d/{name}", "dlCount": 1,
+                                           "archived": True, "archAt": "2026-12-28T09:00:00.000Z"})
+        assert _call(_file_op_record("r1", "revive", prefix="/d/a")) == {"batchItemFailures": []}
+        assert _item(lifecycle_table, "A#db1#ast1", "F#/d/a")["archived"] is False
+        assert _item(lifecycle_table, "A#db1#ast1", "F#/d/b")["archived"] is True
+        # an older message after a newer archive changes nothing
+        lifecycle_table.update_item(Key={"pk": "A#db1#ast1", "sk": "F#/d/a"},
+                                    UpdateExpression="SET archived = :t, archAt = :n",
+                                    ExpressionAttributeValues={":t": True, ":n": "2026-12-28T12:00:00.000Z"})
+        assert _call(_file_op_record("r2", "revive", prefix="/d/a")) == {"batchItemFailures": []}
+        assert _item(lifecycle_table, "A#db1#ast1", "F#/d/a")["archived"] is True
+
+    def test_a_failed_revive_redelivers_the_record(self, lifecycle_table, monkeypatch):
+        monkeypatch.setattr(agg, "apply_revive", lambda *a: (_ for _ in ()).throw(RuntimeError("down")))
+        assert _call(_file_op_record("r1", "revive", prefix="/d/a")) == {"batchItemFailures": [{"itemIdentifier": "r1"}]}
+
     def test_events_and_file_operations_in_one_batch_are_both_applied(self, lifecycle_table):
         _fill_rows(lifecycle_table, 30)
         result = _call(_record("m1", _event("e1", paths=["/a.glb"])), _file_op_record("f1"))
