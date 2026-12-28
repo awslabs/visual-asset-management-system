@@ -224,9 +224,37 @@ class TestTheProbeRecordsOfAPageAreBounded:
         # Tier 1 is asked once per method for the page, not once per row.
         assert sorted(probes) == [(BUCKET_ROUTE_PROBE_PATH, "DELETE"), (BUCKET_ROUTE_PROBE_PATH, "PUT")]
 
-    def test_a_database_admin_template_role_writes_one_summary_however_many_rows(self):
-        # The database-admin template: Tier 1 allows every /buckets route, Tier 2 reads every registration and
-        # changes none; it reads the team-0 database only.
+    def test_a_database_admin_template_role_decides_no_row_change_however_many_rows(self):
+        # The database-admin template (test_permission_templates_bucket_routes): Tier 1 allows GET only on the
+        # /buckets routes, so PUT and DELETE /buckets/{bucketId} are refused once for the page and no row is
+        # decided for them; Tier 2 reads every registration; the role reads the team-0 database only. The page
+        # writes one summary naming the two refused routes and the fallback database reads, with no per-row
+        # entry, so its record is the same for 5 rows and for 60.
+        def decide(obj, action):
+            if obj.get("object__type") == "database":
+                return obj["databaseId"] == "team-0"
+            return obj.get("object__type") == "bucket" and action == "GET"
+
+        summaries = []
+        for count in (5, 60):
+            probes = []
+            with probe_denial_writes() as writes:
+                items, asked = _listing(rows=_runtime_rows(count), decide=decide, routes=lambda method: False,
+                                        probes=probes)
+            assert items and all(item.permissions == NONE_ALLOWED for item in items.values())
+            assert {action for key, action in asked if not key.startswith("database:")} == {"GET"}
+            assert sorted(probes) == [(BUCKET_ROUTE_PROBE_PATH, "DELETE"), (BUCKET_ROUTE_PROBE_PATH, "PUT")]
+            _endpoint, summary = probe_summary(writes)
+            assert summary["routesRefused"] == ["DELETE /buckets/{bucketId}", "PUT /buckets/{bucketId}"]
+            assert summary["refused"] == {"database GET": {"count": 2, "ids": ["team-1", "team-2"]}}
+            summaries.append(summary)
+        assert summaries[0] == summaries[1]
+
+    def test_a_role_whose_routes_allow_every_change_writes_one_summary_however_many_rows(self):
+        # A role whose Tier 1 allows every /buckets route (a custom role, or one imported from a Database Admin
+        # template that granted every method on /buckets) while Tier 2 reads every registration and changes
+        # none; it reads the team-0 database only. Each row is decided for PUT and DELETE, and the refusals are
+        # counted in one summary with bounded id lists.
         def decide(obj, action):
             if obj.get("object__type") == "database":
                 return obj["databaseId"] == "team-0"

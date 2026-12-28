@@ -378,6 +378,11 @@ Routes marked "No auth checks" bypass Tier 1 and Tier 2 authorization. Routes ma
 `/buckets` is gated twice. The route grant is scoped to administrators: the `database-admin`
 template and the seeded default administrator role include it, while the `database-user`,
 `database-readonly` and `global-readonly` templates and the seeded default read-only role do not.
+The `database-admin` template grants the `/buckets` routes for `GET` only, with the `/buckets` web route,
+so a role built from it opens the Bucket Management page read-only: it lists the registrations and reads
+each one, and with run-time registration on **Register bucket** is greyed with its reason and no row action
+is offered. Registering, changing, validating or deleting a bucket is left to the seeded `admin` role or a
+role that holds the grants in the table below.
 Each registered bucket is then listed only when the role may `GET` it through a `bucket` constraint,
 so a role can be limited to its own team's buckets, for example with `bucketName` `starts_with`
 `team-a-`. A role without a `bucket` constraint lists no bucket. A listed row names its fallback database
