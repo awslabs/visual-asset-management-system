@@ -41,6 +41,13 @@ jest.setTimeout(300_000);
 const SQLI_GROUP = "AWSManagedRulesSQLiRuleSet";
 const REBLOCK = "AssetDataCatalogSqliBodyReblock";
 const PREFIX = "/api/addon/data-catalog/database";
+const ROUTES = [
+    { method: "POST", segments: ["api", "addon", "data-catalog", "database", "*", "queries"] },
+    {
+        method: "POST",
+        segments: ["api", "addon", "data-catalog", "database", "*", "assets", "*", "queries"],
+    },
+];
 const LABELS = [
     "awswaf:managed:aws:sql-database:SQLi_Body",
     "awswaf:managed:aws:sql-database:SQLiExtendedPatterns_Body",
@@ -97,6 +104,7 @@ const rulesOf = (acl: any): any[] => acl.Properties.Rules;
 interface ModelRequest {
     path: string;
     labels: string[];
+    method?: string;
 }
 
 const urlDecode = (value: string): string =>
@@ -140,8 +148,15 @@ const modelMatches = (statement: any, request: ModelRequest): boolean => {
     if (statement.LabelMatchStatement) {
         return request.labels.includes(statement.LabelMatchStatement.Key);
     }
+    if (statement.RegexMatchStatement) {
+        const match = statement.RegexMatchStatement;
+        return new RegExp(match.RegexString).test(
+            transformPath(request.path, match.TextTransformations)
+        );
+    }
     if (statement.ByteMatchStatement) {
         const match = statement.ByteMatchStatement;
+        if (match.FieldToMatch.Method) return (request.method ?? "POST") === match.SearchString;
         const value = transformPath(request.path, match.TextTransformations);
         if (match.PositionalConstraint === "EXACTLY") return value === match.SearchString;
         if (match.PositionalConstraint === "STARTS_WITH") {
@@ -172,7 +187,8 @@ describe("the exclusion module", () => {
                     { name: "SQLi_BODY", label: LABELS[0] },
                     { name: "SQLiExtendedPatterns_BODY", label: LABELS[1] },
                 ],
-                uriPathPrefixes: [PREFIX],
+                uriPathPrefixes: [],
+                routes: ROUTES,
                 reapplyRuleName: REBLOCK,
             },
         ]);
@@ -226,31 +242,68 @@ describe("under a policy that blocks the SQL injection group", () => {
         expect(reblock.Priority).toBe(lastBlockPriority);
     });
 
-    test.each([0, 1])("web ACL %i leaves only the database routes outside the re-block", (i) => {
-        for (const label of LABELS) {
-            expect(
-                reblockedBy(acls[i], {
-                    path: "/api/addon/data-catalog/queries/x/resolve",
-                    labels: [label],
-                })
-            ).toBe(REBLOCK);
-            expect(
-                reblockedBy(acls[i], { path: "/api/addon/data-catalog/queries/x", labels: [label] })
-            ).toBe(REBLOCK);
-            expect(reblockedBy(acls[i], { path: "/api/assets", labels: [label] })).toBe(REBLOCK);
-            expect(
-                reblockedBy(acls[i], { path: `${PREFIX}/d/queries`, labels: [label] })
-            ).toBeUndefined();
-            expect(
-                reblockedBy(acls[i], { path: `${PREFIX}/d/assets/a/reprocess`, labels: [label] })
-            ).toBeUndefined();
-            // A sibling that merely starts with the prefix, and a dot-segment escape, are re-blocked.
-            expect(reblockedBy(acls[i], { path: `${PREFIX}X/d/queries`, labels: [label] })).toBe(
-                REBLOCK
-            );
-            expect(reblockedBy(acls[i], { path: `${PREFIX}/../../assets`, labels: [label] })).toBe(
-                REBLOCK
-            );
+    test.each([0, 1])(
+        "web ACL %i leaves only the two query-start routes outside the re-block",
+        (i) => {
+            for (const label of LABELS) {
+                expect(
+                    reblockedBy(acls[i], {
+                        path: "/api/addon/data-catalog/queries/x/resolve",
+                        labels: [label],
+                    })
+                ).toBe(REBLOCK);
+                expect(
+                    reblockedBy(acls[i], {
+                        path: "/api/addon/data-catalog/queries/x",
+                        labels: [label],
+                    })
+                ).toBe(REBLOCK);
+                expect(reblockedBy(acls[i], { path: "/api/assets", labels: [label] })).toBe(
+                    REBLOCK
+                );
+                expect(
+                    reblockedBy(acls[i], { path: `${PREFIX}/d/queries`, labels: [label] })
+                ).toBeUndefined();
+                expect(
+                    reblockedBy(acls[i], { path: `${PREFIX}/d/assets/a/queries`, labels: [label] })
+                ).toBeUndefined();
+                // The other routes under the old prefix are re-blocked: reprocess, the reads, and any
+                // method other than POST on a query-start route.
+                for (const path of [
+                    `${PREFIX}/d/assets/a/reprocess`,
+                    `${PREFIX}/d/assets/a/status`,
+                    `${PREFIX}/d/assets/a/schema`,
+                    `${PREFIX}/d/schema`,
+                    `${PREFIX}/d/queries/x`,
+                    `${PREFIX}/d/assets/queries`,
+                    `${PREFIX}/d/queries/`,
+                    `${PREFIX}//d/queries/x`,
+                    `${PREFIX}/d%2Fassets/a/reprocess`,
+                    `${PREFIX}/d/Queries`,
+                    `${PREFIX}/d/queries/../assets/a/reprocess`,
+                ]) {
+                    expect({ path, by: reblockedBy(acls[i], { path, labels: [label] }) }).toEqual({
+                        path,
+                        by: REBLOCK,
+                    });
+                }
+                for (const method of ["GET", "PUT", "DELETE"]) {
+                    expect(
+                        reblockedBy(acls[i], {
+                            path: `${PREFIX}/d/queries`,
+                            labels: [label],
+                            method,
+                        })
+                    ).toBe(REBLOCK);
+                }
+                // A sibling that merely starts with the prefix, and a dot-segment escape, are re-blocked.
+                expect(
+                    reblockedBy(acls[i], { path: `${PREFIX}X/d/queries`, labels: [label] })
+                ).toBe(REBLOCK);
+                expect(
+                    reblockedBy(acls[i], { path: `${PREFIX}/../../assets`, labels: [label] })
+                ).toBe(REBLOCK);
+            }
         }
-    });
+    );
 });

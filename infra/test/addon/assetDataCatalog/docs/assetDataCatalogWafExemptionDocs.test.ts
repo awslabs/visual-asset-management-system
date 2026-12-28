@@ -55,6 +55,14 @@ describe("Asset Data Catalog AWS WAF exemption documentation matches the exclusi
             ...exclusion.rules.map((r) => r.name),
             exclusion.reapplyRuleName,
             ...exclusion.uriPathPrefixes,
+            // Each route shape, written as the API documents it: `{databaseId}` then `{assetId}`.
+            ...(exclusion.routes || []).map((route) => {
+                const params = ["{databaseId}", "{assetId}"];
+                let next = 0;
+                return `/${route.segments
+                    .map((segment) => (segment === "*" ? params[next++] : segment))
+                    .join("/")}`;
+            }),
         ];
         expect(names.filter((n) => !text.includes(`\`${n}\``))).toEqual([]);
     });
