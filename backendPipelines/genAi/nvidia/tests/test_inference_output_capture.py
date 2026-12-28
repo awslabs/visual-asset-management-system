@@ -52,13 +52,12 @@ import pytest
 
 REPO_NVIDIA = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
-# The four deployable container entry points whose inference/training child was uncaptured, plus the GR00T N1.7
-# image's copy of the GR00T one (backendPipelines/tests/test_gr00t_n1_7_container_parity.py keeps it identical).
+# The four deployable container entry points whose inference/training child was uncaptured (GR00T: the N1.7 image,
+# since v2.8.0 replaced GR00T N1.5).
 CONTAINERS = {
     "cosmos3": "cosmos/3/container/inference.py",
     "predict-v2.5": "cosmos/predict/containerv2.5/inference.py",
     "transfer": "cosmos/transfer/container/inference.py",
-    "gr00t": "gr00t/container/inference.py",
     "gr00t-n1.7": "gr00t/containerN1.7/inference.py",
 }
 
@@ -125,7 +124,7 @@ def test_the_covered_set_is_exactly_the_four_deployable_entry_points():
     dict that had been emptied or narrowed would leave the whole file reporting green while asserting
     nothing. The set is what fails loudly instead — including if an entry is silently re-added.
     """
-    assert set(CONTAINERS) == {"cosmos3", "predict-v2.5", "transfer", "gr00t", "gr00t-n1.7"}
+    assert set(CONTAINERS) == {"cosmos3", "predict-v2.5", "transfer", "gr00t-n1.7"}
 
 
 def test_all_four_container_files_exist_and_were_read():

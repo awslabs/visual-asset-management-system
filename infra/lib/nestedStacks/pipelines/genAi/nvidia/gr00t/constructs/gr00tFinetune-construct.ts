@@ -56,20 +56,20 @@ import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
  * What differs between the GR00T models the pipeline fine-tunes. One Gr00tFinetuneConstruct is created per enabled
  * `app.pipelines.useNvidiaGr00t.modelsFinetune` key, each with its own image, compute environment, job queue, job
  * definition, state machine, Lambda functions and vamsSchema registration; the model cache bucket and EFS file
- * system come from Gr00tCommonConstruct and are shared. The N1.5 profile reproduces every construct id and value
- * the construct had before profiles existed, so an N1.5 deployment's resources keep their logical ids.
+ * system come from Gr00tCommonConstruct. GR00T N1.7 is the only model; the GR00T N1.5 profile was removed in
+ * v2.8.0, and the N1.7 profile keeps the ids it had beside N1.5.
  */
 export interface Gr00tFinetuneModelProfile {
     /** The `modelsFinetune` key, also the suffix of the Batch job definition's construct id. */
-    configKey: "gr00tN1_5_3B" | "gr00tN1_7_3B";
+    configKey: "gr00tN1_7_3B";
     /** The image's build context, under backendPipelines/genAi/nvidia/gr00t. */
     containerDir: string;
     /** The vamsSchema bundle, under backendPipelines/genAi/nvidia/gr00t. */
     schemaDir: string;
     /** The registered pipeline and workflow id. */
     pipelineId: string;
-    /** `GR00T_MODEL_VERSION` of the vamsExecute function; unset for N1.5, whose function has no such variable. */
-    lambdaModelVersion?: string;
+    /** `GR00T_MODEL_VERSION` of the vamsExecute function. */
+    lambdaModelVersion: string;
     /** The state machine log group name segment (unique per model, the group is custom-named). */
     logName: string;
     /** The Name tag of the compute environment's instances. */
@@ -79,15 +79,6 @@ export interface Gr00tFinetuneModelProfile {
 }
 
 export const GR00T_FINETUNE_MODELS: Readonly<Record<string, Gr00tFinetuneModelProfile>> = {
-    gr00tN1_5_3B: {
-        configKey: "gr00tN1_5_3B",
-        containerDir: "container",
-        schemaDir: "vamsSchema",
-        pipelineId: "nvidia-gr00t-finetune-n1-5-3b",
-        logName: "Gr00tFinetune",
-        instanceNameTag: "VAMS-Gr00t-Finetune-Batch",
-        displayName: "Gr00t Finetune",
-    },
     gr00tN1_7_3B: {
         configKey: "gr00tN1_7_3B",
         containerDir: "containerN1.7",
@@ -102,7 +93,7 @@ export const GR00T_FINETUNE_MODELS: Readonly<Record<string, Gr00tFinetuneModelPr
 
 export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
     config: Config.Config;
-    /** The model this construct deploys (GR00T_FINETUNE_MODELS); the N1.5 profile when unset. */
+    /** The model this construct deploys (GR00T_FINETUNE_MODELS); GR00T N1.7 when unset. */
     model?: Gr00tFinetuneModelProfile;
     storageResources: storageResources;
     vpc: ec2.IVpc;
@@ -122,7 +113,7 @@ export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
  * Default input properties
  */
 const defaultProps: Partial<Gr00tFinetuneConstructProps> = {
-    model: GR00T_FINETUNE_MODELS.gr00tN1_5_3B,
+    model: GR00T_FINETUNE_MODELS.gr00tN1_7_3B,
 };
 
 export class Gr00tFinetuneConstruct extends Construct {
@@ -132,7 +123,7 @@ export class Gr00tFinetuneConstruct extends Construct {
         super(parent, name);
 
         props = { ...defaultProps, ...props };
-        const model = props.model ?? GR00T_FINETUNE_MODELS.gr00tN1_5_3B;
+        const model = props.model ?? GR00T_FINETUNE_MODELS.gr00tN1_7_3B;
 
         const region = Stack.of(this).region;
         const gr00tConfig = props.config.app.pipelines.useNvidiaGr00t;

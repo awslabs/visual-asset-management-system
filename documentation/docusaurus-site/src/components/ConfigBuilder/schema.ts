@@ -2227,7 +2227,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "GR00T-N1.7-3B fine-tuning for embodied AI (GR00T-N1.5-3B is deprecated). Requires VPC + GPU + internet.",
+        help: "GR00T-N1.7-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
     },
     {
         path: `${GR00T}.huggingFaceToken`,
@@ -2273,12 +2273,6 @@ const CORE_FIELDS: FieldMeta[] = [
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_7_3B`, "Gr00t N1.7 3B", {
-        hasAutoTrigger: false,
-    }).map((f) => ({
-        ...f,
-        visibleWhen: (c: ConfigShape) => !!getByPath(c, `${GR00T}.enabled`),
-    })),
-    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_5_3B`, "Gr00t N1.5 3B (deprecated)", {
         hasAutoTrigger: false,
     }).map((f) => ({
         ...f,

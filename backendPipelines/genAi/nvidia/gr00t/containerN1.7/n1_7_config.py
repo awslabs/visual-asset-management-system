@@ -240,13 +240,13 @@ def check_n1_7_base_model(value):
         if model_type != N1_7_MODEL_TYPE:
             raise ConfigurationError(
                 "baseModelPath names a local model that is not a GR00T N1.7 model (its config.json model_type). "
-                "Fine-tune GR00T N1.7 models with this pipeline, and an N1.5 model with the GR00T N1.5 pipeline.")
+                "This pipeline fine-tunes GR00T N1.7 models only.")
         return
     match = _GR00T_RELEASE_NAME.match(text.split("/")[-1])
     if match and match.group(1).replace("_", ".").replace("d", ".") != _N1_7_RELEASE:
         raise ConfigurationError(
             "baseModelPath names a GR00T release other than N1.7. Fine-tune nvidia/GR00T-N1.7-3B or a GR00T N1.7 "
-            "fine-tune with this pipeline, and an N1.5 model with the GR00T N1.5 pipeline.")
+            "fine-tune; VAMS v2.8.0 replaced GR00T N1.5 with N1.7.")
 
 
 def resolve_modality_config(name, embodiment_tag, required=True):
@@ -286,8 +286,7 @@ def normalize(config, logger, require_modality=True):
     lora_rank = out.pop("loraRank", None)
     if not _blank(lora_rank) and str(lora_rank).strip() not in ("0", "0.0"):
         raise ConfigurationError(
-            "loraRank above 0: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank to 0 or leave it empty, "
-            "or run the GR00T N1.5 pipeline.")
+            "loraRank above 0: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank to 0 or leave it empty.")
 
     tag = n1_7_profile.resolve_embodiment_tag(out.get("embodimentTag"))
     if tag is None:

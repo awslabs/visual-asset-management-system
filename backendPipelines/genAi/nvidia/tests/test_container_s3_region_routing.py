@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The five deployable NVIDIA containers (and the GR00T N1.7 copy of the GR00T one) address each asset bucket in
+"""The five deployable NVIDIA containers (GR00T: the N1.7 image) address each asset bucket in
 the bucket's own Region.
 
 An asset bucket may be in another Region than the deployment. The pipeline definition carries a
@@ -36,7 +36,6 @@ CONTAINERS = {
     "predict-v2.5": "cosmos/predict/containerv2.5",
     "reason": "cosmos/reason/container",
     "transfer": "cosmos/transfer/container",
-    "gr00t": "gr00t/container",
     "gr00t-n1.7": "gr00t/containerN1.7",
 }
 # The functions whose source must not drift between copies.
@@ -129,7 +128,7 @@ def _helper_shapes(name):
 
 
 def test_the_covered_set_is_exactly_the_five_deployable_containers():
-    assert set(CONTAINERS) == {"cosmos3", "predict-v2.5", "reason", "transfer", "gr00t", "gr00t-n1.7"}
+    assert set(CONTAINERS) == {"cosmos3", "predict-v2.5", "reason", "transfer", "gr00t-n1.7"}
     for name in CONTAINERS:
         for module in ASSET_BUCKET_MODULES + (MODEL_CACHE_MODULE,):
             assert os.path.isfile(_path(name, module)), (name, module)

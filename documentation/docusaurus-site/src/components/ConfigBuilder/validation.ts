@@ -109,7 +109,6 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
             ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
-            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", ["g6e"]],
             ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
         ] as const
     ).map(([pipeline, tier, sizedFor]) => ({
@@ -661,11 +660,6 @@ function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
     return types === undefined ? undefined : Array.isArray(types) ? types : [];
 }
 
-// The families in GPU_COUNT_BY_INSTANCE_TYPE whose GPU has 24 GB of memory or less, mirroring
-// GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES in infra/config/config.ts. The default GR00T fine-tune runs
-// out of memory at step 0 on them. A family outside that table (g6f, gr6f) is not checked.
-const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES = ["g4dn", "g5", "g6", "gr6", "p3"];
-
 // The families a GR00T N1.7 fine-tune cannot run on (an NVIDIA GPU older than Ampere, or under 40 GB), mirroring
 // GR00T_N1_7_UNSUITED_GPU_FAMILIES in infra/config/config.ts, which refuses them.
 const GR00T_N1_7_UNSUITED_GPU_FAMILIES = [
@@ -684,19 +678,17 @@ const GR00T_N1_7_UNSUITED_GPU_FAMILIES = [
 ];
 
 /** The GR00T fine-tune models, config.ts "Gr00t Fine-Tuning validation". */
-const GR00T_MODEL_KEYS = ["gr00tN1_5_3B", "gr00tN1_7_3B"];
+const GR00T_MODEL_KEYS = ["gr00tN1_7_3B"];
 
-/** The enabled GR00T model's instanceTypes entries whose GPU is too small for the default fine-tune. */
-function gr00tUndersizedGpuInstanceTypes(cfg: ConfigShape, key = "gr00tN1_5_3B"): string[] {
+/** The enabled GR00T model's instanceTypes entries whose GPU GR00T N1.7 cannot run on. */
+function gr00tUnsuitedGpuInstanceTypes(cfg: ConfigShape, key: string): string[] {
     const modelPath = `app.pipelines.useNvidiaGr00t.modelsFinetune.${key}`;
     if (!g(cfg, `${modelPath}.enabled`)) return [];
     const types = g(cfg, `${modelPath}.instanceTypes`);
     if (!Array.isArray(types)) return [];
-    const families =
-        key === "gr00tN1_7_3B"
-            ? GR00T_N1_7_UNSUITED_GPU_FAMILIES
-            : GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES;
-    return types.filter((t) => typeof t === "string" && families.includes(t.split(".")[0]));
+    return types.filter(
+        (t) => typeof t === "string" && GR00T_N1_7_UNSUITED_GPU_FAMILIES.includes(t.split(".")[0])
+    );
 }
 
 /** The three NVIDIA Cosmos 3 Super variants that share one AWS Batch compute environment. */
@@ -1965,7 +1957,7 @@ const CORE_RULES: Rule[] = [
     hfTokenLiteralWarnRule("gr00t", "useNvidiaGr00t"),
     ...GR00T_MODEL_KEYS.flatMap((key) => [
         {
-            id: key === "gr00tN1_5_3B" ? "gr00t-instancetypes" : `gr00t-instancetypes-${key}`,
+            id: `gr00t-instancetypes-${key}`,
             severity: "error" as const,
             fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
             appliesWhen: (c: ConfigShape) =>
@@ -1974,30 +1966,19 @@ const CORE_RULES: Rule[] = [
             message: `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes must be a non-empty array.`,
         },
         {
-            id:
-                key === "gr00tN1_5_3B"
-                    ? "gr00t-instancetypes-gpu-memory"
-                    : `gr00t-instancetypes-gpu-memory-${key}`,
-            severity: key === "gr00tN1_5_3B" ? ("warning" as const) : ("error" as const),
+            id: `gr00t-instancetypes-gpu-memory-${key}`,
+            severity: "error" as const,
             fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
             appliesWhen: (c: ConfigShape) =>
                 !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-                gr00tUndersizedGpuInstanceTypes(c, key).length > 0,
+                gr00tUnsuitedGpuInstanceTypes(c, key).length > 0,
             message:
-                key === "gr00tN1_5_3B"
-                    ? `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type whose ` +
-                      "GPU has 24 GB of memory or less " +
-                      `(${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.join(", ")}). ` +
-                      "Each fine-tune job uses one GPU, and the default fine-tune (loraRank 0, projector and " +
-                      "diffusion model tuned) runs out of GPU memory at step 0 on a 24 GB GPU. " +
-                      "Use GPUs with 48 GB (for example g6e.4xlarge), unless you have checked that your " +
-                      "fine-tune settings fit."
-                    : `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type GR00T N1.7 ` +
-                      `cannot run on (${GR00T_N1_7_UNSUITED_GPU_FAMILIES.join(
-                          ", "
-                      )}). GR00T N1.7 fine-tuning ` +
-                      "needs one NVIDIA GPU of the Ampere generation or newer with 40 GB of memory or more. " +
-                      "Use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 (H100) types where the Region offers them.",
+                `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type GR00T N1.7 ` +
+                `cannot run on (${GR00T_N1_7_UNSUITED_GPU_FAMILIES.join(
+                    ", "
+                )}). GR00T N1.7 fine-tuning ` +
+                "needs one NVIDIA GPU of the Ampere generation or newer with 40 GB of memory or more. " +
+                "Use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 (H100) types where the Region offers them.",
         },
     ]),
     {
@@ -2015,18 +1996,24 @@ const CORE_RULES: Rule[] = [
             "useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus must be a number greater than 0.",
     },
     {
-        // config.ts GR00T_N1_5_DEPRECATION_WARNING
-        id: "gr00t-n1-5-deprecated",
-        severity: "warning",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled"],
+        // config.ts GR00T_N1_5_REMOVED_ERROR. Only an N1.5 block whose enabled is exactly true, under an enabled
+        // useNvidiaGr00t, fails; getConfig() drops any other N1.5 block, so it passes here too.
+        id: "gr00t-n1-5-removed",
+        severity: "error",
+        // The N1.5 key has no form field; the error shows on the N1.7 switch that replaces it.
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled",
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled",
+        ],
         appliesWhen: (c) =>
-            !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            !!g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled"),
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") === true &&
+            g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled") === true,
         message:
-            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is deprecated in VAMS v2.8.0 and is removed " +
-            "in the next feature release. Use app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B (GR00T N1.7) " +
-            "instead. The GR00T N1.5 weights are licensed for non-commercial use only (research or evaluation), and " +
-            "a GR00T N1.5 checkpoint cannot be loaded by GR00T N1.7, so fine-tune again on N1.7.",
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled, and it is not a supported " +
+            "configuration option: VAMS v2.8.0 replaced GR00T N1.5 fine-tuning with GR00T N1.7. Enable " +
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B instead, and set gr00tN1_5_3B.enabled to " +
+            "false or remove the block. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune your " +
+            "datasets again on N1.7 (see NVIDIA GR00T fine-tuning, Upgrading from GR00T N1.5).",
     },
 
     // ----- RapidPipeline EKS cluster version (config.ts: "RapidPipeline EKS cluster version") -----

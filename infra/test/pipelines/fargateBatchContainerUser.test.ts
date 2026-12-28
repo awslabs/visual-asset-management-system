@@ -187,7 +187,7 @@ const GPU_DOCKERFILES: { label: string; file: string }[] = [
     },
     {
         label: "gr00t",
-        file: path.resolve(PIPELINES_DIR, "genAi/nvidia/gr00t/container/Dockerfile"),
+        file: path.resolve(PIPELINES_DIR, "genAi/nvidia/gr00t/containerN1.7/Dockerfile"),
     },
     {
         label: "isaac lab training",

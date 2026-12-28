@@ -46,15 +46,13 @@ export interface PipelineEcrRepo {
  * Builds Gr00t container images via CodeBuild and pushes them to ECR.
  * This avoids local Docker builds of large GPU images, which are extremely slow.
  *
- * For each enabled finetune model (GR00T N1.5, GR00T N1.7), this construct creates:
+ * For the enabled finetune model (GR00T N1.7), this construct creates:
  * - An ECR repository for the container image
  * - An S3 asset upload of the container source directory
  * - A CodeBuild project configured with Docker layer caching
  * - A custom resource that triggers the build on Create/Update
  */
 export class Gr00tCodeBuildConstruct extends Construct {
-    /** The GR00T N1.5 image (`gr00tN1_5_3B`). */
-    public finetuneRepo?: PipelineEcrRepo;
     /** The GR00T N1.7 image (`gr00tN1_7_3B`). */
     public finetuneN17Repo?: PipelineEcrRepo;
 
@@ -283,25 +281,9 @@ export class Gr00tCodeBuildConstruct extends Construct {
         };
 
         /**
-         * Conditional creation: finetune
-         * Enabled if the gr00tN1_5_3B finetune model is enabled.
-         */
-        if (gr00tConfig.modelsFinetune.gr00tN1_5_3B.enabled) {
-            this.finetuneRepo = createPipelineBuild(
-                "gr00t-finetune",
-                "../../../../../../../../backendPipelines/genAi/nvidia/gr00t/container"
-            );
-            new cdk.CfnOutput(this, "Gr00tFinetuneCodeBuildProject", {
-                value: this.finetuneRepo.codeBuildProjectName,
-                description:
-                    "CodeBuild project name for Gr00t Finetune container. Check build status, then run the pipeline once it prints SUCCEEDED: aws codebuild batch-get-builds --ids \"$(aws codebuild list-builds-for-project --project-name <value> --no-paginate --query 'ids[0]' --output text)\" --query 'builds[0].buildStatus' --output text",
-            });
-        }
-
-        /**
-         * Conditional creation: GR00T N1.7 finetune, its own image (Python 3.12, Isaac-GR00T N1.7).
-         * The build installs prebuilt wheels (flash-attn included) and one small source package, so the LARGE
-         * compute type and 3-hour timeout of the N1.5 build fit it.
+         * Conditional creation: GR00T N1.7 finetune (Python 3.12, Isaac-GR00T N1.7). The build installs prebuilt
+         * wheels (flash-attn included) and one small source package on the LARGE compute type, within the 3-hour
+         * timeout. The pipeline key and output id keep their N1.7 names, so the repository and project are kept.
          */
         if (gr00tConfig.modelsFinetune.gr00tN1_7_3B?.enabled) {
             this.finetuneN17Repo = createPipelineBuild(

@@ -42,14 +42,13 @@ const defaultProps: Partial<Gr00tBuilderNestedStackProps> = {};
  * then conditionally creates one fine-tuning construct per enabled model.
  *
  * Current model types:
- * - Finetune GR00T-N1.7-3B (gr00tN1_7_3B, construct Gr00tFinetuneN17)
- * - Finetune GR00T-N1.5-3B (gr00tN1_5_3B, construct Gr00tFinetune; deprecated in v2.8.0)
+ * - Finetune GR00T-N1.7-3B (gr00tN1_7_3B, construct Gr00tFinetuneN17). GR00T N1.5 (construct Gr00tFinetune) was
+ *   removed in v2.8.0; an upgrade deletes its resources.
  *
  * Future model types (will be added here):
  * - Inference / Deployment pipelines for trained checkpoints
  */
 export class Gr00tBuilderNestedStack extends NestedStack {
-    public pipelineGr00tFinetuneVamsLambdaFunctionName = "";
     public pipelineGr00tFinetuneN17VamsLambdaFunctionName = "";
 
     constructor(parent: Construct, name: string, props: Gr00tBuilderNestedStackProps) {
@@ -96,31 +95,9 @@ export class Gr00tBuilderNestedStack extends NestedStack {
             efsSecurityGroup: gr00tCommon.efsSecurityGroup,
         };
 
-        // Create Fine-Tuning pipeline (conditional on gr00tN1_5_3B.enabled). Construct id unchanged since before the
-        // N1.7 model existed, so an N1.5 deployment keeps every logical id.
-        if (gr00tConfig.modelsFinetune.gr00tN1_5_3B?.enabled) {
-            // GR00T N1.5 is deprecated in v2.8.0 (getConfig() logs GR00T_N1_5_DEPRECATION_WARNING too).
-            cdk.Annotations.of(this).addWarningV2(
-                "vams:gr00tN1_5_3BDeprecated",
-                Config.GR00T_N1_5_DEPRECATION_WARNING
-            );
-            const gr00tFinetune = new Gr00tFinetuneConstruct(this, "Gr00tFinetune", {
-                ...finetuneProps,
-                model: GR00T_FINETUNE_MODELS.gr00tN1_5_3B,
-                // CodeBuild-built image (optional)
-                ...(codeBuildConstruct?.finetuneRepo
-                    ? {
-                          codeBuildImageUri: codeBuildConstruct.finetuneRepo.imageUri,
-                      }
-                    : {}),
-            });
-
-            this.pipelineGr00tFinetuneVamsLambdaFunctionName =
-                gr00tFinetune.vamsExecuteFunctionName;
-        }
-
-        // GR00T N1.7 fine-tuning (conditional on gr00tN1_7_3B.enabled): its own image, compute environment, job queue,
-        // state machine, Lambda functions and registration, beside N1.5 when both are on.
+        // GR00T N1.7 fine-tuning (conditional on gr00tN1_7_3B.enabled): its image, compute environment, job queue,
+        // state machine, Lambda functions and registration. The construct id stays Gr00tFinetuneN17, so a deployment
+        // that ran N1.7 beside N1.5 keeps every N1.7 logical id when the N1.5 resources are removed.
         if (gr00tConfig.modelsFinetune.gr00tN1_7_3B?.enabled) {
             const gr00tFinetuneN17 = new Gr00tFinetuneConstruct(this, "Gr00tFinetuneN17", {
                 ...finetuneProps,

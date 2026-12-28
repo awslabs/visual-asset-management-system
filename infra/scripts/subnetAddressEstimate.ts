@@ -253,14 +253,9 @@ function buildOptions(config: any): Option[] {
         if (supers.length) add("private", scaled(1, omni[supers[0]].maxVCpus, 192), "spread");
         cosmosModelCount += enabledModels(omni);
     }
-    // One compute environment per enabled GR00T model (N1.5, N1.7), each sized by its own maxVCpus. A block
-    // without an `enabled` key counts as on, as the N1.5 estimate did before the N1.7 model existed.
+    // The GR00T N1.7 compute environment, sized by its maxVCpus.
     const gr00tModels = on(gr00t)
-        ? ["gr00tN1_5_3B", "gr00tN1_7_3B"].filter((k) =>
-              k === "gr00tN1_5_3B"
-                  ? gr00t.modelsFinetune?.[k]?.enabled !== false
-                  : gr00t.modelsFinetune?.[k]?.enabled === true
-          )
+        ? ["gr00tN1_7_3B"].filter((k) => gr00t.modelsFinetune?.[k]?.enabled === true)
         : [];
     for (const k of gr00tModels)
         add("private", scaled(12, maxV(gr00t.modelsFinetune, k), 192), "spread");

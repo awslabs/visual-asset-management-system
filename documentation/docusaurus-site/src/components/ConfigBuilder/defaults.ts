@@ -96,12 +96,6 @@ const GR00T_DEFAULT = {
     useWarmInstances: false,
     warmInstanceCount: 1,
     modelsFinetune: {
-        gr00tN1_5_3B: {
-            enabled: false,
-            autoRegisterWithVAMS: true,
-            instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
-            maxVCpus: 192,
-        },
         gr00tN1_7_3B: {
             enabled: false,
             autoRegisterWithVAMS: true,

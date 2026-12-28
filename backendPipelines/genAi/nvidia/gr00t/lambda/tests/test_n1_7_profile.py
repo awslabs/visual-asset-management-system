@@ -3,10 +3,10 @@
 
 """The vamsExecute function launched for GR00T N1.7 (``GR00T_MODEL_VERSION=N1.7``).
 
-One function source serves both pipelines; the CDK construct sets the variable on the N1.7 pipeline's function
-only. With it set, the N1.7 fields are read from asset metadata and the input configuration, and what the N1.7
+The CDK construct sets the variable on the function of the GR00T N1.7 pipeline, the only GR00T pipeline since
+v2.8.0. With it set, the N1.7 fields are read from asset metadata and the input configuration, and what the N1.7
 image cannot run (an N1.5 or unknown embodiment tag, a modality configuration VAMS does not ship, LoRA) is refused
-through the task token before the GPU job is queued. Without it the N1.5 pipeline behaves as it always did.
+through the task token before the GPU job is queued. Without it the function keeps the N1.5 rules it had before.
 """
 
 import pytest
@@ -69,7 +69,7 @@ class TestValidateN17Config:
         ({"embodimentTag": "gr1"}, "Use new_embodiment with a modalityConfig"),
         ({"embodimentTag": "x" * 500}, "Use new_embodiment with a modalityConfig"),
         ({"modalityConfig": "y" * 500}, "rebot_b601_dm, so100, so101_mask."),
-        ({"loraRank": "9" * 500}, "run the GR00T N1.5 pipeline."),
+        ({"loraRank": "9" * 500}, "Set loraRank to 0 or leave it empty."),
     ])
     def test_the_refusal_fits_the_failure_cause(self, config, guidance):
         with pytest.raises(Exception) as raised:

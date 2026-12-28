@@ -11,9 +11,6 @@ Orchestrates the full pipeline:
 5. Check the dataset layout, then run upstream launch_finetune.py (or open_loop_eval.py to evaluate)
 6. Upload checkpoint outputs to S3
 
-The functions this file shares with the GR00T N1.5 container (../container/__main__.py) are kept
-byte-identical; backendPipelines/tests/test_gr00t_n1_7_container_parity.py lists and checks them.
-
 Container exits with code 0 on success or non-zero on failure.
 SFN task callbacks handled by pipelineEnd Lambda.
 """
@@ -634,7 +631,7 @@ def validate_base_model_path(base_model_path):
 
     raise Exception(
         f"Gr00t baseModelPath '{value}' is not an allowed base model. Supply a HuggingFace "
-        f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.5-3B'), or "
+        f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.7-3B'), or "
         "an absolute path to a model already available to the container.")
 
 

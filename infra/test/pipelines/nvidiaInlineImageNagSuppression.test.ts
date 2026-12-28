@@ -28,7 +28,7 @@ import * as cxapi from "aws-cdk-lib/cx-api";
 import { AwsSolutionsChecks } from "cdk-nag";
 import { SynthResult, synthTemplate } from "../support/templateSynth";
 
-/** A construct path inside one of the six temporary task definitions (GR00T N1.5 and N1.7 each have one). */
+/** A construct path inside one of the five temporary task definitions. */
 const TEMP_TASK_DEF_PATH = /\/(?:TempTaskDef|TempTaskDefV2|ReasonTempTaskDef)\//;
 
 /** Every NVIDIA pipeline and model on, image built inline rather than by CodeBuild. */
@@ -102,7 +102,7 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
         }
     }, 900_000);
 
-    test("[control] each of the six temporary task definitions grants the ECR auth token on *", () => {
+    test("[control] each of the five temporary task definitions grants the ECR auth token on *", () => {
         // Without the grants there is no finding to suppress, and the assertions below hold vacuously.
         const grants = synth
             .ofType("AWS::IAM::Policy")
@@ -115,7 +115,7 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
                             [s.Resource].flat().includes("*")
                     )
             );
-        expect(grants.map((g) => g.logicalId)).toHaveLength(6);
+        expect(grants.map((g) => g.logicalId)).toHaveLength(5);
     });
 
     test("[control] cdk-nag ran and reports the auth token wildcard suppressed on each of them", () => {
@@ -129,7 +129,20 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
         const taskDefinitions = new Set(
             suppressed.map((m) => m.path.slice(0, m.path.search(TEMP_TASK_DEF_PATH)))
         );
-        expect(taskDefinitions.size).toBe(6);
+        expect(taskDefinitions.size).toBe(5);
+    });
+
+    test("the app synthesizes GR00T N1.7 only, with no GR00T N1.5 resource (#3201)", () => {
+        const gr00t = synth.resources.filter((r) => /^Gr00tFinetune/.test(r.logicalId));
+        // [control] the GR00T pipeline is in this synth.
+        expect(gr00t.some((r) => r.logicalId.startsWith("Gr00tFinetuneN17"))).toBe(true);
+        expect(
+            gr00t.filter((r) => !r.logicalId.startsWith("Gr00tFinetuneN17")).map((r) => r.logicalId)
+        ).toEqual([]);
+        const n15 = synth.resources.filter((r) =>
+            /gr00tN1_5_3B|nvidia-gr00t-finetune-n1-5-3b/.test(JSON.stringify(r.raw))
+        );
+        expect(n15.map((r) => `${r.stack}/${r.logicalId}`)).toEqual([]);
     });
 
     test("cdk-nag reports no error anywhere in the app", () => {

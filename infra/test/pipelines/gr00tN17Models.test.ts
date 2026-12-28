@@ -4,20 +4,23 @@
  */
 
 /**
- * GR00T N1.7 beside GR00T N1.5 (issue #3170).
+ * GR00T N1.7, the only GR00T fine-tuning model since v2.8.0 replaced GR00T N1.5 (issues #3170, #3201).
  *
- * `Gr00tBuilderNestedStack` creates one fine-tune construct per enabled `modelsFinetune` key. Turning N1.7 on adds
- * resources only: every resource of an N1.5-only synth keeps its logical id and type, the N1.7 vamsExecute function
- * carries `GR00T_MODEL_VERSION` (the N1.5 one does not), each model's custom-named state machine log group is its
- * own, and with `useCodeBuild` each model gets its own repository and build project. With N1.5 enabled the nested
- * stack carries the deprecation warning `vams:gr00tN1_5_3BDeprecated`.
+ * `Gr00tBuilderNestedStack` creates the N1.7 fine-tune construct (`Gr00tFinetuneN17`) and no GR00T N1.5 resource:
+ * one image, compute environment, job queue, job definition, state machine and vamsExecute function (with
+ * `GR00T_MODEL_VERSION=N1.7`), and with `useCodeBuild` one repository and build project. The construct and CodeBuild
+ * ids are the ones N1.7 had beside N1.5, so removing N1.5 from a deployment that ran both replaces no N1.7 resource.
  *
- * `getConfig()` backfills a missing `gr00tN1_7_3B` block as off, checks the N1.7 block like the N1.5 one (plus
- * `maxVCpus`), and logs the N1.5 deprecation. It reads `config/config.json` from disk, so those tests serve a chosen
- * template through a mocked `fs.readFileSync`, as `gr00tInstanceTypeGpuMemory.test.ts` does.
+ * `getConfig()` refuses an enabled `gr00tN1_5_3B` block under an enabled `useNvidiaGr00t` with
+ * `GR00T_N1_5_REMOVED_ERROR`, drops any other `gr00tN1_5_3B` block, backfills a missing `gr00tN1_7_3B` block as off,
+ * and checks the N1.7 block: a non-empty list of types GR00T N1.7 can run on, and `maxVCpus`. The ConfigBuilder
+ * mirrors both. `getConfig()` reads `config/config.json` from disk, so those tests serve a chosen template through a
+ * mocked `fs.readFileSync`. Do not call `jest.resetModules()`: it re-runs the `jest.mock("fs")` factory and
+ * getConfig() would read the real config.json.
  */
 
 import * as fs from "fs";
+import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as events from "aws-cdk-lib/aws-events";
@@ -46,7 +49,7 @@ const ACCOUNT = "123456789012";
 const REGION = "us-east-1";
 const SECRET_ARN = `arn:aws:secretsmanager:${REGION}:${ACCOUNT}:secret:test/hf-token-AbCdEf`; // pragma: allowlist secret - a test ARN, not a secret
 
-type Models = { n15: boolean; n17: boolean; codeBuild?: boolean };
+type Models = { codeBuild: boolean };
 
 const mockConfig = (models: Models): Config.Config => {
     const config = JSON.parse(JSON.stringify(commercialTemplate)) as Config.Config;
@@ -62,10 +65,8 @@ const mockConfig = (models: Models): Config.Config => {
     const gr00t = config.app.pipelines.useNvidiaGr00t;
     gr00t.enabled = true;
     gr00t.huggingFaceTokenSecretArn = SECRET_ARN;
-    gr00t.useCodeBuild = models.codeBuild ?? true;
-    gr00t.modelsFinetune.gr00tN1_5_3B.enabled = models.n15;
-    gr00t.modelsFinetune.gr00tN1_7_3B.enabled = models.n17;
-    gr00t.modelsFinetune.gr00tN1_5_3B.autoRegisterWithVAMS = false;
+    gr00t.useCodeBuild = models.codeBuild;
+    gr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
     gr00t.modelsFinetune.gr00tN1_7_3B.autoRegisterWithVAMS = false;
     return config;
 };
@@ -124,87 +125,81 @@ const functionEnvironments = (
     return out;
 };
 
-describe("GR00T N1.7 beside N1.5 in the GR00T nested stack", () => {
-    const n15Only = synthGr00t({ n15: true, n17: false });
-    const both = synthGr00t({ n15: true, n17: true });
-    const n17Only = synthGr00t({ n15: false, n17: true });
+describe("the GR00T nested stack deploys GR00T N1.7 only", () => {
+    const codeBuild = synthGr00t({ codeBuild: true });
+    const inline = synthGr00t({ codeBuild: false });
+    const ofType = (nested: Gr00tBuilderNestedStack, type: string) =>
+        Object.entries(resourcesOf(nested)).filter(([, r]) => r.Type === type);
 
-    test("every resource of an N1.5-only deployment keeps its logical id and type when N1.7 is turned on", () => {
-        const before = resourcesOf(n15Only);
-        const after = resourcesOf(both);
-        const changed = Object.entries(before)
-            .filter(([id, r]) => after[id]?.Type !== r.Type)
-            .map(([id]) => id);
-        expect(Object.keys(before).length).toBeGreaterThan(30);
-        expect(changed).toEqual([]);
-        expect(Object.keys(after).length).toBeGreaterThan(Object.keys(before).length);
-    });
-
-    test("the N1.7 resources sit under their own construct", () => {
-        const added = Object.keys(resourcesOf(both)).filter((id) => !(id in resourcesOf(n15Only)));
-        const outsideN17 = added.filter((id) => !/Gr00tFinetuneN17|gr00tfinetunen17/i.test(id));
-        // The N1.7 CodeBuild resources live under Gr00tCodeBuild with the gr00t-finetune-n1-7 key, and the EFS
-        // security group gains an ingress rule from the N1.7 Batch security group.
-        expect(outsideN17.every((id) => /Gr00tCodeBuild|Gr00tCommon/.test(id))).toBe(true);
-    });
-
-    test("only the N1.7 vamsExecute function names its model version", () => {
-        const versions = (nested: Gr00tBuilderNestedStack) =>
-            Object.entries(functionEnvironments(nested))
-                .filter(([id]) => id.includes("vamsExecuteGr00tFinetunePipeline"))
-                .map(([id, env]) => [
-                    id.includes("N17") ? "n17" : "n15",
-                    env.GR00T_MODEL_VERSION ?? null,
-                ]);
-        expect(versions(both).sort()).toEqual([
-            ["n15", null],
-            ["n17", "N1.7"],
-        ]);
-        expect(versions(n15Only)).toEqual([["n15", null]]);
-    });
-
-    test("each model's state machine log group has its own name", () => {
-        const names = Object.values(resourcesOf(both))
-            .filter((r) => r.Type === "AWS::Logs::LogGroup")
-            .map((r) => JSON.stringify(r.Properties?.LogGroupName ?? ""))
-            .filter((n) => n.includes("VAMSstateMachine-Gr00tFinetune"));
-        expect(names).toHaveLength(2);
-        expect(new Set(names).size).toBe(2);
-        expect(names.some((n) => n.includes("VAMSstateMachine-Gr00tFinetuneN17"))).toBe(true);
-    });
-
-    test("with useCodeBuild each model gets its own repository and build project", () => {
-        const count = (nested: Gr00tBuilderNestedStack, type: string) =>
-            Object.values(resourcesOf(nested)).filter((r) => r.Type === type).length;
-        expect(count(both, "AWS::ECR::Repository")).toBe(2);
-        expect(count(both, "AWS::CodeBuild::Project")).toBe(2);
-        expect(count(n17Only, "AWS::ECR::Repository")).toBe(1);
-        const outputs = Object.keys(Template.fromStack(both).toJSON().Outputs ?? {});
-        expect(outputs.some((o) => o.includes("Gr00tFinetuneN17CodeBuildProject"))).toBe(true);
-    });
-
-    test("two job definitions, one per model, each reserving one GPU", () => {
-        const jobDefinitions = Object.entries(resourcesOf(both)).filter(
-            ([, r]) => r.Type === "AWS::Batch::JobDefinition"
-        );
-        expect(jobDefinitions.map(([id]) => id.includes("gr00tN17") || id.includes("N17"))).toEqual(
-            expect.arrayContaining([true, false])
-        );
-        for (const [, r] of jobDefinitions) {
-            expect(r.Properties.ContainerProperties.ResourceRequirements).toEqual([
-                { Type: "GPU", Value: "1" },
-            ]);
+    test.each([
+        ["with useCodeBuild", codeBuild],
+        ["with the inline image", inline],
+    ])("no GR00T N1.5 resource or value is synthesized (%s)", (_label, nested) => {
+        const ids = Object.keys(resourcesOf(nested));
+        // [control] the N1.7 construct is there.
+        expect(ids.filter((id) => id.startsWith("Gr00tFinetuneN17")).length).toBeGreaterThan(20);
+        // The N1.5 construct was Gr00tFinetune and its CodeBuild key gr00t-finetune; N1.7 keeps Gr00tFinetuneN17
+        // and gr00t-finetune-n1-7.
+        expect(ids.filter((id) => /^Gr00tFinetune(?!N17)/.test(id))).toEqual([]);
+        expect(
+            ids.filter((id) => id.startsWith("Gr00tCodeBuild") && /gr00tfinetune(?!n17)/.test(id))
+        ).toEqual([]);
+        const text = JSON.stringify(Template.fromStack(nested).toJSON());
+        for (const n15 of [
+            "gr00tN1_5_3B",
+            "nvidia-gr00t-finetune-n1-5-3b",
+            "GR00T-N1.5",
+            "VAMS-Gr00t-Finetune-Batch",
+        ]) {
+            expect([n15, text.includes(n15)]).toEqual([n15, false]);
         }
     });
 
-    test("the N1.5 deprecation warning is on the stack only while N1.5 is enabled", () => {
+    test("the one vamsExecute function names its model version", () => {
+        const versions = Object.entries(functionEnvironments(codeBuild))
+            .filter(([id]) => id.includes("vamsExecuteGr00tFinetunePipeline"))
+            .map(([id, env]) => [
+                id.startsWith("Gr00tFinetuneN17"),
+                env.GR00T_MODEL_VERSION ?? null,
+            ]);
+        expect(versions).toEqual([[true, "N1.7"]]);
+    });
+
+    test("one state machine log group, named for N1.7", () => {
+        const names = Object.values(resourcesOf(codeBuild))
+            .filter((r) => r.Type === "AWS::Logs::LogGroup")
+            .map((r) => JSON.stringify(r.Properties?.LogGroupName ?? ""))
+            .filter((n) => n.includes("VAMSstateMachine-Gr00tFinetune"));
+        expect(names).toHaveLength(1);
+        expect(names[0]).toContain("VAMSstateMachine-Gr00tFinetuneN17");
+    });
+
+    test("with useCodeBuild, one repository and build project, under the N1.7 key", () => {
+        const repositories = ofType(codeBuild, "AWS::ECR::Repository");
+        expect(repositories).toHaveLength(1);
+        expect(repositories[0][0]).toMatch(/^Gr00tCodeBuildEcrRepogr00tfinetunen17/);
+        expect(ofType(codeBuild, "AWS::CodeBuild::Project")).toHaveLength(1);
+        expect(ofType(inline, "AWS::ECR::Repository")).toEqual([]);
+        const outputs = Object.keys(Template.fromStack(codeBuild).toJSON().Outputs ?? {});
+        expect(outputs.some((o) => o.includes("Gr00tFinetuneN17CodeBuildProject"))).toBe(true);
+    });
+
+    test("one job definition and one compute environment, each job reserving one GPU", () => {
+        const jobDefinitions = ofType(codeBuild, "AWS::Batch::JobDefinition");
+        expect(jobDefinitions).toHaveLength(1);
+        expect(jobDefinitions[0][1].Properties.ContainerProperties.ResourceRequirements).toEqual([
+            { Type: "GPU", Value: "1" },
+        ]);
+        expect(ofType(codeBuild, "AWS::Batch::ComputeEnvironment")).toHaveLength(1);
+        expect(ofType(codeBuild, "AWS::Batch::JobQueue")).toHaveLength(1);
+    });
+
+    test("the stack carries no warning about GR00T N1.5", () => {
         // A nested stack is not an assembly artifact of its own; its annotations are the parent stack's.
-        const parent = (nested: Gr00tBuilderNestedStack) =>
-            Annotations.fromStack(nested.nestedStackParent as cdk.Stack);
-        const deprecated = Match.stringLikeRegexp("gr00tN1_5_3B is deprecated");
-        parent(both).hasWarning("*", deprecated);
-        parent(n15Only).hasWarning("*", deprecated);
-        parent(n17Only).hasNoWarning("*", deprecated);
+        Annotations.fromStack(codeBuild.nestedStackParent as cdk.Stack).hasNoWarning(
+            "*",
+            Match.stringLikeRegexp("N1_5|N1\\.5")
+        );
     });
 });
 
@@ -230,6 +225,189 @@ const enableGr00t = (c: any) => {
     c.app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn = SECRET_ARN;
 };
 
+/** The GR00T N1.5 block a configuration written before v2.8.0 carries. */
+const n15Block = (enabled: unknown) => ({
+    enabled,
+    autoRegisterWithVAMS: true,
+    instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
+    maxVCpus: 192,
+});
+
+const DEFAULT_INSTANCE_TYPES = ["g6e.4xlarge", "g6e.12xlarge"];
+const CONFIG_DIR = path.join(__dirname, "../../config");
+const SHIPPED_CONFIG_FILES = [
+    "config.json",
+    "config.template.commercial.json",
+    "config.template.govcloud.json",
+    "config.template.eusovereign.json",
+];
+
+describe("getConfig() and the removed GR00T N1.5 block", () => {
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+        warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        warn.mockRestore();
+        (fs.readFileSync as unknown as jest.Mock).mockImplementation(realReadFileSync);
+    });
+
+    test("an enabled N1.5 block under an enabled pipeline is refused with the removal message", () => {
+        const run = resolve((c) => {
+            enableGr00t(c);
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B = n15Block(true);
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+        });
+        expect(run).toThrow(Config.GR00T_N1_5_REMOVED_ERROR);
+    });
+
+    test("a v2.7 configuration (N1.5 on, no N1.7 block) gets the removal message, not 'no model'", () => {
+        const run = resolve((c) => {
+            enableGr00t(c);
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune = { gr00tN1_5_3B: n15Block(true) };
+        });
+        expect(run).toThrow(Config.GR00T_N1_5_REMOVED_ERROR);
+    });
+
+    test("the message names the replacement, the release, the checkpoints and the migration section", () => {
+        const message = Config.GR00T_N1_5_REMOVED_ERROR;
+        expect(message).toMatch(/^Configuration Error: /);
+        expect(message).toContain("app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B");
+        expect(message).toContain("v2.8.0 replaced GR00T N1.5 fine-tuning with GR00T N1.7");
+        expect(message).toContain("cannot load a GR00T N1.5 checkpoint");
+        expect(message).toContain("pipelines/nvidia-gr00t-finetune.md#upgrading-from-gr00t-n15");
+    });
+
+    test("the migration section the message points to exists", () => {
+        const page = realReadFileSync(
+            path.join(
+                __dirname,
+                "../../../documentation/docusaurus-site/docs/pipelines/nvidia-gr00t-finetune.md"
+            ),
+            "utf8"
+        );
+        // Docusaurus drops the dot of "N1.5" from the heading's anchor.
+        expect(page).toMatch(/^## Upgrading from GR00T N1\.5$/m);
+    });
+
+    test("a disabled N1.5 block deploys, is dropped, and logs nothing about N1.5", () => {
+        const config = resolve((c) => {
+            enableGr00t(c);
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B = n15Block(false);
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+        })();
+        expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune).not.toHaveProperty(
+            "gr00tN1_5_3B"
+        );
+        expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled).toBe(true);
+        expect(
+            warn.mock.calls.map((a) => String(a[0])).filter((w) => /N1_5|N1\.5/.test(w))
+        ).toEqual([]);
+    });
+
+    test.each([["true"], [1], [null], [undefined]])(
+        "only the boolean true is refused: N1.5 enabled %p deploys and is dropped",
+        (value) => {
+            const config = resolve((c) => {
+                enableGr00t(c);
+                c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B = n15Block(value);
+                c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+            })();
+            expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune).not.toHaveProperty(
+                "gr00tN1_5_3B"
+            );
+        }
+    );
+
+    test("with the GR00T pipeline off, an enabled N1.5 block deploys nothing and is dropped", () => {
+        const config = resolve((c) => {
+            c.app.pipelines.useNvidiaGr00t.enabled = false;
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B = n15Block(true);
+        })();
+        expect(config.app.pipelines.useNvidiaGr00t.enabled).toBe(false);
+        expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune).not.toHaveProperty(
+            "gr00tN1_5_3B"
+        );
+    });
+
+    test("the v2.7.0 shipped shape (both off, N1.5 block only) deploys and gets the N1.7 block off", () => {
+        const config = resolve((c) => {
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune = { gr00tN1_5_3B: n15Block(false) };
+        })();
+        expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune).toEqual({
+            gr00tN1_7_3B: {
+                enabled: false,
+                autoRegisterWithVAMS: true,
+                instanceTypes: DEFAULT_INSTANCE_TYPES,
+                maxVCpus: 192,
+            },
+        });
+    });
+
+    test.each(SHIPPED_CONFIG_FILES)("%s carries no GR00T N1.5 block", (file) => {
+        const shipped = JSON.parse(realReadFileSync(path.join(CONFIG_DIR, file), "utf8"));
+        expect(shipped.app.pipelines.useNvidiaGr00t.modelsFinetune).not.toHaveProperty(
+            Config.RETIRED_GR00T_MODEL_KEY
+        );
+    });
+
+    describe("the ConfigBuilder flags exactly the N1.5 blocks getConfig() refuses", () => {
+        const builderFlags = (mutate: (c: any) => void) => {
+            const cfg: any = makeDefaultConfig("commercial");
+            mutate(cfg);
+            const rule = evaluateRules(cfg).find((r) => r.id === "gr00t-n1-5-removed");
+            if (rule) expect(rule.severity).toBe("error");
+            return rule !== undefined;
+        };
+        const gr00tOn = (c: any) => {
+            c.app.pipelines.useNvidiaGr00t.enabled = true;
+            c.app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn = SECRET_ARN;
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+        };
+
+        test("an enabled N1.5 block under an enabled pipeline is flagged", () => {
+            expect(
+                builderFlags((c) => {
+                    gr00tOn(c);
+                    c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B = n15Block(true);
+                })
+            ).toBe(true);
+        });
+
+        test.each([[false], ["true"], [1]])(
+            "an N1.5 block with enabled %p is not flagged",
+            (value) => {
+                expect(
+                    builderFlags((c) => {
+                        gr00tOn(c);
+                        c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B =
+                            n15Block(value);
+                    })
+                ).toBe(false);
+            }
+        );
+
+        test("an enabled N1.5 block with the pipeline off is not flagged", () => {
+            expect(
+                builderFlags((c) => {
+                    c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B = n15Block(true);
+                })
+            ).toBe(false);
+        });
+
+        test.each(["commercial", "govcloud", "eusovereign"] as const)(
+            "the %s preset has no N1.5 block and is not flagged",
+            (profile) => {
+                const cfg: any = makeDefaultConfig(profile);
+                expect(cfg.app.pipelines.useNvidiaGr00t.modelsFinetune).not.toHaveProperty(
+                    "gr00tN1_5_3B"
+                );
+                expect(evaluateRules(cfg).some((r) => r.id === "gr00t-n1-5-removed")).toBe(false);
+            }
+        );
+    });
+});
+
 describe("getConfig() and the GR00T N1.7 block", () => {
     let warn: jest.SpyInstance;
     beforeEach(() => {
@@ -241,55 +419,64 @@ describe("getConfig() and the GR00T N1.7 block", () => {
     });
     const warnings = () => warn.mock.calls.map((a) => String(a[0]));
 
-    test("a configuration written before v2.8.0 gets the N1.7 block off", () => {
+    test("getConfig() defaults the GR00T block, N1.7 off with the two g6e types, when it is absent", () => {
         const config = resolve((c) => {
-            enableGr00t(c);
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
-            delete c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B;
+            delete c.app.pipelines.useNvidiaGr00t;
         })();
-        expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B).toEqual({
-            enabled: false,
-            autoRegisterWithVAMS: true,
-            instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
-            maxVCpus: 192,
+        expect(config.app.pipelines.useNvidiaGr00t.modelsFinetune).toEqual({
+            gr00tN1_7_3B: {
+                enabled: false,
+                autoRegisterWithVAMS: true,
+                instanceTypes: DEFAULT_INSTANCE_TYPES,
+                maxVCpus: 192,
+            },
         });
     });
 
-    test("N1.7 alone is a model, so the pipeline is not refused for having none", () => {
+    test.each(SHIPPED_CONFIG_FILES)("%s ships N1.7 with the two g6e types", (file) => {
+        const shipped = JSON.parse(realReadFileSync(path.join(CONFIG_DIR, file), "utf8"));
+        expect(
+            shipped.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes
+        ).toEqual(DEFAULT_INSTANCE_TYPES);
+    });
+
+    test.each(["commercial", "govcloud", "eusovereign"] as const)(
+        "the ConfigBuilder %s preset ships N1.7 with the two g6e types",
+        (profile) => {
+            const cfg: any = makeDefaultConfig(profile);
+            expect(
+                cfg.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes
+            ).toEqual(DEFAULT_INSTANCE_TYPES);
+        }
+    );
+
+    test("N1.7 enabled with the default list deploys without a warning", () => {
         expect(
             resolve((c) => {
                 enableGr00t(c);
                 c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
             })
         ).not.toThrow();
-        expect(warnings().filter((w) => w.includes("gr00tN1_5_3B is deprecated"))).toEqual([]);
+        expect(warnings().filter((w) => w.includes("useNvidiaGr00t"))).toEqual([]);
     });
 
     test("no model at all is still refused", () => {
         expect(resolve((c) => enableGr00t(c))).toThrow(/no model types are enabled/);
     });
 
-    test("N1.5 enabled logs the deprecation once", () => {
-        resolve((c) => {
-            enableGr00t(c);
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
-        })();
-        expect(warnings().filter((w) => w === Config.GR00T_N1_5_DEPRECATION_WARNING)).toHaveLength(
-            1
-        );
-    });
-
-    test.each([[[]], [0], [-4]])(
-        "N1.7 refuses an empty list or a maxVCpus not above 0 (%p)",
+    test.each([[[]], ["g6e.4xlarge"], [0], [-4]])(
+        "N1.7 refuses an empty list, a string instead of a list, or a maxVCpus not above 0 (%p)",
         (value) => {
             const run = resolve((c) => {
                 enableGr00t(c);
                 const m = c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B;
                 m.enabled = true;
-                if (Array.isArray(value)) m.instanceTypes = value;
-                else m.maxVCpus = value;
+                if (typeof value === "number") m.maxVCpus = value;
+                else m.instanceTypes = value;
             });
-            expect(run).toThrow(/gr00tN1_7_3B\.(instanceTypes|maxVCpus)/);
+            expect(run).toThrow(
+                /Configuration Error: useNvidiaGr00t\.modelsFinetune\.gr00tN1_7_3B\.(instanceTypes must be a non-empty array|maxVCpus)/
+            );
         }
     );
 
@@ -330,50 +517,54 @@ describe("getConfig() and the GR00T N1.7 block", () => {
         }
     );
 
-    test("N1.5 keeps its warning for a 24 GB GPU (the N1.7 rule is N1.7-only)", () => {
-        resolve((c) => {
-            enableGr00t(c);
-            const m = c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B;
-            m.enabled = true;
-            m.instanceTypes = ["g5.12xlarge", "g6e.4xlarge"];
-        })();
+    test("a disabled GR00T pipeline's N1.7 list is not checked", () => {
         expect(
-            warnings().filter((w) =>
-                w.startsWith(
-                    "Configuration Warning: useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes includes g5.12xlarge"
-                )
-            )
-        ).toHaveLength(1);
+            resolve((c) => {
+                c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes = [
+                    "g5.12xlarge",
+                ];
+            })
+        ).not.toThrow();
     });
 
-    test.each(Object.keys(Config.GR00T_N1_7_UNSUITED_GPU_FAMILIES))(
-        "the ConfigBuilder refuses the N1.7 family %s as getConfig() does",
-        (family) => {
-            const cfg: any = makeDefaultConfig("commercial");
-            const gr00t = cfg.app.pipelines.useNvidiaGr00t;
-            gr00t.enabled = true;
-            gr00t.huggingFaceTokenSecretArn = SECRET_ARN;
-            gr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
-            gr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes = ["g6e.4xlarge", `${family}.12xlarge`];
-            const rule = evaluateRules(cfg).find(
-                (r) => r.id === "gr00t-instancetypes-gpu-memory-gr00tN1_7_3B"
-            );
-            expect(rule?.severity).toBe("error");
-        }
-    );
-
-    test("the ConfigBuilder raises nothing for the default N1.7 list", () => {
+    const builderGpuRuleFires = (instanceTypes: string[]) => {
         const cfg: any = makeDefaultConfig("commercial");
         const gr00t = cfg.app.pipelines.useNvidiaGr00t;
         gr00t.enabled = true;
         gr00t.huggingFaceTokenSecretArn = SECRET_ARN;
         gr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
-        expect(
-            evaluateRules(cfg).filter((r) => r.id === "gr00t-instancetypes-gpu-memory-gr00tN1_7_3B")
-        ).toEqual([]);
+        gr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes = instanceTypes;
+        const rule = evaluateRules(cfg).find(
+            (r) => r.id === "gr00t-instancetypes-gpu-memory-gr00tN1_7_3B"
+        );
+        if (rule) expect(rule.severity).toBe("error");
+        return rule !== undefined;
+    };
+
+    test.each(Object.keys(Config.GR00T_N1_7_UNSUITED_GPU_FAMILIES))(
+        "the ConfigBuilder refuses the N1.7 family %s as getConfig() does",
+        (family) => {
+            expect(builderGpuRuleFires(["g6e.4xlarge", `${family}.12xlarge`])).toBe(true);
+        }
+    );
+
+    test("the ConfigBuilder fires for exactly the instance types getConfig() refuses", () => {
+        // Every accelerated type VAMS knows, so the two family tables cannot drift apart.
+        for (const instanceType of Object.keys(Config.GPU_COUNT_BY_INSTANCE_TYPE)) {
+            const expected =
+                Config.GR00T_N1_7_UNSUITED_GPU_FAMILIES[instanceType.split(".")[0]] !== undefined;
+            expect([instanceType, builderGpuRuleFires([instanceType])]).toEqual([
+                instanceType,
+                expected,
+            ]);
+        }
     });
 
-    test("the HuggingFace token is required with N1.7 alone", () => {
+    test("the ConfigBuilder raises nothing for the default N1.7 list", () => {
+        expect(builderGpuRuleFires(DEFAULT_INSTANCE_TYPES)).toBe(false);
+    });
+
+    test("the HuggingFace token is required with N1.7", () => {
         expect(
             resolve((c) => {
                 c.app.pipelines.useNvidiaGr00t.enabled = true;

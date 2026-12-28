@@ -2083,12 +2083,6 @@ global_settings:
           line_end: 7
           value_sha1_prefix: "8ad236ec"
           reason: hash or commit pin, a source build's commit, tree or wheel hash
-        - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
-          path: backendPipelines/genAi/nvidia/gr00t/container/upstream-requirements.json
-          line_start: 2
-          line_end: 2
-          value_sha1_prefix: "4e7a6679"
-          reason: hash or commit pin, the upstream commit
 
         # Configuration templates: the Secrets Manager name prefix of EDH session secrets, not a secret.
         - rule_id: SECRET-SECRET-KEYWORD

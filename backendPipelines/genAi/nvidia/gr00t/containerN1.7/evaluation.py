@@ -6,10 +6,10 @@ and no robot are involved, only a local checkpoint and a local dataset.
 
 Three things the upstream script does not do, which this wrapper adds:
   - it logs MSE and writes NO result file, so a VAMS execution would be recorded as successful with zero outputs.
-    The MSE is parsed out of its log and serialized to a metrics JSON (the keys of the N1.5 pipeline's, plus
-    modelVersion and the mean absolute error).
+    The MSE is parsed out of its log and serialized to a metrics JSON (averageMse, perTrajectoryMse and
+    trajectoryIds, plus modelVersion and the mean absolute error).
   - it loads any checkpoint it is given. An N1.5 checkpoint cannot be loaded by the N1.7 code, so the checkpoint's
-    config.json is read first and anything that is not an N1.7 model is refused with the pipeline to use instead.
+    config.json is read first and anything that is not an N1.7 model is refused, naming what to do instead.
   - it evaluates against whatever dataset it is given. When that is the same dataset the checkpoint trained on, the
     number measures FIT, not generalization, so the emitted metrics are explicitly labelled as a sanity check.
   - its dataset loader requires meta/stats.json, which the fine-tune computes only in its own job's copy of the
@@ -147,8 +147,8 @@ def require_n1_7_checkpoint(checkpoint_path: str) -> str:
         return model_type
     if model_type == N1_5_MODEL_TYPE:
         raise RuntimeError(
-            "The checkpoint is a GR00T N1.5 model, which the GR00T N1.7 pipeline cannot load. Evaluate it with the "
-            "GR00T N1.5 pipeline (nvidia-gr00t-finetune-n1-5-3b), or fine-tune GR00T N1.7 on the dataset again.")
+            "The checkpoint is a GR00T N1.5 model, which the GR00T N1.7 pipeline cannot load (VAMS v2.8.0 replaced "
+            "GR00T N1.5 with N1.7). Fine-tune GR00T N1.7 on the dataset again and evaluate that checkpoint.")
     raise RuntimeError(
         f"The checkpoint is not a GR00T N1.7 model (config.json model_type {model_type!r}, expected "
         f"{N1_7_MODEL_TYPE!r}).")

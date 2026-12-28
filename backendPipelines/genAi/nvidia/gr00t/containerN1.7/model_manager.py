@@ -18,9 +18,9 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
-# Not the N1.5 pipeline's "gr00t/hf_cache": both pipelines share the model cache bucket and the EFS file system,
-# and a prefix of its own (whose first segment also names the EFS cache directory, HF_CACHE_BASE in __main__.py)
-# keeps each pipeline's restore and backup to its own repositories.
+# Not "gr00t/hf_cache", the prefix of the GR00T N1.5 pipeline (removed in v2.8.0), whose cache an upgraded deployment
+# may still hold in the shared model cache bucket and EFS file system. A prefix of its own (whose first segment also
+# names the EFS cache directory, HF_CACHE_BASE in __main__.py) keeps the N1.7 restore and backup to its repositories.
 S3_HF_CACHE_PREFIX = "gr00t-n1-7/hf_cache"
 
 # The file kinds that mean a repository's weights are really present. A snapshot directory exists as soon

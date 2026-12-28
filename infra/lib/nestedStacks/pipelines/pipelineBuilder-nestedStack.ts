@@ -250,14 +250,6 @@ export class PipelineBuilderNestedStack extends NestedStack {
             );
 
             if (
-                props.config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B?.enabled &&
-                gr00tBuilderNestedStack.pipelineGr00tFinetuneVamsLambdaFunctionName
-            ) {
-                this.pipelineVamsLambdaFunctionNames.push(
-                    gr00tBuilderNestedStack.pipelineGr00tFinetuneVamsLambdaFunctionName
-                );
-            }
-            if (
                 props.config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B?.enabled &&
                 gr00tBuilderNestedStack.pipelineGr00tFinetuneN17VamsLambdaFunctionName
             ) {

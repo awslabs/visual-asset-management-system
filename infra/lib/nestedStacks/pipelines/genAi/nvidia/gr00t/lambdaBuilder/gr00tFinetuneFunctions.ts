@@ -35,7 +35,7 @@ export function buildVamsExecuteGr00tFinetunePipelineFunction(
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[],
     kmsKey?: kms.IKey,
-    /** GR00T_MODEL_VERSION of the function ("N1.7"); unset for the N1.5 pipeline, whose function has none. */
+    /** GR00T_MODEL_VERSION of the function ("N1.7"). */
     modelVersion?: string
 ): lambda.Function {
     const name = "vamsExecuteGr00tFinetunePipeline";

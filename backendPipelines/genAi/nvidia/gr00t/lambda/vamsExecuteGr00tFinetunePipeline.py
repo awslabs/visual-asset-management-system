@@ -58,8 +58,9 @@ def allowed_base_model_owners():
 
 
 # Which GR00T model this deployment of the function launches: the job definition and image it hands the run to.
-# Set by the CDK construct (gr00tFinetuneFunctions.ts) for the N1.7 pipeline only; unset is the N1.5 pipeline, which
-# keeps its behaviour exactly as before the N1.7 pipeline existed.
+# Set to N1.7 by the CDK construct (gr00tFinetuneFunctions.ts): GR00T N1.7 is the only model VAMS deploys since v2.8.0,
+# which removed the GR00T N1.5 pipeline. Unset selects the N1.5 rules the function had before; no deployed function
+# runs with it unset.
 MODEL_VERSION_ENV = "GR00T_MODEL_VERSION"
 MODEL_VERSION_N1_5 = "N1.5"
 MODEL_VERSION_N1_7 = "N1.7"
@@ -135,7 +136,7 @@ def validate_n1_7_config(groot_config):
     if lora_rank is not None and str(lora_rank).strip() not in ("", "0", "0.0"):
         raise Exception(
             f"Gr00t loraRank '{_shown(lora_rank)}' is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set "
-            "loraRank to 0 or leave it empty, or run the GR00T N1.5 pipeline.")
+            "loraRank to 0 or leave it empty.")
     if "embodimentTag" in groot_config and str(groot_config["embodimentTag"] or "").strip():
         text = str(groot_config["embodimentTag"]).strip().lower()
         tag = next((value for name, value in N1_7_EMBODIMENT_TAGS if text in (name.lower(), value)), None)
@@ -206,7 +207,7 @@ def validate_base_model_path(base_model_path):
 
     raise Exception(
         f"Gr00t baseModelPath '{value}' is not an allowed base model. Supply a HuggingFace "
-        f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.5-3B'), or "
+        f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.7-3B'), or "
         "an absolute path to a model already available to the container.")
 
 
@@ -534,7 +535,7 @@ def lambda_handler(event, context):
             if validate_num_gpus(groot_config["numGpus"]) is None:
                 groot_config.pop("numGpus")
 
-        # What the N1.7 image cannot run is refused here, before its GPU job is queued (the N1.5 run is unchanged).
+        # What the N1.7 image cannot run is refused here, before its GPU job is queued.
         if version == MODEL_VERSION_N1_7:
             validate_n1_7_config(groot_config)
             logger.info("Gr00t model: N1.7")

@@ -130,8 +130,8 @@ class TestCheckpointModel:
     def test_an_n1_7_checkpoint_is_accepted(self, tmp_path):
         assert evaluation.require_n1_7_checkpoint(self._checkpoint(tmp_path, "Gr00tN1d7")) == "Gr00tN1d7"
 
-    def test_an_n1_5_checkpoint_names_the_n1_5_pipeline(self, tmp_path):
-        with pytest.raises(RuntimeError, match="nvidia-gr00t-finetune-n1-5-3b"):
+    def test_an_n1_5_checkpoint_is_refused_with_the_migration_step(self, tmp_path):
+        with pytest.raises(RuntimeError, match="GR00T N1.5 model.*Fine-tune GR00T N1.7 on the dataset again"):
             evaluation.require_n1_7_checkpoint(self._checkpoint(tmp_path, "gr00t_n1_5"))
 
     def test_another_model_is_refused(self, tmp_path):
