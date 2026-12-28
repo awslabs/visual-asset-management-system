@@ -93,6 +93,15 @@ class TestFieldRules:
             checks.whole_number("numGpus", 2, 1, 1)
         assert str(refused.value) == "Gr00t numGpus must be 1."
 
+    @pytest.mark.parametrize("value", [1, "1", " 1 ", 1.0])
+    def test_the_one_gpu_a_job_reserves_is_accepted(self, value):
+        assert checks.check_run_config({"numGpus": value}, "finetune") == {"numGpus": 1}
+
+    @pytest.mark.parametrize("value", [2, "2", 8, "8", 0])
+    def test_more_gpus_than_a_job_reserves_are_refused(self, value):
+        with pytest.raises(checks.ConfigurationError, match="numGpus must be 1"):
+            checks.check_run_config({"numGpus": value}, "finetune")
+
     def test_a_lowest_that_is_included_accepts_it(self):
         assert checks.number("weightDecay", "0", 0.0, 1.0, True) == 0.0
 
