@@ -1510,6 +1510,18 @@ Cancels an active job (`409` once it has ended). Its files stay in its output fo
 
 Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<first 8 characters of the job id>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `catalog/` and cannot be the asset root. Only the job's creator, or a caller with update permission on the asset, may promote it (`404` otherwise).
 
+The answer lists the keys this call copied (relative to the job's output folder), the outputs it skipped with their reason, and `total`, the number of outputs the promotion covers across all calls. `copied` is a list, not a count:
+
+```json
+{
+    "jobId": "dda03d65938f44bc8e4524bcb57183b2",
+    "destinationFolder": "/rec/sensors-conversion-dda03d65/",
+    "copied": ["converted/sensors.mcap", "index.json"],
+    "skipped": [],
+    "total": 2
+}
+```
+
 ### Read-only roles
 
 A read-only role reaches the status, schema and database schema routes, starts queries, reads their status, results and file identities. Reprocess and cancelling a query need write access and are denied to it.
