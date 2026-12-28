@@ -50,6 +50,8 @@ export interface DataCatalogSchemaTable {
      * Unset for `file_index` and on the asset schema route.
      */
     assetCount?: number;
+    /** With `assetCount`: the count is a lower bound (the API's time budget stopped the read). */
+    assetCountTruncated?: boolean;
     columns: DataCatalogColumn[];
 }
 export interface DataCatalogQueryStatus {
@@ -196,6 +198,8 @@ export const getDatabaseDataCatalogSchema = (
         catalogedAssetCount: number;
         /** True only when the per-query asset cap or the time budget stopped the count (a lower bound). */
         catalogedAssetCountTruncated?: boolean;
+        /** True when the time budget stopped table discovery: the logical table list may be missing some. */
+        logicalTablesTruncated?: boolean;
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
