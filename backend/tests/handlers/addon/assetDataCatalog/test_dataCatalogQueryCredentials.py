@@ -70,15 +70,16 @@ def test_the_worst_exact_case_fits_or_falls_to_the_coarse_rung():
     text, rung = creds.ladder_policy(exact=exact, coarse=coarse, exact_tables=tables, coarse_tables=["a_*_imu"],
                                      **FIXED)
     assert len(text) <= creds.MAX_SESSION_POLICY_CHARS
-    assert rung == "coarse"  # 16 exact prefixes and tables do not fit with the fixed statements
-    assert "/*/catalog/tables/imu/*" in text
+    # Neither 16 exact prefixes nor the per-bucket wildcard with 16 tables named fit with the fixed statements.
+    assert rung == "coarse"
+    assert "/*/catalog/tables/imu/*" in text and "a_*_imu" in text
 
 
 def test_over_the_exact_limit_goes_coarse_even_when_short():
     exact = [creds.S3Grant("b", f"{i}/catalog/") for i in range(creds.EXACT_PREFIX_LIMIT + 1)]
-    _text, rung = creds.ladder_policy(exact=exact, coarse=creds.coarse_catalog_grants(["b"]), exact_tables=["t"],
-                                      coarse_tables=["t"], **FIXED)
-    assert rung == "coarse"
+    text, rung = creds.ladder_policy(exact=exact, coarse=creds.coarse_catalog_grants(["b"]), exact_tables=["t"],
+                                     coarse_tables=["t"], **FIXED)
+    assert rung == "tables" and "arn:aws:s3:::b/*/catalog/*" in text
 
 
 def test_a_small_exact_case_stays_exact():
@@ -92,6 +93,54 @@ def test_even_the_coarse_rung_has_a_ceiling():
     coarse = creds.coarse_catalog_grants([f"bucket-{i:03d}-with-a-long-name-for-the-test" for i in range(40)])
     with pytest.raises(creds.ScopedCredentialsUnavailable):
         creds.ladder_policy(exact=[], coarse=coarse, exact_tables=["t"], coarse_tables=["t"], **FIXED)
+
+
+# The real text arithmetic of the exact rung, with deployment-shaped names: a CDK-named asset bucket, the 32-hex
+# asset key, an asset root of 36 characters, the workgroup, Glue database and results bucket of a deployment.
+SHAPED = dict(partition="aws", region="us-east-1", account="111122223333",
+              workgroup="vams-core-demo-us-east-1-data-catalog", glue_database="vams_data_catalog_0123456789ab",
+              results=creds.S3Grant("vams-core-demo-us-east-1-dataccatalogresults-0123456789ab", "athena-results/"))
+SHAPED_BUCKET = "vams-core-demo-us-east-1-assetbucket1d025086-0123456789ab"
+
+
+def _branches(n, table="imu"):
+    exact = [creds.asset_catalog_grant(SHAPED_BUCKET, f"{'x' * 32}{i:03d}/", table) for i in range(n)]
+    tables = [f"a_{'f' * 29}{i:03d}_{table}" for i in range(n)]
+    return exact, tables
+
+
+@pytest.mark.parametrize("kms", [None, FIXED["kms_key_arn"]])
+def test_the_exact_rung_capacity_is_the_text_arithmetic(kms):
+    """fixed + n * per_branch <= MAX_SESSION_POLICY_CHARS decides how many branches the exact rung holds, and the
+    ladder agrees with the arithmetic at n and n + 1."""
+    sizes = []
+    for n in (1, 2):
+        exact, tables = _branches(n)
+        sizes.append(len(creds.build_session_policy(glue_tables=tables, s3=exact, kms_key_arn=kms, **SHAPED)))
+    per_branch = sizes[1] - sizes[0]
+    fixed = sizes[0] - per_branch
+    fits = (creds.MAX_SESSION_POLICY_CHARS - fixed) // per_branch
+    assert per_branch > 0 and 1 <= fits < creds.EXACT_DATABASE_ASSETS
+    coarse = creds.coarse_catalog_grants([SHAPED_BUCKET], "imu")
+    for n, rung in ((fits, "exact"), (fits + 1, "tables")):
+        exact, tables = _branches(n)
+        assert creds.ladder_policy(exact=exact, coarse=coarse, exact_tables=tables, coarse_tables=["a_*_imu"],
+                                   kms_key_arn=kms, **SHAPED)[1] == rung, n
+
+
+def test_the_ladder_order_is_exact_then_tables_then_coarse():
+    exact, tables = _branches(1)
+    coarse = creds.coarse_catalog_grants([SHAPED_BUCKET], "imu")
+    policies = creds.ladder_policies(exact=exact, coarse=coarse, exact_tables=tables, coarse_tables=["a_*_imu"],
+                                     kms_key_arn=None, **SHAPED)
+    assert [rung for _text, rung in policies] == ["exact", "tables", "coarse"]
+    assert all(len(text) <= creds.MAX_SESSION_POLICY_CHARS for text, _rung in policies)
+
+
+@pytest.mark.parametrize("root,table", [("a*/", "imu"), ("a?/", "imu"), ("a/", "im*"), ("", "imu")])
+def test_an_asset_catalog_grant_refuses_wildcards(root, table):
+    with pytest.raises(creds.ScopedCredentialsUnavailable):
+        creds.asset_catalog_grant("b", root, table)
 
 
 @pytest.mark.parametrize("runtime,seconds", [(30, 900), (600, 900), (1800, 2100), (5000, 3600)])
@@ -221,19 +270,43 @@ def test_an_in_place_location_outside_the_asset_fails_closed(world):
     assert world.rows("SLOT#") == [] and world.rows("QUERY#") == []
 
 
-def test_a_database_file_index_query_gets_the_catalog_folders_of_its_buckets(world):
+def listing_prefixes(policy):
+    return next(s for s in policy["Statement"] if s.get("Condition"))["Condition"]["StringLike"]["s3:prefix"]
+
+
+def test_a_database_file_index_query_over_two_assets_names_their_own_catalog_folders(world):
+    """P-3 (live): the database query named ``<bucket>/*/catalog/*``. Two assets fit the exact rung."""
     world.asset()
     world.asset("a2")
     response = world.run(a6())
     assert response["statusCode"] == 200, response["body"]
     policy = policy_of(world)
-    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/*/catalog/*"]
+    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/{A}/catalog/*", f"arn:aws:s3:::{BUCKET}/a2/catalog/*"]
+    assert listing_prefixes(policy) == [f"{A}/catalog/*", "a2/catalog/*"]
+    assert "/*/" not in json.dumps(policy)
     glue = next(s for s in policy["Statement"] if "glue:GetTable" in s["Action"])["Resource"]
     assert glue[-1].endswith("/file_index")
 
 
-def test_a_union_gets_the_table_folders_of_its_buckets(world):
+def test_a_union_over_two_assets_names_their_own_table_folders(world):
+    """P-3 (live): the union named ``<bucket>/*/catalog/tables/<table>/*``; two branches fit the exact rung."""
     for asset_id in ("r1", "r2"):
+        world.asset(asset_id)
+        world.table(asset_id, "imu", columns=SENSOR)
+    response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == 200, response["body"]
+    policy = policy_of(world)
+    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/r1/catalog/tables/imu/*",
+                                        f"arn:aws:s3:::{BUCKET}/r2/catalog/tables/imu/*"]
+    assert listing_prefixes(policy) == ["r1/catalog/tables/imu/*", "r2/catalog/tables/imu/*"]
+    assert "/*/" not in json.dumps(policy)
+    glue = next(s for s in policy["Statement"] if "glue:GetTable" in s["Action"])["Resource"]
+    assert sum(1 for r in glue if r.endswith("_imu")) == 2 and not any("a_*_" in r for r in glue)
+
+
+def test_a_union_too_large_for_the_exact_rung_names_its_branch_tables_on_the_bucket_wildcard(world):
+    names = [f"recording-{i:02d}" for i in range(creds.EXACT_DATABASE_ASSETS + 1)]
+    for asset_id in names:
         world.asset(asset_id)
         world.table(asset_id, "imu", columns=SENSOR)
     response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
@@ -241,7 +314,90 @@ def test_a_union_gets_the_table_folders_of_its_buckets(world):
     policy = policy_of(world)
     assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
     glue = next(s for s in policy["Statement"] if "glue:GetTable" in s["Action"])["Resource"]
-    assert sum(1 for r in glue if r.endswith("_imu")) == 2
+    assert sum(1 for r in glue if r.endswith("_imu")) == len(names) and not any("a_*_" in r for r in glue)
+
+
+def test_assets_whose_prefixes_do_not_fit_fall_to_the_bucket_wildcard(world):
+    for asset_id in [f"recording-{'x' * 120}-{i}" for i in range(creds.EXACT_DATABASE_ASSETS)]:
+        world.asset(asset_id)
+        world.table(asset_id, "imu", columns=SENSOR)
+    response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == 200, response["body"]
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+
+
+def test_the_exact_database_assets_bound_decides_when_rows_are_read(world, monkeypatch):
+    """EXACT_DATABASE_ASSETS is read at call time: with 1, a union over two assets reads no rows for the exact rung."""
+    for asset_id in ("r1", "r2"):
+        world.asset(asset_id)
+        world.table(asset_id, "imu", columns=SENSOR)
+    monkeypatch.setattr(creds, "EXACT_DATABASE_ASSETS", 1)
+    response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == 200, response["body"]
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+
+
+def test_an_asset_query_never_has_a_wildcard_asset_segment(world):
+    world.asset()
+    world.table(A, "imu", columns=SENSOR)
+    response = world.run(a4({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == 200, response["body"]
+    policy = policy_of(world)
+    assert listing_prefixes(policy) == [f"{A}/catalog/*"]
+    assert "/*/" not in json.dumps(policy)
+
+
+def test_an_asset_query_has_no_wider_rung_to_fall_to():
+    """The asset grant is the same on every rung, so no rung of an asset query holds a wildcard asset segment."""
+    exact = [creds.S3Grant("b", "a1/catalog/")]
+    policies = creds.ladder_policies(exact=exact, coarse=exact, exact_tables=["t"], coarse_tables=["t"], **FIXED)
+    assert [rung for _text, rung in policies] == ["exact"]
+
+
+PACKED = ClientError({"Error": {"Code": "PackedPolicyTooLarge", "Message": "m"}}, "AssumeRole")
+
+
+class RefusingSts(FakeSts):
+    """Refuses the first ``refusals`` policies for their packed size, then answers."""
+
+    def __init__(self, refusals):
+        super().__init__()
+        self.refusals = refusals
+
+    def assume_role(self, **kwargs):
+        self.calls.append(kwargs)
+        if len(self.calls) <= self.refusals:
+            raise PACKED
+        return {"Credentials": {"AccessKeyId": "AK", "SecretAccessKey": "SK", "SessionToken": "ST"}}
+
+
+def test_a_packed_size_refusal_is_its_own_error():
+    with pytest.raises(creds.SessionPolicyTooLarge):
+        creds.assume_scoped(FakeSts(PACKED), role_arn=ROLE_ARN, policy="{}", query_id="q", duration_seconds=900)
+
+
+def test_a_packed_size_refusal_moves_to_the_next_rung(world, monkeypatch):
+    for asset_id in ("r1", "r2"):
+        world.asset(asset_id)
+        world.table(asset_id, "imu", columns=SENSOR)
+    sts = RefusingSts(1)
+    monkeypatch.setattr(svc, "sts_client", sts)
+    response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == 200, response["body"]
+    first, second = (json.loads(call["Policy"]) for call in sts.calls)
+    assert object_resources(first)[0].endswith("/r1/catalog/tables/imu/*")
+    assert object_resources(second) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+
+
+def test_a_packed_size_refusal_of_every_rung_fails_closed(world, monkeypatch):
+    world.asset()
+    world.table(A, "imu", columns=SENSOR)
+    sts = RefusingSts(10)
+    monkeypatch.setattr(svc, "sts_client", sts)
+    response = world.run(a4({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == UNAVAILABLE_STATUS
+    assert len(sts.calls) == 1  # an asset query has one rung, so it is not retried wider
+    assert world.athena.started == [] and world.rows("SLOT#") == [] and world.rows("QUERY#") == []
 
 
 @pytest.mark.parametrize("error", [ClientError({"Error": {"Code": "AccessDenied", "Message": "m"}}, "AssumeRole"),

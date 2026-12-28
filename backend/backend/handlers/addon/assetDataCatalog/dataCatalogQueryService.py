@@ -1180,6 +1180,44 @@ def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedT
     return _Grants(exact, exact, (table.glue_table,), (table.glue_table,))
 
 
+def _exact_database_grants(database_id: str, asset_ids: Sequence[str],
+                           table: Optional[str]) -> Tuple[creds.S3Grant, ...]:
+    """The exact rung of a database query: each asset's own prefix (``<root>catalog/``, or
+    ``<root>catalog/tables/<table>/`` for a union), read only for a scope of at most ``EXACT_DATABASE_ASSETS`` assets
+    (one batch read of the asset rows, one registration read per bucket). Empty (the caller then uses a fallback
+    rung) for a larger scope, or when an asset's row or root cannot give an exact prefix. A read that fails is a 503."""
+    ids = list(dict.fromkeys(asset_ids))
+    if not ids or len(ids) > creds.EXACT_DATABASE_ASSETS:
+        return ()
+    try:
+        rows, unresolved = batch_get_items(dynamodb, _ASSET_TABLE_NAME,
+                                           [{"databaseId": database_id, "assetId": asset_id} for asset_id in ids])
+    except _AWS_ERRORS as error:
+        logger.warning("The asset rows of the session scope could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+    if unresolved:
+        raise UpstreamUnavailable("asset")
+    by_id = {row.get("assetId"): row for row in rows if isinstance(row, dict)}
+    details_of: Dict[str, Dict[str, Any]] = {}
+    grants: List[creds.S3Grant] = []
+    for asset_id in ids:
+        row = by_id.get(asset_id)
+        bucket_id = (row or {}).get("bucketId")
+        if not isinstance(bucket_id, str) or not bucket_id:
+            return ()
+        if bucket_id not in details_of:
+            try:
+                details_of[bucket_id] = _bucket_details_of(row)
+            except (VAMSGeneralErrorResponse, BucketNotConnectedError) as error:
+                raise UpstreamUnavailable("bucket") from error  # as ``_bucket_names`` answers it
+        details = details_of[bucket_id]
+        try:
+            grants.append(creds.asset_catalog_grant(details["bucketName"], asset_root_key(row, details), table))
+        except (creds.ScopedCredentialsUnavailable, KeyError, TypeError):
+            return ()  # a root that cannot be granted exactly is left to the per-bucket rung
+    return tuple(grants)
+
+
 def _bucket_names(bucket_ids: Sequence[str]) -> List[str]:
     """The bucket names of the scope's bucket registrations (one key query each; a handful per database). A read
     that fails, or a registration without a name, is a 503 (never a policy without the bucket)."""
@@ -1216,15 +1254,25 @@ def _scoped_athena(grants: Optional[_Grants], query_id: str, deadline: _Deadline
         results_location = creds.s3_location(os.environ.get("DATA_CATALOG_QUERY_RESULTS_LOCATION", ""))
         if results_location is None or not region:
             raise creds.ScopedCredentialsUnavailable("no results location")
-        policy, rung = creds.ladder_policy(
+        policies = creds.ladder_policies(
             exact=grants.exact, coarse=grants.coarse, exact_tables=grants.exact_tables,
             coarse_tables=grants.coarse_tables, partition=partition, region=region, account=account,
             workgroup=_env("ASSET_DATA_CATALOG_WORKGROUP"), glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"),
             results=results_location, kms_key_arn=os.environ.get("DATA_CATALOG_QUERY_KMS_KEY_ARN") or None)
-        deadline.check()
         started = time.perf_counter()
-        session = creds.assume_scoped(sts_client, role_arn=role_arn, policy=policy, query_id=query_id,
-                                      duration_seconds=creds.session_seconds(MAX_QUERY_RUNTIME_SECONDS))
+        session = None
+        for index, (policy, rung) in enumerate(policies):
+            deadline.check()
+            try:
+                session = creds.assume_scoped(sts_client, role_arn=role_arn, policy=policy, query_id=query_id,
+                                              duration_seconds=creds.session_seconds(MAX_QUERY_RUNTIME_SECONDS))
+                break
+            except creds.SessionPolicyTooLarge:
+                # Over the packed-size limit, which the text length cannot predict: the next rung is smaller.
+                if index == len(policies) - 1:
+                    raise
+                logger.info("The session policy was over the packed size; trying the next rung",
+                            extra={"queryId": query_id, "rung": rung})
         logger.info("A scoped query session was created", extra={
             "queryId": query_id, "rung": rung, "policyChars": len(policy),
             "assumeMs": round((time.perf_counter() - started) * 1000, 1)})
@@ -1551,9 +1599,11 @@ def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     warnings = _dedupe(warnings + list(scope_result.warnings) + list(plan.warnings) + list(compiled.warnings))
     grants = None
     if SCOPED_CREDENTIALS_ON:
+        branches = tuple(plan.table.union or ())
         coarse = tuple(creds.coarse_catalog_grants(_bucket_names(scope_result.bucket_ids), request.table))
-        branch_tables = tuple(branch.glue_table for branch in plan.table.union or ())
-        grants = _Grants(coarse, coarse, branch_tables, (f"a_*_{request.table}",))
+        exact = _exact_database_grants(database_id, [branch.asset_id for branch in branches], request.table)
+        branch_tables = tuple(branch.glue_table for branch in branches)
+        grants = _Grants(exact, coarse, branch_tables, (f"a_*_{request.table}",))
     return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
                    scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
                    deadline=deadline, audit=audit, record_extra=extra, response_extra=counts, grants=grants)
@@ -1586,7 +1636,8 @@ def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any
     grants = None
     if SCOPED_CREDENTIALS_ON:
         coarse = tuple(creds.coarse_catalog_grants(_bucket_names(scope_result.bucket_ids)))
-        grants = _Grants(coarse, coarse, (FILE_INDEX_TABLE,), (FILE_INDEX_TABLE,))
+        exact = _exact_database_grants(database_id, scope_result.asset_ids, None)
+        grants = _Grants(exact, coarse, (FILE_INDEX_TABLE,), (FILE_INDEX_TABLE,))
     return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
                    scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
                    deadline=deadline, audit=audit, grants=grants)

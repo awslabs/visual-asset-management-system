@@ -18,6 +18,7 @@ pytestmark = pytest.mark.unit
 REVIEWED = {
     "MAX_SESSION_POLICY_CHARS": 2048,
     "EXACT_PREFIX_LIMIT": 16,
+    "EXACT_DATABASE_ASSETS": 4,
     "MIN_SESSION_SECONDS": 900,
     "MAX_CHAINED_SESSION_SECONDS": 3600,
     "SESSION_MARGIN_SECONDS": 300,
@@ -58,7 +59,7 @@ def test_the_exact_prefix_limit_moves_the_ladder(monkeypatch):
     monkeypatch.setattr(creds, "EXACT_PREFIX_LIMIT", 4)
     assert creds.ladder_policy(**kwargs)[1] == "exact"
     monkeypatch.setattr(creds, "EXACT_PREFIX_LIMIT", 3)
-    assert creds.ladder_policy(**kwargs)[1] == "coarse"
+    assert creds.ladder_policy(**kwargs)[1] == "tables"  # the per-bucket wildcard, the tables still named
 
 
 def test_the_size_limit_is_the_refusal_point(monkeypatch):
