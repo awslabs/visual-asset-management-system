@@ -409,3 +409,18 @@ def test_the_docs_page_lists_every_tool_with_its_tier(tools):
     # Control: a page missing one tool name fails the same check.
     with pytest.raises(AssertionError):
         _check_docs_page(text.replace("| `cancel_data_catalog_query`", "| `cancel_other`"), tools)
+
+
+def test_the_query_tools_describe_the_time_bucket():
+    """#3182: an agent must learn the bucket projection's shape and that it is not put in groupBy; the database
+    tool points at the asset tool's nodes, so it learns the same."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    asset = source[source.index("def query_asset_data_catalog"):source.index("def query_database_data_catalog")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", asset).split())
+    for phrase in ('{kind: "bucket", ref, width | unit, as}', "integer column's own unit",
+                   "second|minute|hour|day", "never in groupBy", "aggregate mode, at most one"):
+        assert phrase in flat, phrase
+    database = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
+    assert "with the nodes of query_asset_data_catalog" in " ".join(database.split())

@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **MCP** The `query_asset_data_catalog` tool description names the `bucket` projection (a width for an integer time column, a unit for a timestamp column, never in `groupBy`), which `query_database_data_catalog` takes too. ([#3182](https://github.com/awslabs/visual-asset-management-system/issues/3182))
 -   **Asset Data Catalog** Queries can bucket rows by time: a `bucket` projection returns the start of each time bucket (a width in the column's unit for an integer time column, or second, minute, hour or day for a timestamp), so minimum, maximum and average per bucket come from the server. ([#3182](https://github.com/awslabs/visual-asset-management-system/issues/3182))
 -   **Asset Data Catalog** A database query can name one table (for example `imu`) and read it across every readable asset that holds it, for producers that create one asset per recording; rows carry `asset_id` and `asset_name`, columns are merged by name, assets with a clashing column type or outside a time range are left out and counted. ([#3181](https://github.com/awslabs/visual-asset-management-system/issues/3181))
 -   **Asset Data Catalog** The Data Catalog tab, the status route, the CLI status command and the MCP status tool now say when data files sit directly at the asset root and so form no table, and tell you to move them into a sub-folder. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
