@@ -21,16 +21,14 @@ const topLevel = (table: DataCatalogSchemaTable | undefined): ColumnPath[] =>
     columnPaths(table).filter((entry) => !entry.ref.field && !entry.ref.mapKey);
 
 /**
- * The columns a time axis can use: timestamps and dates, and integer columns (nanoseconds, or
- * another epoch unit, since robotics tables store time as a bigint).
+ * The columns a time axis can use: timestamps, and integer columns (nanoseconds, or another epoch
+ * unit, since robotics tables store time as a bigint). The bucket projection takes no date column.
  */
 export function timeAxisColumns(table: DataCatalogSchemaTable | undefined): ColumnPath[] {
     return topLevel(table).filter(
         (entry) =>
             entry.type.kind === "primitive" &&
-            (entry.type.name === "timestamp" ||
-                entry.type.name === "date" ||
-                INTEGER_NAMES.has(entry.type.name))
+            (entry.type.name === "timestamp" || INTEGER_NAMES.has(entry.type.name))
     );
 }
 
@@ -43,8 +41,8 @@ export function defaultTimeAxisColumn(columns: ColumnPath[]): string {
     return (stamp ?? columns[0])?.path ?? "";
 }
 
-export const isDateColumn = (column: ColumnPath | undefined): boolean =>
-    column?.type.kind === "primitive" && column.type.name === "date";
+export const isTimestampColumn = (column: ColumnPath | undefined): boolean =>
+    column?.type.kind === "primitive" && column.type.name === "timestamp";
 
 /** Numeric columns other than the time column. */
 export function valueColumns(

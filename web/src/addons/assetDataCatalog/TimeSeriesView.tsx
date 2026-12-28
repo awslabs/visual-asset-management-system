@@ -21,15 +21,18 @@ import {
     type DataCatalogSchemaTable,
 } from "./api/assetDataCatalogAPIService";
 import {
-    BUCKET_LADDER_MS,
     BUCKET_ROW_CEILING,
-    bucketFromMs,
+    BUCKETS_OVER_LIMIT_WARNING,
     bucketLabel,
-    bucketMs,
     bucketTooFine,
+    guessIntegerUnit,
+    requestedWidthMs,
+    widthChoicesMs,
     buildTimeSeriesRequest,
     chooseBucketMs,
     type BucketAggregate,
+    type IntegerTimeUnit,
+    type TimeAxis,
     type SeriesLayout,
 } from "./bucketAdapter";
 import {
@@ -42,7 +45,7 @@ import TimeSeriesPlot, { type PlotHandle } from "./TimeSeriesPlot";
 import {
     defaultTimeAxisColumn,
     groupColumns,
-    isDateColumn,
+    isTimestampColumn,
     timeAxisColumns,
     valueColumns,
 } from "./timeSeriesColumns";
@@ -75,6 +78,13 @@ const RANGES = [
 ];
 
 const opt = (value: string, label: string) => ({ value, label });
+
+const INTEGER_UNIT_LABELS: Record<IntegerTimeUnit, string> = {
+    ns: "Nanoseconds since 1970",
+    us: "Microseconds since 1970",
+    ms: "Milliseconds since 1970",
+    s: "Seconds since 1970",
+};
 
 type Raw = { columns: { name: string; type: string }[]; rows: unknown[][] };
 
@@ -149,6 +159,10 @@ export default function TimeSeriesView({
     const [band, setBand] = useState(true);
     const [rangeId, setRangeId] = useState("24h");
     const [bucketChoice, setBucketChoice] = useState("auto");
+    // How an integer time column counts: a guess from its name, which the user can change.
+    const [integerUnit, setIntegerUnit] = useState<IntegerTimeUnit>(() =>
+        guessIntegerUnit(defaultTimeAxisColumn(timeChoices))
+    );
     const [view, setView] = useState<{ from: number; to: number } | null>(null);
     const [model, setModel] = useState<SeriesModel | undefined>();
     const [visible, setVisible] = useState<string[]>([]);
@@ -194,6 +208,9 @@ export default function TimeSeriesView({
     }, [table]);
 
     const timeColumn = timeChoices.find((c) => c.path === timePath);
+    const axis: TimeAxis = isTimestampColumn(timeColumn)
+        ? { kind: "timestamp" }
+        : { kind: "integer", unit: integerUnit };
     const aggregates = useMemo<BucketAggregate[]>(
         () => (band ? ["avg", "min", "max"] : ["avg"]),
         [band]
@@ -212,41 +229,45 @@ export default function TimeSeriesView({
     );
     const active = state.phase === "starting" || state.phase === "running";
 
+    /** The real bucket width in milliseconds for a range (a timestamp column rounds up to a unit). */
     const chosenBucket = useCallback(
         (range: { from: number; to: number }) => {
             const lines = Math.max(1, valuePaths.length) * (groupPath ? MAX_VISIBLE_SERIES : 1);
-            if (bucketChoice === "auto")
-                return bucketFromMs(chooseBucketMs(range.to - range.from, lines));
-            return bucketFromMs(Number(bucketChoice));
+            const wanted =
+                bucketChoice === "auto"
+                    ? chooseBucketMs(range.to - range.from, lines, axis)
+                    : Number(bucketChoice);
+            return requestedWidthMs({ axis, widthMs: wanted });
         },
-        [bucketChoice, valuePaths.length, groupPath]
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [bucketChoice, valuePaths.length, groupPath, axis.kind, integerUnit]
     );
 
     const run = useCallback(
         (range: { from: number; to: number }) => {
             if (!timeColumn || valuePaths.length === 0) return;
-            const bucket = chosenBucket(range);
+            const widthMs = chosenBucket(range);
             const { request, layout } = buildTimeSeriesRequest({
                 table: table.table,
                 timeRef: timeColumn.ref,
-                timeIsDate: isDateColumn(timeColumn),
+                axis,
                 values: valuePaths.map((path) => ({ ref: { column: path }, path })),
                 aggregates,
                 groupRef: groupPath ? { column: groupPath } : undefined,
                 fromMs: range.from,
                 toMs: range.to,
-                bucket,
+                widthMs,
             });
             const final = transformRequest ? transformRequest(request) : request;
             const signature = JSON.stringify(final, (_, v) =>
                 typeof v === "bigint" ? v.toString() : v
             );
-            pending.current = { layout, bucketSeconds: bucketMs(bucket) / 1000, signature };
+            pending.current = { layout, bucketSeconds: widthMs / 1000, signature };
             setReadError(undefined);
             const cached = cache.current.get(signature);
             if (cached) {
                 readFor.current = signature;
-                const next = buildSeriesModel(cached, layout, bucketMs(bucket) / 1000);
+                const next = buildSeriesModel(cached, layout, widthMs / 1000);
                 setModel(next);
                 if (next) setVisible((current) => keepOrDefault(current, next));
                 return;
@@ -254,7 +275,17 @@ export default function TimeSeriesView({
             start(final);
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [timeColumn, valuePaths, aggregates, groupPath, table.table, chosenBucket, transformRequest]
+        [
+            timeColumn,
+            valuePaths,
+            aggregates,
+            groupPath,
+            table.table,
+            chosenBucket,
+            transformRequest,
+            axis.kind,
+            integerUnit,
+        ]
     );
 
     // A finished query: read its rows once and build the lines.
@@ -284,7 +315,10 @@ export default function TimeSeriesView({
                 setReadError("The result does not hold the time buckets that were asked for.");
                 return;
             }
-            setTruncated(state.warnings.includes("truncated:rows"));
+            setTruncated(
+                state.warnings.includes("truncated:rows") ||
+                    state.warnings.includes(BUCKETS_OVER_LIMIT_WARNING)
+            );
             setModel(next);
             setVisible((current) => keepOrDefault(current, next));
             setAnnounce(
@@ -365,7 +399,7 @@ export default function TimeSeriesView({
     const finePlot =
         view &&
         bucketChoice !== "auto" &&
-        bucketTooFine(view.to - view.from, bucketFromMs(Number(bucketChoice)), valuePaths.length);
+        bucketTooFine(view.to - view.from, Number(bucketChoice), valuePaths.length);
 
     const exportCsv = () => {
         if (!model) return;
@@ -408,11 +442,28 @@ export default function TimeSeriesView({
                         onChange={({ detail }) => {
                             const path = detail.selectedOption.value as string;
                             setTimePath(path);
+                            setIntegerUnit(guessIntegerUnit(path));
+                            setBucketChoice("auto");
                             setValuePaths((current) => current.filter((p) => p !== path));
                         }}
                         ariaLabel="Time column"
                     />
                 </FormField>
+                {axis.kind === "integer" && (
+                    <FormField label="Time unit" description="How the column counts time">
+                        <Select
+                            selectedOption={opt(integerUnit, INTEGER_UNIT_LABELS[integerUnit])}
+                            options={(Object.keys(INTEGER_UNIT_LABELS) as IntegerTimeUnit[]).map(
+                                (u) => opt(u, INTEGER_UNIT_LABELS[u])
+                            )}
+                            onChange={({ detail }) => {
+                                setIntegerUnit(detail.selectedOption.value as IntegerTimeUnit);
+                                setBucketChoice("auto");
+                            }}
+                            ariaLabel="Time unit"
+                        />
+                    </FormField>
+                )}
                 <FormField label="Value columns" description={`Up to ${MAX_VALUE_COLUMNS}`}>
                     <Multiselect
                         selectedOptions={valuePaths.map((p) => opt(p, p))}
@@ -459,13 +510,11 @@ export default function TimeSeriesView({
                         selectedOption={
                             bucketChoice === "auto"
                                 ? opt("auto", "Automatic")
-                                : opt(bucketChoice, bucketLabel(bucketFromMs(Number(bucketChoice))))
+                                : opt(bucketChoice, bucketLabel(Number(bucketChoice)))
                         }
                         options={[
                             opt("auto", "Automatic"),
-                            ...BUCKET_LADDER_MS.map((ms) =>
-                                opt(String(ms), bucketLabel(bucketFromMs(ms)))
-                            ),
+                            ...widthChoicesMs(axis).map((ms) => opt(String(ms), bucketLabel(ms))),
                         ]}
                         onChange={({ detail }) =>
                             setBucketChoice(detail.selectedOption.value as string)

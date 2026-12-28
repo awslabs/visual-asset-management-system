@@ -14,6 +14,7 @@ import {
 } from "./timeSeriesModel";
 
 const layout: SeriesLayout = {
+    axis: { kind: "timestamp" },
     bucketAlias: BUCKET_ALIAS,
     groupAlias: "series_group",
     values: [{ path: "ax", aliases: { avg: "v0_avg", min: "v0_min", max: "v0_max" } }],
@@ -75,7 +76,7 @@ describe("buildSeriesModel", () => {
                 columns: [{ name: BUCKET_ALIAS, type: "bigint" }, ...columns.slice(1)],
                 rows: [["1730000000000000000", "a", 1, 1, 1]],
             },
-            layout,
+            { ...layout, axis: { kind: "integer", unit: "ns" } },
             1
         )!;
         expect(model.x[0]).toBe(1730000000);
