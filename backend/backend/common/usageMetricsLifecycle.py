@@ -11,6 +11,9 @@ A file's usage row (`pk = A#<db>#<asset>`, `sk = F#<path>`) follows the file:
   * archive: the row is kept and flagged `archived`, so `GET .../metrics/files` leaves it out;
     unarchive sets the flag false and the counters are back unchanged.
   * permanent delete: the row is removed. Asset and database totals are history and do not change.
+  * a file written again at an archived path (upload, copy, move, revert, bucket sync): the bucket sync
+    queues a `revive` message for every created object and the aggregator clears the flag of the row at
+    that exact path (`apply_revive`), so the live file shows again. Same `archAt` guard as above.
 
 One file operation is done in the request. A folder-wide operation (archive, unarchive or permanent
 delete of a prefix) does the first rows in the request (`INLINE_ROWS`, `INLINE_SECONDS`) and hands the
@@ -37,11 +40,13 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from common.usageMetrics import _get_client_and_queue, file_key, usage_metrics_enabled
+from common.s3MetadataKeys import normalize_history_file_path
 from common.usageMetricsRead import metrics_table
 from customLogging.logger import safeLogger
 from models.usageMetrics import (
     FILE_OP_ARCHIVE,
     FILE_OP_DELETE,
+    FILE_OP_REVIVE,
     FILE_OP_UNARCHIVE,
     MESSAGE_VERSION,
     format_event_time,
@@ -82,16 +87,23 @@ def _now() -> str:
     return format_event_time(datetime.now(timezone.utc))
 
 
-def _flag_row(table, pk: str, sk: str, archived: bool, at: str) -> bool:
+def _flag_row(table, pk: str, sk: str, archived: bool, at: str, only_if_archived: bool = False) -> bool:
     """Set the archive flag and its time on an existing row, unless a newer archive or unarchive already
-    wrote its time. Returns True when the row changed."""
+    wrote its time. With `only_if_archived` the row must currently be flagged (a file written at a path
+    clears a flag and leaves a row that was never flagged alone). Returns True when the row changed."""
+    condition = (f"attribute_exists(pk) AND (attribute_not_exists({ARCHIVED_AT_ATTRIBUTE}) "
+                 f"OR {ARCHIVED_AT_ATTRIBUTE} <= :t)")
+    if only_if_archived:
+        condition += f" AND {ARCHIVED_ATTRIBUTE} = :true"
+    values = {":a": archived, ":t": at}
+    if only_if_archived:
+        values[":true"] = True
     try:
         table.update_item(
             Key={"pk": pk, "sk": sk},
             UpdateExpression=f"SET {ARCHIVED_ATTRIBUTE} = :a, {ARCHIVED_AT_ATTRIBUTE} = :t",
-            ConditionExpression=(f"attribute_exists(pk) AND (attribute_not_exists({ARCHIVED_AT_ATTRIBUTE}) "
-                                 f"OR {ARCHIVED_AT_ATTRIBUTE} <= :t)"),
-            ExpressionAttributeValues={":a": archived, ":t": at})
+            ConditionExpression=condition,
+            ExpressionAttributeValues=values)
         return True
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
@@ -99,10 +111,46 @@ def _flag_row(table, pk: str, sk: str, archived: bool, at: str) -> bool:
         return False
 
 
+def _move_row_once(table, old_key: dict, new_key: dict) -> bool:
+    """One attempt to move a row: read it, then write the copy at the new key and delete the old key in ONE
+    transaction whose delete is conditional on every attribute still having the value read. A counter
+    event applied between the read and the write fails the condition (TransactionCanceled) and the caller
+    reads again, so no counter is lost and no partial row is left at the old path by this step. Returns
+    False when there is no row to move."""
+    item = table.get_item(Key=old_key, ConsistentRead=True).get("Item")
+    if not item:
+        return False
+    names, values, clauses = {}, {}, ["attribute_exists(pk)"]
+    for index, (attribute, value) in enumerate(item.items()):
+        if attribute in ("pk", "sk"):
+            continue
+        names[f"#n{index}"] = attribute
+        values[f":v{index}"] = value
+        clauses.append(f"#n{index} = :v{index}")
+    moved = dict(item)
+    moved["pk"], moved["sk"] = new_key["pk"], new_key["sk"]
+    delete = {"TableName": table.name, "Key": old_key, "ConditionExpression": " AND ".join(clauses)}
+    if names:
+        delete["ExpressionAttributeNames"] = names
+        delete["ExpressionAttributeValues"] = values
+    table.meta.client.transact_write_items(TransactItems=[
+        {"Put": {"TableName": table.name, "Item": moved}},
+        {"Delete": delete},
+    ])
+    return True
+
+
+MOVE_ATTEMPTS = 4
+
+
 def rekey_file_rows(database_id: str, asset_id: str, moves: Iterable[Tuple[str, str]]) -> int:
     """Move each file's usage row from its old path to its new one, attributes unchanged. A file with
     no row is skipped. A row already at the new path is an orphan (the destination did not exist) and
-    is replaced. Returns the number of rows moved; never raises."""
+    is replaced. Each move is one DynamoDB transaction (put the copy, delete the old row only if it is
+    unchanged since it was read), repeated up to `MOVE_ATTEMPTS` times when a counter event changed the
+    row in between. What a transaction cannot cover: a counter event that is still in the queue for the
+    old path when the move is applied creates a partial row there afterwards (the `orphan-file-rows`
+    reconcile step removes it). Returns the number of rows moved; never raises."""
     moved = 0
     try:
         table = metrics_table()
@@ -115,14 +163,14 @@ def rekey_file_rows(database_id: str, asset_id: str, moves: Iterable[Tuple[str, 
             new_pk, new_sk = file_key(database_id, asset_id, destination)
             if old_sk == new_sk:
                 continue
-            item = table.get_item(Key={"pk": old_pk, "sk": old_sk}).get("Item")
-            if not item:
-                continue
-            item = dict(item)
-            item["pk"], item["sk"] = new_pk, new_sk
-            table.put_item(Item=item)
-            table.delete_item(Key={"pk": old_pk, "sk": old_sk})
-            moved += 1
+            for _ in range(MOVE_ATTEMPTS):
+                try:
+                    if _move_row_once(table, {"pk": old_pk, "sk": old_sk}, {"pk": new_pk, "sk": new_sk}):
+                        moved += 1
+                    break
+                except ClientError as error:
+                    if error.response.get("Error", {}).get("Code") != "TransactionCanceledException":
+                        raise
         except Exception as error:
             logger.warning(f"A usage metrics row was not moved ({type(error).__name__})")
     return moved
@@ -172,6 +220,28 @@ def set_archived(database_id: str, asset_id: str, file_paths: Iterable[str], arc
         except Exception as error:
             logger.warning(f"A usage metrics row was not flagged ({type(error).__name__})")
     return changed
+
+
+def apply_revive(database_id: str, asset_id: str, path: str, at: str) -> bool:
+    """Clear the archive flag of the row at `path` (a file was written there at time `at`). A row never
+    flagged is left alone, and a newer archive or unarchive wins (`archAt` guard), so a late message
+    cannot undo a later archive. Raises on a failed write (the aggregator redelivers the message)."""
+    pk, sk = file_key(database_id, asset_id, path)
+    return _flag_row(metrics_table(), pk, sk, False, at, only_if_archived=True)
+
+
+def revive_file_row(database_id: str, asset_id: str, path: str, at: Optional[str] = None) -> bool:
+    """A file was created at `path` (any write path: the bucket sync calls this for every created object):
+    queue the clearing of the archive flag its row may still carry from an earlier archive of the same
+    path, so the live file shows again in `GET .../metrics/files`. One queue message per created object;
+    nothing is read or written here. No-op with the switch off. True when queued. Never raises."""
+    try:
+        if not usage_metrics_enabled() or not path or path.endswith("/"):
+            return False
+        return send_file_op(FILE_OP_REVIVE, database_id, asset_id, normalize_history_file_path(path), at or _now(), None)
+    except Exception as error:
+        logger.warning(f"A usage metrics revive was not queued ({type(error).__name__})")
+        return False
 
 
 def reset_database_row(database_id: str) -> bool:

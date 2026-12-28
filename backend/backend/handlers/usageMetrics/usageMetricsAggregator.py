@@ -63,7 +63,7 @@ from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
 from common.usageMetrics import asset_key, database_key, file_key
-from common.usageMetricsLifecycle import apply_prefix_page, send_file_op
+from common.usageMetricsLifecycle import apply_prefix_page, apply_revive, send_file_op
 from common.usageMetricsRegistry import (
     ENTITY_ASSET,
     ENTITY_DATABASE,
@@ -74,7 +74,7 @@ from common.usageMetricsRegistry import (
 from models.usageMetrics import FAVORITE_METRIC_ID, ROLLUP_VARIANT
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
-from models.usageMetrics import UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
+from models.usageMetrics import FILE_OP_REVIVE, UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.client("dynamodb", config=retry_config)
@@ -152,6 +152,9 @@ def process_file_ops(records, deadline: float) -> Set[str]:
             failed.add(record_id)
             continue
         try:
+            if op.op == FILE_OP_REVIVE:
+                apply_revive(op.databaseId, op.assetId, op.prefix, op.at)
+                continue
             cursor = apply_prefix_page(op.op, op.databaseId, op.assetId, op.prefix, op.at, op.cursor,
                                        None, deadline)
             if cursor is not None and not send_file_op(op.op, op.databaseId, op.assetId, op.prefix, op.at, cursor):
@@ -314,6 +317,30 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
             attempt += 1
 
 
+def _floor_at_zero(pk: str, sk: str, counters: Dict[str, int]) -> None:
+    """A counter that received a negative amount (the favorite roll-up of a removed favorite) is never left
+    below zero: a roll-up that reaches a row which does not hold the favorites it removes (a database
+    created again with a deleted one's id, whose old assets are removed later) would otherwise make the
+    total negative. The clamp is a conditional SET to zero, applied only to a counter that is below zero,
+    so a concurrent increment is never overwritten. Best effort: a failure is logged and the row is left
+    for the reconcile tool."""
+    for attribute, amount in counters.items():
+        if amount >= 0:
+            continue
+        try:
+            dynamodb.update_item(
+                TableName=usage_metrics_table_name,
+                Key={"pk": {"S": pk}, "sk": {"S": sk}},
+                UpdateExpression="SET #c = :zero",
+                ConditionExpression="#c < :zero",
+                ExpressionAttributeNames={"#c": attribute},
+                ExpressionAttributeValues={":zero": {"N": "0"}},
+            )
+        except Exception as error:
+            if not _is_condition_failure(error):
+                logger.warning(f"Usage metrics counter floor failed ({type(error).__name__})")
+
+
 def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int = 0) -> Dict[str, int]:
     """Write one key. The usual case is ONE `UpdateItem`: the counters' ADD and the last-actor SET
     together, guarded by "every last-time is absent or older". When that condition fails (a late
@@ -342,6 +369,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         else:
             _update_counters(pk, sk, entry.counters, extra_attempts)
         writes += 1
+        _floor_at_zero(pk, sk, entry.counters)
     for _metric_id, (when, user_id, at_attr, by_attr) in remaining_last.items():
         names = {"#at": at_attr}
         values = {":t": {"S": when}}
