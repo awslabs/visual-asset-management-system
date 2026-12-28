@@ -248,6 +248,20 @@ class TestAssetMetrics:
 
 
 @pytest.mark.unit
+class TestArchivedAsset:
+    """An archived asset has no live row (it moved to `<db>#deleted`): both metrics routes answer the same 404
+    as for a missing asset and read no counters; its rows stay and show again after unarchive."""
+
+    @pytest.mark.parametrize("path", [METRICS, FILES])
+    def test_an_archived_asset_answers_404_and_reads_no_counters(self, wired, path):
+        wired.asset = None
+        response, body = _call(wired, path)
+        assert response["statusCode"] == 404 and body == {"message": "Asset not found"}
+        wired.table.get_item.assert_not_called()
+        wired.table.query.assert_not_called()
+
+
+@pytest.mark.unit
 class TestFileMetrics:
     def _rows(self):
         return [
