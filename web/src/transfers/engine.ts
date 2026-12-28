@@ -577,9 +577,12 @@ export class TransferEngine {
 
     private filesMissingSource(item: TransferItem): TransferFile[] {
         const map = this.sources.get(item.id);
+        // Finishing without the failed files sends none of them, so they need no source.
+        const unneeded = item.skipFailed
+            ? ["done", "uploaded", "skipped", "failed"]
+            : ["done", "uploaded", "skipped"];
         return item.files.filter(
-            (file) =>
-                !["done", "uploaded", "skipped"].includes(file.state) && !map?.has(file.relativeKey)
+            (file) => !unneeded.includes(file.state) && !map?.has(file.relativeKey)
         );
     }
 
