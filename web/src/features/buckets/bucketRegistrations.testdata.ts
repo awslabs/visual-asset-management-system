@@ -125,7 +125,7 @@ export const accessPolicyOf = (bucketName: string, patch: Record<string, unknown
     bucketPolicySizeLimitBytes: 20480,
     bucketPolicyFits: true,
     bucketPolicySteps: [
-        `Read the bucket policy: aws s3api get-bucket-policy --bucket ${bucketName}`,
+        `Save the bucket policy as policy.json: aws s3api get-bucket-policy --bucket ${bucketName} --expected-bucket-owner 111122223333 --query Policy --output text > policy.json (NoSuchBucketPolicy means there is none).`,
     ],
     keyPolicyStatements: [],
     keyPolicySteps: [],
@@ -138,7 +138,9 @@ export const accessPolicyOf = (bucketName: string, patch: Record<string, unknown
             AllowedOrigins: ["https://web.example.com"],
             AllowedMethods: ["GET", "PUT", "HEAD"],
         },
-        steps: ["Add the rule below to the CORSRules list"],
+        steps: [
+            "Add the rule shown above to the CORSRules list of cors.json and keep the rules it already holds.",
+        ],
     },
     notes: [],
     ...patch,

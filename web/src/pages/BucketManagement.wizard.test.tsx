@@ -224,7 +224,7 @@ describe("Register wizard", () => {
                 bucketPolicyFits: false,
                 bucketPolicySizeBytes: 21000,
                 keyPolicyStatements: [{ Sid: "VamsKeyRead0a1b2c3d", Action: "kms:Decrypt" }],
-                keyPolicySteps: ["Read the key policy"],
+                keyPolicySteps: ["Save the key policy as key-policy.json"],
             }),
         ]);
         const user = userEvent.setup();

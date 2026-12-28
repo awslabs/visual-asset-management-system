@@ -78,7 +78,7 @@ describe("Access policy notes", () => {
                 policy={
                     accessPolicyOf("photos", {
                         keyPolicyStatements: [statement],
-                        keyPolicySteps: ["Read the key policy"],
+                        keyPolicySteps: ["Save the key policy as key-policy.json"],
                     }) as unknown as BucketAccessPolicy
                 }
             />
@@ -237,10 +237,13 @@ describe("Access setup steps", () => {
         const steps = screen.getByTestId("bucket-policy-steps");
         const command = within(steps).getByTestId("step-command");
         expect(command.tagName).toBe("CODE");
-        expect(command).toHaveTextContent("aws s3api get-bucket-policy --bucket scans");
-        expect(steps).toHaveTextContent(
-            "Read the bucket policy: aws s3api get-bucket-policy --bucket scans"
+        expect(command).toHaveTextContent(
+            "aws s3api get-bucket-policy --bucket scans --expected-bucket-owner 111122223333 --query Policy --output text > policy.json"
         );
+        expect(steps).toHaveTextContent(
+            "Save the bucket policy as policy.json: aws s3api get-bucket-policy --bucket scans"
+        );
+        expect(steps).toHaveTextContent("(NoSuchBucketPolicy means there is none).");
         // A step without a command has no code element.
         expect(within(screen.getByTestId("cors-steps")).queryByTestId("step-command")).toBeNull();
     });

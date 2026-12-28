@@ -16,6 +16,7 @@ The policy, the key statements and the CORS rule are shown above the steps in th
 import json
 import re
 import shlex
+from pathlib import Path
 
 import jmespath
 import pytest
@@ -23,7 +24,13 @@ import pytest
 from backend.backend.common import bucketAccessPolicy as bap
 
 ACCOUNT = "111122223333"
-KEY = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+KMS_KEY_ID = "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+KEY = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/{KMS_KEY_ID}"
+ROW = {"bucketId": "22222222-2222-4222-8222-222222222222", "bucketName": "team-data",
+       "baseAssetsPrefix": "projects/", "bucketRegion": "us-east-1", "bucketKmsKeyArn": KEY}
+# The steps of this registration with the commands the web page sets as code, shared with the web suite
+# (web/src/features/buckets/bucketRegistrations.test.ts, `stepSegments`).
+STEPS_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bucketAccessPolicySteps.json"
 
 
 def _answer():
@@ -31,9 +38,7 @@ def _answer():
         partition="aws", account_id=ACCOUNT, stack_name="vams-core-example-us-east-1",
         validation_role_arn=f"arn:aws:iam::{ACCOUNT}:role/vams-validation",
         rules_role_arn=f"arn:aws:iam::{ACCOUNT}:role/vams-rules", web_origin="https://web.example.com")
-    row = {"bucketId": "22222222-2222-4222-8222-222222222222", "bucketName": "team-data",
-           "baseAssetsPrefix": "projects/", "bucketRegion": "us-east-1", "bucketKmsKeyArn": KEY}
-    return bap.generate_access_policy(row, deployment)
+    return bap.generate_access_policy(dict(ROW), deployment)
 
 
 def _command(step):
@@ -122,3 +127,26 @@ class TestTheStepsNameWhatIsShownAboveThem:
         assert "no policy yet: save the policy shown above as policy.json" in answer["bucketPolicySteps"][1]
         assert answer["keyPolicySteps"][1].startswith("Merge the statements shown above")
         assert answer["cors"]["steps"][1].startswith("Add the rule shown above")
+
+
+@pytest.mark.unit
+class TestTheSharedStepsFixtureIsTheBackendsText:
+    """The web suite reads its step texts from the shared fixture; a reworded step fails here first, so the
+    web page's command marking is always tested on the texts the API answers."""
+
+    def test_the_fixture_holds_every_step_of_the_answer_in_order(self):
+        fixture = json.loads(STEPS_FIXTURE.read_text(encoding="utf-8"))
+        registration = {key: value for key, value in fixture["registration"].items() if key != "accountId"}
+        assert registration == ROW and fixture["registration"]["accountId"] == ACCOUNT
+        answer = _answer()
+        answered = {"bucketPolicySteps": answer["bucketPolicySteps"], "keyPolicySteps": answer["keyPolicySteps"],
+                    "eventBridgeSteps": answer["eventBridge"]["steps"], "corsSteps": answer["cors"]["steps"]}
+        held = {name: [entry["step"] for entry in entries] for name, entries in fixture["groups"].items()}
+        assert held == answered, "Regenerate backend/tests/fixtures/bucketAccessPolicySteps.json from the steps"
+
+    def test_each_fixture_command_is_a_command_of_its_step(self):
+        fixture = json.loads(STEPS_FIXTURE.read_text(encoding="utf-8"))
+        entries = [entry for group in fixture["groups"].values() for entry in group]
+        assert sum(len(entry["commands"]) for entry in entries) >= 8
+        for entry in entries:
+            assert entry["commands"] == ([_command(entry["step"])] if "aws " in entry["step"] else []), entry

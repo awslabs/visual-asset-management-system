@@ -10,6 +10,8 @@
  * the register request body follow the API's fields.
  */
 
+import fs from "fs";
+import path from "path";
 import {
     allowedBucketRegions,
     BucketRegistration,
@@ -944,37 +946,32 @@ describe("edit request body", () => {
 });
 
 describe("stepSegments", () => {
-    const KEY = "arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-1111-4222-8333-444455556666";
-    // The step texts the API words (backend common/bucketAccessPolicy.py), filled in.
-    const STEPS: [string, string[]][] = [
-        [
-            "Read the bucket's current notification configuration: aws s3api get-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 > notification.json",
-            [
-                "aws s3api get-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 > notification.json",
-            ],
-        ],
-        [
-            "Write it back: aws s3api put-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 --notification-configuration file://notification.json. The call replaces the whole notification configuration, so a file without the existing entries removes them.",
-            [
-                "aws s3api put-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 --notification-configuration file://notification.json",
-            ],
-        ],
-        [
-            "Read the bucket's CORS rules: aws s3api get-bucket-cors --bucket team-data --expected-bucket-owner 111122223333 (NoSuchCORSConfiguration means there are none).",
-            ["aws s3api get-bucket-cors --bucket team-data --expected-bucket-owner 111122223333"],
-        ],
-        [
-            "Write it back: aws s3api put-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --policy file://policy.json",
-            [
-                "aws s3api put-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --policy file://policy.json",
-            ],
-        ],
-        [
-            `Read the key policy: aws kms get-key-policy --key-id ${KEY} --policy-name default --region us-east-1`,
-            [`aws kms get-key-policy --key-id ${KEY} --policy-name default --region us-east-1`],
-        ],
-        ["Add the rule below to the CORSRules list and keep the rules it already holds.", []],
-    ];
+    // The step texts the API answers (backend common/bucketAccessPolicy.py) for one registration, and the
+    // commands the page sets as code, from the fixture the backend suite holds to the API's texts
+    // (backend/tests/common/test_bucketAccessPolicy_steps.py).
+    const fixture: { groups: Record<string, { step: string; commands: string[] }[]> } = JSON.parse(
+        fs.readFileSync(
+            path.resolve(
+                __dirname,
+                "../../../../backend/tests/fixtures/bucketAccessPolicySteps.json"
+            ),
+            "utf8"
+        )
+    );
+    const STEPS: [string, string[]][] = Object.values(fixture.groups)
+        .flat()
+        .map((entry) => [entry.step, entry.commands]);
+
+    it("reads every step group of the answer", () => {
+        expect(Object.keys(fixture.groups).sort()).toEqual([
+            "bucketPolicySteps",
+            "corsSteps",
+            "eventBridgeSteps",
+            "keyPolicySteps",
+        ]);
+        expect(STEPS.filter(([, commands]) => commands.length === 0).length).toBeGreaterThan(0);
+        expect(STEPS.length).toBeGreaterThanOrEqual(12);
+    });
 
     it.each(STEPS)("sets the command of %s as code and keeps every word", (step, commands) => {
         const segments = stepSegments(step);
