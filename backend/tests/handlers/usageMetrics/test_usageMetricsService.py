@@ -227,15 +227,38 @@ class TestFileMetrics:
         _r, body = _call(wired, FILES)
         assert body["Items"][0]["metrics"]["dl"]["lastBy"] == "alice"
 
-    def test_rows_of_removed_files_stay_listed_as_history(self, wired):
-        """No file operation rewrites the counters, so a row can name a file that is gone; the handler
-        reads only the counters table (never the bucket), so it lists the row as recorded."""
+    def test_rows_without_a_file_are_listed_as_recorded(self, wired):
+        """The handler reads only the counters table (never the bucket): a row is listed as recorded. A
+        permanent delete removes its rows and a move re-keys them (common/usageMetricsLifecycle.py);
+        only a row from before that change can name a file that is gone, until the reconcile tool
+        removes it."""
         wired.table.query.return_value = {"Items": [
             {"pk": "A#db1#asset1", "sk": "F#/deleted/old.glb", "dlCount": 2}]}
         response, body = _call(wired, FILES)
         assert response["statusCode"] == 200
         assert [item["filePath"] for item in body["Items"]] == ["/deleted/old.glb"]
         assert body["Items"][0]["metrics"]["dl"]["count"] == 2
+
+    def test_rows_of_archived_files_are_left_out_and_the_page_is_refilled(self, wired):
+        archived = {"pk": "A#db1#asset1", "sk": "F#/old.glb", "dlCount": 9, "archived": True}
+        live = {"pk": "A#db1#asset1", "sk": "F#/live.glb", "dlCount": 1}
+        wired.table.query.side_effect = [
+            {"Items": [archived], "LastEvaluatedKey": {"pk": "A#db1#asset1", "sk": "F#/old.glb"}},
+            {"Items": [live]},
+        ]
+        response, body = _call(wired, FILES, {"maxItems": "1"})
+        assert response["statusCode"] == 200
+        assert [item["filePath"] for item in body["Items"]] == ["/live.glb"]
+        assert wired.table.query.call_count == 2
+        assert wired.table.query.call_args.kwargs["ExclusiveStartKey"]["sk"] == "F#/old.glb"
+
+    def test_a_page_of_only_archived_rows_still_carries_the_token_for_the_rest(self, wired):
+        archived = {"pk": "A#db1#asset1", "sk": "F#/old.glb", "archived": True}
+        wired.table.query.return_value = {
+            "Items": [archived], "LastEvaluatedKey": {"pk": "A#db1#asset1", "sk": "F#/old.glb"}}
+        _r, body = _call(wired, FILES, {"maxItems": "1"})
+        assert body["Items"] == [] and body["NextToken"]
+        assert wired.table.query.call_count == 5
 
     def test_a_failed_row_read_is_an_error_not_an_empty_page(self, wired):
         wired.table.query.side_effect = RuntimeError("table unavailable")

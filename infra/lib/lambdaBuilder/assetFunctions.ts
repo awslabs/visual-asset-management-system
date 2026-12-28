@@ -54,7 +54,11 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import { stateMachineLogs } from "../helper/stateMachineLogging";
-import { grantUsageMetricsProducer, grantUsageMetricsRead } from "./usageMetricsFunctions";
+import {
+    grantUsageMetricsFileRowWrite,
+    grantUsageMetricsProducer,
+    grantUsageMetricsRead,
+} from "./usageMetricsFunctions";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -317,6 +321,7 @@ export function buildAssetFiles(
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     grantUsageMetricsRead(fun, storageResources);
+    grantUsageMetricsFileRowWrite(fun, storageResources);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);

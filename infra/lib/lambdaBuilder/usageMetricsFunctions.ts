@@ -269,6 +269,25 @@ export function grantUsageMetricsRead(
 }
 
 /**
+ * Write access for the file operations that keep a file's usage row with the file (#3103): a move
+ * re-keys the row (`dynamodb:PutItem`, `DeleteItem`), a delete removes rows (`BatchWriteItem`), an
+ * archive or unarchive flags the row (`UpdateItem`). Only the asset files function gets it; it writes
+ * no counters.
+ */
+export function grantUsageMetricsFileRowWrite(
+    fun: lambda.Function,
+    storageResources: storageResources
+): void {
+    storageResources.dynamo.usageMetricsStorageTable.grant(
+        fun,
+        "dynamodb:PutItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:BatchWriteItem"
+    );
+}
+
+/**
  * The usage metrics read service (`GET .../metrics` and `.../metrics/files`): reads the asset row
  * for Tier 2 and the usage metrics table, and reads the paging token secret. It never writes.
  */
