@@ -216,3 +216,27 @@ export function buildUsageMetricsAggregatorFunction(
 
     return fun;
 }
+
+/**
+ * Makes one function a usage metrics producer (#3103): the switch it reads (`USAGE_METRICS_ENABLED`),
+ * the bound on file rows per action (`USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION`) and, with the switch
+ * on, `sqs:SendMessage` on the usage metrics queue (CDK adds the key grant when the queue uses the
+ * deployment key). Called only for the functions that record an event. With the switch off the
+ * function gets `USAGE_METRICS_ENABLED=false` and no queue grant, so it cannot send. The queue URL
+ * itself resolves from SSM like every resource name (`ResourceKeys.USAGE_METRICS_QUEUE`).
+ */
+export function grantUsageMetricsProducer(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config
+): void {
+    const settings = config.app.usageMetrics;
+    fun.addEnvironment("USAGE_METRICS_ENABLED", settings.enabled ? "true" : "false");
+    fun.addEnvironment(
+        "USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION",
+        String(settings.maxFileRowsPerAction)
+    );
+    if (settings.enabled) {
+        storageResources.sqs.usageMetricsQueue.grantSendMessages(fun);
+    }
+}

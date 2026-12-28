@@ -37,6 +37,7 @@ import { IAMArn } from "../../lib/helper/service-helper";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 import { recordLateCoreResourceName } from "../nestedStacks/resourceNames/lateCoreResourceNames";
 import * as Config from "../../config/config";
+import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import {
     ASSET_LOCATION_INDEX,
@@ -374,6 +375,7 @@ export function buildUploadFileFunction(
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 
@@ -631,6 +633,7 @@ export function buildSqsUploadFileLargeFunction(
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 
@@ -1288,6 +1291,7 @@ export function buildLargeObjectCopyEngine(
 
     const stateMachine = buildCopyStateMachine(scope, fun, storage, config);
     buildCopyStatusChangeRule(scope, fun, config, reconcileDlq);
+    grantUsageMetricsProducer(fun, storage, config);
     return { stateMachine, engineFunction: fun };
 }
 
