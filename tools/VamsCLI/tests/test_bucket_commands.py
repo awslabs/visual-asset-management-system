@@ -29,7 +29,7 @@ ROW = {
     "bucketRegion": "us-east-1", "bucketAccountId": None, "isAccelerated": False, "source": "runtime",
     "status": "pending", "assetLayout": "{databaseId}/{assetId}", "autoCreateAssets": True,
     "autoCreateDatabases": False, "defaultSyncDatabaseId": "scans", "tagSyncedObjects": True,
-    "description": "Site scans", "registeredAt": "2026-12-23T10:00:00+00:00", "activatedAt": None,
+    "bucketKmsKeyArn": None, "description": "Site scans", "registeredAt": "2026-12-23T10:00:00+00:00", "activatedAt": None,
     "adoptedAt": None, "retiredAt": None,
     "transitions": [{"at": "2026-12-23T10:00:00+00:00", "from": "none", "to": "runtime:pending", "by": "admin"}],
     "validation": None,
@@ -39,14 +39,15 @@ CHECKS_PASSED = [{"check": "ownerAndRegion", "result": "pass", "reason": None},
 CHECKS_FAILED = [{"check": "ownerAndRegion", "result": "pass", "reason": None},
                  {"check": "versioning", "result": "fail", "reason": "Versioning is not enabled"}]
 
-# The API's fixed reasons (backend handlers/buckets/bucketService.py).
-MSG_NOT_FOUND = "Bucket not found"
-MSG_ALREADY_REGISTERED = "This bucket and prefix are already registered"
-MSG_NOT_VALIDATED = ("Validate this registration and pass every check for its current settings (within "
-                     "the last 24 hours) before enabling it")
-MSG_DELETE_ACTIVE = "Disable this registration before deleting it"
-MSG_STATIC = "This bucket and prefix are defined in the deployment configuration and cannot be changed here"
-MSG_VALIDATION_RUNNING = "A validation of this registration is already running"
+# The API's fixed reasons, from the one copy the backend's tests hold to bucketService.py.
+from tests.bucket_refusals import (  # noqa: E402
+    MSG_ALREADY_REGISTERED,
+    MSG_DELETE_ACTIVE,
+    MSG_NOT_FOUND,
+    MSG_NOT_VALIDATED,
+    MSG_STATIC,
+    MSG_VALIDATION_RUNNING,
+)
 
 
 def _invoke(cli_runner, *args):
@@ -265,14 +266,14 @@ class TestLifecycleAgainstTheFakeApi:
         result = _invoke(cli_runner, *REGISTER)
         assert result.exit_code == 0, result.output
         bucket_id = next(iter(deployment.rows))
-        assert "Bucket registered" in result.output and "Status: pending" in result.output
+        assert "Bucket registered" in result.output and "Status: Pending" in result.output
         assert f"vamscli bucket validate -b {bucket_id} --wait" in result.output
 
         result = _invoke(cli_runner, "validate", "-b", bucket_id, "--wait")
         assert result.exit_code == 0, result.output
         assert "passed" in result.output
-        assert "✓ Owner and Region (ownerAndRegion): pass" in result.output
-        assert "! Access logging (accessLogging): warn - Server access logging is off" in result.output
+        assert "✓ Owner and Region (ownerAndRegion): Passed" in result.output
+        assert "! Access logging (accessLogging): Warning - Server access logging is off" in result.output
 
         result = _invoke(cli_runner, "enable", "-b", bucket_id)
         assert result.exit_code == 0
@@ -291,7 +292,8 @@ class TestLifecycleAgainstTheFakeApi:
 
         result = _invoke(cli_runner, "get", "-b", bucket_id)
         assert result.exit_code == 0, result.output
-        assert "Status: disconnected" in result.output and "Disconnected: 2026-12-23T11:00:00+00:00" in result.output
+        assert "Status: Disconnected" in result.output
+        assert "History: Registered on 2026-12-23, enabled on 2026-12-23, deleted on 2026-12-23" in result.output
         assert "Run ID:" in result.output
 
     def test_a_registration_never_enabled_is_removed(self, cli_runner, deployment):
@@ -387,14 +389,14 @@ class TestLifecycleAgainstTheFakeApi:
         result = _invoke(cli_runner, "validate", "-b", bucket_id, "--wait", "--json-output")
         assert result.exit_code == 1
         error = json.loads(result.stdout)
-        assert error["error"].endswith("failed: versioning")
+        assert error["error"].endswith("failed: Versioning")
         assert error["bucketId"] == bucket_id and error["state"] == "failed"
         assert error["checks"] == CHECKS_FAILED
 
         deployment.rows[bucket_id]["validation"] = None
         result = _invoke(cli_runner, "validate", "-b", bucket_id, "--wait")
         assert result.exit_code == 1
-        assert "✗ Versioning (versioning): fail - Versioning is not enabled" in result.output
+        assert "✗ Versioning (versioning): Failed - Versioning is not enabled" in result.output
         assert "Fix every failed check" in result.output
 
     def test_a_wait_that_runs_out_exits_1_and_names_the_run(self, cli_runner, deployment):
@@ -418,7 +420,7 @@ class TestLifecycleAgainstTheFakeApi:
                                                      "--json-output"]))
         assert default == {"Items": [], "NextToken": None}
         assert set(inactive) == {"Items", "NextToken"} and inactive["Items"][0]["status"] == "pending"
-        assert parse_qs(urlparse(fake.sent[-1].url).query) == {"showInactive": ["true"]}
+        assert parse_qs(urlparse(fake.sent[-1].url).query) == {"showInactive": ["true"], "showDisconnected": ["true"]}
         assert "showInactive" not in urlparse(fake.sent[0].url).query
 
 
@@ -529,9 +531,9 @@ class TestRequestsSent:
                 "checks": CHECKS_PASSED})
             result = _invoke(cli_runner, "get", "-b", BUCKET_ID)
             assert result.exit_code == 0, result.output
-            for text in ("Source: runtime", "Status: pending", "Fallback Database: scans",
-                         "KMS Key: none (SSE-S3)", "Description: Site scans", "Latest Change: none -> runtime:pending", "Run ID: r1",
-                         "Current: No (the settings changed after this run"):
+            for text in ("Source: Added at run time", "Status: Pending", "Fallback Database: scans",
+                         "KMS Key: none (SSE-S3)", "Description: Site scans", "History: Registered on 2026-12-23",
+                         "Run ID: r1", "Current: No (the settings changed after this run"):
                 assert text in result.output
             mocks["api_client"].get_bucket.assert_called_with(BUCKET_ID)
 
@@ -554,7 +556,7 @@ class TestRequestsSent:
             result = _invoke(cli_runner, "list", "--show-inactive", "--page-size", "5", "--starting-token", "n1")
             assert result.exit_code == 0, result.output
             assert mocks["api_client"].list_buckets.call_args.args[0] == {
-                "showInactive": "true", "pageSize": 5, "startingToken": "n1"}
+                "showDisconnected": "true", "showInactive": "true", "pageSize": 5, "startingToken": "n1"}
             assert "Fallback Database: scans" in result.output and "Next token: n2" in result.output
 
     def test_list_auto_paginates_to_the_end(self, cli_runner, generic_command_mocks):
@@ -683,7 +685,7 @@ class TestWaitHelper:
     def test_a_run_that_could_not_start_is_failed(self):
         client = self._client({"runId": "r1", "state": "failed",
                                "checks": [{"check": "start", "result": "fail", "reason": "not started"}]})
-        with pytest.raises(BucketValidationFailedError, match="failed: start") as excinfo:
+        with pytest.raises(BucketValidationFailedError, match="failed: Run start") as excinfo:
             bucket_registrations.wait_for_bucket_validation(client, BUCKET_ID, "r1", 60, sleep=lambda s: None)
         assert excinfo.value.json_fields["runId"] == "r1"
 
@@ -712,9 +714,9 @@ class TestCheckNames:
     def test_the_bucket_policy_check_is_shown_by_its_name(self):
         lines = bucket_registrations.validation_lines({"runId": "r1", "state": "passed", "checks": [
             {"check": "bucketPolicy", "result": "warn", "reason": "The bucket policy could not be read"}]})
-        assert "    ! Bucket policy (bucketPolicy): warn - The bucket policy could not be read" in lines
+        assert "    ! Bucket policy (bucketPolicy): Warning - The bucket policy could not be read" in lines
 
     def test_an_unknown_check_is_shown_by_its_id(self):
         lines = bucket_registrations.validation_lines({"runId": "r1", "state": "failed", "checks": [
             {"check": "newCheck", "result": "fail"}]})
-        assert "    ✗ newCheck: fail" in lines
+        assert "    ✗ newCheck: Failed" in lines

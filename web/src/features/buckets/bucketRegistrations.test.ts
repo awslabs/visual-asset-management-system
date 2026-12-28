@@ -743,9 +743,10 @@ describe("configurationNote", () => {
         expect(configurationNote({})).toBe("Defined in the deployment configuration");
         const removed = staticRow({ status: "disconnected", retiredAt: "2027-03-01T09:00:00Z" });
         expect(configurationNote(removed)).toBe(
-            "Removed from the deployment configuration. Register the same bucket and prefix at run time, or add it to the configuration again, to bring it back."
+            "To bring it back, register the same bucket and prefix at run time, or add it to the deployment configuration again."
         );
-        expect(PAGE_TEXT.configurationRowRemoved).toContain("Register the same bucket and prefix");
+        // The history line says when it was removed; the note does not repeat it.
+        expect(PAGE_TEXT.configurationRowRemoved).not.toMatch(/^Removed/);
         // The row's state reason is the same note.
         expect(stateReason("edit", removed)).toBe(PAGE_TEXT.configurationRowRemoved);
         expect(stateReason("edit", staticRow())).toBe(PAGE_TEXT.configurationRow);

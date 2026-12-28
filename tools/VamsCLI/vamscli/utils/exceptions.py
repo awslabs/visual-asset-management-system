@@ -267,6 +267,13 @@ class BucketRegistrationConflictError(BucketRegistrationError):
     pass
 
 
+class BucketRegistrationUnavailableError(BucketRegistrationError):
+    """Raised when a bucket registration route is answered as one the deployment does not have (API
+    Gateway's 'Missing Authentication Token' 403), although the profile's feature list names
+    RUNTIMEBUCKETS: the switch was turned off after the sign-in. The message says to sign in again."""
+    pass
+
+
 class BucketValidationFailedError(BucketRegistrationError):
     """Raised when `bucket validate --wait` sees the run end `failed`.
 

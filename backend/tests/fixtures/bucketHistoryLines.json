@@ -1,0 +1,359 @@
+{
+    "description": "Registration rows (GET /buckets) and the history line the web page (historyLine, web/src/features/buckets/bucketRegistrations.ts) and the CLI (history_line, tools/VamsCLI/vamscli/utils/bucket_registrations.py) show for each; both suites assert every case.",
+    "cases": [
+        {
+            "name": "a run-time registration enabled once",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-01-06T09:00:00Z",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-05T10:00:00Z",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ]
+            },
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06"
+        },
+        {
+            "name": "a disable and a re-enable are not steps",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-01-09T09:00:00Z",
+                        "from": "runtime:disabled",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-08T09:00:00Z",
+                        "from": "runtime:active",
+                        "to": "runtime:disabled",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-06T09:00:00Z",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-05T10:00:00Z",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ]
+            },
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06"
+        },
+        {
+            "name": "a trimmed history is filled from the timestamps",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "active",
+                "transitions": [],
+                "createdAt": "2027-01-05T10:00:00Z",
+                "registeredAt": "2027-01-05T10:00:00Z",
+                "activatedAt": "2027-01-06T09:00:00Z"
+            },
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06"
+        },
+        {
+            "name": "a row enabled before it was registered was brought back",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "pending",
+                "transitions": [],
+                "registeredAt": "2027-03-01T09:00:00Z",
+                "activatedAt": "2027-01-06T09:00:00Z"
+            },
+            "line": "Enabled on 2027-01-06, brought back at run time on 2027-03-01"
+        },
+        {
+            "name": "a configuration row the deployment created",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "static",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-01-04T08:00:00Z",
+                        "from": "none",
+                        "to": "static:active",
+                        "by": "deployment"
+                    }
+                ]
+            },
+            "line": "Added by the deployment on 2027-01-04"
+        },
+        {
+            "name": "a configuration row a person cannot create",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "static",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-01-04T08:00:00Z",
+                        "from": "none",
+                        "to": "static:active",
+                        "by": "admin"
+                    }
+                ]
+            },
+            "line": null
+        },
+        {
+            "name": "a configuration row removed and added again",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "static",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-03-01T08:00:00Z",
+                        "from": "static:disconnected",
+                        "to": "static:active",
+                        "by": "deployment"
+                    },
+                    {
+                        "at": "2027-02-01T08:00:00Z",
+                        "from": "static:active",
+                        "to": "static:disconnected",
+                        "by": "deployment"
+                    },
+                    {
+                        "at": "2027-01-04T08:00:00Z",
+                        "from": "none",
+                        "to": "static:active",
+                        "by": "deployment"
+                    }
+                ]
+            },
+            "line": "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01"
+        },
+        {
+            "name": "a configuration row removed, as an earlier version recorded it",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "static",
+                "status": "disconnected",
+                "transitions": [],
+                "retiredAt": "2027-03-01T09:00:00Z"
+            },
+            "line": "Removed from the deployment configuration on 2027-03-01"
+        },
+        {
+            "name": "a deleted run-time registration brought back and enabled",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-03-03T09:00:00Z",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-03-02T09:00:00Z",
+                        "from": "runtime:disconnected",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-02-01T09:00:00Z",
+                        "from": "runtime:disabled",
+                        "to": "runtime:disconnected",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-20T09:00:00Z",
+                        "from": "runtime:active",
+                        "to": "runtime:disabled",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-06T09:00:00Z",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-05T10:00:00Z",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ],
+                "createdAt": "2027-01-05T10:00:00Z",
+                "registeredAt": "2027-03-02T09:00:00Z",
+                "activatedAt": "2027-01-06T09:00:00Z",
+                "retiredAt": null
+            },
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06, deleted on 2027-02-01, brought back at run time on 2027-03-02, enabled on 2027-03-03"
+        },
+        {
+            "name": "a run-time registration the deployment adopted",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "static",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-02-01T10:00:00Z",
+                        "from": "runtime:active",
+                        "to": "static:active",
+                        "by": "deployment"
+                    },
+                    {
+                        "at": "2027-01-06T09:00:00Z",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-05T10:00:00Z",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ],
+                "adoptedAt": "2027-02-01T10:00:00Z"
+            },
+            "line": "Added at run time on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01"
+        },
+        {
+            "name": "an adoption a rollback gave back",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2027-02-01T10:05:00Z",
+                        "from": "static:active",
+                        "to": "runtime:active",
+                        "by": "deployment"
+                    },
+                    {
+                        "at": "2027-02-01T10:00:00Z",
+                        "from": "runtime:active",
+                        "to": "static:active",
+                        "by": "deployment"
+                    },
+                    {
+                        "at": "2027-01-06T09:00:00Z",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2027-01-05T10:00:00Z",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ]
+            },
+            "line": "Registered on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01, returned to run time by a rollback on 2027-02-01"
+        },
+        {
+            "name": "timestamps with microseconds and an offset name a step once",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "active",
+                "transitions": [
+                    {
+                        "at": "2026-12-25T04:19:11.793670+00:00",
+                        "from": "runtime:pending",
+                        "to": "runtime:active",
+                        "by": "admin"
+                    },
+                    {
+                        "at": "2026-12-25T04:10:14.000000+00:00",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ],
+                "createdAt": "2026-12-25T04:10:14Z",
+                "registeredAt": "2026-12-25T04:10:14+00:00",
+                "activatedAt": "2026-12-25T04:19:11.793Z"
+            },
+            "line": "Registered on 2026-12-25, enabled on 2026-12-25"
+        },
+        {
+            "name": "a time late on a day is that UTC day",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "runtime",
+                "status": "pending",
+                "transitions": [
+                    {
+                        "at": "2027-01-05T23:59:59-02:00",
+                        "from": "none",
+                        "to": "runtime:pending",
+                        "by": "admin"
+                    }
+                ]
+            },
+            "line": "Registered on 2027-01-06"
+        },
+        {
+            "name": "a row without history",
+            "row": {
+                "bucketId": "00000000-0000-4000-8000-000000000000",
+                "bucketName": "b",
+                "baseAssetsPrefix": "/",
+                "source": "static",
+                "status": "active",
+                "transitions": []
+            },
+            "line": null
+        }
+    ]
+}

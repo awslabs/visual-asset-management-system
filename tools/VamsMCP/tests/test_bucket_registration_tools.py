@@ -94,7 +94,7 @@ def test_an_unread_feature_list_lets_the_api_answer(monkeypatch):
 
 @pytest.mark.parametrize("kwargs, expected", [
     ({}, {}),
-    ({"show_inactive": True}, {"showInactive": "true"}),
+    ({"show_inactive": True}, {"showDisconnected": "true", "showInactive": "true"}),
     ({"show_disconnected": True, "show_inactive": True}, {"showDisconnected": "true", "showInactive": "true"}),
 ])
 def test_list_buckets_sends_show_inactive_only_when_asked(switched_on, kwargs, expected):
@@ -111,3 +111,17 @@ def test_list_buckets_needs_no_switch(monkeypatch):
     monkeypatch.setattr(server, "CLIENT", client)
     client.api.list_buckets.return_value = {"Items": []}
     assert server.list_buckets(show_inactive=True)["Items"] == []
+
+
+def test_a_route_the_deployment_no_longer_has_says_to_sign_in_again(switched_on):
+    """The switch turned off after the sign-in: the CLI's typed error reaches the agent with its sentence."""
+    from vamscli.constants import RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE
+    from vamscli.utils.exceptions import BucketRegistrationUnavailableError
+
+    switched_on.api.get_bucket.side_effect = BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+    result = server.get_bucket(BUCKET_ID)
+    assert result["error"] == RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE
+
+
+def test_the_description_says_a_check_that_did_not_run_is_no_failure():
+    assert "`notRun` is no failure" in " ".join(server.get_bucket.__doc__.split())

@@ -47,6 +47,25 @@ beforeEach(() => {
 const kinds = (outcomes: jest.Mock) =>
     outcomes.mock.calls.map(([outcome]: [ValidationRunOutcome]) => outcome.kind);
 
+/**
+ * With jest's fake timers: moves the clock on by `ms`, running the hook's timers and the reads they
+ * start, so a test decides exactly how many polling intervals pass (no real wait, no race).
+ */
+const advance = async (ms: number) => {
+    await act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+    });
+};
+
+/** A promise the test answers itself, for a read or a start that is still in flight. */
+const deferred = <T,>() => {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+};
+
 describe("useValidationRun", () => {
     it("reads the registration until the run it started finished, and reports start and end", async () => {
         api.fetchBucketRegistration
@@ -133,25 +152,35 @@ describe("useValidationRun", () => {
         const elsewhere = { runId: "run-x", state: "running", checks: [] };
 
         it("is followed from the first read until it passes, with no outcome", async () => {
-            api.fetchBucketRegistration
-                .mockResolvedValueOnce([true, { ...ROW, validation: elsewhere }])
-                .mockResolvedValueOnce([true, { ...ROW, validation: elsewhere }])
-                .mockResolvedValue([
-                    true,
-                    { ...ROW, validation: { ...PASSED_RUN, runId: "run-x" } },
-                ]);
-            const { result } = renderHook(() => useValidationRun(ROW.bucketId, { intervalMs: 60 }));
-            await waitFor(() => expect(result.current.following).toBe(true));
-            expect(result.current.validation?.state).toBe("running");
-            await waitFor(() => expect(result.current.validation?.state).toBe("passed"));
-            expect(result.current.following).toBe(false);
-            expect(result.current.polling).toBe(false);
-            expect(result.current.note).toBeNull();
-            expect(api.validateBucketRegistration).not.toHaveBeenCalled();
-            // No poll after the end.
-            const reads = api.fetchBucketRegistration.mock.calls.length;
-            await new Promise((resolve) => setTimeout(resolve, 30));
-            expect(api.fetchBucketRegistration.mock.calls.length).toBe(reads);
+            jest.useFakeTimers();
+            try {
+                const intervalMs = 60;
+                api.fetchBucketRegistration
+                    .mockResolvedValueOnce([true, { ...ROW, validation: elsewhere }])
+                    .mockResolvedValueOnce([true, { ...ROW, validation: elsewhere }])
+                    .mockResolvedValue([
+                        true,
+                        { ...ROW, validation: { ...PASSED_RUN, runId: "run-x" } },
+                    ]);
+                const { result } = renderHook(() => useValidationRun(ROW.bucketId, { intervalMs }));
+                await advance(0);
+                expect(result.current.following).toBe(true);
+                expect(result.current.validation?.state).toBe("running");
+                await advance(intervalMs);
+                expect(result.current.validation?.state).toBe("running");
+                await advance(intervalMs);
+                expect(result.current.validation?.state).toBe("passed");
+                expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(3);
+                expect(result.current.following).toBe(false);
+                expect(result.current.polling).toBe(false);
+                expect(result.current.note).toBeNull();
+                expect(api.validateBucketRegistration).not.toHaveBeenCalled();
+                // No read after the end: three more intervals pass without one.
+                await advance(3 * intervalMs);
+                expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(3);
+            } finally {
+                jest.useRealTimers();
+            }
         });
 
         it("is followed until it fails, and shows the failed run", async () => {
@@ -280,18 +309,131 @@ describe("useValidationRun", () => {
     });
 
     it("reports nothing once unmounted: closing the dialog stops the polling", async () => {
-        api.fetchBucketRegistration.mockResolvedValue([true, { ...ROW, validation: running }]);
+        jest.useFakeTimers();
+        try {
+            const intervalMs = 10_000;
+            api.fetchBucketRegistration.mockResolvedValue([true, { ...ROW, validation: running }]);
+            const outcomes = jest.fn();
+            const { result, unmount } = renderHook(() =>
+                useValidationRun(ROW.bucketId, { intervalMs, loadOnMount: false })
+            );
+            await act(async () => {
+                await result.current.start(outcomes);
+            });
+            expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(1);
+            // Control: while mounted, the next interval reads again.
+            await advance(intervalMs);
+            expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(2);
+            unmount();
+            // Three intervals pass after the unmount without a read.
+            await advance(3 * intervalMs);
+            expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(2);
+            expect(kinds(outcomes)).toEqual(["started"]);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it("stops polling when a read of the run it follows is refused, and shows the API's message", async () => {
+        jest.useFakeTimers();
+        try {
+            const intervalMs = 5_000;
+            api.fetchBucketRegistration
+                .mockResolvedValueOnce([true, { ...ROW, validation: running }])
+                .mockResolvedValueOnce([false, "Not Authorized", 403])
+                .mockResolvedValue([true, { ...ROW, validation: running }]);
+            const outcomes = jest.fn();
+            const { result } = renderHook(() =>
+                useValidationRun(ROW.bucketId, { intervalMs, loadOnMount: false })
+            );
+            await act(async () => {
+                await result.current.start(outcomes);
+            });
+            expect(result.current.polling).toBe(true);
+            await advance(intervalMs);
+            expect(result.current.error).toBe("Not Authorized");
+            expect(result.current.polling).toBe(false);
+            expect(result.current.following).toBe(false);
+            await advance(3 * intervalMs);
+            expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(2);
+            expect(kinds(outcomes)).toEqual(["started"]);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it("drops the answer of a poll that a newer start made stale", async () => {
+        const firstRead = deferred<unknown>();
+        api.validateBucketRegistration
+            .mockResolvedValueOnce([true, { runId: "run-1" }])
+            .mockResolvedValueOnce([true, { runId: "run-2" }]);
+        api.fetchBucketRegistration
+            .mockReturnValueOnce(firstRead.promise)
+            .mockResolvedValue([true, { ...ROW, validation: { ...PASSED_RUN, runId: "run-2" } }]);
+        const first = jest.fn();
+        const second = jest.fn();
+        const { result } = renderHook(() =>
+            useValidationRun(ROW.bucketId, { intervalMs: 5, loadOnMount: false })
+        );
+        let firstStart: Promise<void> = Promise.resolve();
+        await act(async () => {
+            firstStart = result.current.start(first);
+            await Promise.resolve();
+        });
+        await waitFor(() => expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(1));
+        await act(async () => {
+            await result.current.start(second);
+        });
+        await waitFor(() => expect(result.current.validation?.runId).toBe("run-2"));
+        // The first run's read answers last: it finished, but its poll is stale and reports nothing.
+        await act(async () => {
+            firstRead.resolve([true, { ...ROW, validation: { ...PASSED_RUN, runId: "run-1" } }]);
+            await firstStart;
+        });
+        expect(kinds(first)).toEqual(["started"]);
+        expect(kinds(second)).toEqual(["started", "finished"]);
+        expect(result.current.polling).toBe(false);
+    });
+
+    it("drops a poll answer and a start answer that arrive after the unmount", async () => {
+        const read = deferred<unknown>();
+        api.fetchBucketRegistration.mockReturnValueOnce(read.promise);
         const outcomes = jest.fn();
         const { result, unmount } = renderHook(() =>
-            useValidationRun(ROW.bucketId, { intervalMs: 10_000, loadOnMount: false })
+            useValidationRun(ROW.bucketId, { intervalMs: 5, loadOnMount: false })
         );
+        let started: Promise<void> = Promise.resolve();
         await act(async () => {
-            await result.current.start(outcomes);
+            started = result.current.start(outcomes);
+            await Promise.resolve();
         });
-        const reads = api.fetchBucketRegistration.mock.calls.length;
+        await waitFor(() => expect(api.fetchBucketRegistration).toHaveBeenCalledTimes(1));
         unmount();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(api.fetchBucketRegistration.mock.calls.length).toBe(reads);
+        await act(async () => {
+            read.resolve([true, { ...ROW, validation: { ...PASSED_RUN, runId: "run-1" } }]);
+            await started;
+        });
         expect(kinds(outcomes)).toEqual(["started"]);
+
+        // A start whose answer comes after the unmount reports nothing and reads nothing.
+        const answer = deferred<unknown>();
+        api.validateBucketRegistration.mockReturnValueOnce(answer.promise);
+        api.fetchBucketRegistration.mockClear();
+        const late = jest.fn();
+        const second = renderHook(() =>
+            useValidationRun(ROW.bucketId, { intervalMs: 5, loadOnMount: false })
+        );
+        let pending: Promise<void> = Promise.resolve();
+        await act(async () => {
+            pending = second.result.current.start(late);
+            await Promise.resolve();
+        });
+        second.unmount();
+        await act(async () => {
+            answer.resolve([true, { runId: "run-9" }]);
+            await pending;
+        });
+        expect(late).not.toHaveBeenCalled();
+        expect(api.fetchBucketRegistration).not.toHaveBeenCalled();
     });
 });

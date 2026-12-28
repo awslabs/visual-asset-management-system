@@ -14,12 +14,13 @@ import click
 from ..constants import (
     BUCKET_DELETE_ACTION_DISCONNECTED,
     BUCKET_DELETE_ACTION_REMOVED,
+    BUCKET_DELETE_ACTIVE_FRAGMENT,
+    BUCKET_NOT_VALIDATED_FRAGMENT,
     BUCKET_STATUS_ACTIVE,
     BUCKET_STATUS_DISABLED,
     DEFAULT_BUCKET_VALIDATION_WAIT_TIMEOUT,
     FEATURE_RUNTIMEBUCKETS,
     MAX_BUCKET_VALIDATION_WAIT_TIMEOUT,
-    RUNTIME_BUCKETS_DISABLED_MESSAGE,
 )
 from ..utils.api_client import APIClient
 from ..utils.bucket_registrations import (
@@ -29,6 +30,7 @@ from ..utils.bucket_registrations import (
     format_bucket_detail,
     format_bucket_listing,
     listing_params,
+    runtime_buckets_off_message,
     validation_lines,
     wait_for_bucket_validation,
 )
@@ -47,9 +49,11 @@ ASSET_LAYOUTS = ("{assetId}", "{databaseId}/{assetId}")
 
 _BUCKET_ID_HELP = "The registration's bucketId (from 'vamscli bucket list --show-inactive')"
 _NOT_FOUND_HINT = "Use 'vamscli bucket list --show-inactive' to see the registrations your role may read."
-# The API's 409 when a registration is enabled without a passed validation of its current settings.
-_NOT_VALIDATED_FRAGMENT = "validate this registration"
-_DELETE_ACTIVE_FRAGMENT = "disable this registration before deleting it"
+# The fallback database option's help (register and update): the rule the register and update routes apply.
+_FALLBACK_DATABASE_HELP = ("The fallback database of direct writes whose folder names none bucket sync can use: a "
+                           "database on this registration, or a name for the database bucket sync creates on it "
+                           "(named <name>-<8 hex characters>). A new registration has no database yet, so the "
+                           "name is the base of a new one; a database on another bucket is refused")
 
 
 def _api_client(ctx: click.Context) -> APIClient:
@@ -139,7 +143,7 @@ def list_registrations(ctx: click.Context, page_size: Optional[int], max_items: 
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def get_registration(ctx: click.Context, bucket_id: str, json_output: bool):
     """
     Show one bucket registration with its latest validation run.
@@ -167,7 +171,7 @@ def get_registration(ctx: click.Context, bucket_id: str, json_output: bool):
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def access_policy(ctx: click.Context, bucket_id: str, json_output: bool):
     """
     Show what a run-time registration's bucket needs so this deployment can use it.
@@ -198,8 +202,7 @@ def access_policy(ctx: click.Context, bucket_id: str, json_output: bool):
 @click.option('--bucket-name', required=True, help='The Amazon S3 bucket of the deployment account')
 @click.option('--bucket-region', required=True,
               help='The bucket\'s AWS Region: the deployment Region or one the deployment allows')
-@click.option('--default-sync-database-id', required=True,
-              help='The fallback database bucket sync puts a direct write in when its folder names none it can use')
+@click.option('--default-sync-database-id', required=True, help=_FALLBACK_DATABASE_HELP)
 @click.option('--base-assets-prefix', default=None,
               help='The prefix VAMS uses in the bucket (default: "/", the bucket root)')
 @click.option('--bucket-kms-key-arn', default=None,
@@ -217,7 +220,7 @@ def access_policy(ctx: click.Context, bucket_id: str, json_output: bool):
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def register(ctx: click.Context, bucket_name: str, bucket_region: str, default_sync_database_id: str,
              base_assets_prefix: Optional[str], bucket_kms_key_arn: Optional[str], asset_layout: Optional[str],
              auto_create_assets: Optional[bool], auto_create_databases: Optional[bool],
@@ -267,15 +270,15 @@ def register(ctx: click.Context, bucket_name: str, bucket_region: str, default_s
         lines = [_change_result(data)]
         if data.get('revived'):
             lines.append("This location was registered before; it keeps its ID, layout and assets.")
-        steps = data.get('nextSteps') or []
-        if steps:
-            lines.append("Next steps:")
-            lines.extend(f"  {number}. {step}" for number, step in enumerate(steps, 1))
+        # The CLI's own steps, in the order they are taken. The API's `nextSteps` name its routes and fields for
+        # an API client; --json-output keeps them.
         bucket_id = (data.get('bucket') or {}).get('bucketId')
         if bucket_id:
-            lines.append(f"With the CLI: 'vamscli bucket access-policy -b {bucket_id}' for the bucket policy, "
-                         f"key policy, EventBridge and CORS settings, then 'vamscli bucket validate -b "
-                         f"{bucket_id} --wait' and 'vamscli bucket enable -b {bucket_id}'.")
+            lines.append("Next steps:")
+            lines.append(f"  1. Apply the bucket policy, key policy, EventBridge and CORS settings that "
+                         f"'vamscli bucket access-policy -b {bucket_id}' prints.")
+            lines.append(f"  2. Run 'vamscli bucket validate -b {bucket_id} --wait' and fix every failed check.")
+            lines.append(f"  3. Turn the registration on with 'vamscli bucket enable -b {bucket_id}'.")
         return '\n'.join(lines)
 
     output_result(result, json_output, cli_formatter=format_register)
@@ -284,7 +287,7 @@ def register(ctx: click.Context, bucket_name: str, bucket_region: str, default_s
 
 @bucket.command('update')
 @click.option('-b', '--bucket-id', required=True, help=_BUCKET_ID_HELP)
-@click.option('--default-sync-database-id', default=None, help='A new fallback database')
+@click.option('--default-sync-database-id', default=None, help=f"A new fallback database. {_FALLBACK_DATABASE_HELP}")
 @click.option('--auto-create-assets/--no-auto-create-assets', default=None,
               help='Whether a direct write into a folder no asset owns creates an asset')
 @click.option('--auto-create-databases/--no-auto-create-databases', default=None,
@@ -299,7 +302,7 @@ def register(ctx: click.Context, bucket_name: str, bucket_region: str, default_s
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def update(ctx: click.Context, bucket_id: str, default_sync_database_id: Optional[str],
            auto_create_assets: Optional[bool], auto_create_databases: Optional[bool],
            tag_synced_objects: Optional[bool], description: Optional[str], bucket_kms_key_arn: Optional[str],
@@ -367,7 +370,7 @@ def _set_status(ctx: click.Context, bucket_id: str, status: str, json_output: bo
         # Only the 409 that asks for a validation gets the validation hint; every other refusal keeps
         # the API's own reason alone.
         if (status == BUCKET_STATUS_ACTIVE and isinstance(e, BucketRegistrationConflictError)
-                and _NOT_VALIDATED_FRAGMENT in str(e).lower()):
+                and BUCKET_NOT_VALIDATED_FRAGMENT in str(e).lower()):
             hint = f"Run 'vamscli bucket validate -b {bucket_id} --wait' and fix every failed check first."
         _fail(e, json_output, helpful_message=hint)
     output_result(result, json_output,
@@ -380,7 +383,7 @@ def _set_status(ctx: click.Context, bucket_id: str, status: str, json_output: bo
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def enable(ctx: click.Context, bucket_id: str, json_output: bool):
     """
     Turn a run-time bucket registration on (status "active").
@@ -401,7 +404,7 @@ def enable(ctx: click.Context, bucket_id: str, json_output: bool):
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def disable(ctx: click.Context, bucket_id: str, json_output: bool):
     """
     Turn a run-time bucket registration off (status "disabled").
@@ -431,7 +434,7 @@ def disable(ctx: click.Context, bucket_id: str, json_output: bool):
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def validate(ctx: click.Context, bucket_id: str, wait: bool, timeout: Optional[int], json_output: bool):
     """
     Start a validation run of a registration's current settings.
@@ -472,8 +475,14 @@ def validate(ctx: click.Context, bucket_id: str, wait: bool, timeout: Optional[i
 
     wait_seconds = timeout or DEFAULT_BUCKET_VALIDATION_WAIT_TIMEOUT
     output_status(f"Waiting up to {wait_seconds} seconds for validation run '{run_id}'...", json_output)
+
+    def progress(state: Optional[str], elapsed: float) -> None:
+        # One line per read while the run goes (a run takes up to about two minutes); none in JSON mode.
+        output_status(f"  Still {state or 'starting'} after {int(elapsed)} seconds...", json_output)
+
     try:
-        registration = wait_for_bucket_validation(api_client, bucket_id, run_id, wait_seconds)
+        registration = wait_for_bucket_validation(api_client, bucket_id, run_id, wait_seconds,
+                                                  on_progress=progress)
     except BucketValidationFailedError as e:
         if not json_output:
             # The checks show what to fix before the error line.
@@ -503,7 +512,7 @@ def validate(ctx: click.Context, bucket_id: str, wait: bool, timeout: Optional[i
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+@requires_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message)
 def delete(ctx: click.Context, bucket_id: str, confirm: bool, json_output: bool):
     """
     Delete a pending or disabled run-time bucket registration.
@@ -545,7 +554,7 @@ def delete(ctx: click.Context, bucket_id: str, confirm: bool, json_output: bool)
         result = api_client.delete_bucket(bucket_id)
     except BucketRegistrationError as e:
         hint = None
-        if isinstance(e, BucketRegistrationConflictError) and _DELETE_ACTIVE_FRAGMENT in str(e).lower():
+        if isinstance(e, BucketRegistrationConflictError) and BUCKET_DELETE_ACTIVE_FRAGMENT in str(e).lower():
             hint = f"Run 'vamscli bucket disable -b {bucket_id}' first."
         _fail(e, json_output, helpful_message=hint)
 

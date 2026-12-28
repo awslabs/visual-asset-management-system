@@ -18,19 +18,31 @@ import { describedBy, Field } from "./BucketParts";
 import { choiceInput, fieldDescription, fieldInput, fieldLabel } from "./bucketStyles";
 
 /**
- * The database ids the role may list, for the fallback database suggestions. A failed listing
- * offers none; the field still takes a typed id, which the API checks.
+ * The fallback database suggestions: the databases the role may list that are on the registration
+ * `bucketId` (their `defaultBucketId`), the only existing databases the API takes as a fallback; any other
+ * name is the base of a new database bucket sync creates. Without a registration (the register form: a new
+ * registration has no database yet) there are none, and nothing is read. A failed listing offers none;
+ * the field still takes a typed id, which the API checks.
  */
-export const useDatabaseIdOptions = (): { options: string[]; loading: boolean } => {
+export const useDatabaseIdOptions = (
+    bucketId?: string | null
+): { options: string[]; loading: boolean } => {
     const [options, setOptions] = useState<string[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(!!bucketId);
     useEffect(() => {
+        if (!bucketId) {
+            setOptions([]);
+            setLoading(false);
+            return undefined;
+        }
         let current = true;
+        setLoading(true);
         fetchAllDatabases()
             .then((result: any) => {
                 if (!current) return;
                 const ids = Array.isArray(result)
                     ? result
+                          .filter((database: any) => database?.defaultBucketId === bucketId)
                           .map((database: any) => database?.databaseId)
                           .filter((id: unknown): id is string => typeof id === "string")
                     : [];
@@ -41,7 +53,7 @@ export const useDatabaseIdOptions = (): { options: string[]; loading: boolean } 
         return () => {
             current = false;
         };
-    }, []);
+    }, [bucketId]);
     return { options, loading };
 };
 
@@ -54,6 +66,8 @@ export interface BucketSettingsFieldsProps {
     showErrors: boolean;
     /** Editing an existing registration: a changed key sets it back to pending. */
     editing?: boolean;
+    /** The registration being edited, whose databases the fallback database suggests. */
+    bucketId?: string | null;
     /** The form is being sent: the fields keep focus and their values (`BusyInput`). */
     busy?: boolean;
 }
@@ -69,9 +83,10 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
     layout,
     showErrors,
     editing = false,
+    bucketId = null,
     busy = false,
 }) => {
-    const { options } = useDatabaseIdOptions();
+    const { options } = useDatabaseIdOptions(editing ? bucketId : null);
     const set = (patch: Partial<BucketSettings>) => onChange({ ...settings, ...patch });
     const databaseLayout = layoutAllowsDatabaseCreate(layout);
     const base = useId();
@@ -85,7 +100,9 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
     const databaseErr = showErrors ? databaseIdError(settings.defaultSyncDatabaseId) : undefined;
     const kmsErr = showErrors ? kmsKeyArnError(settings.bucketKmsKeyArn) : undefined;
     const descriptionErr = showErrors ? descriptionError(settings.description) : undefined;
-    const databaseHelp = SETTINGS_TEXT.fallbackDatabaseDescription();
+    const databaseHelp = editing
+        ? SETTINGS_TEXT.fallbackDatabaseEditDescription()
+        : SETTINGS_TEXT.fallbackDatabaseRegisterDescription();
     const kmsHelp = editing
         ? SETTINGS_TEXT.kmsKeyEditDescription
         : SETTINGS_TEXT.kmsKeyRegisterDescription;
@@ -101,7 +118,7 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
                     busy={busy}
                     id={ids.database}
                     type="text"
-                    list={ids.databaseList}
+                    list={options.length > 0 ? ids.databaseList : undefined}
                     autoComplete="off"
                     value={settings.defaultSyncDatabaseId}
                     onChange={(event) => set({ defaultSyncDatabaseId: event.target.value })}
@@ -114,14 +131,16 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
                     data-testid="bucket-fallback-database"
                     className={fieldInput}
                 />
-                <datalist
-                    id={ids.databaseList}
-                    aria-label={SETTINGS_TEXT.fallbackDatabaseSuggestions()}
-                >
-                    {options.map((value) => (
-                        <option key={value} value={value} />
-                    ))}
-                </datalist>
+                {options.length > 0 && (
+                    <datalist
+                        id={ids.databaseList}
+                        aria-label={SETTINGS_TEXT.fallbackDatabaseSuggestions()}
+                    >
+                        {options.map((value) => (
+                            <option key={value} value={value} />
+                        ))}
+                    </datalist>
+                )}
             </Field>
             <Field id={ids.kms} label={SETTINGS_TEXT.kmsKey} description={kmsHelp} error={kmsErr}>
                 <BusyInput

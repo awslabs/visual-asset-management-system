@@ -141,27 +141,16 @@ describe("BucketTable layouts", () => {
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
     });
 
-    it("sizes every compact column but Bucket to its content, so Bucket takes the rest", () => {
+    // The widths (every compact column but Bucket sized to its content) are measured in the browser by
+    // the tracked look case of e2e/buckets.spec.ts; jsdom has no layout.
+    it("shows the compact table's columns, and breaks a layout after its slash as on a card", () => {
         const sized = ["Region", "Status", "Layout", "Fallback database", "Actions"];
         renderTable();
         resizeTo(1000);
         const table = screen.getByRole("table", { name: "Buckets" });
         const heads = within(table).getAllByRole("columnheader");
         const names = heads.map(headerName);
-        for (const [index, name] of names.entries()) {
-            const cells = within(table)
-                .getAllByRole("row")
-                .slice(1)
-                .map((row) => within(row).getAllByRole("cell")[index]);
-            for (const cell of [heads[index], ...cells]) {
-                if (sized.includes(name)) expect(cell).toHaveClass("w-px");
-                else expect(cell).not.toHaveClass("w-px");
-            }
-        }
         expect(names).toEqual(expect.arrayContaining(sized.concat("Bucket")));
-        // The Bucket cell is not capped, and a layout breaks after its "/" as on a card.
-        const bucketCell = within(rowOf(table, "scans")).getAllByRole("cell")[0];
-        expect(bucketCell.firstElementChild).not.toHaveClass("max-w-xs");
         const layoutCell = within(rowOf(table, "scans")).getAllByRole("cell")[
             names.indexOf("Layout")
         ];
@@ -243,22 +232,23 @@ describe("BucketTable layouts", () => {
         ).not.toBeInTheDocument();
     });
 
-    it("lays a card's values out in four columns on a wide card and in two on a narrow one", () => {
+    // The four or two columns and the one-line labels are measured in the browser by the tracked look
+    // case of e2e/buckets.spec.ts; here, what a shortened label still offers.
+    it("gives each card label its whole text as its title, on a wide card and on a narrow one", () => {
         renderTable();
-        resizeTo(BUCKET_CARD_FOUR_COLUMNS_FROM_PX);
-        const wide = within(screen.getByRole("list", { name: "Buckets" })).getAllByRole(
-            "listitem"
-        )[1];
-        expect(wide.querySelector("dl")?.className).toContain("grid-cols-4");
-        resizeTo(BUCKET_CARD_FOUR_COLUMNS_FROM_PX - 1);
-        const narrow = within(screen.getByRole("list", { name: "Buckets" })).getAllByRole(
-            "listitem"
-        )[1];
-        expect(narrow.querySelector("dl")?.className).toContain("grid-cols-2");
-        // Each label keeps to one line, with the whole label as its title.
-        for (const label of Array.from(narrow.querySelectorAll("dt"))) {
-            expect(label.className).toContain("truncate");
-            expect(label.getAttribute("title")).toBe(label.textContent);
+        for (const width of [
+            BUCKET_CARD_FOUR_COLUMNS_FROM_PX,
+            BUCKET_CARD_FOUR_COLUMNS_FROM_PX - 1,
+        ]) {
+            resizeTo(width);
+            const card = within(screen.getByRole("list", { name: "Buckets" })).getAllByRole(
+                "listitem"
+            )[1];
+            const labels = Array.from(card.querySelectorAll("dt"));
+            expect(labels).toHaveLength(4);
+            for (const label of labels) {
+                expect(label.getAttribute("title")).toBe(label.textContent);
+            }
         }
     });
 
@@ -274,14 +264,18 @@ describe("BucketTable layouts", () => {
         // A break opportunity after the slash; each segment, slash included, an inline block no wider
         // than the line, so it moves to the next line whole and wraps inside only when longer than
         // the line. Hidden from assistive technology, which reads the text as written beside it.
-        expect(layout.innerHTML).toBe(
-            '<span><span aria-hidden="true" data-testid="bucket-path-shown">' +
-                '<span class="inline-block max-w-full" data-testid="bucket-path-segment">{databaseId}/</span>' +
-                '<wbr><span class="inline-block max-w-full" data-testid="bucket-path-segment">{assetId}</span></span>' +
-                '<span class="sr-only select-none" data-testid="bucket-path-spoken">{databaseId}/{assetId}</span></span>'
-        );
-        expect(layout.className).toContain("[overflow-wrap:break-word]");
-        expect(layout.className).not.toContain("anywhere");
+        const shown = within(layout).getByTestId("bucket-path-shown");
+        expect(shown).toHaveAttribute("aria-hidden", "true");
+        expect(
+            within(shown)
+                .getAllByTestId("bucket-path-segment")
+                .map((segment) => segment.textContent)
+        ).toEqual(["{databaseId}/", "{assetId}"]);
+        expect(shown.querySelectorAll("wbr")).toHaveLength(1);
+        // The text as written, for assistive technology (the site's screen-reader class).
+        const spoken = within(layout).getByTestId("bucket-path-spoken");
+        expect(spoken).toHaveTextContent("{databaseId}/{assetId}");
+        expect(spoken).toHaveClass("sr-only");
         const prefix = values.find((value) => shownText(value) === "lidar/")!;
         expect(
             within(prefix)
@@ -581,13 +575,13 @@ const REMOVED_ROW = {
 } as unknown as BucketRegistration;
 
 const REMOVED_NOTE =
-    "Removed from the deployment configuration. Register the same bucket and prefix at run time, or add it to the configuration again, to bring it back.";
+    "To bring it back, register the same bucket and prefix at run time, or add it to the deployment configuration again.";
 
 describe("a configuration row the deployment removed", () => {
-    it("says a removed configuration row was removed and how to bring it back, where the note stands", () => {
-        // The whole table: the Actions cell; the compact table: the Bucket cell; the cards: the foot.
+    it("says once when it was removed and once how to bring it back, not in the Actions column", () => {
+        // The whole table: under the status; the compact table: the Bucket cell; the cards: the foot.
         for (const [width, place] of [
-            [1500, "Actions"],
+            [1500, "Status"],
             [1000, "Bucket"],
             [500, "card"],
         ] as const) {
@@ -605,8 +599,15 @@ describe("a configuration row the deployment removed", () => {
                 expect(card).toHaveTextContent("Disconnected");
             } else {
                 const table = screen.getByRole("table", { name: "Buckets" });
-                const cells = within(rowOf(table, "removed")).getAllByRole("cell");
+                const row = rowOf(table, "removed");
+                const cells = within(row).getAllByRole("cell");
                 expect(cells[headers().indexOf(place)]).toContainElement(removedNote);
+                // The removed row takes no action: its Actions cell holds a dash only.
+                expect(cells[headers().indexOf("Actions")]).toHaveTextContent(/^-$/);
+                // The history says it was removed; the note does not say it again.
+                expect(
+                    (row.textContent ?? "").match(/removed from the deployment configuration/gi)
+                ).toHaveLength(1);
             }
             // The active row keeps its note; the removed row reads its creation and removal.
             expect(screen.getAllByText("Defined in the deployment configuration")).toHaveLength(1);
@@ -787,16 +788,5 @@ describe("the whole table's Source column", () => {
                 expect(label).not.toHaveClass("whitespace-nowrap");
             }
         }
-    });
-
-    it("lets a removed configuration row's longer note take more of the Actions column's room", () => {
-        renderTable(jest.fn(), false, [REMOVED_ROW, CREATED_ROW]);
-        resizeTo(1500);
-        const notes = screen.getAllByTestId("bucket-configuration-note");
-        const removed = notes.find((note) => note.textContent === REMOVED_NOTE)!;
-        const active = notes.find((note) => note.textContent !== REMOVED_NOTE)!;
-        // The same least width (the narrowest whole table does not grow), a wider cap.
-        expect(removed).toHaveClass("min-w-[8rem]", "max-w-[24rem]");
-        expect(active).toHaveClass("min-w-[8rem]", "max-w-[10rem]");
     });
 });

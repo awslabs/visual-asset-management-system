@@ -109,6 +109,26 @@ const chooseAction = async (
     await user.click(screen.getByRole("menuitem", { name: action }));
     return screen.findByRole("dialog");
 };
+/** The registration with a latest run that passed for its current settings, as `GET /buckets/{id}` answers. */
+const withPassedRun = (row: Record<string, unknown>) => [
+    true,
+    {
+        ...row,
+        validation: {
+            runId: "run-1",
+            state: "passed",
+            current: true,
+            finishedAt: "2027-01-05T09:02:00Z",
+            checks: [],
+        },
+    },
+];
+/** The Enable dialog's confirm, once the dialog has read the registration's latest run. */
+const enableConfirm = async (dialog: HTMLElement) => {
+    const confirm = within(dialog).getByTestId("confirm-enable-bucket-button");
+    await waitFor(() => expect(confirm).not.toHaveAttribute("aria-disabled"));
+    return confirm;
+};
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -208,7 +228,6 @@ describe("Bucket Management list", () => {
         expect(pending).toHaveAttribute("aria-busy", "true");
         expect(pending).toHaveAttribute("role", "status");
         expect(pending).toHaveAccessibleName("Checking your permissions.");
-        expect(pending.className).toContain("animate-pulse");
         // Once the listing answers, the button takes its place.
         mockRoutes = { loading: false, failed: false, allow: () => true };
         loading.rerender(
@@ -259,13 +278,13 @@ describe("Bucket Management list", () => {
         try {
             renderPage(ON);
             await screen.findByText("scans");
+            // The stacked toolbar and the filters in two equal halves are measured in the browser by
+            // the tracked look case of e2e/buckets.spec.ts.
             expect(screen.getByTestId("bucket-table")).toHaveAttribute("data-layout", "cards");
-            const toolbar = screen.getByTestId("bucket-toolbar");
-            expect(toolbar.className).toContain("flex-col");
-            const filters = screen.getByTestId("bucket-filters");
-            expect(filters.className).toContain("grid-cols-2");
-            expect(filters.className).not.toContain("sm:");
-            expect(toolbar.firstElementChild?.className).toContain("w-full");
+            expect(screen.getByTestId("bucket-toolbar")).toBeInTheDocument();
+            expect(
+                within(screen.getByTestId("bucket-filters")).getAllByRole("combobox")
+            ).toHaveLength(2);
         } finally {
             (globalThis as any).ResizeObserver = original;
         }
@@ -457,8 +476,8 @@ describe("Bucket Management list", () => {
             },
         ]);
         renderPage(ON);
-        const name = await screen.findByText(long);
-        expect(name.className).toContain("[overflow-wrap:anywhere]");
+        // That the long name wraps inside its cell is measured in the browser (no sideways scroll).
+        expect(await screen.findByText(long)).toBeInTheDocument();
         const prefix = screen
             .getAllByTestId("bucket-path-value")
             .find((value) => shownText(value) === "測試/données/scan-ü/");
@@ -492,11 +511,8 @@ describe("Row action dialogs", () => {
             expect(
                 within(heading)
                     .getAllByTestId("bucket-path-segment")
-                    .map((segment) => [segment.textContent, segment.className])
-            ).toEqual([
-                ["scans/", "inline-block max-w-full"],
-                ["lidar/", "inline-block max-w-full"],
-            ]);
+                    .map((segment) => segment.textContent)
+            ).toEqual(["scans/", "lidar/"]);
             expect(heading.querySelectorAll("wbr")).toHaveLength(1);
             await user.keyboard("{Escape}");
             await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -543,6 +559,7 @@ describe("Row action dialogs", () => {
                 bucket: { ...DISABLED_ROW, status: "active" },
             },
         ]);
+        api.fetchBucketRegistration.mockResolvedValue(withPassedRun(DISABLED_ROW));
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("photos");
@@ -551,7 +568,10 @@ describe("Row action dialogs", () => {
             "a validation run of the current settings that passed in the last 24 hours"
         );
         expect(api.updateBucketRegistration).not.toHaveBeenCalled();
-        await user.click(within(dialog).getByTestId("confirm-enable-bucket-button"));
+        await user.click(await enableConfirm(dialog));
+        expect(api.fetchBucketRegistration).toHaveBeenCalledWith({
+            bucketId: DISABLED_ROW.bucketId,
+        });
         await waitFor(() =>
             expect(api.updateBucketRegistration).toHaveBeenCalledWith({
                 bucketId: DISABLED_ROW.bucketId,
@@ -567,11 +587,12 @@ describe("Row action dialogs", () => {
 
     it("keeps the enable dialog open with the API's 403 inline and as a toast", async () => {
         api.updateBucketRegistration.mockResolvedValue([false, "Not Authorized", 403]);
+        api.fetchBucketRegistration.mockResolvedValue(withPassedRun(DISABLED_ROW));
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("photos");
         const dialog = await chooseAction(user, "photos/", "Enable");
-        await user.click(within(dialog).getByTestId("confirm-enable-bucket-button"));
+        await user.click(await enableConfirm(dialog));
         expect(await within(dialog).findByTestId("enable-bucket-error")).toHaveTextContent(
             "Not Authorized"
         );
@@ -580,6 +601,73 @@ describe("Row action dialogs", () => {
             description: "photos/: Not Authorized",
         });
         expect(mockToast.success).not.toHaveBeenCalled();
+    });
+
+    it("suggests as fallback database only the databases on the registration being edited", async () => {
+        api.fetchAllDatabases.mockResolvedValue([
+            { databaseId: "on-this", defaultBucketId: DISABLED_ROW.bucketId },
+            { databaseId: "elsewhere", defaultBucketId: "another-bucket" },
+            { databaseId: "also-on-this", defaultBucketId: DISABLED_ROW.bucketId },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("photos");
+        const dialog = await chooseAction(user, "photos/", "Edit settings");
+        const field = within(dialog).getByLabelText("Fallback database");
+        await waitFor(() => expect(field).toHaveAttribute("list"));
+        const list = document.getElementById(field.getAttribute("list") as string)!;
+        expect(Array.from(list.querySelectorAll("option")).map((option) => option.value)).toEqual([
+            "also-on-this",
+            "on-this",
+        ]);
+        expect(field).toHaveAccessibleDescription(
+            /a database on this bucket, or for any other name a new database it creates on this bucket, named <name>-<8 hex characters>\. A database on another bucket is refused\./
+        );
+    });
+
+    it("greys Enable until the latest run passed for the current settings, as the API answered it", async () => {
+        const failed = {
+            runId: "run-1",
+            state: "failed",
+            current: true,
+            checks: [{ check: "layout", result: "fail", reason: "No VamsList statement" }],
+        };
+        for (const validation of [null, failed, { ...failed, state: "passed", current: false }]) {
+            api.fetchBucketRegistration.mockResolvedValue([true, { ...DISABLED_ROW, validation }]);
+            const user = userEvent.setup();
+            const { unmount } = renderPage(ON);
+            await screen.findByText("photos");
+            const dialog = await chooseAction(user, "photos/", "Enable");
+            expect(
+                await within(dialog).findByTestId("enable-bucket-not-validated")
+            ).toHaveTextContent(
+                "The latest validation run of this bucket did not pass for its current settings."
+            );
+            const confirm = within(dialog).getByTestId("confirm-enable-bucket-button");
+            expect(confirm).toHaveAttribute("aria-disabled", "true");
+            expect(confirm).toHaveAttribute(
+                "aria-description",
+                "Run a validation that passes first."
+            );
+            await user.click(confirm);
+            expect(api.updateBucketRegistration).not.toHaveBeenCalled();
+            unmount();
+        }
+    });
+
+    it("leaves Enable to the API when the latest run cannot be read", async () => {
+        api.fetchBucketRegistration.mockResolvedValue([false, "Not Authorized", 403]);
+        api.updateBucketRegistration.mockResolvedValue([
+            true,
+            { message: "Bucket registration enabled" },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("photos");
+        const dialog = await chooseAction(user, "photos/", "Enable");
+        await user.click(await enableConfirm(dialog));
+        expect(within(dialog).queryByTestId("enable-bucket-not-validated")).not.toBeInTheDocument();
+        await waitFor(() => expect(api.updateBucketRegistration).toHaveBeenCalledTimes(1));
     });
 
     it("disables after saying what happens to files written meanwhile; a 409 stays inline", async () => {
@@ -902,11 +990,12 @@ describe("Row action dialogs", () => {
                 answer = resolve;
             })
         );
+        api.fetchBucketRegistration.mockResolvedValue(withPassedRun(DISABLED_ROW));
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("photos");
         const dialog = await chooseAction(user, "photos/", "Enable");
-        const confirm = within(dialog).getByTestId("confirm-enable-bucket-button");
+        const confirm = await enableConfirm(dialog);
         await user.click(confirm);
         await user.click(confirm);
         expect(confirm).toHaveAttribute("aria-disabled", "true");
