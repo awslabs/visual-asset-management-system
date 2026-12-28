@@ -18,6 +18,7 @@ Trigger rows live in WorkflowTriggersStorageTable (PK workflowDatabaseId:workflo
 records built by common.workflows.workflowRecords.
 """
 
+import os
 import json
 from urllib.parse import unquote
 
@@ -577,6 +578,14 @@ def _overlapping_trigger_warning(database_id, workflow_id, base_type, record):
 
 def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
                 workflow_item=None, claims_and_roles=None, locked_config=None):
+    # An uploadSession trigger fires on the completion event of an upload session, which only a deployment with
+    # upload sessions (app.uploadSessions.enabled) can produce. Saving one without them would store a trigger
+    # that can never fire, so the save is refused; reading, listing and deleting an existing one still work.
+    if (wr.split_trigger_sort_key(trigger_type)[0] == TRIGGER_TYPE_UPLOAD_SESSION
+            and os.environ.get("UPLOAD_SESSIONS_ENABLED", "").strip().lower() != "true"):
+        return validation_error(
+            body={"message": "The uploadSession trigger needs upload sessions, which are turned off on this deployment "
+                             "(app.uploadSessions.enabled is false)."}, event=event)
     # Scope the templates this trigger names BEFORE anything reads them: the parent workflow must
     # specify their pipeline and the caller must pass Tier-2 GET on it.
     scope_error = _authorize_referenced_templates(

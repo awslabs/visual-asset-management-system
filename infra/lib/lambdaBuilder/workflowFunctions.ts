@@ -2527,6 +2527,11 @@ export function buildWorkflowTriggerServiceFunction(
                 : undefined,
         environment: {},
     });
+    // The uploadSession trigger can be saved only on a deployment with upload sessions: the save is refused
+    // otherwise, because the completion event it fires on cannot exist.
+    if (storageResources.uploadSessions) {
+        fun.addEnvironment("UPLOAD_SESSIONS_ENABLED", "true");
+    }
     storageResources.dynamo.workflowStorageTableV2.grantReadData(fun);
     storageResources.dynamo.workflowTriggersStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.pipelineTemplateTagSchemaStorageTable.grantReadData(fun);

@@ -53,6 +53,14 @@ const dispatcher = (s: SynthResult): Resource =>
         .ofType("AWS::Lambda::Function")
         .find((r) => SynthResult.flatten(r.properties.Handler) === DISPATCH_HANDLER)!;
 
+const TRIGGER_SERVICE_HANDLER = "handlers.workflows.workflowTriggerService.lambda_handler";
+const triggerService = (s: SynthResult): Resource =>
+    s
+        .ofType("AWS::Lambda::Function")
+        .find((r) => SynthResult.flatten(r.properties.Handler) === TRIGGER_SERVICE_HANDLER)!;
+const sessionsFlag = (s: SynthResult): unknown =>
+    triggerService(s).properties.Environment?.Variables?.UPLOAD_SESSIONS_ENABLED;
+
 const sessionRules = (s: SynthResult): Resource[] =>
     s
         .ofType("AWS::Events::Rule")
@@ -91,6 +99,11 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions on", (nam
         expect(p.Dimensions).toEqual([
             { Name: "Deployment", Value: `${config.name}-${config.app.baseStackName}` },
         ]);
+    });
+
+    test("the trigger service knows the feature is on, so it saves an uploadSession trigger", () => {
+        expect(triggerService(synth)).toBeDefined();
+        expect(sessionsFlag(synth)).toBe("true");
     });
 
     test("one rule delivers the completion event from this deployment's session source", () => {
@@ -188,6 +201,11 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions off", (na
     let synth: SynthResult;
     beforeAll(() => {
         synth = synthTemplate(name, { mutate: off, mutateKey: "uploadSessionsOffTrigger" });
+    });
+
+    test("the trigger service does not carry the flag, so it refuses to save an uploadSession trigger", () => {
+        expect(triggerService(synth)).toBeDefined();
+        expect(sessionsFlag(synth)).toBeUndefined();
     });
 
     test("there is no files-not-launched alarm", () => {
