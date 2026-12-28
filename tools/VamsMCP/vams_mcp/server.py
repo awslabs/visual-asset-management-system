@@ -68,14 +68,16 @@ from .addon_tools import ADDON_TOOL_MODULES, addon_deployed, addon_outcome_check
 from .custom_tools import register_custom_tools  # noqa: E402
 from .vamscli_import import ensure_vamscli_importable  # noqa: E402
 
-ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downloads")
+ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downloads",
+                          "vamscli.utils.bucket_registrations")
 
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
 from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED, BUCKET_QUERY_SHOW_INACTIVE  # noqa: E402
-from vamscli.constants import FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE  # noqa: E402
+from vamscli.constants import FEATURE_RUNTIMEBUCKETS  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
+from vamscli.utils.bucket_registrations import runtime_buckets_off_message  # noqa: E402
 from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
@@ -216,9 +218,13 @@ def _require_runtime_buckets() -> None:
     """Pre-flight of the bucket registration tools (the CLI's ``@requires_feature`` on the ``bucket``
     commands): the routes exist only when the deployment's feature list carries RUNTIMEBUCKETS. An
     unread snapshot is let through so the API answers. The tools stay registered either way, so a
-    sign-in after the switch is turned on needs no restart."""
-    if CLIENT.feature_switches()["has_feature_switches"]:
-        CLIENT.require_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+    sign-in after the switch is turned on needs no restart.
+
+    Without the switch the answer is the CLI's sentence for the case: the setting is off (the
+    deployment's ``/secure-config`` answered the run-time bucket field), its VAMS version is earlier
+    than 2.8.0 (it did not), or either one (a profile signed in by a CLI that did not record it)."""
+    if CLIENT.feature_switches()["has_feature_switches"] and not CLIENT.has_feature(FEATURE_RUNTIMEBUCKETS):
+        CLIENT.require_feature(FEATURE_RUNTIMEBUCKETS, runtime_buckets_off_message(CLIENT))
 
 # Tool name -> whether it carries readOnlyHint (a tool without annotations counts as not read-only).
 _READ_ONLY_TOOLS: Dict[str, bool] = {}

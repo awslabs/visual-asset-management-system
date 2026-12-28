@@ -13,10 +13,12 @@ from vams_mcp import server
 BUCKET_ID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 
 
-def _client(switches, read=True):
+def _client(switches, read=True, reports=True):
     client = MagicMock()
     client.config = server.CONFIG
     client.has_feature.side_effect = lambda name: name in set(switches)
+    # Whether the sign-in's /secure-config answer carried the run-time bucket field (VAMS 2.8.0 and later).
+    client.reports_runtime_bucket_registration.return_value = reports
     client.feature_switches.return_value = {"has_feature_switches": read, "enabled": sorted(switches),
                                             "total": len(switches), "fetched_at": None}
     client.require_feature = types.MethodType(client_module.VamsClient.require_feature, client)
@@ -83,6 +85,66 @@ def test_without_the_switch_the_tools_answer_the_clis_sentence_and_send_nothing(
         assert result["error"] == RUNTIME_BUCKETS_DISABLED_MESSAGE
         assert result["error_type"] == "FeatureDisabledError"
         api.assert_not_called()
+
+
+@pytest.mark.parametrize("reports, message_name", [
+    (True, "RUNTIME_BUCKETS_DISABLED_MESSAGE"),
+    (False, "RUNTIME_BUCKETS_UNSUPPORTED_MESSAGE"),
+    (None, "RUNTIME_BUCKETS_DISABLED_OR_UNSUPPORTED_MESSAGE"),
+])
+def test_without_the_switch_the_answer_says_whether_the_setting_is_off_or_the_version_is_older(
+        monkeypatch, reports, message_name):
+    """As the CLI: a deployment whose /secure-config does not answer the run-time bucket field runs a VAMS
+    version before 2.8.0, so the tools do not tell its user to turn a setting on that it does not have."""
+    from vamscli import constants
+
+    client = _client({"AUTHPROVIDER_COGNITO"}, reports=reports)
+    monkeypatch.setattr(server, "CLIENT", client)
+    result = server.get_bucket(BUCKET_ID)
+    assert result["error"] == getattr(constants, message_name)
+    assert result["error_type"] == "FeatureDisabledError"
+    client.api.get_bucket.assert_not_called()
+    if reports is False:
+        assert "2.8.0" in result["error"] and "enabled is false" not in result["error"]
+
+
+def test_with_the_switch_the_version_record_is_not_read(switched_on):
+    switched_on.api.get_bucket.return_value = {"bucketId": BUCKET_ID}
+    assert server.get_bucket(BUCKET_ID) == {"bucketId": BUCKET_ID}
+    switched_on.reports_runtime_bucket_registration.assert_not_called()
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ({"featuresEnabled": "AUTHPROVIDER_COGNITO", "runtimeBucketRegions": []}, True),
+    ({"featuresEnabled": "AUTHPROVIDER_COGNITO,RUNTIMEBUCKETS", "runtimeBucketRegions": ["us-east-1"]}, True),
+    ({"featuresEnabled": "AUTHPROVIDER_COGNITO"}, False),
+])
+def test_the_remote_switch_cache_records_whether_the_deployment_answers_the_field(answer, expected):
+    api = MagicMock()
+    api.get_secure_config.return_value = answer
+    cache = client_module.FeatureSwitchCache(ttl=300)
+    assert cache.reports_runtime_bucket_registration(api) is expected
+    # One read serves the switches and the record until the time to live passes.
+    cache.enabled(api)
+    assert api.get_secure_config.call_count == 1
+
+
+def test_a_remote_request_reads_the_record_from_the_shared_cache():
+    api = MagicMock()
+    api.get_secure_config.return_value = {"featuresEnabled": "AUTHPROVIDER_COGNITO"}
+    cache = client_module.FeatureSwitchCache(ttl=300)
+    remote = client_module.TokenVamsClient.__new__(client_module.TokenVamsClient)
+    remote.api = api
+    remote._features = cache
+    assert remote.reports_runtime_bucket_registration() is False
+    assert remote.has_feature("RUNTIMEBUCKETS") is False
+
+
+def test_a_local_client_reads_the_record_of_the_profile():
+    local = client_module.VamsClient.__new__(client_module.VamsClient)
+    local._profile = MagicMock()
+    local._profile.reports_runtime_bucket_registration.return_value = False
+    assert local.reports_runtime_bucket_registration() is False
 
 
 def test_an_unread_feature_list_lets_the_api_answer(monkeypatch):
