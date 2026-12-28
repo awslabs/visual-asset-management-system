@@ -24,6 +24,21 @@ What is bounded, and by what (the job refuses before it allocates; no length a m
   A message that fails is skipped and counted under a reason code; the run goes on.
 * A point with a NaN or infinite coordinate is dropped and counted. A cloud with no point left writes no file.
 
+Memory (the task has 16 GiB): a cloud being built holds 8 + 8 + 8 bytes of coordinates and 4 of intensity per point,
+plus 6 of colour when the cloud has colour, in ``array`` objects that grow by about an eighth: at most 38 bytes a
+point. The writer streams the file in 1 MiB blocks and finds the bounds block by block, so it copies nothing of the
+cloud. The open clouds of all topics together never hold more than ``maxPointsPerCloud`` points (checked on every
+message), so the worst case is ``maxPointsPerCloud * 38`` bytes, plus one message (64 MiB at most) and the
+interpreter: 3.8 GB at the largest value the configuration accepts (100,000,000) and 0.8 GB at the default
+(20,000,000).
+
+Values that cannot be stored never fail the run: a point with a NaN or infinite coordinate is dropped and counted; an
+intensity that is not finite is stored as 0 and one beyond float32 is clamped to the float32 range (both counted as
+``intensityAdjusted``); a cloud whose coordinate span is not finite is skipped with ``coordinateRangeInvalid``. A run
+that ends early (a cap, a refusal, a fault) writes ``index.json`` for the files it already stored, with
+``"complete": false`` and the reason, so a partial run is described and never silent. The job role cannot delete, so
+the files stay; the index tells a later step which run they belong to and that it did not finish.
+
 Files: ``t<index>-<topic slug>/<ordinal>-<log time ns>.las`` and ``index.json``. A topic name is never a path: the
 slug keeps letters, digits, ``_`` and ``-`` (40 characters) and the index makes it unique.
 """
@@ -51,6 +66,8 @@ REASON_NO_XYZ = "missingXyz"
 REASON_DATA_LENGTH = "dataLengthMismatch"
 REASON_POINTS_ABOVE_CAP = "pointsAboveCap"
 REASON_EMPTY = "noFinitePoints"
+REASON_COORDINATE_RANGE = "coordinateRangeInvalid"
+FLOAT32_MAX = 3.4028234663852886e38
 
 MAX_FIELDS = 64
 FIELD_NAME_LIMIT = 64
@@ -285,6 +302,7 @@ class Cloud:
         self.rgb = array("H")
         self.has_color = False
         self.dropped = 0
+        self.adjusted = 0
         self.first_time: Optional[int] = None
         self.messages = 0
 
@@ -318,8 +336,14 @@ def decode_into(cloud: Cloud, buffer: Any, message: CloudMessage, layout: Layout
                     cloud.dropped += 1
                     continue
                 cloud.xyz.extend((x, y, z))
-                value = values[layout.intensity] if layout.intensity is not None else 0
-                cloud.intensity.append(float(value) if math.isfinite(value) else 0.0)
+                value = float(values[layout.intensity]) if layout.intensity is not None else 0.0
+                if not math.isfinite(value):
+                    value = 0.0
+                    cloud.adjusted += 1
+                elif value > FLOAT32_MAX or value < -FLOAT32_MAX:
+                    value = FLOAT32_MAX if value > 0 else -FLOAT32_MAX
+                    cloud.adjusted += 1
+                cloud.intensity.append(value)
                 if layout.color is not None:
                     if not cloud.has_color:
                         # Colour first appears here: the points before it are black.
@@ -343,13 +367,42 @@ def _quantize(low: float, high: float) -> Tuple[float, float]:
     return scale, low
 
 
-def write_las(path: str, cloud: Cloud) -> Dict[str, Any]:
-    """Writes ``cloud`` as an uncompressed LAS 1.2 file (point format 0, or 2 with colour) and returns its facts.
-    Deterministic: no date, so a rerun on the same bag writes the same bytes."""
+class CloudRejected(Exception):
+    """A cloud that cannot be stored; ``reason`` is a reason code. The run skips it and goes on."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+BOUNDS_BLOCK = 1 << 20
+
+
+def _bounds(cloud: Cloud, check: Optional[Any]) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+    """Lowest and highest coordinate per axis, a block of points at a time (no copy of the cloud)."""
+    low = [math.inf] * 3
+    high = [-math.inf] * 3
     count = len(cloud)
-    xs, ys, zs = cloud.xyz[0::3], cloud.xyz[1::3], cloud.xyz[2::3]
-    low = (min(xs), min(ys), min(zs))
-    high = (max(xs), max(ys), max(zs))
+    for start in range(0, count, BOUNDS_BLOCK):
+        if check is not None:
+            check()
+        block = cloud.xyz[start * 3:min(count, start + BOUNDS_BLOCK) * 3]
+        for axis in range(3):
+            part = block[axis::3]
+            low[axis] = min(low[axis], min(part))
+            high[axis] = max(high[axis], max(part))
+    return tuple(low), tuple(high)
+
+
+def write_las(path: str, cloud: Cloud, deadline: Optional[Any] = None) -> Dict[str, Any]:
+    """Writes ``cloud`` as an uncompressed LAS 1.2 file (point format 0, or 2 with colour) and returns its facts.
+    Deterministic: no date, so a rerun on the same bag writes the same bytes. ``deadline.check()`` runs per block of
+    points. A cloud whose span is not finite raises ``CloudRejected``."""
+    count = len(cloud)
+    check = deadline.check if deadline is not None else None
+    low, high = _bounds(cloud, check)
+    if not all(math.isfinite(high[axis] - low[axis]) for axis in range(3)):
+        raise CloudRejected(REASON_COORDINATE_RANGE)
     scales, offsets = zip(*(_quantize(low[i], high[i]) for i in range(3)))
     peak = max(cloud.intensity) if count else 0.0
     intensity_scale = 65535.0 if 0.0 < peak <= 1.0 else 1.0
@@ -370,6 +423,8 @@ def write_las(path: str, cloud: Cloud) -> Dict[str, Any]:
         handle.write(header)
         buffer = bytearray()
         for index in range(count):
+            if check is not None and index % 65_536 == 0:
+                check()
             at = index * 3
             fields: List[int] = [round((cloud.xyz[at + axis] - offsets[axis]) / scales[axis]) for axis in range(3)]
             fields.append(min(65535, max(0, round(cloud.intensity[index] * intensity_scale))))
@@ -535,6 +590,8 @@ class _Writer:
         self.files: List[Dict[str, Any]] = []
         self.points = 0
         self.dropped = 0
+        self.adjusted = 0
+        self.rejected: Dict[str, int] = {}
 
     def topic_dir(self, topic: str) -> str:
         if topic not in self.topic_index:
@@ -543,6 +600,7 @@ class _Writer:
 
     def write(self, topic: str, cloud: Cloud) -> None:
         self.dropped += cloud.dropped
+        self.adjusted += cloud.adjusted
         if len(cloud) == 0:
             return
         if len(self.files) >= int(self.ctx.caps["maxCloudsPerRun"]):
@@ -550,7 +608,14 @@ class _Writer:
         self.ordinal[topic] = self.ordinal.get(topic, 0) + 1
         name = f"{self.topic_dir(topic)}/{self.ordinal[topic]:06d}-{cloud.first_time}.las"
         path = os.path.join(self.directory, "cloud.las")
-        facts = write_las(path, cloud)
+        try:
+            facts = write_las(path, cloud, self.ctx.deadline)
+        except CloudRejected as rejected:
+            self.ordinal[topic] -= 1
+            self.rejected[rejected.reason] = self.rejected.get(rejected.reason, 0) + 1
+            if os.path.exists(path):
+                os.remove(path)
+            return
         try:
             self.ctx.put_output_file(name, path)
         finally:
@@ -558,6 +623,30 @@ class _Writer:
         self.points += facts["points"]
         self.files.append({"name": name, "topic": topic, "timeNs": cloud.first_time, "messages": cloud.messages,
                            **facts})
+
+
+def _write_index(ctx: Any, directory: str, interval: int, writer: "_Writer", skipped: Dict[str, int],
+                 complete: bool, reason: str) -> None:
+    """``index.json`` of the files the run stored. ``complete`` is false for a run that ended early."""
+    index = {"kind": "pointCloud", "run": ctx.request.run, "source": ctx.request.source_key,
+             "intervalSeconds": interval, "complete": complete, "reason": reason, "files": writer.files,
+             "skipped": skipped}
+    index_path = os.path.join(directory, "index.json")
+    with open(index_path, "w", encoding="utf-8") as handle:
+        json.dump(index, handle, separators=(",", ":"))
+    ctx.put_output_file("index.json", index_path)
+
+
+def _write_partial_index(ctx: Any, directory: str, interval: int, writer_ref: List["_Writer"],
+                         skipped: Dict[str, int], reason: str) -> None:
+    """A run that ends early still describes the files it stored. The job role cannot delete, so they stay; the
+    index says they belong to an unfinished run. A failure to write the index never hides the original error."""
+    if not writer_ref or not writer_ref[0].files:
+        return
+    try:
+        _write_index(ctx, directory, interval, writer_ref[0], {**skipped, **writer_ref[0].rejected}, False, reason)
+    except Exception:  # noqa: BLE001 - the run's own error is the one that is reported
+        pass
 
 
 @ros2Job.register("pointCloud")
@@ -571,10 +660,12 @@ def handle(ctx: Any) -> Dict[str, Any]:
     directory = ros2Job.scratch_directory()
     skipped: Dict[str, int] = {}
     seen = 0
+    writer_ref: List[_Writer] = []
     try:
         bag_path, size = ctx.download_source(directory)
         guard = _Guard(ctx)
         writer = _Writer(ctx, directory)
+        writer_ref.append(writer)
         open_clouds: Dict[str, Cloud] = {}
         window_end: Dict[str, int] = {}
 
@@ -594,10 +685,10 @@ def handle(ctx: Any) -> Dict[str, Any]:
                     message = parse_message(data)
                     points = check_layout(message, max_points)
                     layout = build_layout(message)
-                    if interval and topic in open_clouds and (
-                            log_time >= window_end[topic]
-                            or sum(len(c) for c in open_clouds.values()) + points > max_points
-                            or len(open_clouds[topic]) + points > max_points):
+                    if interval and open_clouds and (
+                            (topic in open_clouds and log_time >= window_end[topic])
+                            or sum(len(c) for c in open_clouds.values()) + points > max_points):
+                        # The open clouds of every topic together stay within one cloud's cap, on every message.
                         flush()
                     cloud = Cloud() if not interval or topic not in open_clouds else open_clouds[topic]
                     if cloud.first_time is None:
@@ -615,13 +706,15 @@ def handle(ctx: Any) -> Dict[str, Any]:
             flush()
         finally:
             open_clouds.clear()
-        index = {"kind": "pointCloud", "run": ctx.request.run, "source": ctx.request.source_key,
-                 "intervalSeconds": interval, "files": writer.files, "skipped": skipped}
-        index_path = os.path.join(directory, "index.json")
-        with open(index_path, "w", encoding="utf-8") as handle:
-            json.dump(index, handle, separators=(",", ":"))
-        ctx.put_output_file("index.json", index_path)
+        skipped.update(writer.rejected)
+        _write_index(ctx, directory, interval, writer, skipped, True, "")
         return {"messages": seen, "clouds": len(writer.files), "points": writer.points,
-                "droppedNonFinite": writer.dropped, "skipped": skipped}
+                "droppedNonFinite": writer.dropped, "intensityAdjusted": writer.adjusted, "skipped": skipped}
+    except (ros2Job.CapExceeded, ros2Job.JobRefused) as ended:
+        _write_partial_index(ctx, directory, interval, writer_ref, skipped, ended.code)
+        raise
+    except Exception:
+        _write_partial_index(ctx, directory, interval, writer_ref, skipped, "handlerError")
+        raise
     finally:
         ros2Job.remove_directory(directory)
