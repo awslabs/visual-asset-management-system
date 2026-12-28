@@ -21,6 +21,28 @@ export const DATA_CATALOG_CAPABILITY_ID = "dataCatalogued";
 
 /** One line above the database page's Query view: what a query there searches. */
 export const DATABASE_QUERY_SCOPE_TEXT = `A query here searches the file index of the ${Synonyms.assets} you may read in this ${Synonyms.database}, not the data tables inside their files.`;
+/** The same line when the schema route lists tables the database's assets share. */
+export const DATABASE_QUERY_SCOPE_WITH_TABLES_TEXT = `A query here searches the file index of the ${Synonyms.assets} you may read in this ${Synonyms.database}, or one data table across every ${Synonyms.asset} you may read that holds it.`;
+/** The scope line of the database Query view: it names what the API's table list offers. */
+export const databaseQueryScopeText = (hasSharedTables: boolean): string =>
+    hasSharedTables ? DATABASE_QUERY_SCOPE_WITH_TABLES_TEXT : DATABASE_QUERY_SCOPE_TEXT;
+
+/** The API's code for a scope above what one query reads. */
+export const DATA_CATALOG_SCOPE_TOO_LARGE = "DATA_CATALOG_SCOPE_TOO_LARGE";
+/**
+ * The most assets one statement of a query across assets reads (the backend's
+ * MAX_UNION_BRANCHES_PER_STATEMENT; a test reads it from the compiler). A summary that needs more
+ * than one statement is refused with DATA_CATALOG_SCOPE_TOO_LARGE.
+ */
+export const DATA_CATALOG_ASSETS_PER_STATEMENT = 250;
+/** What the page says for DATA_CATALOG_SCOPE_TOO_LARGE, instead of the code. */
+export const SCOPE_TOO_LARGE_MESSAGE = `This summary covers more ${
+    Synonyms.assets
+} than one query can combine (${DATA_CATALOG_ASSETS_PER_STATEMENT.toLocaleString(
+    "en-US"
+)} at most). Choose a shorter time range, pick fewer ${Synonyms.assets}, or query one ${
+    Synonyms.asset
+} at a time.`;
 
 /** The database Data Catalog page, when the database's allowed capabilities (from the API) lack Data Catalog. */
 export const DATABASE_NOT_ALLOWED_MESSAGE = `No ${Synonyms.asset} here can be catalogued until an administrator adds Data Catalog to the ${Synonyms.database}'s allowed capabilities (edit the ${Synonyms.database}). Then turn it on for each ${Synonyms.asset}. ${Synonyms.Assets} catalogued before it was removed stay searchable here.`;

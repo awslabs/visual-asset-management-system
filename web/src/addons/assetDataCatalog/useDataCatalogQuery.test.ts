@@ -136,12 +136,28 @@ describe("useDataCatalogQuery", () => {
             outOfTimeRange: 0,
             unsupportedSource: 0,
             truncated: 3,
+            tableNotRegistered: 0,
         });
         // The status route does not repeat them; they stay.
         getQuery.mockResolvedValue(status("SUCCEEDED", {}));
         await flush(1000);
         expect(result.current.state.phase).toBe("succeeded");
         expect(result.current.state.assetsIncluded).toBe(2);
+    });
+
+    test("a scope too large for one summary names the limit and how to narrow it, not the code", async () => {
+        startDatabase.mockResolvedValue(
+            failure({
+                status: 400,
+                code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+                message: "The query scope exceeds the maximum number of assets.",
+            })
+        );
+        const { result } = await begin(dbScope);
+        expect(result.current.state.phase).toBe("failed");
+        expect(result.current.state.error).toContain("250");
+        expect(result.current.state.error).toMatch(/shorter time range/);
+        expect(result.current.state.error).not.toContain("DATA_CATALOG_SCOPE_TOO_LARGE");
     });
 
     test("unmounting aborts the poll in flight", async () => {

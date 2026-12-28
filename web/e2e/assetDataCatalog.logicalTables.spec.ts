@@ -4,9 +4,10 @@
  */
 
 /**
- * Logical tables on the Asset Data Catalog database page: the Tables view lists them with the
- * number of readable assets that hold each, Query this table opens one in the Query view, and the
- * table field names the same number.
+ * Logical tables on the Asset Data Catalog database page, on real data: the Tables view lists them
+ * with the number of readable assets that hold each, Query this table opens one in the Query view,
+ * the table field names the same number, the scope line names what the API offers, and the table
+ * select lists each table with its count and filters.
  *
  * The spec creates no data. It reads the database schema route through the page itself and skips
  * with the reason when the database lists no logical table (only file_index), so it never fails on
@@ -82,7 +83,7 @@ test.describe("Data Catalog logical tables (database page)", () => {
     test("a logical table shows its asset count and opens in the Query view", async ({ page }) => {
         await openDatabasePage(page);
         await openView(page, "Tables");
-        const holding = page.getByText(/\d+ assets? you may read holds? this table/);
+        const holding = page.getByText(/(At least )?\d+ assets? you may read holds? this table/);
         const found = await holding
             .first()
             .waitFor({ state: "attached", timeout: 15_000 })
@@ -98,5 +99,27 @@ test.describe("Data Catalog logical tables (database page)", () => {
         await page.getByRole("button", { name: "Query this table" }).first().click();
         await expectView(page, "Query");
         await expect(holding.first()).toBeVisible();
+        // The scope line names the tables the API offers.
+        await expect(page.getByTestId("data-catalog-query-scope")).toContainText(
+            "one data table across every"
+        );
+
+        // The table select names each logical table with its count, and filters as you type.
+        const select = page.getByRole("button", { name: /^Table/ }).first();
+        await select.click();
+        const options = page.getByRole("option");
+        await expect(
+            options.filter({ hasText: /\((at least )?\d+ assets?\)/ }).first()
+        ).toBeVisible();
+        const filter = page
+            .getByRole("combobox")
+            .or(page.getByPlaceholder(/filter|find/i))
+            .first();
+        if (await filter.isVisible().catch(() => false)) {
+            await filter.fill("file_index");
+            await expect(options.filter({ hasText: /^file_index$/ })).toHaveCount(1);
+            await expect(options.filter({ hasText: /assets?\)/ })).toHaveCount(0);
+        }
+        await page.keyboard.press("Escape");
     });
 });

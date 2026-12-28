@@ -285,6 +285,45 @@ test("says at least, and explains the limit, when the count was cut", async () =
     expect(screen.getByTestId("data-catalog-cut")).toBeTruthy();
 });
 
+test("with logical tables the scope line says one table can be read across assets", async () => {
+    mockSchema.mockResolvedValue([
+        true,
+        {
+            databaseId: "db1",
+            tables: [
+                { table: "file_index", columns: [] },
+                { table: "imu", columns: [{ name: "ax", type: "double" }], assetCount: 4 },
+            ],
+            catalogedAssetCount: 5,
+        },
+    ]);
+    renderPage();
+    await settle();
+    pickView("Query");
+    const scope = screen.getByTestId("data-catalog-query-scope").textContent ?? "";
+    expect(scope).toMatch(/one data table across every/);
+    expect(scope).not.toMatch(/not the data tables/);
+    expect(screen.queryByTestId("data-catalog-tables-truncated")).toBeNull();
+});
+
+test("a cut table list says more tables may exist", async () => {
+    mockSchema.mockResolvedValue([
+        true,
+        {
+            databaseId: "db1",
+            tables: [{ table: "imu", columns: [{ name: "ax", type: "double" }], assetCount: 4 }],
+            catalogedAssetCount: 5,
+            logicalTablesTruncated: true,
+        },
+    ]);
+    renderPage();
+    await settle();
+    pickView("Tables");
+    expect(screen.getByTestId("data-catalog-tables-truncated").textContent).toMatch(
+        /More tables may exist/
+    );
+});
+
 test("the count line links to the explanation of how it is counted", async () => {
     renderPage();
     await settle();

@@ -97,7 +97,7 @@ export default function SchemaExplorer({
                     headerDescription={
                         [
                             table.source ? `Source: ${table.source}` : undefined,
-                            holdingSentence(table.assetCount),
+                            holdingSentence(table.assetCount, table.assetCountTruncated),
                         ]
                             .filter(Boolean)
                             .join(". ") || undefined

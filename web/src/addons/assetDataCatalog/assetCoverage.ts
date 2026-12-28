@@ -15,6 +15,8 @@ export interface AssetsExcluded {
     outOfTimeRange?: number;
     unsupportedSource?: number;
     truncated?: number;
+    /** An asset whose table row exists but whose Glue table is gone (the API's newer reason). */
+    tableNotRegistered?: number;
 }
 
 const count = (value: unknown): number =>
@@ -30,6 +32,7 @@ export function readAssetsExcluded(value: unknown): AssetsExcluded | undefined {
         outOfTimeRange: count(source.outOfTimeRange),
         unsupportedSource: count(source.unsupportedSource),
         truncated: count(source.truncated),
+        tableNotRegistered: count(source.tableNotRegistered),
     };
     return result;
 }
@@ -52,8 +55,9 @@ export function coverageSentence(included?: number, holding?: number): string | 
 }
 
 /**
- * M of "N of M": the API's `assetsReadable` when it sends one, else the assets included plus every
- * count left out, else the schema route's count for the table. Undefined when none is known.
+ * M of "N of M": the API's `assetsReadable` when it sends one, else the assets included plus the
+ * counts left out (not `noSuchTable`: an asset that never held the table does not hold it), else
+ * the schema route's count for the table. Undefined when none is known.
  */
 export function holdingTotal(
     included: number | undefined,
@@ -64,7 +68,11 @@ export function holdingTotal(
     if (typeof readable === "number" && readable >= 0) return Math.floor(readable);
     if (included !== undefined && excluded) {
         return (
-            included + Object.values(excluded).reduce<number>((sum, value) => sum + count(value), 0)
+            included +
+            Object.entries(excluded).reduce<number>(
+                (sum, [reason, value]) => (reason === "noSuchTable" ? sum : sum + count(value)),
+                0
+            )
         );
     }
     return tableCount;
@@ -106,21 +114,38 @@ export function excludedSentences(excluded?: AssetsExcluded): string[] {
             )} left out because there are too many for one query.`
         );
     }
-    const none = count(excluded.noSuchTable);
-    if (none > 0) {
+    const unregistered = count(excluded.tableNotRegistered);
+    if (unregistered > 0) {
         out.push(
-            `${none.toLocaleString("en-US")} ${plural(
-                none
+            `${unregistered.toLocaleString("en-US")} ${plural(
+                unregistered
             )} left out because the table is not there any more.`
         );
     }
+    // `noSuchTable` (an older API) is not said: most readable assets of a database never held a given table, so the
+    // count is the normal case, not a loss.
     return out;
 }
 
-/** The hint under the table select: how many readable assets hold the logical table. */
-export function holdingSentence(holding?: number): string | undefined {
+/**
+ * The hint under the table select: how many readable assets hold the logical table. With
+ * `atLeast` (the API's `assetCountTruncated`) the count is a lower bound.
+ */
+export function holdingSentence(holding?: number, atLeast?: boolean): string | undefined {
     if (holding === undefined || holding < 0) return undefined;
-    return `${holding.toLocaleString("en-US")} ${plural(holding)} you may read ${
-        holding === 1 ? "holds" : "hold"
+    const lead = atLeast ? "At least " : "";
+    return `${lead}${holding.toLocaleString("en-US")} ${plural(holding)} you may read ${
+        holding === 1 && !atLeast ? "holds" : "hold"
     } this table.`;
 }
+
+/** The table select's label of a logical table: "imu (42 assets)", "at least" when cut. */
+export function tableOptionLabel(table: string, holding?: number, atLeast?: boolean): string {
+    if (holding === undefined || holding < 0) return table;
+    return `${table} (${atLeast ? "at least " : ""}${holding.toLocaleString("en-US")} ${plural(
+        holding
+    )})`;
+}
+
+/** The note under the table list when the API stopped finding tables before it read every asset. */
+export const LOGICAL_TABLES_TRUNCATED_TEXT = `More tables may exist: the list stopped before every ${Synonyms.asset} was read. Reload the page to look again.`;
