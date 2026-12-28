@@ -87,7 +87,7 @@ def test_three_assets_extra_column_and_clash():
     text = compiled.chunks[0].query_string
     # the asset without az gets a NULL branch column; the clashing asset is not in the statement
     assert text.count("UNION ALL") == 1
-    assert 'NULL AS "az"' in text
+    assert 'CAST(NULL AS DOUBLE) AS "az"' in text
     assert asset_key(DB, "rec-3") not in text
     # the ids reach the SQL only as hex of their bytes
     assert "rec-1" not in text and "rec-1".encode().hex() in text
@@ -119,7 +119,8 @@ def test_non_extract_tables_and_missing_tables_are_counted():
     assets = [asset("rec-1"), asset("rec-2", source="inPlace"), asset("rec-3", source="catalog"), missing]
     p = plan(request(), assets)
     assert p.included == 1
-    assert p.excluded == {"unsupportedSource": 2, "noSuchTable": 1}
+    # rec-9 never held the table: not a holder, not left out, not counted anywhere
+    assert p.excluded == {"unsupportedSource": 2}
     assert p.readable == 3
     assert "excluded:unsupportedSource" in p.warnings
 
@@ -130,7 +131,7 @@ def test_a_table_glue_no_longer_holds_is_no_such_table():
 
     p = up.plan_union(request(), [asset("rec-1"), asset("rec-2", "extra")], database_id=DB, glue_database=GLUE,
                       logical_name="imu", schema_of=gone)
-    assert p.included == 1 and p.excluded == {"noSuchTable": 1}
+    assert p.included == 1 and p.excluded == {"tableNotRegistered": 1} and p.readable == 2
 
 
 def test_no_asset_holds_the_table():
@@ -212,9 +213,17 @@ def test_rows_over_the_chunk_cap_are_truncated_and_reported():
 def test_an_aggregate_over_the_chunk_cap_is_refused():
     n = cq.MAX_UNION_BRANCHES_PER_STATEMENT + 1
     req = request(mode="aggregate", select=[{"kind": "aggregate", "fn": "count", "as": "n"}])
-    p = plan(req, [asset(f"rec-{i:05d}") for i in range(n)])
-    with pytest.raises(cq.DataCatalogScopeTooLarge):
-        compile_plan(req, p)
+    with pytest.raises(cq.DataCatalogUnionAggregateTooLarge) as refused:
+        plan(req, [asset(f"rec-{i:05d}") for i in range(n)])
+    assert isinstance(refused.value, cq.DataCatalogScopeTooLarge)
+    assert refused.value.max_assets == cq.MAX_UNION_BRANCHES_PER_STATEMENT
+    assert refused.value.assets_in_scope == n
+
+
+def test_an_aggregate_that_fits_one_statement_still_compiles_at_the_limit():
+    n = cq.MAX_UNION_BRANCHES_PER_STATEMENT
+    req = request(mode="aggregate", select=[{"kind": "aggregate", "fn": "count", "as": "n"}])
+    assert len(compile_plan(req, plan(req, [asset(f"rec-{i:05d}") for i in range(n)])).chunks) == 1
 
 
 def test_an_aggregate_within_one_statement_compiles():
@@ -317,3 +326,55 @@ def test_per_asset_compile_is_unchanged_for_a_table_without_a_union():
     from .dataCatalogDslStrategies import ASSET_SCOPE, T, make_request
     text = cq.compile_query(make_request(), T, ASSET_SCOPE, reuse_max_age_minutes=0).chunks[0].query_string
     assert "UNION" not in text and "from_hex" not in text
+
+
+# ---- review Q4: every branch column has the union's type -----------------------------------------------------
+
+def test_golden_union_text_casts_nulls_and_narrower_columns():
+    SPECS["mixed"] = {**BASE, "ax": "float", "seq": "int"}
+    SPECS["wide"] = {**BASE, "seq": "bigint", "flag": "boolean", "price": "decimal(10,2)",
+                     "pose": "struct<x:double,y:double>", "tags": "array<string>"}
+    req = request(select=[{"kind": "column", "ref": {"column": c}} for c in ("ax", "seq", "flag", "price", "pose", "tags")])
+    p = plan(req, [asset("rec-a", "mixed"), asset("rec-b", "wide")])
+    text = compile_plan(req, p).chunks[0].query_string
+    key_a, key_b = asset_key(DB, "rec-a"), asset_key(DB, "rec-b")
+    first, second = sorted([("rec-a", key_a), ("rec-b", key_b)], key=lambda item: item[1])
+    branch = {
+        "rec-a": ('SELECT CAST("ax" AS DOUBLE) AS "ax", CAST(NULL AS BOOLEAN) AS "flag", '
+                  'CAST(NULL AS ROW("x" DOUBLE, "y" DOUBLE)) AS "pose", CAST(NULL AS DECIMAL(10, 2)) AS "price", '
+                  'CAST("seq" AS BIGINT) AS "seq", CAST(NULL AS ARRAY(VARCHAR)) AS "tags", '),
+        "rec-b": 'SELECT "ax", "flag", "pose", "price", "seq", "tags", ',
+    }
+    for asset_id, key in (first, second):
+        assert branch[asset_id] + f"from_utf8(from_hex('{DB.encode().hex()}')) AS \"database_id\", " in text
+        assert f"FROM \"{GLUE}\".\"a_{key}_imu\"" in text
+    assert "NULL AS" not in text.replace("CAST(NULL AS", "")
+    del SPECS["mixed"], SPECS["wide"]
+
+
+def test_a_chunk_of_only_null_branches_still_has_a_type():
+    SPECS["extra_only"] = {**BASE, "az": "double"}
+    req = request(select=[{"kind": "column", "ref": {"column": "az"}}])
+    assets = [asset(f"rec-{i:04d}") for i in range(300)] + [asset("rec-zzzz", "extra_only")]
+    compiled = compile_plan(req, plan(req, assets))
+    assert len(compiled.chunks) == 2
+    for chunk in compiled.chunks:
+        assert 'NULL AS "az"' not in chunk.query_string.replace('CAST(NULL AS DOUBLE) AS "az"', "")
+    del SPECS["extra_only"]
+
+
+def test_a_tampered_cast_type_fails_the_self_check(monkeypatch):
+    SPECS["mixed"] = {**BASE, "ax": "float"}
+    p = plan(request(), [asset("rec-a", "mixed"), asset("rec-b")])
+    monkeypatch.setattr(cq, "_sql_type", lambda hive: "VARCHAR")
+    with pytest.raises(cq.DataCatalogCompilerSelfCheckError):
+        compile_plan(request(), p)
+    del SPECS["mixed"]
+
+
+def test_widened_columns_are_only_the_present_narrower_ones():
+    SPECS["mixed"] = {**BASE, "ax": "float"}
+    p = plan(request(), [asset("rec-a", "mixed"), asset("rec-b")])
+    by_id = {branch.asset_id: branch for branch in p.table.union}
+    assert by_id["rec-a"].widened == frozenset({"ax"}) and by_id["rec-b"].widened == frozenset()
+    del SPECS["mixed"]
