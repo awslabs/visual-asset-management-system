@@ -62,6 +62,13 @@ class MetricSpec(NamedTuple):
     # Counter on file rows: +1 per file path an event names (downloads), absent for asset-level metrics.
     file_rows: bool
     extra_counters: Tuple[ExtraCounter, ...] = ()
+    # Keep `<id>FirstAt` on asset and database rows (written once, never overwritten). It is not in
+    # `all_attribute_names()` or the export: only the aggregator and the migration tools read it.
+    has_first_at: bool = False
+
+    @property
+    def first_at_attr(self) -> Optional[str]:
+        return f"{self.metric_id}FirstAt" if self.has_first_at else None
 
     @property
     def count_attr(self) -> str:
@@ -116,7 +123,7 @@ USAGE_METRICS: Tuple[MetricSpec, ...] = (
     # Completed user uploads (file versions written by a person, never by a workflow).
     MetricSpec(
         "ul", "Uploads", (ENTITY_ASSET, ENTITY_DATABASE), PRODUCER_QUEUE,
-        has_last_at=True, has_last_by=True, file_rows=False,
+        has_last_at=True, has_last_by=True, file_rows=False, has_first_at=True,
     ),
     # Workflow runs launched by a user or a trigger (never a system pipeline).
     MetricSpec(

@@ -27,11 +27,12 @@ from botocore.config import Config
 from botocore.exceptions import ConnectionError as BotocoreConnectionError
 from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 
+from common.constants import SYSTEM_USER_ID
 from common.resourceNames import ResourceKeys, get_resource_name
 from common.s3MetadataKeys import normalize_history_file_path
 from common.usageMetricsRegistry import PRODUCER_QUEUE, get_metric
 from customLogging.logger import safeLogger
-from models.usageMetrics import MESSAGE_VERSION, format_event_time
+from models.usageMetrics import MAX_EVENTS_PER_MESSAGE, MESSAGE_VERSION, format_event_time
 
 logger = safeLogger()
 
@@ -188,6 +189,26 @@ def build_messages(metric_id: str, database_id: str, asset_id: str, user_id: str
 _UNREACHABLE = (BotocoreConnectionError, ConnectTimeoutError, ReadTimeoutError)
 
 
+def _send_bodies(bodies: List[str]) -> bool:
+    """Send queue message bodies within the latency bound. True when every one was sent."""
+    client, queue_url = _get_client_and_queue()
+    started = time.monotonic()
+    sent_all = True
+    for body in bodies:
+        if time.monotonic() - started > SEND_BUDGET_SECONDS:
+            sent_all = False
+            break
+        try:
+            client.send_message(QueueUrl=queue_url, MessageBody=body)
+        except _UNREACHABLE as error:
+            logger.warning(f"Usage metric event not sent ({type(error).__name__})")
+            return False
+        except Exception as error:
+            sent_all = False
+            logger.warning(f"Usage metric message not sent ({type(error).__name__})")
+    return sent_all
+
+
 def record_event(metric_id: str, database_id: str, asset_id: str, user_id: str,
                  file_paths: Optional[List[str]] = None, file_count: Optional[int] = None,
                  delta: int = 1, variant: Optional[str] = None,
@@ -208,23 +229,78 @@ def record_event(metric_id: str, database_id: str, asset_id: str, user_id: str,
             return False
         bodies = build_messages(metric_id, database_id, asset_id, user_id, file_paths, file_count,
                                 delta, variant, event_time)
-        client, queue_url = _get_client_and_queue()
-        started = time.monotonic()
-        sent_all = True
-        for body in bodies:
-            if time.monotonic() - started > SEND_BUDGET_SECONDS:
-                sent_all = False
-                break
-            try:
-                client.send_message(QueueUrl=queue_url, MessageBody=body)
-            except _UNREACHABLE as error:
-                logger.warning(f"Usage metric event not sent ({type(error).__name__})")
-                return False
-            except Exception as error:
-                sent_all = False
-                logger.warning(f"Usage metric message not sent ({type(error).__name__})")
-        return sent_all
+        return _send_bodies(bodies)
     except Exception as error:
         # Only the type is logged: the error text of a failed send can name the queue.
         logger.warning(f"Usage metric event not sent ({type(error).__name__})")
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Upload and workflow-run hooks
+# ---------------------------------------------------------------------------
+
+# The last-actor label of a file written straight into a registered bucket (bucket sync): no VAMS user
+# made that write. It is a label for the editors' last-actor field and never an access decision.
+EXTERNAL_WRITE_ACTOR = "bucket-sync"
+
+METRIC_UPLOAD = "ul"
+METRIC_WORKFLOW_RUN = "wf"
+
+
+def _is_live_database(database_id) -> bool:
+    return isinstance(database_id, str) and bool(database_id) and not database_id.endswith("#deleted")
+
+
+def record_upload(database_id: str, asset_id: str, user_id: str, workflow_execution_id: Optional[str] = None,
+                  workflow_id: Optional[str] = None, upload_type: str = "assetFile") -> bool:
+    """Count one completed user upload action on an asset (and its database). Call it once, at the
+    point a stored file succeeded. One call is one action, however many files the request carried.
+
+    Never counted: a workflow output (a workflow or execution id is present), a write made as
+    `SYSTEM_USER`, a preview upload (`upload_type` other than `assetFile`), or an id in the archived
+    `<databaseId>#deleted` partition. Best effort: never raises (see `record_event`)."""
+    try:
+        if workflow_execution_id or workflow_id:
+            return False
+        if upload_type != "assetFile":
+            return False
+        if not user_id or user_id == SYSTEM_USER_ID:
+            return False
+        if not _is_live_database(database_id) or not asset_id:
+            return False
+        return record_event(METRIC_UPLOAD, database_id, asset_id, user_id)
+    except Exception as error:
+        logger.warning(f"Usage metric upload not recorded ({type(error).__name__})")
+        return False
+
+
+def record_workflow_run(asset_keys, user_id: str) -> bool:
+    """Count one launched workflow run once on each asset in `asset_keys` (distinct
+    `(databaseId, assetId)` pairs; a run on several assets is one run of each). The events of all
+    assets travel in as few messages as the queue allows (up to `MAX_EVENTS_PER_MESSAGE` per message),
+    so a run on many assets adds one send, not one per asset. The caller decides which launches count
+    (user and file-upload trigger launches, never a system pipeline). Best effort: never raises;
+    returns True when every message was sent."""
+    try:
+        if not usage_metrics_enabled():
+            return False
+        metric = get_metric(METRIC_WORKFLOW_RUN)
+        if metric is None or metric.producer != PRODUCER_QUEUE:
+            return False
+        events = []
+        seen = set()
+        for database_id, asset_id in asset_keys or []:
+            if (database_id, asset_id) in seen or not _is_live_database(database_id) or not asset_id:
+                continue
+            seen.add((database_id, asset_id))
+            for body in build_messages(METRIC_WORKFLOW_RUN, database_id, asset_id, user_id or SYSTEM_USER_ID):
+                events.extend(json.loads(body)["events"])
+        if not events:
+            return False
+        bodies = [_body(events[start:start + MAX_EVENTS_PER_MESSAGE])
+                  for start in range(0, len(events), MAX_EVENTS_PER_MESSAGE)]
+        return _send_bodies(bodies)
+    except Exception as error:
+        logger.warning(f"Usage metric workflow run not recorded ({type(error).__name__})")
         return False

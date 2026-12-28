@@ -26,6 +26,7 @@ from common.validators import (
     NEW_ASSET_ID_MAX_UTF8_BYTES, new_asset_id_fits_byte_bound, new_asset_id_regex, object_name_regex, validate,
 )
 from common.eventLogSummary import event_log_summary
+from common.usageMetrics import EXTERNAL_WRITE_ACTOR, record_upload
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
@@ -3299,6 +3300,9 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
             _log_sync("fileSync", "created", database_id=database_id_to_use, asset_id=owner_asset_id,
                       file_path=relative_path,
                       bytes=(record.get('s3', {}).get('object') or {}).get('size'))
+            # Usage metrics: a file written straight into the bucket is an upload by whoever wrote it.
+            # Objects VAMS stamped are counted by the action that wrote them.
+            record_upload(database_id_to_use, owner_asset_id, EXTERNAL_WRITE_ACTOR)
         return True, True, f"Successfully processed {object_key}"
     except RecordRedrive:
         raise

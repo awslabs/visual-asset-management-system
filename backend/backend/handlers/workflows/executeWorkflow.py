@@ -107,6 +107,7 @@ from models.executions import (
     TRIGGER_TYPE_TO_STORED,
 )
 from common.constants import SYSTEM_USER_ID
+from common.usageMetrics import record_workflow_run
 
 logger = safeLogger(service="ExecuteWorkflow")
 
@@ -3589,6 +3590,17 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
                 output_extension=request_model.outputFileBaseExecutionPathExtension,
                 pipeline_execution_parameters=pipeline_exec_params)
         return validation_error(body={"message": conflict.message}, event=event)
+
+    # Usage metrics: one run on each input asset, for a user's launch and for a file-upload trigger launch
+    # (D4). Never a system pipeline (a system-execution launch or a workflow marked isSystem) and never
+    # another SYSTEM_USER launch (a compliance pipeline rule). A launch refused by a concurrency
+    # restriction or failed after start_execution raised before this point and counts nothing.
+    if (system_execution is None and workflow.get("isSystem") is not True
+            and (executing_user != SYSTEM_USER or trigger_type_stored == TRIGGER_TYPE_TO_STORED["fileUpload"])):
+        counted_assets = list(dict.fromkeys((i["databaseId"], i["assetId"]) for i in selected_inputs or []))
+        if not counted_assets and output_asset_id and output_database_id:
+            counted_assets = [(output_database_id, output_asset_id)]
+        record_workflow_run(counted_assets, executing_user)
 
     # AUDIT LOG: execution launched. Logged after the state machine has started, so a launch that
     # failed is never audited as a run. Tag VALUES are omitted deliberately — they can carry prompts and

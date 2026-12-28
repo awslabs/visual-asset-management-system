@@ -94,13 +94,22 @@ Key = Tuple[str, str]
 class KeyUpdate:
     """Everything one batch writes to one table key."""
 
-    __slots__ = ("counters", "last", "records")
+    __slots__ = ("counters", "last", "first", "records")
 
     def __init__(self):
         self.counters: Dict[str, int] = {}
         # metric id -> (time, user id, last-at attribute, last-by attribute or None)
         self.last: Dict[str, Tuple[str, str, str, Optional[str]]] = {}
+        # first-counted time: attribute name -> earliest event time of the batch. Written once with
+        # `if_not_exists`, so a later or out-of-order batch never moves it.
+        self.first: Dict[str, str] = {}
         self.records: Set[str] = set()
+
+    def set_first(self, attribute: str, when: str, record_id: str):
+        current = self.first.get(attribute)
+        if current is None or when < current:
+            self.first[attribute] = when
+        self.records.add(record_id)
 
     def add(self, attribute: str, amount: int, record_id: str):
         if amount:
@@ -196,6 +205,8 @@ def build_plan(events, entities: Iterable[str], exclude_records: FrozenSet[str] 
             if metric.has_last_at and usage_event.delta > 0:
                 entry.set_last(metric.metric_id, when, usage_event.userId, metric.last_at_attr,
                                metric.last_by_attr, record_id)
+            if metric.first_at_attr and usage_event.delta > 0 and entity in (ENTITY_ASSET, ENTITY_DATABASE):
+                entry.set_first(metric.first_at_attr, when, record_id)
 
         if ENTITY_FILE in wanted and metric.file_rows and metric.carries(ENTITY_FILE):
             for path in paths:
@@ -217,7 +228,8 @@ def _is_condition_failure(error: Exception) -> bool:
 
 
 def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts: int,
-                     last: Optional[Dict[str, Tuple[str, str, str, Optional[str]]]] = None):
+                     last: Optional[Dict[str, Tuple[str, str, str, Optional[str]]]] = None,
+                     first: Optional[Dict[str, str]] = None):
     """One `UpdateItem` with the counters' ADD. With `last` it also carries the SET of each metric's
     last-time and last-actor attributes, guarded by a condition that every one of them is absent or
     older than the batch's newest event. A failed condition writes nothing (not even the ADD) and
@@ -231,8 +243,12 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
         parts.append(f"#c{index} :c{index}")
     expression = "ADD " + ", ".join(parts)
     kwargs = {}
+    sets = []
+    for index, (attribute, when) in enumerate((first or {}).items()):
+        names[f"#fa{index}"] = attribute
+        values[f":fa{index}"] = {"S": when}
+        sets.append(f"#fa{index} = if_not_exists(#fa{index}, :fa{index})")
     if last:
-        sets = []
         conditions = []
         for index, (when, user_id, at_attr, by_attr) in enumerate(last.values()):
             names[f"#at{index}"] = at_attr
@@ -243,8 +259,9 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
                 names[f"#by{index}"] = by_attr
                 values[f":u{index}"] = {"S": user_id}
                 sets.append(f"#by{index} = :u{index}")
-        expression = "SET " + ", ".join(sets) + " " + expression
         kwargs["ConditionExpression"] = " AND ".join(conditions)
+    if sets:
+        expression = "SET " + ", ".join(sets) + " " + expression
     attempt = 0
     while True:
         try:
@@ -282,7 +299,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         applied_with_last = False
         if remaining_last:
             try:
-                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last)
+                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last, entry.first)
                 applied_with_last = True
             except Exception as error:
                 if not _is_condition_failure(error):
@@ -290,7 +307,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         if applied_with_last:
             remaining_last = {}
         else:
-            _update_counters(pk, sk, entry.counters, extra_attempts)
+            _update_counters(pk, sk, entry.counters, extra_attempts, None, entry.first)
         writes += 1
     for _metric_id, (when, user_id, at_attr, by_attr) in remaining_last.items():
         names = {"#at": at_attr}

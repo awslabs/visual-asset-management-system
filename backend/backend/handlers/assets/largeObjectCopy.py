@@ -74,6 +74,7 @@ from common.s3PathPatterns import PREVIEW_FILE_PATTERN
 from customLogging.auditLogging import audited_handler, log_file_upload
 from customLogging.logger import safeLogger
 from common.constants import SYSTEM_USER_ID
+from common.usageMetrics import record_upload
 
 logger = safeLogger(service_name="LargeObjectCopy")
 
@@ -507,6 +508,7 @@ def _finish(job, row):
             _delete_source(source)
         if loc.claim_job_flag(jobs_table, job["jobId"], "landedEffectsAt"):
             _after_landing(job)
+            _count_upload(job)
         _audit_once(job, False, None, "completed_async")
         # A job superseded SUCCEEDED (its file landed after a remover failed it) overwrites the
         # failed outcome the remover recorded.
@@ -620,6 +622,17 @@ def _asset_location(asset, job):
     if location:
         return location
     return legacy_location_in_key((job.get("dest") or {}).get("key"), job["assetId"])
+
+
+def _count_upload(job):
+    """Usage metrics: a user's API upload that the copy engine stored counts as one upload action
+    (claimed once with the landing effects). A workflow output job is never counted, nor is a job of a
+    workflow execution or one whose actor is SYSTEM_USER. Best-effort: never raises."""
+    if job.get("kind") != loc.KIND_UPLOAD:
+        return
+    record_upload(job.get("databaseId"), job.get("assetId"), job.get("changeUserId"),
+                  workflow_execution_id=job.get("workflowExecutionId"), workflow_id=job.get("workflowId"),
+                  upload_type=job.get("uploadType") or "assetFile")
 
 
 def _after_landing(job):

@@ -60,6 +60,7 @@ from common.s3PathPatterns import (
 from common.apiRoutes import API_UPLOADS, API_UPLOAD_COMPLETE, API_UPLOAD_COMPLETE_EXTERNAL, API_UPLOAD_STATUS
 from common import largeObjectCopy as loc
 from common import uploadStatus
+from common.usageMetrics import record_upload
 from common.dynamodb import to_update_expr
 from common.validators import validate, exceeds_s3_object_key_limit
 from common.assetLocations import (
@@ -2467,6 +2468,12 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             update_asset_attributes(databaseId, assetId, {'previewLocation': asset['previewLocation']},
                                     workflow_execution_id=workflow_execution_id)
     
+    # Usage metrics: one upload action for a user's external completion; workflow outputs (a workflow
+    # or execution id) are never counted. Files accepted for asynchronous ingestion count where they land.
+    if landed_synchronously(file_results):
+        record_upload(databaseId, assetId, user_id, workflow_execution_id=workflow_execution_id,
+                      workflow_id=workflow_id, upload_type=uploadType)
+
     # Update upload status in DynamoDB
     record_external_completion_status(uploadId, assetId, file_results, has_failures)
     
@@ -3315,6 +3322,11 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             # Save updated asset
             update_asset_attributes(databaseId, assetId, {'previewLocation': asset['previewLocation']})
     
+    # Usage metrics: one upload action per completed request that stored a file here. Files queued for
+    # the large-file path count where they land (sqsUploadFileLarge, largeObjectCopy).
+    if landed_synchronously(file_results):
+        record_upload(databaseId, assetId, user_id, upload_type=uploadType)
+
     # Update upload status in DynamoDB
     record_completion_status(uploadId, assetId, file_results, has_failures)
     

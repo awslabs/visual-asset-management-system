@@ -45,6 +45,7 @@ from common import largeObjectCopy as loc
 from common import uploadStatus
 from common.resourceNames import ResourceKeys, get_table_name
 from common.constants import SYSTEM_USER_ID
+from common.usageMetrics import record_upload
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -993,6 +994,12 @@ def validate_and_move_large_file(file_info: Dict[str, Any], correlation_ids: Dic
             update_asset_preview_location(asset_id, database_id, final_s3_key,
                                           file_info.get('workflowExecutionId'))
         
+        # Usage metrics: a user's large file counts as one upload action when it is stored. A workflow
+        # output (workflow or execution id) and a SYSTEM_USER write are never counted.
+        record_upload(database_id, asset_id, file_info.get('changeUserId'),
+                      workflow_execution_id=file_info.get('workflowExecutionId'),
+                      workflow_id=file_info.get('workflowId'), upload_type=upload_type)
+
         logger.info(f"Successfully validated and moved file {relative_key}")
         return True
         
