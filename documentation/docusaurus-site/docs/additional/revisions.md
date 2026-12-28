@@ -90,6 +90,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build (issue #3171)
 -   **Three.js viewer binary USD** — Binary USD (`.usdc`) files that store a small double-precision vector inline, such as a `xformOp:translate` of `(0, 0, 5)`, open in the Three.js Viewer instead of failing with "Cannot read properties of undefined (reading 'isVector3')" (issue #2901).
 -   **Folder filters** — The pipeline, workflow and upload trigger forms now show the wildcard needed to include or exclude files in a folder (#2851)
 -   **Potree annotation titles** — Clicking the title of an annotation without a saved view no longer raises an error or moves the camera (issue #2699).
@@ -173,6 +174,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Encoded traversal in an output path prefix refused at launch** — A workflow execute whose output base path extension (`outputFileBaseExecutionPathExtension`, or the workflow's `defaultOutputFileBaseExecutionPathExtension`) holds a percent-encoded `..` path segment, such as `/%2e%2e/`, is refused with a 400 before the run starts, with or without a template tag, instead of running and failing at the output write-back. The execute request and the workflow's `systemConfig` apply the `..` segment rule of file keys, so a segment that holds `..` inside a longer name, such as `v1..2` or `...`, is accepted. (issue #3092, PR #3104)
 -   **Potree sidebar and annotation titles reachable with the mouse** — In the Potree viewer the menu toggle, the sidebar it opens (the annotation tool and the scene tree) and the title of an annotation added after the point cloud loads take mouse clicks: the notice that the viewer shows the latest file sits in its own row above the viewer, and annotation labels in Potree's annotation layer take the mouse, so a title click moves the camera to the annotation's saved view. (issue #3093)
 -   **Cosmos Transfer starts on its multi-GPU instances** — The NVIDIA Cosmos Transfer job definition no longer sets `NCCL_SOCKET_IFNAME=eth0`, which matched no network interface on the `ECS_AL2023_NVIDIA` hosts, so every Transfer job failed about 45 seconds after start with "Bootstrap : no socket interface found"; NCCL picks the host interface itself, as in the other NVIDIA Cosmos job definitions (issue #3159).
+-   **GR00T configuration values checked before use** — The NVIDIA GR00T fine-tuning pipeline checks each evaluation and fine-tune configuration value against its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names) before it passes the value to the training and evaluation scripts, and fails the run with a message that names the field. The `dataConfig` list in the pipeline documentation now names the data configurations the pipeline supports. (PR #3205)
 
 **Other changes:**
 
