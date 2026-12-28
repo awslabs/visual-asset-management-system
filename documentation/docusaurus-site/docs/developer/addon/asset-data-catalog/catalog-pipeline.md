@@ -232,3 +232,20 @@ The `pointCloud` kind of the ROS 2 batch job (`ros2.pointCloudExtraction.enabled
 -   **Bounds.** The layout is checked before a point is read: `point_step`, each field's offset and size, the row step and the data length against the cloud's height and width. Limits come from `ros2.pointCloudExtraction`: `maxPointsPerCloud` (a larger message is skipped and counted), `maxCloudsPerRun`, `maxBytesPerRun` (message bytes read and bytes written) and `maxSecondsPerRun`. A message is read whole, within the catalog's 64 MiB message bound.
 -   **Bad points and messages.** Points with a NaN or infinite coordinate are dropped and counted. A message that does not parse is skipped and counted under a reason code (`messageTruncated`, `messageUnreadable`, `layoutInvalid`, `missingXyz`, `dataLengthMismatch`, `pointsAboveCap`, `noFinitePoints`); the run goes on. A bag the readers cannot open ends the run with the catalog's reason code. No topic name or byte of a message is logged.
 -   **Scope.** No registration or merging of clouds across topics, and no live streams. The files are uncompressed LAS; the pipeline may store them as LAZ.
+
+## ROS 2 bag conversion, split and merge
+
+The `conversion` kind of the ROS 2 batch job (`ros2.conversion.enabled`, off by default, isolated batch compute only) converts a `.db3` or MCAP bag to MCAP, splits a bag, or merges bags of one asset. The original is never replaced: each result is a new MCAP file under the asset's `catalog/ros2/<run>/` folder (`converted/`, `split/` or `merged/`) with an `index.json`.
+
+| Operation | What it does                                                                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `convert` | Every message of the bag to one MCAP file, with each topic's type, schema and message encoding.                                                                         |
+| `split`   | The messages of the `topics`, in the `startNs` to `endNs` range, to one file, or with `segmentSeconds` to one file per window (at most 64 files).                       |
+| `merge`   | The bag and 1 to 15 more bags of the same asset (`mergeWith`, each with its version), in log-time order, to one file. A topic the bags describe differently is refused. |
+
+-   **Messages are copied, not read.** The job copies each message's bytes with its log and publish time, and the schema text as bytes. It never parses or rewrites a message.
+-   **Counts are verified.** Before an output is uploaded the job reads it back and compares it with the selection by message count per topic and a hash of topic, time and data. A mismatch ends the run with `verificationFailed` and uploads nothing.
+-   **Conflicts are reported, not merged.** When two bags describe one topic differently (type, schema or message encoding), the run ends with `schemaConflict` and lists the topics.
+-   **Bounds.** `maxBytesPerRun` caps the input (checked against the object sizes before anything is downloaded, and against the message bytes read) and the output, `maxSecondsPerRun` the run. The reader's record, chunk, schema, channel and topic bounds are the catalog's. Message-compressed `.db3` bags convert; a file-compressed `.db3.zstd` is not an accepted source.
+-   **Output format.** MCAP only. A `.db3` writer needs the native SQLite engine on bytes taken from an untrusted bag, which the job does not run, so there is no conversion back to `.db3`.
+-   **Order.** A merge interleaves the bags by log time, assuming each bag is in time order; a bag whose messages are out of order keeps that disorder inside the merged file, which stays valid.
