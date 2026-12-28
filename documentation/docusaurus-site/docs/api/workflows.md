@@ -1382,9 +1382,13 @@ The message is `Execution aborted` when the call stopped a running execution, al
 
 ```json
 {
-    "message": "Execution was not running (status SUCCEEDED), so it was not aborted."
+    "message": "Execution was not running (status SUCCEEDED), so it was not aborted.",
+    "aborted": false,
+    "status": "SUCCEEDED"
 }
 ```
+
+The body also carries `aborted`: `true` when the call stopped the execution (or removed it from the queue), `false` when it was not running, in which case `status` names the status it kept. A client reads `aborted` rather than the message text. Older releases answered only `message`.
 
 When the abort of an execution that was not running still sent a stop request to a sub-process of a pipeline that did not finish on its own, as described above, the message adds `The sub-processes of its pipelines that did not finish on their own were sent a stop request.` The sentence is absent when no stop request went out, for example when those pipelines registered no sub-process or only ones VAMS cannot stop.
 
@@ -1435,7 +1439,7 @@ When `groupId` is supplied, every active execution in the group is aborted and t
 }
 ```
 
-`results` lists only the members this call aborted (`aborted`) or failed to (`error`); `abortedThisCall` counts them. `alreadyTerminalCount` counts the members already finished (an earlier call's aborts, completed or `SKIPPED` runs), which are not listed, so repeating the call while `moreRemaining` is true answers in bounded size and does not read the finished rows again. Like `skippedInaccessibleCount`, it is a count of group members whatever the caller may read, and names none. `skippedInaccessibleCount` (active members the caller is not authorized on, counted but not identified) and `moreRemaining` with `remainingCount` (active members this call did not reach, beyond its cap of 200 runs or about 18 seconds, whichever comes first — re-invoke to continue) are present only when non-zero/applicable. Releases before 2.8.0 also listed every finished member as `skipped-terminal` on every call.
+`results` lists only the members this call aborted (`aborted`) or failed to abort (`error`, with the member's reason in `message`); `abortedThisCall` counts the aborted ones. A member that was not running when the call reached it (it finished on its own, or was started and finished after the group was read) is not aborted, so it is not listed and not counted in `abortedThisCall`. `alreadyTerminalCount` counts the members already finished (an earlier call's aborts, completed or `SKIPPED` runs, and members found finished by this call), which are not listed, so repeating the call while `moreRemaining` is true answers in bounded size and does not read the finished rows again. Like `skippedInaccessibleCount`, it is a count of group members whatever the caller may read, and names none. `skippedInaccessibleCount` (active members the caller is not authorized on, counted but not identified) and `moreRemaining` with `remainingCount` (active members this call did not reach, beyond its cap of 200 runs or about 18 seconds, whichever comes first — re-invoke to continue) are present only when non-zero/applicable. Releases before 2.8.0 also listed every finished member as `skipped-terminal` on every call.
 
 :::note[Authorization]
 Aborting an execution requires `GET` permission on the execution's workflow, `POST` permission on every asset the run read **and** on the asset it wrote to whenever the run wrote to one, and `GET` on every database whose metadata the run captured. Because the abort does not modify the workflow definition, only read access to the workflow is required; because it changes the run's effect on the processed assets, write (`POST`) access to those assets is required — the output asset included, since aborting the run changes what ends up written into it.
