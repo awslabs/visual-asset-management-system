@@ -44,7 +44,9 @@ import {
     DATA_CATALOG_POLL_WINDOW_MS,
     FAILURE_REASON_TEXT,
     REPROCESS_DENIED_MESSAGE,
+    NOT_SET_TEXT,
     REPROCESS_OUTCOME_UNKNOWN_MESSAGE,
+    SETTING_UP_TEXT,
     UNKNOWN_FAILURE_REASON_TEXT,
     databasePageHref,
     isRos2HealthStatsFeatureEnabled,
@@ -68,6 +70,8 @@ const ALREADY_QUEUED_MESSAGE = `A reprocess is already queued for this ${Synonym
 
 const STATUS_TEXT: Record<string, { type: StatusIndicatorProps.Type; text: string }> = {
     notEnabled: { type: "stopped", text: "Not enabled" },
+    // Not a status the API sends: the capability is set and the first run has not started (see settingUp).
+    settingUp: { type: "pending", text: "Setting up" },
     deregistered: { type: "stopped", text: "Removed" },
     building: { type: "in-progress", text: "Building" },
     ready: { type: "success", text: "Ready" },
@@ -167,7 +171,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         return false;
     }, [databaseId, assetId]);
 
-    // The first read, when the tab predicate left nothing cached.
+    // The first read, when the tab predicate left nothing cached. A cached answer that says the catalog is still
+    // being set up is not trusted for long: the poll below reads it again within a second.
     useEffect(() => {
         if (status) return;
         setReading(true);
@@ -177,7 +182,14 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // The API reports the capability but the catalog has no record yet: the first run has not started.
+    // A deregistered catalog whose capability was added again is the same: a new first run is due.
+    const settingUp =
+        status?.capabilityEnabled === true &&
+        (status.catalogStatus === "notEnabled" || status.catalogStatus === "deregistered");
     const building = status?.catalogStatus === "building";
+    // Poll while building and while setting up, so the views open without a manual refresh.
+    const polling = building || settingUp;
 
     // The tables the panel is handed: the same array while their names are the same, so a
     // re-render or a status poll gives the panel nothing new to react to.
@@ -199,7 +211,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
 
     // Poll while building: 1, 2, 4, 8, then 10 s, for up to the poll window.
     useEffect(() => {
-        if (!building || !isActive || bucketDisconnected) return;
+        if (!polling || !isActive || bucketDisconnected) return;
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let attempt = 0;
@@ -224,7 +236,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
             if (timer) clearTimeout(timer);
             readController.current?.abort();
         };
-    }, [building, isActive, bucketDisconnected, pollRun, readStatus]);
+    }, [polling, isActive, bucketDisconnected, pollRun, readStatus]);
 
     const onRefresh = async () => {
         awaitingRun.current = null;
@@ -287,7 +299,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         );
     }
 
-    const indicator = STATUS_TEXT[status.catalogStatus] ?? {
+    const indicator = STATUS_TEXT[settingUp ? "settingUp" : status.catalogStatus] ?? {
         type: "info" as StatusIndicatorProps.Type,
         text: status.catalogStatus,
     };
@@ -306,11 +318,16 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const reprocessDisabledReason =
         reprocessReason ?? (building ? ALREADY_BUILDING_REASON : undefined);
 
-    const isSet = status.catalogStatus !== "notEnabled" && status.catalogStatus !== "deregistered";
+    // Set: the API reports the capability (a server decision), or the catalog has a record of its own.
+    const isSet =
+        status.capabilityEnabled === true ||
+        (status.catalogStatus !== "notEnabled" && status.catalogStatus !== "deregistered");
     // Tables and Query read the catalog, so they open once it is ready.
     const queryable = status.catalogStatus === "ready";
     const viewsReason = !isSet
         ? `Tables and Query are not available: this ${Synonyms.asset} is not set for Data Catalog.`
+        : settingUp
+        ? SETTING_UP_TEXT
         : status.catalogStatus === "building"
         ? "Tables and Query open when the catalog has been built."
         : status.catalogStatus === "failed"
@@ -321,7 +338,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const defaultView: CatalogView =
         status.catalogStatus === "ready" && dataTables.length > 0 ? "query" : "overview";
     const requested = pickedView ?? defaultView;
-    // ROS 2 jobs read the asset's bags, not the catalog tables, so they open once the asset is set.
+    // ROS 2 jobs read the asset's bags, not the catalog tables, so they open once the asset is set: as soon as the
+    // API reports the capability, before the first catalog run (the job routes check the capability themselves).
     const view: CatalogView =
         requested === "ros2Jobs"
             ? isSet
@@ -453,11 +471,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                     </div>
                 </SpaceBetween>
             )}
-            {!isSet && (
-                <Box color="text-body-secondary">
-                    {`This ${Synonyms.asset} is not set for Data Catalog.`}
-                </Box>
-            )}
+            {!isSet && <Box color="text-body-secondary">{NOT_SET_TEXT}</Box>}
         </SpaceBetween>
     );
 

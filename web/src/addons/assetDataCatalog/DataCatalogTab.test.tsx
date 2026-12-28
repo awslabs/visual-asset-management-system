@@ -18,7 +18,9 @@ import {
 import {
     DATABASE_DATA_CATALOG_WEB_ROUTE,
     DATA_CATALOG_API_ROUTES,
+    NOT_SET_TEXT,
     REPROCESS_OUTCOME_UNKNOWN_MESSAGE,
+    SETTING_UP_TEXT,
 } from "./constants";
 import { clearDataCatalogStatusCache, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import DataCatalogTab from "./DataCatalogTab";
@@ -167,7 +169,8 @@ describe("status header", () => {
         ["notEnabled", "Not enabled"],
         ["deregistered", "Removed"],
     ])("a %s asset shows its status and no panel", (catalogStatus, text) => {
-        seed({ catalogStatus });
+        // The API reports no capability: the asset is really not set (or no longer set).
+        seed({ catalogStatus, capabilityEnabled: false });
         renderTab();
         expect(screen.getByText(text)).toBeTruthy();
         expect(screen.queryByText("file_index")).toBeNull();
@@ -548,7 +551,11 @@ describe("views", () => {
     test.each(["building", "failed", "notEnabled", "deregistered"])(
         "a %s catalog opens on Overview and its Tables and Query views are closed",
         (catalogStatus) => {
-            seed({ catalogStatus });
+            seed({
+                catalogStatus,
+                capabilityEnabled:
+                    catalogStatus !== "notEnabled" && catalogStatus !== "deregistered",
+            });
             renderTabOnDefaultView();
             expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
             expect(screen.queryByTestId("data-catalog-view-query")).toBeNull();
@@ -738,5 +745,57 @@ describe("ROS 2 jobs view", () => {
         seed();
         renderTabOnDefaultView();
         expect(screen.queryByText("ROS 2 jobs")).toBeNull();
+    });
+});
+
+describe("an asset just set for Data Catalog (L3)", () => {
+    // The API reports the capability, but the catalog has no record until its first run starts.
+    const settingUp = (over: Record<string, unknown> = {}) =>
+        status({
+            catalogStatus: "notEnabled",
+            tables: [],
+            lastCatalogCompletedAt: null,
+            generation: null,
+            ...over,
+        });
+
+    test.each(["notEnabled", "deregistered"])(
+        "a %s catalog whose capability is set says it is being set up, never that the asset is not set",
+        (catalogStatus) => {
+            setCachedAssetStatus("db1", "a1", settingUp({ catalogStatus }) as any);
+            renderTab();
+            expect(screen.getAllByText("Setting up").length).toBeGreaterThan(0);
+            expect(screen.getByText(SETTING_UP_TEXT)).toBeTruthy();
+            expect(screen.queryByText(NOT_SET_TEXT)).toBeNull();
+            expect(screen.queryByText(/is not set for Data Catalog/)).toBeNull();
+        }
+    );
+
+    test("the tab reads the status again while setting up and opens when the first run is built", async () => {
+        setCachedAssetStatus("db1", "a1", settingUp() as any);
+        mockStatus
+            .mockResolvedValueOnce([true, settingUp()])
+            .mockResolvedValue([true, status({ catalogStatus: "ready" })]);
+        renderTabOnDefaultView();
+        expect(screen.getByText(SETTING_UP_TEXT)).toBeTruthy();
+        await act(async () => {
+            jest.advanceTimersByTime(1000);
+        });
+        await act(async () => {
+            jest.advanceTimersByTime(2000);
+        });
+        expect(mockStatus).toHaveBeenCalledTimes(2);
+        expect(screen.queryByText(SETTING_UP_TEXT)).toBeNull();
+    });
+
+    test("the ROS 2 jobs view opens while setting up: the job routes check the capability themselves", () => {
+        jest.spyOn(appCache, "getItem").mockImplementation((key: string) =>
+            key === "config" ? { featuresEnabled: ["ASSET_DATA_CATALOG_ROS2_JOBS"] } : undefined
+        );
+        setCachedAssetStatus("db1", "a1", settingUp() as any);
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        expect(screen.getByTestId("ros2-jobs-panel")).toBeTruthy();
+        jest.restoreAllMocks();
     });
 });

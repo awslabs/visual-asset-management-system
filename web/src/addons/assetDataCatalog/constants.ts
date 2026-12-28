@@ -175,3 +175,10 @@ export const ROS2_PROMOTE_OUTCOME_UNKNOWN_MESSAGE =
     "The copy request got no reply, so some outputs may have been copied. Refresh the job before trying again.";
 export const ROS2_NO_KIND_MESSAGE = "No ROS 2 job kind is enabled in this deployment.";
 export const ROS2_JOBS_EMPTY_TEXT = `No ROS 2 jobs on this ${Synonyms.asset} yet. Start one on a bag (.mcap, .db3 or .db3.zstd).`;
+
+/**
+ * Shown while the API reports the capability on the asset but its catalog has no record yet: the asset was just
+ * set for Data Catalog and its first catalog run has not started.
+ */
+export const SETTING_UP_TEXT = `Data Catalog is being set up for this ${Synonyms.asset}: its first catalog run starts shortly. Tables and Query open once it has been built.`;
+export const NOT_SET_TEXT = `This ${Synonyms.asset} is not set for Data Catalog.`;

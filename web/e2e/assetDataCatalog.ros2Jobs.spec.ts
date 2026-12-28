@@ -10,7 +10,8 @@
  * Each case makes its own data, a scratch database and asset (`support/scratchData.ts`), and the
  * fixture removes them afterwards. The cases skip with the reason when the deployment does not
  * publish `ASSET_DATA_CATALOG_ROS2_JOBS` (no ROS 2 compute sub-switch is on) or offers no available
- * Data Catalog capability. The default cases start no compute: a start on a bag that does not exist
+ * Data Catalog capability. Each case waits for the new asset's first catalog run to start (up to 10 minutes)
+ * before it opens the view. The default cases start no compute: a start on a bag that does not exist
  * is refused by the API before any job is submitted.
  *
  * Opt-in variables:
@@ -84,13 +85,52 @@ async function catalogAsset(scratch: Scratch): Promise<string> {
 }
 
 /** Opens the asset's Data Catalog tab and its ROS 2 jobs view. */
-async function openRos2Jobs(page: any, databaseId: string, assetId: string) {
+/** How long a new asset's first catalog run may take to start and finish (the add-on batches runs). */
+const FIRST_RUN_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Waits until the status route reports the capability and a catalog record of the asset's own (its first catalog
+ * run has started), reading the real API every 10 s. A new asset reads `notEnabled` until then.
+ */
+async function waitForFirstCatalogRun(api: Api, databaseId: string, assetId: string) {
+    let last = "";
+    await expect
+        .poll(
+            async () => {
+                const res = await api.get(
+                    `/addon/data-catalog/database/${databaseId}/assets/${assetId}/status`
+                );
+                const body = res.body?.message ?? res.body ?? {};
+                last = `${res.status} ${body.capabilityEnabled} ${body.catalogStatus}`;
+                return (
+                    res.status === 200 &&
+                    body.capabilityEnabled === true &&
+                    body.catalogStatus !== "notEnabled" &&
+                    body.catalogStatus !== "deregistered"
+                );
+            },
+            {
+                timeout: FIRST_RUN_TIMEOUT_MS,
+                intervals: [10_000],
+                message: `the asset's first catalog run did not start (last status: ${last})`,
+            }
+        )
+        .toBe(true);
+}
+
+/** Opens the asset's Data Catalog tab and its ROS 2 jobs view, once the asset's first catalog run has started. */
+async function openRos2Jobs(page: any, api: Api, databaseId: string, assetId: string) {
+    await waitForFirstCatalogRun(api, databaseId, assetId);
     await gotoFresh(page, `/#/databases/${databaseId}/assets/${assetId}`);
     const tab = page.getByRole("tab", { name: "Data Catalog" });
     await expect(tab).toBeVisible({ timeout: 60_000 });
     await tab.click();
     const view = page.getByText("ROS 2 jobs", { exact: true }).first();
     await expect(view).toBeVisible({ timeout: 30_000 });
+    // The view is enabled once the status the tab reads reports the asset as set.
+    await expect(view.locator("xpath=ancestor-or-self::button[1]")).toBeEnabled({
+        timeout: 60_000,
+    });
     await view.click();
     await expect(page.getByTestId("data-catalog-view-ros2-jobs")).toBeVisible({ timeout: 30_000 });
 }
@@ -110,7 +150,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
     }) => {
         const assetId = await catalogAsset(scratch);
         const errors = collectPageErrors(page);
-        await openRos2Jobs(page, scratch.databaseId, assetId);
+        await openRos2Jobs(page, scratch.api, scratch.databaseId, assetId);
         await expect(page.getByText(/No ROS 2 jobs on this/)).toBeVisible({ timeout: 30_000 });
         const listed = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
         expect(listed.status).toBe(200);
@@ -126,7 +166,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         const kind = Object.keys(KIND_SWITCHES).find((k) => features.includes(KIND_SWITCHES[k]));
         test.skip(!kind, "No ROS 2 job kind is enabled in this deployment");
         const assetId = await catalogAsset(scratch);
-        await openRos2Jobs(page, scratch.databaseId, assetId);
+        await openRos2Jobs(page, scratch.api, scratch.databaseId, assetId);
         const start = page.getByRole("button", { name: "Start job" });
         await expect(start).toBeEnabled({ timeout: 30_000 });
         await start.click();
@@ -210,7 +250,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
             bytes: readFileSync(bagFile!),
         });
 
-        await openRos2Jobs(page, scratch.databaseId, assetId);
+        await openRos2Jobs(page, scratch.api, scratch.databaseId, assetId);
         await page.getByRole("button", { name: "Start job" }).click();
         await page.getByLabel("Kind").click();
         await page.getByText(KIND_LABELS[kind!], { exact: true }).click();
