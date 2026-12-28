@@ -215,9 +215,9 @@ def apply_prefix_page(op: str, database_id: str, asset_id: str, prefix: str, at:
             for row in rows:
                 _flag_row(table, row["pk"], row["sk"], op == FILE_OP_ARCHIVE, at)
         done += len(rows)
-        last = response.get("LastEvaluatedKey")
-        if not last:
+        if "LastEvaluatedKey" not in response:
             return None
+        last = response["LastEvaluatedKey"]
         query["ExclusiveStartKey"] = {"pk": last["pk"], "sk": last["sk"]}
         if (max_rows is not None and done >= max_rows) or (deadline is not None and time.monotonic() > deadline):
             return last["sk"]
