@@ -19,11 +19,7 @@ import {
     startDatabaseDataCatalogQuery,
     type DataCatalogApiFailure,
 } from "./api/assetDataCatalogAPIService";
-import {
-    nextPollDelayMs,
-    DATA_CATALOG_SCOPE_TOO_LARGE,
-    SCOPE_TOO_LARGE_MESSAGE,
-} from "./constants";
+import { nextPollDelayMs, DATA_CATALOG_SCOPE_TOO_LARGE, scopeTooLargeMessage } from "./constants";
 import { DslSerializationError, toRequestBody } from "./dslTypes";
 import type { DataCatalogQueryRequest } from "./dslTypes";
 
@@ -314,7 +310,11 @@ export function useDataCatalogQuery(
             return;
         }
         if (failure.code === DATA_CATALOG_SCOPE_TOO_LARGE) {
-            fail(id, "failed", SCOPE_TOO_LARGE_MESSAGE);
+            fail(
+                id,
+                "failed",
+                scopeTooLargeMessage(failure.maxAssetsPerSummary, failure.assetsInScope)
+            );
             return;
         }
         if (failure.status === 403) {

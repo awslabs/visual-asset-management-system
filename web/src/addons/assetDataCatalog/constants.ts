@@ -35,14 +35,22 @@ export const DATA_CATALOG_SCOPE_TOO_LARGE = "DATA_CATALOG_SCOPE_TOO_LARGE";
  * than one statement is refused with DATA_CATALOG_SCOPE_TOO_LARGE.
  */
 export const DATA_CATALOG_ASSETS_PER_STATEMENT = 250;
-/** What the page says for DATA_CATALOG_SCOPE_TOO_LARGE, instead of the code. */
-export const SCOPE_TOO_LARGE_MESSAGE = `This summary covers more ${
-    Synonyms.assets
-} than one query can combine (${DATA_CATALOG_ASSETS_PER_STATEMENT.toLocaleString(
-    "en-US"
-)} at most). Choose a shorter time range, pick fewer ${Synonyms.assets}, or query one ${
-    Synonyms.asset
-} at a time.`;
+/**
+ * What the page says for DATA_CATALOG_SCOPE_TOO_LARGE, instead of the code: the limit (the API's
+ * `maxAssetsPerSummary` when it sends one), how many assets are in scope when the API says, and
+ * how to narrow the query.
+ */
+export function scopeTooLargeMessage(maxAssets?: number, assetsInScope?: number): string {
+    const limit = (maxAssets ?? DATA_CATALOG_ASSETS_PER_STATEMENT).toLocaleString("en-US");
+    const inScope =
+        assetsInScope === undefined
+            ? ""
+            : ` ${assetsInScope.toLocaleString("en-US")} ${
+                  Synonyms.assets
+              } you may read are in this range.`;
+    return `A summary across ${Synonyms.assets} can combine at most ${limit} ${Synonyms.assets}.${inScope} Choose a shorter time range, pick fewer ${Synonyms.assets}, or query one ${Synonyms.asset} at a time.`;
+}
+export const SCOPE_TOO_LARGE_MESSAGE = scopeTooLargeMessage();
 
 /** The database Data Catalog page, when the database's allowed capabilities (from the API) lack Data Catalog. */
 export const DATABASE_NOT_ALLOWED_MESSAGE = `No ${Synonyms.asset} here can be catalogued until an administrator adds Data Catalog to the ${Synonyms.database}'s allowed capabilities (edit the ${Synonyms.database}). Then turn it on for each ${Synonyms.asset}. ${Synonyms.Assets} catalogued before it was removed stay searchable here.`;
