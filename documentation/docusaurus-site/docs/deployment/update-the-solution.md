@@ -1068,7 +1068,7 @@ Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. 
 
     The roll-up repairs need the usage metrics queue to be empty. A second dry run must report no drift.
 
--   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply`.
+-   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply` when it reports orphan rows. Without that flag the apply command above runs as written when there are no orphan rows, and exits with code 2 before writing anything when there are.
 
 ### v2.8.0 and later: permissions for usage metrics and favorites
 

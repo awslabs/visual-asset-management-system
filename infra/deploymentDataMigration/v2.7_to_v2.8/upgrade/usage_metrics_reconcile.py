@@ -756,10 +756,26 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
                   "--resource-prefix, or give --allow-empty-asset-table.", file=sys.stderr)
             return common.EXIT_USAGE
     if args.apply and args.command in ("orphan-metrics", "all") and not args.delete_orphans:
-        print("Deleting orphan rows removes the download counts of deleted assets for good, and no table can "
-              "rebuild them. Review the dry run (download-counts-removed), then add --delete-orphans.",
-              file=sys.stderr)
-        return common.EXIT_USAGE
+        # The flag is only needed when there is something to delete. Look first (a read-only pass, nothing is
+        # written), so a run with no orphan rows applies as documented and a run with orphans is refused whole,
+        # before any step writes.
+        ctx.apply = False
+        try:
+            found = orphan_metrics(ctx, None)
+        finally:
+            ctx.apply = True
+        orphans = sum(found.get(name, 0) for name in ("orphan-asset-rows", "orphan-file-rows", "orphan-database-rows"))
+        if found.get("errors"):
+            print("The check for orphan rows failed; nothing was written. Fix the errors and run again.",
+                  file=sys.stderr)
+            report.close()
+            return common.EXIT_ERRORS
+        if orphans:
+            print(f"{orphans} orphan row(s) would be deleted, and that removes the download counts of deleted assets "
+                  "for good (no table can rebuild them). Nothing was written. Review the dry run "
+                  "(download-counts-removed), then add --delete-orphans.", file=sys.stderr)
+            report.close()
+            return common.EXIT_USAGE
     order = ("user-favorites", "orphan-metrics", "favorite-counts", "database-favorite-counts", "database-rollups",
              "download-rollups") if args.command == "all" else (args.command,)
     errors = 0

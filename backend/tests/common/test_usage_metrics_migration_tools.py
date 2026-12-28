@@ -761,6 +761,45 @@ def test_orphan_metrics_apply_needs_delete_orphans_and_dry_run_reports_the_downl
     assert code == 2 and world.get("A#db1#gone", "#A")
 
 
+def _documented_apply_arguments():
+    """The reconcile apply command exactly as the upgrade README and the upgrade guide print it, minus the
+    environment-specific values, so the docs and the tool cannot drift apart."""
+    root = pathlib.Path(__file__).resolve().parents[3]
+    pages = [root / "infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/v2.7_to_v2.8_migration_README.md",
+             root / "documentation/docusaurus-site/docs/deployment/update-the-solution.md"]
+    found = []
+    for page in pages:
+        for line in page.read_text().splitlines():
+            if "usage_metrics_reconcile.py all" in line and "--apply" in line:
+                found.append(line.strip())
+    assert len(found) == 2, found
+    arguments = []
+    for line in found:
+        tokens = line.split()
+        arguments.append([t for t in tokens[tokens.index("all") + 1:]])
+    return arguments
+
+
+def test_documented_apply_command_runs_without_delete_orphans_when_there_are_no_orphans(world, capsys):
+    for tokens in _documented_apply_arguments():
+        assert "--delete-orphans" not in tokens
+        flags = [t for t in tokens if t.startswith("--") and t not in ("--resource-prefix", "--region", "--confirm-account")]
+        assert flags == ["--apply"], flags
+    world.asset("db1", "live")
+    world.asset_metrics("db1", "live", dlCount=3)
+    code, lines = world.reconcile(capsys, "all", "--apply", *APPLY)
+    assert code == 0, lines
+
+
+def test_documented_apply_command_is_refused_whole_when_orphans_exist(world, capsys):
+    world.asset("db1", "live")
+    world.asset_metrics("db1", "gone", dlCount=7)
+    code, _ = world.reconcile(capsys, "all", *APPLY)
+    assert code == 2 and world.get("A#db1#gone", "#A")
+    code, _ = world.reconcile(capsys, "all", *APPLY, "--delete-orphans")
+    assert code == 0 and world.get("A#db1#gone", "#A") is None
+
+
 def test_orphan_metrics_skip_an_asset_created_again_between_the_page_check_and_the_delete(world, capsys):
     world.asset("db1", "live")
     world.asset_metrics("db1", "back", dlCount=3)
