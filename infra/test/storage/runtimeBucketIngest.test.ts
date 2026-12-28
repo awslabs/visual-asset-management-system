@@ -50,6 +50,7 @@ import {
     RUNTIME_BUCKET_RULE_SENTINEL,
     runtimeBucketRuleName,
 } from "../../lib/helper/runtimeBucketRules";
+import { RUNTIME_BUCKET_HEALTH_ALARMS } from "../../lib/nestedStacks/storage/runtimeBucketIngest";
 
 jest.setTimeout(1_800_000);
 
@@ -123,6 +124,10 @@ describe.each(ALL_TEMPLATES)("switch off: nothing of the run-time ingest (%s)", 
         expect(s.where("AWS::Lambda::Function", (r) => handlerOf(r) === RULES_HANDLER)).toEqual([]);
         expect(sharedFunctions(s)).toEqual([]);
         expect(s.grep("RuntimeBucketEventsForwardRole")).toEqual([]);
+        // The health alarms come with the switch, as the dead-letter alarms do.
+        expect(
+            s.grep(/UnreadableIndexerMessages|unreadableIndexerMessages|runtimeBucketRulesProblems/)
+        ).toEqual([]);
     });
 
     test("no new variable and no access tag on any resource", () => {
@@ -173,6 +178,65 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
             expect(q.properties.VisibilityTimeout).toBe(960);
         }
         expect(queues).toHaveLength(4);
+    });
+
+    test("one alarm per health count, with the dead-letter alarms' settings, on this deployment's counts", () => {
+        const alarms = s.where(
+            "AWS::CloudWatch::Alarm",
+            (r) => r.stack.includes("StorageResourcesBuilder") && !!r.properties.Metrics
+        );
+        const byName = Object.fromEntries(alarms.map((a) => [flat(a.properties.AlarmName), a]));
+        expect(Object.keys(byName).sort()).toEqual(
+            [
+                `vams-t1-${name}-runtimeBucketRulesProblems`,
+                `vams-t1-${name}-unreadableIndexerMessages`,
+            ].sort()
+        );
+        const dlqAlarm = s.where("AWS::CloudWatch::Alarm", (r) =>
+            flat(r.properties.AlarmName ?? "").endsWith("-runtimeBucketSyncCreatedDLQ")
+        )[0];
+        for (const health of RUNTIME_BUCKET_HEALTH_ALARMS) {
+            const alarm = byName[`vams-t1-${name}-${health.name}`].properties;
+            for (const setting of [
+                "Threshold",
+                "ComparisonOperator",
+                "EvaluationPeriods",
+                "TreatMissingData",
+            ]) {
+                expect([setting, alarm[setting]]).toEqual([setting, dlqAlarm.properties[setting]]);
+            }
+            expect(alarm.Threshold).toBe(0);
+            expect(alarm.TreatMissingData).toBe("notBreaching");
+            const queries = alarm.Metrics as any[];
+            const expression = queries.find((q) => q.Expression);
+            expect(expression.ReturnData).not.toBe(false);
+            const metrics = queries.filter((q) => q.MetricStat);
+            expect(expression.Expression).toBe(`SUM([${metrics.map((q) => q.Id).join(", ")}])`);
+            expect(metrics).toHaveLength(health.values.length);
+            expect(metrics.length).toBeLessThanOrEqual(10); // CloudWatch: 10 metrics per alarm
+            for (const [index, query] of metrics.entries()) {
+                expect(query.ReturnData).toBe(false);
+                expect(query.MetricStat.Period).toBe(300);
+                expect(query.MetricStat.Stat).toBe("Maximum");
+                expect(query.MetricStat.Metric.Namespace).toBe(health.namespace);
+                expect(query.MetricStat.Metric.MetricName).toBe(health.metricName);
+                expect(
+                    Object.fromEntries(
+                        (query.MetricStat.Metric.Dimensions as any[]).map((d) => [
+                            d.Name,
+                            flat(d.Value),
+                        ])
+                    )
+                ).toEqual({
+                    // The bucket sync functions' resource-name prefix's first segment.
+                    Deployment: `vams-t1-${name}`,
+                    [health.dimension]: health.values[index],
+                });
+            }
+        }
+        // The Deployment value is the one the functions report (vamsObjectTags.metric_deployment).
+        const [rules] = s.where("AWS::Lambda::Function", (r) => handlerOf(r) === RULES_HANDLER);
+        expect(flat(env(rules).VAMS_RESOURCE_PARAM_PREFIX).split("/")[1]).toBe(`vams-t1-${name}`);
     });
 
     test("each queue policy admits EventBridge for exactly the rules of its kind", () => {

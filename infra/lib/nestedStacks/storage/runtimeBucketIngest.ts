@@ -66,6 +66,55 @@ export interface RuntimeBucketIngest {
     rules: events.Rule[];
 }
 
+/** The health counts that report files which never reach VAMS, with the values their alarm sums: the
+ * indexer messages a consumer could not read (backend common/indexerEvents.py, one `Consumer` per reader of
+ * the bucket sync messages) and the rules reconcile's problem outcomes (handlers/buckets/runtimeBucketRules.py,
+ * every `Reason` but `ruleUpdated`). Bucket sync's `RecordsDropped` has no alarm: each of its reasons is a
+ * designed outcome (a registration that is pending, disabled or deleted, the other ingest path's records, a
+ * validation probe, an object outside every registered prefix of a listed bucket). The values are pinned to
+ * the backend by test/storage/runtimeBucketHealthAlarms.test.ts. */
+export const RUNTIME_BUCKET_HEALTH_ALARMS = [
+    {
+        id: "UnreadableIndexerMessagesAlarm",
+        name: "unreadableIndexerMessages",
+        namespace: "VAMS/Indexing",
+        metricName: "UnreadableIndexerMessages",
+        dimension: "Consumer",
+        values: [
+            "osFileIndexer",
+            "vectorIndexer",
+            "complianceTrigger",
+            "workflowTriggerDispatch",
+            "garnetDataIndexFile",
+            "physnaFileSync",
+        ],
+        description:
+            "A VAMS consumer of the bucket sync messages (search indexers, compliance, workflow triggers, " +
+            "add-on indexers) received a message it could not read and skipped it, so a file change did not " +
+            "reach it. The function's log names the consumer and the message's shape.",
+    },
+    {
+        id: "RuntimeBucketRulesProblemsAlarm",
+        name: "runtimeBucketRulesProblems",
+        namespace: "VAMS/BucketSync",
+        metricName: "RuntimeBucketRules",
+        dimension: "Reason",
+        values: [
+            "ruleMissing",
+            "ruleWriteFailed",
+            "overCapacity",
+            "regionNotServed",
+            "eventBridgeOff",
+            "notificationUnreadable",
+        ],
+        description:
+            "The VAMS rules reconcile found buckets registered at run time whose file events do not reach VAMS " +
+            "(an ingest rule missing or not written, more buckets than the rules hold, a Region no rule serves, " +
+            "EventBridge notifications off on a bucket, or a bucket policy that does not admit the reconcile). " +
+            "The function's log names the reason; see the external bucket guide.",
+    },
+] as const;
+
 /** An EventBridge rule target for a run-time queue; the queue policy is written once for every rule of
  * the queue (writeQueuePolicy), not per rule. */
 class RuntimeQueueTarget implements events.IRuleTarget {
@@ -82,6 +131,7 @@ class RuntimeQueueTarget implements events.IRuleTarget {
  *
  * - the run-time created and deleted queues, each with its dead-letter queue and alarm, encrypted as the
  *   static bucket sync queues are (the deployment's key when useKmsCmkEncryption is on);
+ * - one alarm per health count of files that never reach VAMS (RUNTIME_BUCKET_HEALTH_ALARMS);
  * - the two shared bucket sync functions on them (no bucket in their environment: they serve every active
  *   run-time registration), tagged for the run-time buckets' policies (read and write) and allowed the
  *   validation probe write on the bucket table, limited to the attributes it names;
@@ -136,6 +186,36 @@ export function buildRuntimeBucketIngest(
     };
     const createdQueue = queue("created");
     const deletedQueue = queue("deleted");
+
+    // One alarm per health count, with the dead-letter alarms' settings: the sum of the count's values for
+    // this deployment (the `Deployment` dimension is the first segment of the resource-name prefix, backend
+    // vamsObjectTags.metric_deployment), 5-minute maximum, above 0, missing data not breaching.
+    for (const health of RUNTIME_BUCKET_HEALTH_ALARMS) {
+        const usingMetrics: Record<string, cloudwatch.IMetric> = {};
+        health.values.forEach((value, index) => {
+            usingMetrics[`m${index}`] = new cloudwatch.Metric({
+                namespace: health.namespace,
+                metricName: health.metricName,
+                dimensionsMap: { Deployment: namePrefix, [health.dimension]: value },
+                period: Duration.minutes(5),
+                statistic: cloudwatch.Stats.MAXIMUM,
+            });
+        });
+        new cloudwatch.Alarm(scope, health.id, {
+            alarmName: `${namePrefix}-${health.name}`,
+            alarmDescription: health.description,
+            metric: new cloudwatch.MathExpression({
+                expression: `SUM([${Object.keys(usingMetrics).join(", ")}])`,
+                usingMetrics,
+                period: Duration.minutes(5),
+                label: health.metricName,
+            }),
+            threshold: 0,
+            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluationPeriods: 1,
+            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        });
+    }
 
     // The shared bucket sync functions: no bucket name, so the handler serves any active run-time
     // registration. Their role reaches the run-time buckets through the bucket policies that admit the
