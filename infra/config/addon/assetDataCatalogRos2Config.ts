@@ -112,6 +112,13 @@ export const ROS2_COMPUTE_SWITCHES = [
  */
 export const ROS2_UNAVAILABLE_SWITCHES = ["rangeReads"] as const;
 
+/**
+ * The largest `maxBytesPerRun` of a compute sub-switch. A job's task has 200 GiB of storage: it downloads at most
+ * 100 GiB of source (`SOURCE_DOWNLOAD_LIMIT` in `ros2Job.py`) and conversion writes at most 80 GiB (`OUTPUT_DISK_LIMIT`
+ * in `ros2Conversion.py`), so a larger cap could never be reached and would only promise what the disk cannot hold.
+ */
+export const ROS2_MAX_BYTES_PER_RUN = 100 * GIB;
+
 /** The numeric cap keys of each sub-switch with their inclusive range, shared by validation and the docs. */
 export const ROS2_CAP_RANGES: Record<
     Ros2ComputeSwitch | Ros2UnavailableSwitch,
@@ -120,17 +127,17 @@ export const ROS2_CAP_RANGES: Record<
     cameraExtraction: {
         maxFramesPerRun: { min: 1, max: 1_000_000 },
         maxPixelsPerFrame: { min: 1, max: 134_217_728 },
-        maxBytesPerRun: { min: 1_048_576, max: 1024 * GIB },
+        maxBytesPerRun: { min: 1_048_576, max: ROS2_MAX_BYTES_PER_RUN },
         maxSecondsPerRun: { min: 60, max: 21_600 },
     },
     pointCloudExtraction: {
-        maxPointsPerCloud: { min: 1, max: 500_000_000 },
+        maxPointsPerCloud: { min: 1, max: 100_000_000 },
         maxCloudsPerRun: { min: 1, max: 100_000 },
-        maxBytesPerRun: { min: 1_048_576, max: 1024 * GIB },
+        maxBytesPerRun: { min: 1_048_576, max: ROS2_MAX_BYTES_PER_RUN },
         maxSecondsPerRun: { min: 60, max: 21_600 },
     },
     conversion: {
-        maxBytesPerRun: { min: 1_048_576, max: 1024 * GIB },
+        maxBytesPerRun: { min: 1_048_576, max: ROS2_MAX_BYTES_PER_RUN },
         maxSecondsPerRun: { min: 60, max: 21_600 },
     },
     rangeReads: {

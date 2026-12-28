@@ -172,16 +172,25 @@ class _Streams:
         yield from heapq.merge(*streams, key=lambda message: message[1])
 
 
-def _scan(inputs: List[Tuple[str, int, str]], keep: Any, guard: _Guard) -> Tuple[ros2BagIO.MessageDigest, int, int]:
-    """First pass: the digest of the selection and its log-time range."""
+def _scan(inputs: List[Tuple[str, int, str]], keep: Any, guard: _Guard,
+          merge: bool = False) -> Tuple[ros2BagIO.MessageDigest, int, int, List[str]]:
+    """First pass: the digest of the selection, its log-time range and, for a merge, the topics two inputs describe
+    differently (type, schema or message encoding), so a conflict ends the run before anything is written."""
     digest = ros2BagIO.MessageDigest()
     low, high = MAX_NS, 0
+    identities: Dict[str, Tuple[Any, ...]] = {}
+    conflicts: List[str] = []
     for path, size, kind in inputs:
         for topic, log_time, _publish, data in ros2BagIO.iter_bag(path, size, kind, guard):
             if keep(topic, log_time):
+                if merge:
+                    known = identities.setdefault(topic.name, topic.identity())
+                    if known != topic.identity() and topic.name not in conflicts \
+                            and len(conflicts) < CONFLICT_DETAIL_LIMIT:
+                        conflicts.append(topic.name[:200])
                 digest.add(topic.name, log_time, data)
                 low, high = min(low, log_time), max(high, log_time)
-    return digest, low, high
+    return digest, low, high, conflicts
 
 
 @ros2Job.register("conversion")
@@ -212,7 +221,9 @@ def handle(ctx: Any) -> Dict[str, Any]:
             inputs.append((path, size, kind))
         guard = _Guard(ctx)
         keep = _selector(parsed)
-        expected, low, high = _scan(inputs, keep, guard)
+        expected, low, high, conflicts = _scan(inputs, keep, guard, operation == "merge")
+        if conflicts:
+            raise ros2Job.JobRefused("schemaConflict", {"topics": conflicts})
         if expected.count == 0:
             raise ros2Job.JobRefused("noMessagesSelected")
         guard.reset()
