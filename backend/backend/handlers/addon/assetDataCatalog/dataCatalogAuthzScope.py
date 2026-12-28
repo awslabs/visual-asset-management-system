@@ -471,6 +471,9 @@ class CountResult:
 
     count: int
     truncated: bool
+    # The ids of the assets counted (at most ``max_assets``), for the database schema route's table counts. Never
+    # returned to a caller and never a query scope.
+    asset_ids: Tuple[str, ...] = ()
 
 
 def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_id: str, *, max_assets: int,
@@ -494,6 +497,7 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
     decider = _CandidateDecider(database_id, enforcer) if scope_class == SCOPE_PARTIAL else None
 
     seen: Set[str] = set()
+    counted: List[str] = []
     count = 0
     truncated = False
     enumeration_start = clock()
@@ -521,11 +525,12 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
                     count = max_assets
                     truncated = True
                     break
+                counted.append(asset_id)
             if truncated:
                 break
     logger.info("Counted readable catalogued assets", extra={"scopeClass": scope_class, "count": count,
                                                              "truncated": truncated})
-    return CountResult(count=count, truncated=truncated)
+    return CountResult(count=count, truncated=truncated, asset_ids=tuple(counted))
 
 
 def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, candidate_count: int,

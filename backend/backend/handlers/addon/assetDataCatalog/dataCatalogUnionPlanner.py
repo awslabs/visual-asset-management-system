@@ -37,7 +37,7 @@ from models.addon.assetDataCatalog import (
 from . import dataCatalogQueryCompiler as compiler  # the caps are read at call time, so one constant sets them
 from .dataCatalogGlueTypes import HiveType, parse_hive_type
 from .dataCatalogQueryCompiler import (
-    UNION_LITERAL_COLUMNS, ColumnInfo, DataCatalogScopeTooLarge, ResolvedTable, UnionBranch,
+    UNION_LITERAL_COLUMNS, ColumnInfo, DataCatalogUnionAggregateTooLarge, ResolvedTable, UnionBranch,
     split_union_branches)
 
 MAX_DISTINCT_SCHEMAS = 64
@@ -50,7 +50,9 @@ EXCLUDED_TIME_WARNING = "excluded:outOfTimeRange"
 UNION_TIME_COLUMNS = ("log_time_ns", "publish_time_ns")
 
 REASON_SCHEMA = "schemaMismatch"
-REASON_NO_TABLE = "noSuchTable"
+# An asset whose table row exists but whose Glue table is gone (the catalog was deregistered or Glue lost it).
+# An asset that never held the table is not "left out": it is simply not a holder, and is never counted.
+REASON_NOT_REGISTERED = "tableNotRegistered"
 REASON_SOURCE = "unsupportedSource"
 REASON_TIME = "outOfTimeRange"
 REASON_TRUNCATED = "truncated"
@@ -150,6 +152,11 @@ def _can_widen_to(own: HiveType, chosen: HiveType) -> bool:
             and own_rank[1] <= chosen_rank[1])
 
 
+# The widening rules, shared with the database schema route's merged columns (dataCatalogLogicalTables).
+widen = _widen
+can_widen_to = _can_widen_to
+
+
 def _top_level(columns: Mapping[str, ColumnInfo]) -> Dict[str, ColumnInfo]:
     return {path: info for path, info in columns.items() if "." not in path}
 
@@ -163,10 +170,9 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
     warnings: List[str] = []
 
     candidates: List[UnionAsset] = []
-    for asset in assets:
-        if asset.glue_table is None:
-            excluded[REASON_NO_TABLE] += 1
-        elif asset.source != EXTRACT_SOURCE:
+    holders = [asset for asset in assets if asset.glue_table is not None]
+    for asset in holders:
+        if asset.source != EXTRACT_SOURCE:
             excluded[REASON_SOURCE] += 1
         else:
             candidates.append(asset)
@@ -196,7 +202,7 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
             continue
         columns = schema_of(members[0])
         if columns is None:
-            excluded[REASON_NO_TABLE] += len(members)
+            excluded[REASON_NOT_REGISTERED] += len(members)
             continue
         layouts.append((members, dict(columns)))
 
@@ -229,13 +235,14 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
             excluded[REASON_SCHEMA] += len(members)
             continue
         present = frozenset(name for name in chosen if name in top_level)
+        widened = frozenset(name for name in present if top_level[name].hive != chosen[name].hive)
         for asset in members:
-            branches.append(UnionBranch(asset.asset_key, asset.asset_id, asset.glue_table, present))
+            branches.append(UnionBranch(asset.asset_key, asset.asset_id, asset.glue_table, present, widened))
     branches.sort(key=lambda branch: branch.asset_key)
 
     if not branches:
         return UnionPlan(None, (), dict(excluded), tuple(_warnings(excluded)),
-                         readable=len(assets) - excluded.get(REASON_NO_TABLE, 0))
+                         readable=len(holders))
 
     allow_list: Dict[str, ColumnInfo] = {}
     for name, info in chosen.items():
@@ -258,9 +265,10 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
         union=tuple(branches), union_columns=tuple(chosen), union_database_id=database_id)
 
     chunks = split_union_branches(table)
+    if request.mode == "aggregate" and len(chunks) > 1:
+        # Review Q5: per-statement groups cannot be merged into one answer, so a summary reads one statement.
+        raise DataCatalogUnionAggregateTooLarge(len(chunks[0]), len(branches))
     if len(chunks) > compiler.MAX_CHUNKS_PER_QUERY:
-        if request.mode == "aggregate":
-            raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
         keep = {key for chunk in chunks[:compiler.MAX_CHUNKS_PER_QUERY] for key in chunk}
         excluded[REASON_TRUNCATED] += len(branches) - len(keep)
         branches = [branch for branch in branches if branch.asset_key in keep]
@@ -270,7 +278,7 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
         warnings.append(TRUNCATED_ASSETS_WARNING)
     warnings.extend(_warnings(excluded))
     return UnionPlan(table, tuple(branch.asset_key for branch in branches), dict(excluded), tuple(warnings),
-                     readable=len(assets) - excluded.get(REASON_NO_TABLE, 0))
+                     readable=len(holders))
 
 
 def _warnings(excluded: Mapping[str, int]) -> List[str]:
