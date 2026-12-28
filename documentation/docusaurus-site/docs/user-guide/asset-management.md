@@ -256,6 +256,8 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 
 **Drop files on the File Manager.** You can also drag files from your computer onto the File Manager. Drop them on a folder to add them to that folder, on a file to add them to that file's folder, or on the empty area of the tree to add them at the asset root. The folder under the pointer is outlined while you drag. The **Modify Asset Files** page opens with the files already selected and the folder set as the destination; nothing is uploaded until you select **Finalize and Upload**. Right-click a folder (or press Shift+F10 or the Menu key on it) and choose **Upload to this folder** to open the same page for that folder without dragging. Dropping and the menu are offered only when your role may upload files to the asset.
 
+**Folders reserved for system data.** Files in folders named `pipeline`, `preview`, `workspace` (or their plurals, or `temp-upload(s)`) are uploaded with an information note: they are stored but not indexed, searchable or started by workflow triggers automatically. See [Folders reserved for system data](upload-first-asset.md#folders-reserved-for-system-data).
+
 **When files fail.** If some files do not upload, the notice on the page and the upload's row in **Transfers** offer **Show all N failed files**: the full list with the reason for each, a filter, **Copy list** and a CSV or text download.
 
 ### Moving and Renaming Files

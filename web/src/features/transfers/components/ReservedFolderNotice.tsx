@@ -61,6 +61,7 @@ const ReservedFolderNotice: React.FC<{ paths: string[] }> = ({ paths }) => {
                 entries={entries}
                 title={RESERVED_FOLDER_COPY.title}
                 fileBaseName="reserved-folder-files"
+                tone="info"
             />
         </div>
     );

@@ -49,6 +49,7 @@ const QueuedTransferNotice: React.FC<{
                 entries={reservedFolderFilesOf(item)}
                 title={RESERVED_FOLDER_COPY.title}
                 fileBaseName="reserved-folder-files"
+                tone="info"
             />
         </div>
     );
