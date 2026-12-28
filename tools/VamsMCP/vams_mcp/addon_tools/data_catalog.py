@@ -292,7 +292,8 @@ def register(
             copies one batch: when the answer has `nextStart`, call again with it as `start` and the same
             folder. It never overwrites: a first call into a folder that holds files is refused. Only the user
             who started the job, or a caller who may also update the asset, can promote it (else not found).
-            Returns `copied` and `skipped` (each with a `reason`)."""
+            Returns `copied` (the list of output keys this call copied, not a count), `skipped` (each with a
+            `reason`) and `total` (the outputs of the whole promotion)."""
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
             body: Dict[str, Any] = {}
             if destination_folder is not None:
