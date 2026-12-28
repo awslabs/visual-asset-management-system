@@ -850,6 +850,29 @@ class TestBOMAssembleOneJSONDocument:
         assert 'BOM assembly completed successfully' in result.stdout
         assert '"asset"' not in result.stdout
 
+    def test_permission_denial_in_part_combine_reaches_global_handler(
+            self, cli_runner, bom_command_mocks, sample_bom_json, mock_glbassetcombine_result):
+        result = _run_bomassemble_with_asset_creation(
+            cli_runner, bom_command_mocks, sample_bom_json, mock_glbassetcombine_result, ['--json-output'],
+            combine_side_effect=PermissionDeniedError("Access forbidden"), create_asset=False)
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, PermissionDeniedError)
+        assert result.stdout == ''
+
+    def test_token_expired_in_search_reaches_global_handler(
+            self, cli_runner, bom_command_mocks, sample_bom_json, mock_glbassetcombine_result):
+        from vamscli.utils.exceptions import TokenExpiredError
+        bom_command_mocks['api_client'].search_assets.side_effect = TokenExpiredError("Token expired")
+
+        result = _run_bomassemble_with_asset_creation(
+            cli_runner, bom_command_mocks, sample_bom_json, mock_glbassetcombine_result, ['--json-output'],
+            create_asset=False)
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, TokenExpiredError)
+        assert result.stdout == ''
+
 
 class TestBOMUtilityFunctions:
     """Test BOM utility functions."""
