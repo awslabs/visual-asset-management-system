@@ -69,7 +69,7 @@ def _load_entrypoint(name):
     """One container's __main__.py under an alias, with its sibling modules resolved from its own
     directory and not left behind for the next container's load."""
     container_dir = os.path.dirname(_path(name, "__main__.py"))
-    siblings = ("inference", "model_manager", "manifest_io", "evaluation")
+    siblings = ("inference", "model_manager", "manifest_io", "evaluation", "config_checks")
     saved = {sibling: sys.modules.get(sibling) for sibling in siblings}
     sys.path.insert(0, container_dir)
     try:
