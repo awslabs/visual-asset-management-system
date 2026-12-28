@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from "react";
+import React, { useState } from "react";
+import FailedFilesDialog, {
+    ShowAllFailedButton,
+} from "../../features/transfers/components/FailedFilesDialog";
+import { failedFilesOf } from "../../features/transfers/failedFiles";
 import Alert from "@cloudscape-design/components/alert";
 import Synonyms from "../../synonyms";
 import { useTransferSnapshot } from "../../transfers";
@@ -18,7 +22,10 @@ const QueuedTransferNotice: React.FC<{
     assetLabel: string;
 }> = ({ transferId, fileCount, assetLabel }) => {
     const snapshot = useTransferSnapshot();
-    const state = snapshot.items.find((item) => item.id === transferId)?.state;
+    const item = snapshot.items.find((entry) => entry.id === transferId);
+    const state = item?.state;
+    const [listOpen, setListOpen] = useState(false);
+    const failed = item?.state === "failed" && item.files ? failedFilesOf(item) : [];
     const files = fileCount === 1 ? "1 file" : `${fileCount} files`;
     const target = `${Synonyms.asset} ${assetLabel}`;
     if (state === "succeeded") {
@@ -46,8 +53,21 @@ const QueuedTransferNotice: React.FC<{
     if (state === "failed") {
         return (
             <Alert type="warning" header="Upload needs attention">
-                Some files for {target} did not upload. Open Transfers in the top bar to resume or
-                cancel.
+                Some files for {target} did not upload. Open Transfers in the top bar to retry,
+                submit without them or abort.
+                {failed.length > 0 && (
+                    <div className="orchestration-root" style={{ marginTop: 8 }}>
+                        <ShowAllFailedButton
+                            count={failed.length}
+                            onClick={() => setListOpen(true)}
+                        />
+                        <FailedFilesDialog
+                            open={listOpen}
+                            onOpenChange={setListOpen}
+                            entries={failed}
+                        />
+                    </div>
+                )}
             </Alert>
         );
     }

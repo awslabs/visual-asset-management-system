@@ -24,6 +24,7 @@ import { Link } from "@cloudscape-design/components";
 import { FileUpload } from "./components";
 import DragDropFileUpload from "../../components/form/DragDropFileUpload";
 import UploadActionBar from "../../features/transfers/components/UploadActionBar";
+import { takeDrop } from "./pendingDrop";
 import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
 import { selectionSummary } from "../../transfers/copy";
 import UploadPreview, {
@@ -154,7 +155,8 @@ export default function ModifyAssetsUploadsPage() {
     const { value: destination, error: destinationError } = normalizeDestination(destinationInput);
 
     // The selection (what the user added); the final paths are derived from it (uploadPaths.ts).
-    const [roots, setRoots] = useState<UploadRoot[]>([]);
+    // Files dropped on the File Manager arrive prefilled; the upload still waits for Finalize and Upload.
+    const [roots, setRoots] = useState<UploadRoot[]>(() => takeDrop(state?.droppedToken) ?? []);
     const [folderNameMode, setFolderNameMode] = useState<FolderNameMode>("auto");
     const [existingPaths, setExistingPaths] = useState<Map<string, ExistingState> | null>(null);
     const [existingCheck, setExistingCheck] = useState<ExistingCheckState>("none");

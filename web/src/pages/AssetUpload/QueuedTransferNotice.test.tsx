@@ -4,13 +4,14 @@
  */
 
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import QueuedTransferNotice from "./QueuedTransferNotice";
 
 let mockState: string | undefined = "active";
+let mockFiles: any[] | undefined;
 jest.mock("../../transfers", () => ({
     useTransferSnapshot: () => ({
-        items: mockState ? [{ id: "t1", state: mockState }] : [],
+        items: mockState ? [{ id: "t1", state: mockState, files: mockFiles }] : [],
     }),
 }));
 
@@ -33,5 +34,18 @@ describe("QueuedTransferNotice", () => {
         view();
         expect(screen.getByText(header)).toBeInTheDocument();
         expect(screen.queryByText(/being sent/)).toBeNull();
+    });
+
+    it("opens the full list of failed files from the notice", async () => {
+        mockState = "failed";
+        mockFiles = Array.from({ length: 5 }, (_, i) => ({
+            relativeKey: `/f${i}.bin`,
+            state: "failed",
+            error: "This file path is too long.",
+        }));
+        view();
+        fireEvent.click(screen.getByRole("button", { name: "Show all 5 failed files" }));
+        expect((await screen.findByTestId("failed-files-count")).textContent).toBe("5 files");
+        mockFiles = undefined;
     });
 });

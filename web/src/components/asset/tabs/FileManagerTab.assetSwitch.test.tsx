@@ -17,6 +17,8 @@ import { FileManagerTab } from "./FileManagerTab";
 import { AssetDetailContext } from "../../../context/AssetDetailContext";
 
 jest.mock("../../../services/APIService", () => ({
+    // The tree asks the API whether uploads are allowed (drop to upload, #1528); left pending here.
+    fetchAllowedApiRoutes: jest.fn(() => new Promise(() => undefined)),
     fetchAssetS3FilesStreaming: jest.fn(),
     fetchFileInfo: jest.fn(),
     downloadAsset: jest.fn(),
