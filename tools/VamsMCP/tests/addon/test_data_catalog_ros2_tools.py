@@ -201,4 +201,7 @@ def test_descriptions(tools):
     for fragment in ("nextStart", "`start`", "never overwrites", "`catalog/`", "new file versions"):
         assert fragment in flat["promote_data_catalog_ros2_job"], fragment
     assert "outputsNextStart" in flat["get_data_catalog_ros2_job"]
+    # Cancel and promote are creator-bound in the API; the agent is told so, and what anyone else sees.
+    for name in ("cancel_data_catalog_ros2_job", "promote_data_catalog_ros2_job"):
+        assert "started the job" in flat[name] and "update the asset" in flat[name] and "not found" in flat[name]
     assert "`outputs_start`" in flat["get_data_catalog_ros2_job"]

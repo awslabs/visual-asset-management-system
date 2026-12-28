@@ -270,8 +270,9 @@ def register(
         @tool_result
         def cancel_data_catalog_ros2_job(database_id: str, asset_id: str, job_id: str) -> Dict[str, Any]:
             """Use to cancel a submitted or running ROS 2 job and stop its compute. A job that has ended
-            answers a refusal. Outputs the job already wrote stay in its folder until the job record
-            expires. Read the outcome with get_data_catalog_ros2_job."""
+            answers a refusal. Only the user who started the job, or a caller who may also update the asset,
+            can cancel it; for anyone else the job is not found. Outputs the job already wrote stay in its
+            folder until the job record expires. Read the outcome with get_data_catalog_ros2_job."""
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
             return client.api.cancel_data_catalog_ros2_job(database_id, asset_id, job_id)
 
@@ -289,8 +290,9 @@ def register(
             versions, so versioning, quarantine and distribution apply. `destination_folder` defaults to a
             folder beside the bag and may not be under `catalog/`; `keys` limits it to some outputs. One call
             copies one batch: when the answer has `nextStart`, call again with it as `start` and the same
-            folder. It never overwrites: a first call into a folder that holds files is refused. Returns
-            `copied` and `skipped` (each with a `reason`)."""
+            folder. It never overwrites: a first call into a folder that holds files is refused. Only the user
+            who started the job, or a caller who may also update the asset, can promote it (else not found).
+            Returns `copied` and `skipped` (each with a `reason`)."""
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
             body: Dict[str, Any] = {}
             if destination_folder is not None:

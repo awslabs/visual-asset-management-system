@@ -207,7 +207,7 @@ vamscli data-catalog ros2 status -d my-db -a my-asset JOB_ID --wait
 
 ### data-catalog ros2 cancel
 
-Cancel an active job. What it wrote stays in its output folder and cannot be promoted.
+Cancel an active job. What it wrote stays in its output folder and cannot be promoted. Only the user who started the job, or a user who may also update the asset, can cancel it; for anyone else the job is not found (exit 1).
 
 ```bash
 vamscli data-catalog ros2 cancel -d my-db -a my-asset JOB_ID
@@ -215,7 +215,7 @@ vamscli data-catalog ros2 cancel -d my-db -a my-asset JOB_ID
 
 ### data-catalog ros2 promote
 
-Copy a succeeded or capped job's outputs into a folder of the asset as ordinary file copies, so they get versions and file indexing like any copied file. The default folder is beside the bag. The API copies up to 200 files a call; the command repeats until every output is copied. A folder that already holds a file is refused before anything is copied; an output skipped for its name, size or a clash is listed with its reason, and the command then exits 1.
+Copy a succeeded or capped job's outputs into a folder of the asset as ordinary file copies, so they get versions and file indexing like any copied file. The default folder is beside the bag. The API copies up to 200 files a call; the command repeats until every output is copied. A folder that already holds a file is refused before anything is copied; an output skipped for its name, size or a clash is listed with its reason, and the command then exits 1. Only the user who started the job, or a user who may also update the asset, can promote it; for anyone else the job is not found.
 
 | Option                 | Description                                                 |
 | ---------------------- | ----------------------------------------------------------- |
