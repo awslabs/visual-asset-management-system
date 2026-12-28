@@ -109,6 +109,76 @@ describe("TransferEngine notices (#1528)", () => {
     });
 });
 
+describe("TransferEngine completion mode", () => {
+    // The second file's only part is held until the test lets it go.
+    const holdSecond = () => {
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const server = fakeServer();
+        const put = async (url: string, body: Blob) => {
+            if (String(url).includes(`f${"0".repeat(24)}1`)) await gate;
+            server.sent.push({ url, size: body.size });
+        };
+        return { server, put, release };
+    };
+
+    it.each(["autoMove", "holdUntilComplete"] as const)(
+        "sends the chosen mode %s in the create request",
+        async (mode) => {
+            const server = fakeServer();
+            const { engine } = buildEngine(server);
+            await engine.enqueue({ ...target, completionMode: mode, files: [fileSource("a", 1)] });
+            expect(server.createBodies[0].completionMode).toBe(mode);
+        }
+    );
+
+    it.each([
+        ["autoMove", true],
+        ["holdUntilComplete", false],
+    ] as const)(
+        "%s: a finished file is completed while another file still uploads: %s",
+        async (mode, early) => {
+            const { server, put, release } = holdSecond();
+            const { engine, store } = buildEngine(server, { putPart: put });
+            await engine.enqueue({
+                ...target,
+                completionMode: mode,
+                files: [fileSource("fast.bin", 10), fileSource("slow.bin", 10)],
+            });
+            await until(() => server.sent.length >= 1, "first part sent");
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(server.calls.includes("completeFiles")).toBe(early);
+            release();
+            await until(() => itemOf(store).state === "succeeded", "succeeded");
+        }
+    );
+});
+
+describe("TransferEngine file states for the confirmation counts", () => {
+    it("takes the server's per-file state, so files already in the asset are counted", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) =>
+            ids.map((fileId) => ({
+                fileId,
+                status: "completed",
+                state: "UPLOADED",
+                httpStatus: 200,
+            }));
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({
+            ...target,
+            completionMode: "autoMove",
+            files: [fileSource("a.bin", 10), fileSource("b.bin", 10)],
+        });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        // The server has moved both files since the last answer this tab saw.
+        server.fileStates = Object.fromEntries(server.fileIds.map((id) => [id, "DONE"]));
+        expect(itemOf(store).files.filter((f: any) => f.state === "done")).toHaveLength(0);
+        await engine.refreshFileStates(itemOf(store).id);
+        expect(itemOf(store).files.filter((f: any) => f.state === "done")).toHaveLength(2);
+    });
+});
+
 describe("TransferEngine retries", () => {
     it("retries a failed part and goes on", async () => {
         const server = fakeServer();
@@ -315,6 +385,34 @@ describe("TransferEngine permissions", () => {
     });
 });
 
+describe("TransferEngine session without files", () => {
+    it("fails once and stays failed, without completing the session or looping", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        store.put({
+            id: "empty-1",
+            userId: "user-1",
+            sessionId: "s-empty",
+            databaseId: "db1",
+            assetId: "a1",
+            completionMode: "autoMove",
+            state: "needsFiles",
+            createdAt: Date.now(),
+            files: [],
+            canResume: true,
+            canAbort: true,
+        } as any);
+        await (engine as any).run("empty-1");
+        await (engine as any).run("empty-1");
+        const item = store.get("empty-1")!;
+        expect(item.state).toBe("failed");
+        expect(item.canResume).toBe(false);
+        expect(item.canAbort).toBe(true);
+        expect(item.message).toMatch(/no files/);
+        expect(server.calls).not.toContain("completeSession");
+    });
+});
+
 describe("TransferEngine stored entries", () => {
     async function storedEngine(server = fakeServer()) {
         const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
@@ -449,11 +547,15 @@ describe("TransferEngine at scale and under rate limits", () => {
         Array.from({ length: count }, (_v, i) => fileSource(`f/${i}.bin`, 10));
 
     it.each([1000, 10000])(
-        "%i files finish in a few batched API calls",
+        "%i files finish in a few batched API calls (hold mode)",
         async (count) => {
             const server = fakeServer();
             const { engine, store } = buildEngine(server);
-            await engine.enqueue({ ...target, files: many(count) });
+            await engine.enqueue({
+                ...target,
+                completionMode: "holdUntilComplete",
+                files: many(count),
+            });
             await until(() => itemOf(store).state === "succeeded", "succeeded");
             const calls = (name: string) => server.calls.filter((c) => c === name).length;
             // 100 files per register call, 100 files per URL call, 100 files per complete call.
@@ -465,6 +567,19 @@ describe("TransferEngine at scale and under rate limits", () => {
         },
         60_000
     );
+
+    it("1000 files in add-as-finished mode still use far fewer complete calls than files", async () => {
+        const server = fakeServer();
+        // A short real wait stands in for the gap between two complete calls.
+        const { engine, store } = buildEngine(server, {
+            sleep: () => new Promise((resolve) => setTimeout(resolve, 15)),
+        });
+        await engine.enqueue({ ...target, completionMode: "autoMove", files: many(1000) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        const completes = server.calls.filter((c) => c === "completeFiles").length;
+        expect(completes).toBeLessThan(100);
+        expect(server.sent).toHaveLength(1000);
+    }, 60_000);
 
     it("ends Failed and resumable, not stuck, when the server keeps limiting requests", async () => {
         const server = fakeServer();
@@ -505,7 +620,7 @@ describe("TransferEngine batch file complete (S6-D11)", () => {
                   ]
                 : ids.map(done);
         const { engine, store } = buildEngine(server);
-        await engine.enqueue({ ...target, files: small(5) });
+        await engine.enqueue({ ...target, completionMode: "holdUntilComplete", files: small(5) });
         await until(() => itemOf(store).state === "succeeded", "succeeded");
         const completeCalls = server.calls.filter((c) => c === "completeFiles").length;
         expect(completeCalls).toBe(2);
@@ -524,7 +639,7 @@ describe("TransferEngine batch file complete (S6-D11)", () => {
             return call === 1 ? ids.map((fileId) => ({ fileId })) : ids.map(done);
         };
         const { engine, store } = buildEngine(server);
-        await engine.enqueue({ ...target, files: small(3) });
+        await engine.enqueue({ ...target, completionMode: "holdUntilComplete", files: small(3) });
         await until(() => itemOf(store).state === "succeeded", "succeeded");
         expect(call).toBe(2);
     });
@@ -536,7 +651,7 @@ describe("TransferEngine batch file complete (S6-D11)", () => {
             done(ids[1]),
         ];
         const { engine, store } = buildEngine(server);
-        await engine.enqueue({ ...target, files: small(2) });
+        await engine.enqueue({ ...target, completionMode: "holdUntilComplete", files: small(2) });
         await until(() => itemOf(store).state === "failed", "failed");
         expect(server.calls).not.toContain("completeSession");
         expect(itemOf(store).files.filter((file: any) => file.state === "failed")).toHaveLength(1);
