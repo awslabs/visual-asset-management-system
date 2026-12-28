@@ -92,7 +92,7 @@ vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x -
 vamscli data-catalog query start -d my-db --json-input ./query.json --json-output
 ```
 
-Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason, and `--json-output` carries `assetsIncluded` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`.
+Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason, and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`.
 
 ```bash
 vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait

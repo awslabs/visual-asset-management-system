@@ -377,14 +377,15 @@ class TestLogicalTableAcrossAssets:
     """A database query over one table across assets (#3181): the start answer's asset counts are shown."""
 
     STARTED = {"queryId": "q1", "status": "QUEUED", "warnings": ["excluded:schemaMismatch"],
-               "assetsIncluded": 2, "assetsExcluded": {"schemaMismatch": 1, "outOfTimeRange": 0}}
+               "assetsIncluded": 2, "assetsReadable": 4,
+               "assetsExcluded": {"schemaMismatch": 1, "outOfTimeRange": 0, "noSuchTable": 5}}
 
     def test_start_shows_included_and_left_out_assets(self, cli_runner, generic_command_mocks):
         with generic_command_mocks(MOCK_TARGET) as mocks:
             mocks["api_client"].query_database_data_catalog.return_value = dict(self.STARTED)
             result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "--table", "imu"])
             assert result.exit_code == 0, result.output
-            assert "Assets: 2 of 3 read (left out: 1 schemaMismatch)" in result.output
+            assert "Assets: 2 of 4 read (left out: 5 noSuchTable, 1 schemaMismatch)" in result.output
             assert "Warning: excluded:schemaMismatch" in result.output
 
     def test_wait_keeps_the_counts_of_the_start_answer(self, cli_runner, generic_command_mocks):
@@ -398,8 +399,8 @@ class TestLogicalTableAcrossAssets:
                                                  "--json-output"])
             assert result.exit_code == 0, result.output
             body = json.loads(result.output[result.output.index("{"):])
-            assert body["assetsIncluded"] == 2 and body["assetsExcluded"] == {"schemaMismatch": 1,
-                                                                               "outOfTimeRange": 0}
+            assert body["assetsIncluded"] == 2 and body["assetsReadable"] == 4
+            assert body["assetsExcluded"] == {"schemaMismatch": 1, "outOfTimeRange": 0, "noSuchTable": 5}
 
     def test_an_asset_query_shows_no_asset_line(self, cli_runner, generic_command_mocks):
         with generic_command_mocks(MOCK_TARGET) as mocks:
@@ -411,3 +412,9 @@ class TestLogicalTableAcrossAssets:
     def test_help_says_a_table_reads_across_assets(self, cli_runner):
         out = " ".join(cli_runner.invoke(cli, [GROUP, "query", "start", "--help"]).output.split())
         assert "across every readable asset that holds it" in out
+
+
+def test_assets_line_without_assets_readable_counts_holders_only():
+    from vamscli.commands.addon.data_catalog import _assets_line
+    line = _assets_line({"assetsIncluded": 2, "assetsExcluded": {"schemaMismatch": 1, "noSuchTable": 9}})
+    assert line.startswith("Assets: 2 of 3 read")

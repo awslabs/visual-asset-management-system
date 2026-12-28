@@ -281,8 +281,12 @@ def _assets_line(body: Dict[str, Any]) -> Optional[str]:
     excluded = body.get("assetsExcluded") or {}
     parts = [f"{count} {reason}" for reason, count in sorted(excluded.items())
              if isinstance(count, int) and not isinstance(count, bool) and count > 0]
-    left_out = sum(int(count) for count in excluded.values() if isinstance(count, int) and not isinstance(count, bool))
-    line = f"Assets: {included} of {included + left_out} read"
+    readable = body.get("assetsReadable")
+    if not isinstance(readable, int) or isinstance(readable, bool):
+        # An API before assetsReadable: the readable holders are the read ones plus those left out with the table.
+        readable = included + sum(int(count) for reason, count in excluded.items() if reason != "noSuchTable"
+                                  and isinstance(count, int) and not isinstance(count, bool))
+    line = f"Assets: {included} of {readable} read"
     return line + (f" (left out: {', '.join(parts)})" if parts else "")
 
 
@@ -469,7 +473,7 @@ def start(ctx: click.Context, database_id: str, asset_id: Optional[str], table: 
     if warnings:
         final = {**final, "warnings": warnings}
     # The status route does not repeat the start answer's asset counts of a query across assets: keep them.
-    for key in ("assetsIncluded", "assetsExcluded"):
+    for key in ("assetsIncluded", "assetsReadable", "assetsExcluded"):
         if key in started and key not in final:
             final = {**final, key: started[key]}
     if timed_out:
