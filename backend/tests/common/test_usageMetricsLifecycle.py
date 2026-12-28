@@ -4,6 +4,9 @@
 """A file's usage row follows the file: move re-keys it, archive flags it, permanent delete removes it (#3103).
 Every step is best effort and never raises."""
 
+import json
+import types
+
 import boto3
 import pytest
 from moto import mock_aws
@@ -138,14 +141,145 @@ class TestArchive:
         assert _get(table, "/a.glb")["archived"] is True
         assert life.set_archived(DB, ASSET, ["/a.glb"], False) == 1
         row = _get(table, "/a.glb")
-        assert "archived" not in row and {k: row[k] for k in ROW} == ROW
+        assert row["archived"] is False and {k: row[k] for k in ROW} == ROW
 
     def test_a_file_without_a_row_gets_none(self, table):
         assert life.set_archived(DB, ASSET, ["/a.glb"], True) == 0
         assert table.scan()["Items"] == []
 
     def test_the_flags_are_bounded(self, table, monkeypatch):
-        monkeypatch.setattr(life, "MAX_ARCHIVE_FLAGS_PER_REQUEST", 3)
+        monkeypatch.setattr(life, "MAX_PATH_FLAGS_PER_REQUEST", 3)
         for i in range(5):
             _put(table, f"/f{i}")
         assert life.set_archived(DB, ASSET, [f"/f{i}" for i in range(5)], True) == 3
+
+
+# ---------------------------------------------------------------------------
+# Folder-wide operations: the first rows in the request, the rest through the queue
+# ---------------------------------------------------------------------------
+
+models = _MODULES["models.usageMetrics"]
+BIG = 10000
+
+
+def _fill(table, count, folder="/big/"):
+    with table.batch_writer() as batch:
+        for i in range(count):
+            pk, sk = metrics.file_key(DB, ASSET, f"{folder}f{i:05d}.bin")
+            batch.put_item(Item={"pk": pk, "sk": sk, "dlCount": i})
+    _put(table, "/other/keep.bin")
+    table.put_item(Item={"pk": PK, "sk": "#A", "dlCount": 99})
+
+
+def _rows(table, folder="/big/"):
+    from boto3.dynamodb.conditions import Key
+    items, kwargs = [], {"KeyConditionExpression": Key("pk").eq(PK) & Key("sk").begins_with("F#" + folder)}
+    while True:
+        response = table.query(**kwargs)
+        items += response["Items"]
+        if "LastEvaluatedKey" not in response:
+            return items
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+@pytest.fixture
+def queue(monkeypatch):
+    """The queue as the aggregator sees it: every sent message is kept, and `drain` applies each one, a
+    page at a time (a small page budget, like an aggregator invocation that runs out of time)."""
+    monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
+    sent = []
+    monkeypatch.setattr(life, "send_file_op", lambda *args: sent.append(args) or True)
+
+    def drain(pages_of=1500):
+        passes = 0
+        while sent:
+            op, db, asset, prefix, at, cursor = sent.pop(0)
+            message = models.UsageMetricFileOpMessage.parse_obj(json.loads(life.file_op_body(
+                op, db, asset, prefix, at, cursor)))
+            nxt = life.apply_prefix_page(op, db, asset, prefix, at, message.fileOp.cursor, max_rows=pages_of)
+            passes += 1
+            assert passes < 200, "the cursor does not advance"
+            if nxt is not None:
+                sent.append((op, db, asset, prefix, at, nxt))
+        return passes
+    return types.SimpleNamespace(sent=sent, drain=drain)
+
+
+@pytest.mark.unit
+class TestFolderWide:
+    def test_a_delete_of_ten_thousand_rows_completes_through_the_queue(self, table, queue):
+        _fill(table, BIG)
+        assert life.sweep_prefix("delete", DB, ASSET, "/big/") == life.RESULT_QUEUED
+        assert 0 < len(_rows(table)) < BIG  # only the first rows went in the request
+        assert queue.drain() >= 2
+        assert _rows(table) == []
+        assert _get(table, "/other/keep.bin") is not None  # a sibling folder is untouched
+        assert table.get_item(Key={"pk": PK, "sk": "#A"})["Item"]["dlCount"] == 99  # totals stay
+
+    def test_an_archive_of_ten_thousand_rows_flags_every_row_and_unarchive_clears_them(self, table, queue):
+        _fill(table, BIG)
+        assert life.sweep_prefix("archive", DB, ASSET, "/big/") == life.RESULT_QUEUED
+        queue.drain()
+        rows = _rows(table)
+        assert len(rows) == BIG and all(r["archived"] is True for r in rows)
+        assert "archived" not in (_get(table, "/other/keep.bin") or {})
+        assert life.sweep_prefix("unarchive", DB, ASSET, "/big/") == life.RESULT_QUEUED
+        queue.drain()
+        assert all(r["archived"] is False for r in _rows(table))
+        assert sorted(int(r["dlCount"]) for r in _rows(table))[:3] == [0, 1, 2]  # counters unchanged
+
+    def test_a_small_folder_is_done_in_the_request_with_nothing_queued(self, table, queue):
+        _fill(table, 40)
+        assert life.sweep_prefix("archive", DB, ASSET, "/big/") == life.RESULT_DONE
+        assert queue.sent == [] and all(r["archived"] is True for r in _rows(table))
+
+    def test_a_message_run_twice_changes_nothing_more(self, table, queue):
+        _fill(table, 300)
+        at = life._now()
+        for _ in range(2):
+            assert life.apply_prefix_page("archive", DB, ASSET, "/big/", at) is None
+        assert all(r["archived"] is True for r in _rows(table))
+        life.apply_prefix_page("delete", DB, ASSET, "/big/", at)
+        assert life.apply_prefix_page("delete", DB, ASSET, "/big/", at) is None and _rows(table) == []
+
+    def test_a_late_archive_message_does_not_undo_a_newer_unarchive(self, table, queue):
+        _fill(table, 30)
+        older, newer = "2026-12-28T10:00:00.000Z", "2026-12-28T10:00:05.000Z"
+        life.apply_prefix_page("unarchive", DB, ASSET, "/big/", newer)
+        life.apply_prefix_page("archive", DB, ASSET, "/big/", older)  # delivered late
+        assert all(r["archived"] is False for r in _rows(table))
+        life.apply_prefix_page("archive", DB, ASSET, "/big/", "2026-12-28T10:00:09.000Z")
+        assert all(r["archived"] is True for r in _rows(table))
+
+    def test_the_cursor_resumes_after_the_last_row_done(self, table, queue):
+        _fill(table, 350)
+        cursor = life.apply_prefix_page("delete", DB, ASSET, "/big/", life._now(), None, max_rows=100)
+        assert cursor and len(_rows(table)) == 350 - 100
+        assert life.apply_prefix_page("delete", DB, ASSET, "/big/", life._now(), cursor) is None
+        assert _rows(table) == []
+
+    def test_with_the_switch_off_the_rest_is_left_for_the_reconcile_tool(self, table, monkeypatch):
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "false")
+        sent = []
+        monkeypatch.setattr(life, "send_file_op", lambda *args: sent.append(args) or True)
+        _fill(table, 1500)
+        assert life.sweep_prefix("archive", DB, ASSET, "/big/") == life.RESULT_LEFT and sent == []
+
+    def test_a_failed_send_leaves_the_rest_and_never_raises(self, table, monkeypatch):
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
+        monkeypatch.setattr(life, "send_file_op", lambda *args: False)
+        _fill(table, 1500)
+        assert life.sweep_prefix("delete", DB, ASSET, "/big/") == life.RESULT_LEFT
+
+    def test_a_failed_page_never_raises(self, table, monkeypatch):
+        monkeypatch.setattr(table, "query", lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
+        assert life.sweep_prefix("delete", DB, ASSET, "/big/") == life.RESULT_LEFT
+
+    def test_the_message_shape_is_validated(self):
+        good = life.file_op_body("archive", DB, ASSET, "/big/", "2026-12-28T10:00:00.000Z", "F#/big/a")
+        models.UsageMetricFileOpMessage.parse_obj(json.loads(good))
+        for bad in ({"op": "explode"}, {"prefix": "big"}, {"cursor": "x"}, {"assetId": "a"}, {"at": "yesterday"}):
+            body = json.loads(good)
+            body["fileOp"].update(bad)
+            with pytest.raises(Exception):
+                models.UsageMetricFileOpMessage.parse_obj(body)
