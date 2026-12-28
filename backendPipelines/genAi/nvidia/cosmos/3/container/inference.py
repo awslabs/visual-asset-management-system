@@ -54,6 +54,37 @@ TRANSFER_MODEL_MODE = "video2video"
 # Supported control-signal types (cosmos-framework transfer controls).
 TRANSFER_CONTROL_TYPES = ("edge", "blur", "depth", "seg", "wsm")
 
+# The video types an input file may have: the video extensions the launch Lambda accepts
+# (`ALLOWED_INPUT_FILEEXTENSIONS` in lambda/openPipeline.py and the cosmos3 construct) and the
+# vamsSchema file filters allow. `tests/test_cosmos3_mov_input.py` holds them to those lists.
+INPUT_VIDEO_EXTENSIONS = (".mp4", ".mov")
+# The video types the framework's sample check accepts (`VIDEO_EXTENSIONS` in
+# cosmos_framework/inference/common/args.py at the pinned commit). It refuses any other video with
+# "Invalid vision extension", so every other input video is converted to .mp4 before the sample
+# names it. A pre-computed control video is read by the framework's media reader, which takes .mov,
+# so control paths are passed as they are.
+FRAMEWORK_VIDEO_EXTENSIONS = (".mp4",)
+# The ffmpeg demuxer each convertible input type is read with. Naming the demuxer stops ffmpeg from
+# probing the file's contents for another format, such as a playlist or a concat list that would make
+# it open other files or URLs.
+CONVERTIBLE_VIDEO_DEMUXERS = {".mov": "mov"}
+# Where a converted input is written: a folder of this job's own, outside the output directory, every
+# video in which is uploaded as a run artifact.
+VISION_WORK_DIR = "/tmp/cosmos3-vision"
+# Time limit for each ffmpeg attempt. A stream copy takes seconds; the re-encode is the long one.
+CONVERT_TIMEOUT_SECONDS = 900
+# The conversion attempts, in order: copy the video stream into an MP4 container, then re-encode it to
+# H.264 when the MP4 muxer cannot hold that stream (ProRes, for example). Only the video stream is
+# kept: the framework reads sound from its own `sound_path`, never from the vision input, and an audio
+# codec MP4 cannot hold would otherwise fail the copy. The scale filter rounds an odd width or height
+# down to an even one, which H.264 in yuv420p requires.
+CONVERT_ATTEMPTS = (
+    ("stream copy", ["-an", "-sn", "-dn", "-c", "copy", "-movflags", "+faststart"]),
+    ("H.264 re-encode", ["-an", "-sn", "-dn", "-c:v", "libx264", "-preset", "veryfast",
+                         "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                         "-movflags", "+faststart"]),
+)
+
 
 def build_sample(
     model_mode: str,
@@ -148,6 +179,50 @@ def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
     return proc.returncode, "\n".join(tail)
 
 
+def mp4_vision_path(input_file_path: str, work_dir: Optional[str] = None) -> str:
+    """The path the framework reads an input file from: the input itself, or an .mp4 conversion of a
+    video type the framework refuses (a .mov).
+
+    An image, an .mp4 and any type not in CONVERTIBLE_VIDEO_DEMUXERS are returned unchanged. The
+    conversion runs ffmpeg as an argument list on absolute local paths, with the demuxer named and only
+    local files readable, under a time limit per attempt, and writes `<input stem>.mp4` in `work_dir`
+    (VISION_WORK_DIR when not given). A conversion that fails raises RuntimeError naming the input's
+    type, not its path; ffmpeg's own error is in the job log.
+    """
+    extension = Path(input_file_path).suffix.lower()
+    demuxer = CONVERTIBLE_VIDEO_DEMUXERS.get(extension)
+    if demuxer is None:
+        return input_file_path
+    source = os.path.abspath(input_file_path)
+    folder = Path(os.path.abspath(work_dir or VISION_WORK_DIR))
+    folder.mkdir(parents=True, exist_ok=True)
+    target = str(folder / f"{Path(source).stem}.mp4")
+    failure = (f"The {extension} input video could not be converted to MP4, the only video type the "
+               f"Cosmos 3 framework reads")
+    for label, codec_args in CONVERT_ATTEMPTS:
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+               "-protocol_whitelist", "file", "-f", demuxer, "-i", source,
+               *codec_args, "-f", "mp4", target]
+        try:
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                timeout=CONVERT_TIMEOUT_SECONDS, check=False,
+            )  # nosemgrep: dangerous-subprocess-use-audit
+        except subprocess.TimeoutExpired:
+            logger.warning(f"ffmpeg {label} of the {extension} input stopped at the "
+                           f"{CONVERT_TIMEOUT_SECONDS} s limit")
+            continue
+        except OSError as err:
+            raise RuntimeError(f"{failure}: ffmpeg could not be started ({err.strerror}).") from None
+        if result.returncode == 0 and os.path.isfile(target) and os.path.getsize(target) > 0:
+            logger.info(f"Converted the {extension} input to MP4 by {label}: {target}")
+            return target
+        error_tail = (result.stderr or "").strip()[-_TAIL_LINE_CHARS:]
+        logger.warning(f"ffmpeg {label} of the {extension} input failed with exit code "
+                       f"{result.returncode}: {error_tail}")
+    raise RuntimeError(f"{failure}. ffmpeg's error is in the job log; upload the video as .mp4 to run it.")
+
+
 def run_inference(
     variant: str,
     task_mode: str,
@@ -192,6 +267,11 @@ def run_inference(
     effective_prompt = prompt
     if model_mode in ("image2video", "video2video") and (not prompt or not prompt.strip()):
         effective_prompt = "Continue the scene from the input"
+    # The framework reads only .mp4 video, so an input video of another type (transfer included, which
+    # runs on video2video) is converted before the sample names it; images and .mp4 pass as they are.
+    vision_input = input_file_path
+    if input_file_path and model_mode in ("image2video", "video2video"):
+        vision_input = mp4_vision_path(input_file_path)
 
     sample = build_sample(
         model_mode=model_mode,
@@ -200,7 +280,7 @@ def run_inference(
         num_frames=num_frames,
         guidance=guidance,
         seed=seed,
-        input_file_path=input_file_path,
+        input_file_path=vision_input,
         control_blocks=control_blocks if is_transfer else None,
         control_guidance=control_guidance if is_transfer else None,
     )
