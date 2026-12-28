@@ -148,6 +148,59 @@ def require_n1_7_checkpoint(checkpoint_path: str) -> str:
         f"{N1_7_MODEL_TYPE!r}).")
 
 
+def checkpoint_embodiment_tags(checkpoint_path: str):
+    """(supported, fine_tuned) embodiment tag values of a checkpoint.
+
+    ``supported`` are the tags its processor holds a modality configuration for (the base model's own tags plus
+    the fine-tuned ones): the keys of ``processor_kwargs.modality_configs`` in processor_config.json, read from
+    the folder upstream's Gr00tPolicy reads (``processor/`` at a run's root, the folder itself in a
+    ``checkpoint-N``). None when that file cannot be read. ``fine_tuned`` are the tags the fine-tune trained on:
+    the keys of ``experiment_cfg/dataset_statistics.json``, which launch_finetune.py writes per dataset tag;
+    empty when the file is absent, as in a checkpoint placed on the asset by hand."""
+    root = Path(checkpoint_path)
+    processor_dir = (root / "processor"
+                     if (root / "processor").is_dir() and not (root / "processor_config.json").exists() else root)
+    supported = None
+    try:
+        processor = json.loads((processor_dir / "processor_config.json").read_text(encoding="utf-8"))
+        configs = processor.get("processor_kwargs", {}).get("modality_configs")
+        if isinstance(configs, dict):
+            supported = sorted(str(tag) for tag in configs)
+    except (OSError, ValueError, AttributeError):
+        supported = None
+    fine_tuned = []
+    try:
+        statistics = json.loads((root / "experiment_cfg" / "dataset_statistics.json").read_text(encoding="utf-8"))
+        if isinstance(statistics, dict):
+            fine_tuned = sorted(str(tag) for tag in statistics)
+    except (OSError, ValueError):
+        fine_tuned = []
+    return supported, fine_tuned
+
+
+def resolve_eval_embodiment_tag(checkpoint_path: str, requested: str) -> str:
+    """The embodiment tag to evaluate the checkpoint with.
+
+    The run's own tag when the checkpoint holds a configuration for it. Otherwise, for a checkpoint fine-tuned on
+    one tag, that tag, with a log line: the evaluate template sets no tag, so the default ``new_embodiment``
+    would otherwise reach a checkpoint fine-tuned with a tag upstream registers, and Gr00tPolicy would refuse it
+    only after the model load. A checkpoint whose processor configuration cannot be read is left to upstream's
+    own check. Raises, naming the tags to choose from, when neither applies."""
+    supported, fine_tuned = checkpoint_embodiment_tags(checkpoint_path)
+    if supported is None or requested in supported:
+        return requested
+    usable = [tag for tag in fine_tuned if tag in supported]
+    if len(usable) == 1:
+        logger.info(f"The checkpoint was fine-tuned for embodimentTag {usable[0]} and holds no configuration for "
+                    f"{requested}; evaluating with {usable[0]}.")
+        return usable[0]
+    choices = usable or supported
+    raise RuntimeError(
+        f"The checkpoint holds no configuration for embodimentTag '{requested}'. Set embodimentTag (the "
+        f"GROOT_EMBODIMENT_TAG asset metadata key or gr00t_config.json) to the tag it was fine-tuned for: one "
+        f"of {', '.join(choices)}.")
+
+
 def log_hardware_context() -> Dict[str, Any]:
     """Log (and return) the GPU/RAM the run actually got, before anything large is loaded.
 
@@ -327,6 +380,9 @@ def run_evaluation(
     non-zero and the VAMS execution is recorded as FAILED rather than as a success with no metrics.
     """
     require_n1_7_checkpoint(checkpoint_path)
+    config = dict(config)
+    config["embodimentTag"] = resolve_eval_embodiment_tag(
+        checkpoint_path, str(config.get("embodimentTag") or "new_embodiment"))
 
     env = os.environ.copy()
     env["HF_HOME"] = hf_home

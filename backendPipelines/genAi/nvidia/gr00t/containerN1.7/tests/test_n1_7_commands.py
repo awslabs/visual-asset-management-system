@@ -143,6 +143,77 @@ class TestCheckpointModel:
             evaluation.require_n1_7_checkpoint(str(tmp_path))
 
 
+# The base model's own tags as a fine-tuned checkpoint's processor_config.json lists them, plus the fine-tuned one.
+_BASE_TAGS = ["real_g1_relative_eef_relative_joints", "xdof_relative_eef_relative_joint"]
+
+
+def _tagged_checkpoint(path, supported, fine_tuned, layout="run"):
+    """A checkpoint folder as launch_finetune.py writes it: ``run`` is a run's root (processor/ beside the
+    model), ``step`` a checkpoint-N folder (processor_config.json in the folder itself)."""
+    processor_dir = path / "processor" if layout == "run" else path
+    processor_dir.mkdir(parents=True, exist_ok=True)
+    (processor_dir / "processor_config.json").write_text(json.dumps(
+        {"processor_kwargs": {"modality_configs": {tag: {} for tag in supported}}}), encoding="utf-8")
+    if fine_tuned is not None:
+        (path / "experiment_cfg").mkdir(exist_ok=True)
+        (path / "experiment_cfg" / "dataset_statistics.json").write_text(
+            json.dumps({tag: {} for tag in fine_tuned}), encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.unit
+class TestEvalEmbodimentTag:
+    """The evaluate template sets no embodiment tag, so the run's tag is new_embodiment unless the asset sets one;
+    a checkpoint fine-tuned with a tag upstream registers must still evaluate (found on a live run: Gr00tPolicy
+    refused new_embodiment after the model load)."""
+
+    def test_the_runs_tag_is_kept_when_the_checkpoint_holds_it(self, tmp_path):
+        path = _tagged_checkpoint(tmp_path, _BASE_TAGS + ["new_embodiment"], ["new_embodiment"])
+        assert evaluation.resolve_eval_embodiment_tag(path, "new_embodiment") == "new_embodiment"
+
+    @pytest.mark.parametrize("layout", ["run", "step"])
+    def test_the_fine_tuned_tag_replaces_one_the_checkpoint_lacks(self, tmp_path, layout):
+        tag = "oxe_droid_relative_eef_relative_joint"
+        path = _tagged_checkpoint(tmp_path, _BASE_TAGS + [tag], [tag], layout)
+        assert evaluation.resolve_eval_embodiment_tag(path, "new_embodiment") == tag
+
+    def test_a_supported_base_tag_the_run_names_is_kept(self, tmp_path):
+        path = _tagged_checkpoint(tmp_path, _BASE_TAGS + ["libero_sim"], ["libero_sim"])
+        assert evaluation.resolve_eval_embodiment_tag(path, _BASE_TAGS[0]) == _BASE_TAGS[0]
+
+    def test_no_fine_tune_record_fails_before_the_model_load_with_the_choices(self, tmp_path):
+        path = _tagged_checkpoint(tmp_path, _BASE_TAGS, None)
+        with pytest.raises(RuntimeError, match="GROOT_EMBODIMENT_TAG.*" + _BASE_TAGS[0]):
+            evaluation.resolve_eval_embodiment_tag(path, "new_embodiment")
+
+    def test_a_mixture_of_fine_tuned_tags_is_not_guessed(self, tmp_path):
+        path = _tagged_checkpoint(tmp_path, _BASE_TAGS + ["libero_sim", "simpler_env_widowx"],
+                                  ["libero_sim", "simpler_env_widowx"])
+        with pytest.raises(RuntimeError, match="one of libero_sim, simpler_env_widowx"):
+            evaluation.resolve_eval_embodiment_tag(path, "new_embodiment")
+
+    def test_an_unreadable_processor_config_is_left_to_upstream(self, tmp_path):
+        assert evaluation.resolve_eval_embodiment_tag(str(tmp_path), "new_embodiment") == "new_embodiment"
+
+    def test_the_evaluation_runs_and_records_the_resolved_tag(self, tmp_path, monkeypatch):
+        tag = "oxe_droid_relative_eef_relative_joint"
+        path = _tagged_checkpoint(tmp_path / "ckpt", _BASE_TAGS + [tag], [tag])
+        (tmp_path / "ckpt" / "config.json").write_text(json.dumps({"model_type": "Gr00tN1d7"}), encoding="utf-8")
+        seen = {}
+
+        def fake_run(cmd, env):
+            seen["cmd"] = cmd
+            return 0, _UPSTREAM_LOG
+
+        monkeypatch.setattr(evaluation, "_run_streaming", fake_run)
+        monkeypatch.setattr(evaluation, "log_hardware_context", lambda: {})
+        monkeypatch.setattr(evaluation, "UPSTREAM_PLOT_DIR", tmp_path / "no-plots")
+        (tmp_path / "out").mkdir()
+        metrics = evaluation.run_evaluation(_config(), path, "/tmp/input/dataset", str(tmp_path / "out"), "/hf")
+        assert _option(seen["cmd"], "--embodiment-tag") == tag
+        assert metrics["embodimentTag"] == tag
+
+
 @pytest.mark.unit
 def test_plots_are_copied_into_the_output_folder(tmp_path):
     plots = tmp_path / "upstream"
