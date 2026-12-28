@@ -441,6 +441,18 @@ class TestReviewQ1Q2Q9:
         line = _assets_line({"assetsIncluded": 1, "assetsReadable": 2, "assetsExcluded": {"tableNotRegistered": 1}})
         assert line == "Assets: 1 of 2 read (left out: 1 tableNotRegistered)"
 
+    def test_assets_left_out_for_reading_in_place_get_the_hint(self):
+        # Deploy smoke L1: say why, and what to do instead.
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 1, "assetsReadable": 2, "assetsExcluded": {"unsupportedSource": 1}})
+        assert line == ("Assets: 1 of 2 read (left out: 1 unsupportedSource)\n"
+                        "Tables that read files in place are not queried across assets: query them with --asset-id.")
+
+    def test_no_hint_without_in_place_assets(self):
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 2, "assetsReadable": 2, "assetsExcluded": {"unsupportedSource": 0}})
+        assert line == "Assets: 2 of 2 read"
+
     def test_schema_shows_logical_tables_with_holder_counts(self):
         from vamscli.commands.addon.data_catalog import _format_schema
         text = _format_schema({"tables": [

@@ -94,7 +94,7 @@ vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x -
 vamscli data-catalog query start -d my-db --json-input ./query.json --json-output
 ```
 
-Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`.
+Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`. Assets left out as `unsupportedSource` hold the table as one that reads its files in place, and the output says to query those with `--asset-id`. When every readable asset that holds the table reads it in place, nothing runs and the command reports "This table reads files in place and cannot be queried across assets. Query it from its asset."; `--json-output` carries `"reason": "tableNotJoinable"` beside the code.
 
 ```bash
 vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait

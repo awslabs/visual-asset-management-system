@@ -281,6 +281,9 @@ def _format_schema(body: Dict[str, Any]) -> str:
 
 # The reason an older API gave readable assets that do not hold the table at all.
 NOT_A_HOLDER_REASON = "noSuchTable"
+# Assets whose table reads files in place (inPlace or catalog): only extract tables join a query across assets.
+IN_PLACE_REASON = "unsupportedSource"
+IN_PLACE_HINT = "Tables that read files in place are not queried across assets: query them with --asset-id."
 
 
 def _assets_line(body: Dict[str, Any]) -> Optional[str]:
@@ -299,7 +302,8 @@ def _assets_line(body: Dict[str, Any]) -> Optional[str]:
         # An API before assetsReadable: the readable holders are the read ones plus those left out with the table.
         readable = included + sum(int(count) for count in excluded.values())
     line = f"Assets: {included} of {readable} read"
-    return line + (f" (left out: {', '.join(parts)})" if parts else "")
+    line += f" (left out: {', '.join(parts)})" if parts else ""
+    return line + (f"\n{IN_PLACE_HINT}" if excluded.get(IN_PLACE_REASON, 0) > 0 else "")
 
 
 def _format_query_status(body: Dict[str, Any]) -> str:
