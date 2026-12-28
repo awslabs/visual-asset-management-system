@@ -63,7 +63,7 @@ from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
 from common.usageMetrics import asset_key, database_key, file_key
-from common.usageMetricsLifecycle import apply_prefix_page, send_file_op
+from common.usageMetricsLifecycle import apply_prefix_page, apply_revive, send_file_op
 from common.usageMetricsRegistry import (
     ENTITY_ASSET,
     ENTITY_DATABASE,
@@ -74,7 +74,7 @@ from common.usageMetricsRegistry import (
 from models.usageMetrics import FAVORITE_METRIC_ID, ROLLUP_VARIANT
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
-from models.usageMetrics import UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
+from models.usageMetrics import FILE_OP_REVIVE, UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.client("dynamodb", config=retry_config)
@@ -102,13 +102,22 @@ Key = Tuple[str, str]
 class KeyUpdate:
     """Everything one batch writes to one table key."""
 
-    __slots__ = ("counters", "last", "records")
+    __slots__ = ("counters", "last", "first", "records")
 
     def __init__(self):
         self.counters: Dict[str, int] = {}
         # metric id -> (time, user id, last-at attribute, last-by attribute or None)
         self.last: Dict[str, Tuple[str, str, str, Optional[str]]] = {}
+        # first-counted time: attribute name -> earliest event time of the batch. Written once with
+        # `if_not_exists`, so a later or out-of-order batch never moves it.
+        self.first: Dict[str, str] = {}
         self.records: Set[str] = set()
+
+    def set_first(self, attribute: str, when: str, record_id: str):
+        current = self.first.get(attribute)
+        if current is None or when < current:
+            self.first[attribute] = when
+        self.records.add(record_id)
 
     def add(self, attribute: str, amount: int, record_id: str):
         if amount:
@@ -152,6 +161,9 @@ def process_file_ops(records, deadline: float) -> Set[str]:
             failed.add(record_id)
             continue
         try:
+            if op.op == FILE_OP_REVIVE:
+                apply_revive(op.databaseId, op.assetId, op.prefix, op.at)
+                continue
             cursor = apply_prefix_page(op.op, op.databaseId, op.assetId, op.prefix, op.at, op.cursor,
                                        None, deadline)
             if cursor is not None and not send_file_op(op.op, op.databaseId, op.assetId, op.prefix, op.at, cursor):
@@ -246,6 +258,8 @@ def build_plan(events, entities: Iterable[str], exclude_records: FrozenSet[str] 
             if metric.has_last_at and usage_event.delta > 0:
                 entry.set_last(metric.metric_id, when, usage_event.userId, metric.last_at_attr,
                                metric.last_by_attr, record_id)
+            if metric.first_at_attr and usage_event.delta > 0 and entity in (ENTITY_ASSET, ENTITY_DATABASE):
+                entry.set_first(metric.first_at_attr, when, record_id)
 
         if ENTITY_FILE in wanted and metric.file_rows and metric.carries(ENTITY_FILE):
             for path in paths:
@@ -267,7 +281,8 @@ def _is_condition_failure(error: Exception) -> bool:
 
 
 def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts: int,
-                     last: Optional[Dict[str, Tuple[str, str, str, Optional[str]]]] = None):
+                     last: Optional[Dict[str, Tuple[str, str, str, Optional[str]]]] = None,
+                     first: Optional[Dict[str, str]] = None):
     """One `UpdateItem` with the counters' ADD. With `last` it also carries the SET of each metric's
     last-time and last-actor attributes, guarded by a condition that every one of them is absent or
     older than the batch's newest event. A failed condition writes nothing (not even the ADD) and
@@ -281,8 +296,12 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
         parts.append(f"#c{index} :c{index}")
     expression = "ADD " + ", ".join(parts)
     kwargs = {}
+    sets = []
+    for index, (attribute, when) in enumerate((first or {}).items()):
+        names[f"#fa{index}"] = attribute
+        values[f":fa{index}"] = {"S": when}
+        sets.append(f"#fa{index} = if_not_exists(#fa{index}, :fa{index})")
     if last:
-        sets = []
         conditions = []
         for index, (when, user_id, at_attr, by_attr) in enumerate(last.values()):
             names[f"#at{index}"] = at_attr
@@ -293,8 +312,9 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
                 names[f"#by{index}"] = by_attr
                 values[f":u{index}"] = {"S": user_id}
                 sets.append(f"#by{index} = :u{index}")
-        expression = "SET " + ", ".join(sets) + " " + expression
         kwargs["ConditionExpression"] = " AND ".join(conditions)
+    if sets:
+        expression = "SET " + ", ".join(sets) + " " + expression
     attempt = 0
     while True:
         try:
@@ -312,6 +332,30 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
                 raise
             time.sleep(DATABASE_RETRY_SLEEP_SECONDS * (2 ** attempt))
             attempt += 1
+
+
+def _floor_at_zero(pk: str, sk: str, counters: Dict[str, int]) -> None:
+    """A counter that received a negative amount (the favorite roll-up of a removed favorite) is never left
+    below zero: a roll-up that reaches a row which does not hold the favorites it removes (a database
+    created again with a deleted one's id, whose old assets are removed later) would otherwise make the
+    total negative. The clamp is a conditional SET to zero, applied only to a counter that is below zero,
+    so a concurrent increment is never overwritten. Best effort: a failure is logged and the row is left
+    for the reconcile tool."""
+    for attribute, amount in counters.items():
+        if amount >= 0:
+            continue
+        try:
+            dynamodb.update_item(
+                TableName=usage_metrics_table_name,
+                Key={"pk": {"S": pk}, "sk": {"S": sk}},
+                UpdateExpression="SET #c = :zero",
+                ConditionExpression="#c < :zero",
+                ExpressionAttributeNames={"#c": attribute},
+                ExpressionAttributeValues={":zero": {"N": "0"}},
+            )
+        except Exception as error:
+            if not _is_condition_failure(error):
+                logger.warning(f"Usage metrics counter floor failed ({type(error).__name__})")
 
 
 def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int = 0) -> Dict[str, int]:
@@ -332,7 +376,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         applied_with_last = False
         if remaining_last:
             try:
-                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last)
+                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last, entry.first)
                 applied_with_last = True
             except Exception as error:
                 if not _is_condition_failure(error):
@@ -340,8 +384,9 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         if applied_with_last:
             remaining_last = {}
         else:
-            _update_counters(pk, sk, entry.counters, extra_attempts)
+            _update_counters(pk, sk, entry.counters, extra_attempts, None, entry.first)
         writes += 1
+        _floor_at_zero(pk, sk, entry.counters)
     for _metric_id, (when, user_id, at_attr, by_attr) in remaining_last.items():
         names = {"#at": at_attr}
         values = {":t": {"S": when}}

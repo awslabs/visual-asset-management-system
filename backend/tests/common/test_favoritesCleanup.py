@@ -161,6 +161,44 @@ class TestCleanupAsset:
         assert int(_row(tables, usage.asset_key(DB, ASSET))["favCount"]) == 1
         assert "dlCount" not in _row(tables, usage.asset_key(DB, ASSET))
 
+    def test_rows_and_favorites_of_an_asset_created_again_are_kept(self, tables):
+        _seed(tables, users=4, files=6)
+        removed_at = "2026-12-28T12:00:00.000Z"
+        fav_table = tables.Table(fx.FAVORITES_TABLE)
+        for user in ("user00", "user01"):  # added before the removal: the old asset's
+            fav_table.update_item(Key={"userId": user, "fav": f"A#{DB}#{ASSET}"},
+                                  UpdateExpression="SET addedAt = :t", ExpressionAttributeValues={":t": "2026-12-27T00:00:00.000Z"})
+        for user in ("user02", "user03"):  # added after it: the new asset's
+            fav_table.update_item(Key={"userId": user, "fav": f"A#{DB}#{ASSET}"},
+                                  UpdateExpression="SET addedAt = :t", ExpressionAttributeValues={":t": "2026-12-28T13:00:00.000Z"})
+        newer = usage.file_key(DB, ASSET, "/new.bin")
+        _put_metrics(tables, newer, dlCount=1, lastDlAt="2026-12-28T13:00:00.000Z")
+        tables.Table(fx.METRICS_TABLE).update_item(
+            Key={"pk": usage.asset_key(DB, ASSET)[0], "sk": usage.asset_key(DB, ASSET)[1]},
+            UpdateExpression="SET lastDlAt = :t", ExpressionAttributeValues={":t": "2026-12-28T13:00:00.000Z"})
+        result = cleanup.cleanup_asset(DB, ASSET, removed_at=removed_at)
+        assert result["favoritesRemoved"] == 2
+        assert {r["userId"] for r in _fav_rows(tables, "db1#asset1")} == {"user02", "user03"}
+        assert _row(tables, newer) is not None  # the new asset's file row
+        assert _row(tables, usage.asset_key(DB, ASSET)) is not None  # and its asset row
+        assert _row(tables, usage.file_key(DB, ASSET, "/f0.bin")) is None  # the old file rows are gone
+
+    def test_a_run_stops_when_the_asset_exists_again(self, tables):
+        _seed(tables, users=4, files=6)
+        result = cleanup.cleanup_asset(DB, ASSET, still_gone=lambda: False)
+        assert result == {"favoritesRemoved": 0, "counterRowsDeleted": 0}
+        assert len(_fav_rows(tables, "db1#asset1")) == 4
+        assert _row(tables, usage.file_key(DB, ASSET, "/f0.bin")) is not None
+
+    def test_the_asset_coming_back_between_the_pages_ends_the_run_there(self, tables, monkeypatch):
+        _seed(tables, users=30, files=6)
+        monkeypatch.setattr(cleanup, "QUERY_PAGE", 10)
+        answers = iter([True, False])  # gone for the first page, back for the second
+        result = cleanup.cleanup_asset(DB, ASSET, still_gone=lambda: next(answers, False))
+        assert result == {"favoritesRemoved": 0, "counterRowsDeleted": 0}  # reported as stopped
+        remaining = len(_fav_rows(tables, "db1#asset1"))
+        assert 0 < remaining < 30
+
     def test_a_removed_user_counter_never_goes_below_zero(self, tables):
         favorites.add_favorite("alice", DB, ASSET, 10)
         tables.Table(fx.FAVORITES_TABLE).update_item(

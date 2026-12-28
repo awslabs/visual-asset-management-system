@@ -242,6 +242,72 @@ class TestRecordEvent:
 
 
 @pytest.mark.unit
+class TestWorkflowRunRecording:
+    """`record_workflow_run`: one run is one event per distinct live asset, sent together."""
+
+    def _events(self, sqs):
+        events = []
+        for call in sqs.send_message.call_args_list:
+            events.extend(json.loads(call.kwargs["MessageBody"])["events"])
+        return events
+
+    def test_every_asset_gets_one_event_in_one_message(self, sqs):
+        assert usageMetrics.record_workflow_run([("db1", "a1"), ("db1", "a2"), ("db2", "a1")], "alice") is True
+        assert sqs.send_message.call_count == 1
+        events = self._events(sqs)
+        assert [(e["databaseId"], e["assetId"]) for e in events] == [("db1", "a1"), ("db1", "a2"), ("db2", "a1")]
+        assert {e["metricId"] for e in events} == {"wf"}
+        assert {e["delta"] for e in events} == {1}
+
+    def test_a_repeated_asset_counts_once(self, sqs):
+        usageMetrics.record_workflow_run([("db1", "a1"), ("db1", "a1")], "alice")
+        assert len(self._events(sqs)) == 1
+
+    def test_the_archived_partition_and_empty_ids_are_skipped(self, sqs):
+        assert usageMetrics.record_workflow_run([("db1#deleted", "a1"), ("db1", ""), ("", "a1")], "alice") is False
+        sqs.send_message.assert_not_called()
+
+    def test_many_assets_split_at_the_message_event_limit(self, sqs):
+        limit = _models.MAX_EVENTS_PER_MESSAGE
+        usageMetrics.record_workflow_run([("db1", f"asset-{i}") for i in range(limit + 1)], "alice")
+        assert sqs.send_message.call_count == 2
+        for call in sqs.send_message.call_args_list:
+            UsageMetricMessage.parse_raw(call.kwargs["MessageBody"])
+
+    def test_a_trigger_launch_keeps_its_system_actor_label(self, sqs):
+        usageMetrics.record_workflow_run([("db1", "a1")], "SYSTEM_USER")
+        assert self._events(sqs)[0]["userId"] == "SYSTEM_USER"
+
+    def test_the_switch_off_sends_nothing(self, sqs, monkeypatch):
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "false")
+        assert usageMetrics.record_workflow_run([("db1", "a1")], "alice") is False
+        sqs.send_message.assert_not_called()
+
+    def test_an_unreachable_queue_never_raises_and_is_one_attempt(self, sqs):
+        sqs.send_message.side_effect = usageMetrics.ConnectTimeoutError(endpoint_url="x")
+        assert usageMetrics.record_workflow_run([("db1", "a1"), ("db1", "a2")], "alice") is False
+        assert sqs.send_message.call_count == 1
+
+
+@pytest.mark.unit
+class TestUploadRecording:
+    def test_a_user_upload_is_one_ul_event(self, sqs):
+        assert usageMetrics.record_upload("db1", "a1", "alice") is True
+        body = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])
+        assert [(e["metricId"], e["delta"], e["userId"]) for e in body["events"]] == [("ul", 1, "alice")]
+        assert "filePaths" not in body["events"][0]
+
+    def test_a_workflow_output_a_system_write_and_a_preview_send_nothing(self, sqs):
+        assert usageMetrics.record_upload("db1", "a1", "alice", workflow_execution_id="e1") is False
+        assert usageMetrics.record_upload("db1", "a1", "SYSTEM_USER") is False
+        assert usageMetrics.record_upload("db1", "a1", "alice", upload_type="assetPreview") is False
+        sqs.send_message.assert_not_called()
+
+    def test_the_external_write_label_is_not_a_system_user(self):
+        assert usageMetrics.EXTERNAL_WRITE_ACTOR != "SYSTEM_USER"
+
+
+@pytest.mark.unit
 class TestFavoriteRollupEvent:
     """The favorites API's database roll-up: the one event that may count down."""
 

@@ -61,7 +61,7 @@ function ownQueue(s: SynthResult, fn: Resource): string {
 }
 
 describe("bucket-sync folder import permissions", () => {
-    test("each created-events function sends to its own queue and the rejected-record queue only", () => {
+    test("each created-events function sends to its own queue, the rejected-record queue and the usage metrics queue only", () => {
         const s = synth();
         const fns = functionsOf(s, CREATED_HANDLER);
         expect(fns.length).toBe(2);
@@ -73,7 +73,10 @@ describe("bucket-sync folder import permissions", () => {
             const targets = sendTargets(s, fn);
             expect(targets).toContain(own);
             const others = targets.filter((t) => t !== own);
-            expect(others.every((t) => /^bucketSyncRejectedQueue/.test(t))).toBe(true);
+            // The rejected-record queue, and the usage metrics queue (#3103: a direct write counts as an upload).
+            expect(
+                others.every((t) => /^(bucketSyncRejectedQueue|UsageMetricsQueue)/.test(t))
+            ).toBe(true);
             expect(targets.filter((t) => queues.has(t) && t !== own)).toEqual([]);
             expect(
                 SynthResult.flatten(

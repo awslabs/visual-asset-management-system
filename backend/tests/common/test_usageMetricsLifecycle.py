@@ -90,16 +90,16 @@ class TestMove:
     def test_a_failure_is_swallowed_and_the_next_file_is_still_tried(self, table, monkeypatch):
         _put(table, "/a.glb")
         _put(table, "/c.glb")
-        real = table.put_item
+        real = life._move_row_once
         calls = []
 
-        def flaky(**kwargs):
-            calls.append(kwargs)
+        def flaky(*args):
+            calls.append(args)
             if len(calls) == 1:
                 raise RuntimeError("throttled")
-            return real(**kwargs)
+            return real(*args)
 
-        monkeypatch.setattr(table, "put_item", flaky)
+        monkeypatch.setattr(life, "_move_row_once", flaky)
         assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb"), ("/c.glb", "/d.glb")]) == 1
         assert _get(table, "/a.glb") is not None  # not deleted when its copy failed
         assert _get(table, "/d.glb") is not None
@@ -111,6 +111,104 @@ class TestMove:
         assert life.rekey_file_rows(DB, ASSET, [("/a", "/b")]) == 0
         assert life.delete_file_rows(DB, ASSET, ["/a"]) == 0
         assert life.set_archived(DB, ASSET, ["/a"], True) == 0
+
+
+@pytest.mark.unit
+class TestMoveIsATransaction:
+    def test_a_counter_event_between_the_read_and_the_write_is_not_lost(self, table, monkeypatch):
+        _put(table, "/a.glb")
+        real = life._move_row_once
+        state = {"first": True}
+
+        def racing(tbl, old_key, new_key):
+            if state["first"]:
+                state["first"] = False
+                original_get = tbl.get_item
+
+                def get_then_bump(**kwargs):
+                    result = original_get(**kwargs)
+                    monkeypatch.setattr(tbl, "get_item", original_get)  # bump once only
+                    tbl.update_item(Key=old_key, UpdateExpression="ADD dlCount :one",
+                                    ExpressionAttributeValues={":one": 1})
+                    return result
+                monkeypatch.setattr(tbl, "get_item", get_then_bump)
+            return real(tbl, old_key, new_key)
+
+        monkeypatch.setattr(life, "_move_row_once", racing)
+        assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")]) == 1
+        assert _get(table, "/b.glb")["dlCount"] == 8  # the bump made after the first read is kept
+        assert _get(table, "/a.glb") is None
+
+    def test_a_row_that_keeps_changing_is_left_in_place_not_half_moved(self, table, monkeypatch):
+        _put(table, "/a.glb")
+        monkeypatch.setattr(life, "MOVE_ATTEMPTS", 2)
+        original_get = table.get_item
+
+        def always_stale(**kwargs):
+            result = original_get(**kwargs)
+            table.update_item(Key=kwargs["Key"], UpdateExpression="ADD dlCount :one",
+                              ExpressionAttributeValues={":one": 1})
+            return result
+
+        monkeypatch.setattr(table, "get_item", always_stale)
+        assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")]) == 0
+        assert _get(table, "/b.glb") is None and _get(table, "/a.glb") is not None
+
+
+@pytest.mark.unit
+class TestRevive:
+    AT_OLD, AT_NEW = "2026-12-28T10:00:00.000Z", "2026-12-28T11:00:00.000Z"
+
+    def _archived(self, table, path="/a.glb", at=AT_OLD):
+        _put(table, path)
+        life.set_archived(DB, ASSET, [path], True)
+        pk, sk = metrics.file_key(DB, ASSET, path)
+        table.update_item(Key={"pk": pk, "sk": sk}, UpdateExpression="SET archAt = :t",
+                          ExpressionAttributeValues={":t": at})
+
+    def test_a_file_written_again_shows_again_with_its_counters(self, table):
+        self._archived(table)
+        assert life.apply_revive(DB, ASSET, "/a.glb", self.AT_NEW) is True
+        row = _get(table, "/a.glb")
+        assert row["archived"] is False and {k: row[k] for k in ROW} == ROW
+
+    def test_a_file_in_an_archived_folder_shows_again_and_its_neighbours_stay_flagged(self, table):
+        self._archived(table, "/dir/a.glb")
+        self._archived(table, "/dir/b.glb")
+        life.apply_revive(DB, ASSET, "/dir/a.glb", self.AT_NEW)
+        assert _get(table, "/dir/a.glb")["archived"] is False and _get(table, "/dir/b.glb")["archived"] is True
+
+    def test_a_late_message_does_not_undo_a_newer_archive(self, table):
+        self._archived(table, at=self.AT_NEW)
+        assert life.apply_revive(DB, ASSET, "/a.glb", self.AT_OLD) is False
+        assert _get(table, "/a.glb")["archived"] is True
+
+    def test_a_row_that_was_never_archived_is_not_written(self, table):
+        _put(table, "/a.glb")
+        assert life.apply_revive(DB, ASSET, "/a.glb", self.AT_NEW) is False
+        assert "archAt" not in _get(table, "/a.glb")
+
+    def test_no_row_gets_none(self, table):
+        assert life.apply_revive(DB, ASSET, "/nothing", self.AT_NEW) is False
+        assert table.scan()["Items"] == []
+
+    def test_the_sync_hook_queues_one_message_and_is_a_noop_with_the_switch_off(self, monkeypatch):
+        sent = []
+        monkeypatch.setattr(life, "send_file_op", lambda *args: sent.append(args) or True)
+        monkeypatch.delenv("USAGE_METRICS_ENABLED", raising=False)
+        assert life.revive_file_row(DB, ASSET, "a.glb", self.AT_NEW) is False and sent == []
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
+        assert life.revive_file_row(DB, ASSET, "a.glb", self.AT_NEW) is True
+        assert sent == [("revive", DB, ASSET, "/a.glb", self.AT_NEW, None)]
+        assert life.revive_file_row(DB, ASSET, "folder/", self.AT_NEW) is False
+
+    def test_the_message_shape_is_validated(self):
+        ok = life.file_op_body("revive", DB, ASSET, "/a.glb", self.AT_NEW, None)
+        assert _MODULES["models.usageMetrics"].UsageMetricFileOpMessage.parse_obj(json.loads(ok)).fileOp.op == "revive"
+        for op, prefix in (("revive", "/dir/"), ("delete", "/dir"), ("archive", "dir/")):
+            body = life.file_op_body(op, DB, ASSET, prefix, self.AT_NEW, None)
+            with pytest.raises(Exception):
+                _MODULES["models.usageMetrics"].UsageMetricFileOpMessage.parse_obj(json.loads(body))
 
 
 @pytest.mark.unit
