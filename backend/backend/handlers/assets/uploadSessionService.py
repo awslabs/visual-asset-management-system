@@ -91,7 +91,7 @@ from common.s3PathPatterns import (
 )
 from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from common import uploadSessionEvents as session_events
-from common.uploadSessionChecks import check_file as check_session_file
+from common.uploadSessionChecks import check_file as check_session_file, reserved_segment
 from common.uploadSessionParts import bump, complete_staged_file
 from common.validators import exceeds_s3_object_key_limit
 from customLogging.auditLogging import audited_handler, log_action
@@ -765,6 +765,8 @@ def register_files(req: Request, session_id: str, body: dict):
             base_result["clientFileId"] = file_model.clientFileId
         if reason:
             results[index] = {**base_result, "status": "rejected", "reason": reason}
+            if reason == "reservedPath":
+                results[index]["segment"] = reserved_segment(file_model.relativeKey) or ""
             continue
         part_size = us.compute_part_size(file_model.sizeBytes, None, us.to_int(head["partSizeBytes"]))
         staged_key = staged_upload_key(base_prefix, session_id, final_key)
