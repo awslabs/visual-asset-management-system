@@ -4,6 +4,7 @@
  */
 
 import Synonyms from "../synonyms";
+import { refusalMessage } from "./copy";
 import type { CrossTabCoordinator } from "./crossTab";
 import { fingerprintOf } from "./fingerprint";
 import { matchesStored, TransferPersistence } from "./persistence";
@@ -812,7 +813,7 @@ export class TransferEngine {
             else if (state === "FAILED") file.state = "pending";
         } else if (result.status === "rejected" || result.status === "limit") {
             file.state = "failed";
-            file.error = `The server refused this file (${result.reason ?? "not allowed"}).`;
+            file.error = refusalMessage(result.reason, result.segment);
         } else if (result.status === "conflict") {
             file.state = "failed";
             file.error =
