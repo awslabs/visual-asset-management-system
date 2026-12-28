@@ -92,6 +92,10 @@ a distributable asset whose file has a generated preview and skips when there is
 a time column and a numeric column (the view's rule: a timestamp or an epoch-named integer), and skips
 when there is none; a second case finds a table with numbers but no time axis (a CSV whose dates are
 text) and expects the no-time-column message and no query.
+`plotAndWait` selects Plot again after "Too many concurrent queries" (two running queries per user;
+an earlier test's query can still be finishing) with waits of 5, 10, 20 and 30 s, and
+`waitForZoomedPlot` accepts the zoomed window's empty line, since a zoom can land in a gap. The scan
+starts no query and its subject is kept for the worker.
 `E2E_DATA_CATALOG_ASSET="<databaseId>/<assetId>"` (optional) confines the scan to one asset.
 A second case opens a file at an older file version and expects the notice that its preview belongs to the latest version; it skips when the scan finds no file with a preview and an older version. A third case holds the asset details request back for six seconds (`page.route`) so the file read answers first, and expects the Preview toggle all the same; the toggle follows the file the page holds, so no case reloads the page to find it.
 

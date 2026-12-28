@@ -229,6 +229,12 @@ export default function TimeSeriesView({
     const [zoomQueries, setZoomQueries] = useState(0);
     const [showTable, setShowTable] = useState(false);
     const [announce, setAnnounce] = useState("");
+    // Plot hides the last plot query's error until the next plot query starts (an "All the data"
+    // Plot reads the extent first, so the old message would otherwise stay up meanwhile).
+    const [plotErrorHidden, setPlotErrorHidden] = useState(false);
+    useEffect(() => {
+        if (state.phase === "starting") setPlotErrorHidden(false);
+    }, [state.phase]);
 
     const plot = useRef<PlotHandle>(null);
     const base = useRef<{ from: number; to: number } | null>(null);
@@ -397,6 +403,7 @@ export default function TimeSeriesView({
     }, [state.phase, state.queryId]);
 
     const plotNow = () => {
+        setPlotErrorHidden(true);
         setZoomQueries(0);
         setModel(undefined);
         setFromLink(false);
@@ -513,8 +520,10 @@ export default function TimeSeriesView({
                 }
                 const window = extentWindow(result as DataCatalogResultsPage, axis);
                 if (!window) {
+                    const now = Date.now();
+                    base.current = { from: now - 86_400_000, to: now };
                     setModel({ x: [], series: [], bucketCount: 0 });
-                    setView({ from: Date.now() - 86_400_000, to: Date.now() });
+                    setView(base.current);
                     return;
                 }
                 base.current = window;
@@ -619,6 +628,10 @@ export default function TimeSeriesView({
         (valuePaths.length === 0 ? "Choose at least one value column." : undefined);
 
     const shown = model?.series.filter((s) => visible.includes(s.key)) ?? [];
+    // A zoom or pan away from the plotted range: an empty answer keeps the controls to come back.
+    const zoomed = Boolean(
+        view && base.current && (view.from !== base.current.from || view.to !== base.current.to)
+    );
 
     return (
         <SpaceBetween size="s">
@@ -809,7 +822,7 @@ export default function TimeSeriesView({
                     )} buckets in this range, so the result is cut. Choose a wider bucket or zoom in.`}
                 </Alert>
             )}
-            {state.error && (
+            {state.error && !plotErrorHidden && (
                 <Box color="text-status-error" data-testid="timeseries-query-error">
                     {state.error}
                 </Box>
@@ -834,10 +847,10 @@ export default function TimeSeriesView({
                 {announce}
             </div>
 
-            {model && view && model.bucketCount === 0 && (
+            {model && view && model.bucketCount === 0 && !zoomed && (
                 <Box color="text-body-secondary">No buckets in this range.</Box>
             )}
-            {model && view && model.bucketCount > 0 && (
+            {model && view && (model.bucketCount > 0 || zoomed) && (
                 <div
                     role="group"
                     aria-label="Time-series plot. Plus and minus zoom, arrow keys pan, 0 resets."
@@ -868,69 +881,84 @@ export default function TimeSeriesView({
                                 ariaLabel="Pan right"
                             />
                             <Button onClick={resetZoom}>Reset zoom</Button>
-                            <Button onClick={exportCsv}>Export CSV</Button>
-                            <Button onClick={() => void exportPng()}>Export PNG</Button>
-                            <Button onClick={exportSvg}>Export SVG</Button>
+                            {model.bucketCount > 0 && (
+                                <>
+                                    <Button onClick={exportCsv}>Export CSV</Button>
+                                    <Button onClick={() => void exportPng()}>Export PNG</Button>
+                                    <Button onClick={exportSvg}>Export SVG</Button>
+                                </>
+                            )}
                         </SpaceBetween>
-                        <div
-                            role="group"
-                            aria-label="Lines"
-                            style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-                        >
-                            {model.series.map((s) => {
-                                const on = visible.includes(s.key);
-                                const full = !on && visible.length >= MAX_VISIBLE_SERIES;
-                                return (
-                                    <button
-                                        key={s.key}
-                                        type="button"
-                                        aria-pressed={on}
-                                        disabled={full}
-                                        title={
-                                            full
-                                                ? `At most ${MAX_VISIBLE_SERIES} lines at a time. Turn another off first.`
-                                                : undefined
-                                        }
-                                        onClick={() => toggleSeries(s.key)}
-                                        style={{
-                                            opacity: on ? 1 : 0.55,
-                                            textDecoration: on ? "none" : "line-through",
-                                            cursor: full ? "not-allowed" : "pointer",
-                                        }}
-                                    >
-                                        {s.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        {model.series.length > MAX_VISIBLE_SERIES && (
-                            <Box color="text-body-secondary">
-                                {`${model.series.length} lines came back; ${MAX_VISIBLE_SERIES} are drawn. Use the buttons above to choose which.`}
+                        {model.bucketCount === 0 ? (
+                            <Box color="text-body-secondary" data-testid="timeseries-zoom-empty">
+                                No buckets in this zoomed window; the data lies outside it. Zoom
+                                out, pan, or select Reset zoom.
                             </Box>
+                        ) : (
+                            <>
+                                <div
+                                    role="group"
+                                    aria-label="Lines"
+                                    style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
+                                >
+                                    {model.series.map((s) => {
+                                        const on = visible.includes(s.key);
+                                        const full = !on && visible.length >= MAX_VISIBLE_SERIES;
+                                        return (
+                                            <button
+                                                key={s.key}
+                                                type="button"
+                                                aria-pressed={on}
+                                                disabled={full}
+                                                title={
+                                                    full
+                                                        ? `At most ${MAX_VISIBLE_SERIES} lines at a time. Turn another off first.`
+                                                        : undefined
+                                                }
+                                                onClick={() => toggleSeries(s.key)}
+                                                style={{
+                                                    opacity: on ? 1 : 0.55,
+                                                    textDecoration: on ? "none" : "line-through",
+                                                    cursor: full ? "not-allowed" : "pointer",
+                                                }}
+                                            >
+                                                {s.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {model.series.length > MAX_VISIBLE_SERIES && (
+                                    <Box color="text-body-secondary">
+                                        {`${model.series.length} lines came back; ${MAX_VISIBLE_SERIES} are drawn. Use the buttons above to choose which.`}
+                                    </Box>
+                                )}
+                                <TimeSeriesPlot
+                                    ref={plot}
+                                    model={model}
+                                    visibleKeys={visible}
+                                    view={view}
+                                    onZoom={(from, to) => moveView(from, to)}
+                                    ariaLabel={summaryText(model, visible, unit)}
+                                />
+                                <Box color="text-body-secondary" data-testid="timeseries-caption">
+                                    {`Showing ${model.bucketCount.toLocaleString(
+                                        "en-US"
+                                    )} buckets of ${unit} × ${shown.length} ${
+                                        shown.length === 1 ? "line" : "lines"
+                                    }. Times are UTC.`}
+                                </Box>
+                                <p data-testid="timeseries-summary">
+                                    {summaryText(model, visible, unit)}
+                                </p>
+                                <Checkbox
+                                    checked={showTable}
+                                    onChange={({ detail }) => setShowTable(detail.checked)}
+                                >
+                                    Show the values as a table
+                                </Checkbox>
+                                {showTable && <DataTable model={model} visible={visible} />}
+                            </>
                         )}
-                        <TimeSeriesPlot
-                            ref={plot}
-                            model={model}
-                            visibleKeys={visible}
-                            view={view}
-                            onZoom={(from, to) => moveView(from, to)}
-                            ariaLabel={summaryText(model, visible, unit)}
-                        />
-                        <Box color="text-body-secondary" data-testid="timeseries-caption">
-                            {`Showing ${model.bucketCount.toLocaleString(
-                                "en-US"
-                            )} buckets of ${unit} × ${shown.length} ${
-                                shown.length === 1 ? "line" : "lines"
-                            }. Times are UTC.`}
-                        </Box>
-                        <p data-testid="timeseries-summary">{summaryText(model, visible, unit)}</p>
-                        <Checkbox
-                            checked={showTable}
-                            onChange={({ detail }) => setShowTable(detail.checked)}
-                        >
-                            Show the values as a table
-                        </Checkbox>
-                        {showTable && <DataTable model={model} visible={visible} />}
                     </SpaceBetween>
                 </div>
             )}
