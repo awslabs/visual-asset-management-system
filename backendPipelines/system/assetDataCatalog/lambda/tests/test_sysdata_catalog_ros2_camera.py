@@ -115,3 +115,29 @@ def test_no_payload_byte_or_frame_id_reaches_the_result(s3):
     result = start(s3, "base/a1/bags/one.mcap", mcap_bag(topics(marker=b"PIXELMARK")))
     text = json.dumps(result)
     assert "PIXELMARK" not in text and "FRAMEIDMARKER" not in text and "/cam/front" not in text
+
+
+def _zstd(data):
+    import zstandard
+    return zstandard.ZstdCompressor().compress(data)
+
+
+def test_a_compressed_db3_is_read_within_one_disk_bound_for_both_copies(s3, monkeypatch):
+    """R7: the compressed download and its decompressed copy share one bound (``SOURCE_DOWNLOAD_LIMIT``, half the
+    task's 200 GiB ephemeral storage), because both are on disk at once; a bag whose two copies together exceed it
+    is refused before the camera reader runs, and writes no frame."""
+    plain = db3_of(topics())
+    packed = _zstd(plain)
+    monkeypatch.setattr(ros2Job, "SOURCE_DOWNLOAD_LIMIT", len(packed) + len(plain) + 1)
+    result = start(s3, "base/a1/bags/one_0.db3.zstd", packed)
+    assert (result["status"], result["stats"]["framesWritten"]) == ("succeeded", 4)
+
+    monkeypatch.setattr(ros2Job, "SOURCE_DOWNLOAD_LIMIT", len(packed) + len(plain) - 1)
+    refused = start(s3, "base/a1/bags/two_0.db3.zstd", packed)
+    assert (refused["status"], refused["reason"]) == ("failed", "extractLimitExceeded")
+    assert not [o for o in refused["outputs"] if "/frame_" in o["key"]]
+
+
+def test_the_shared_disk_bound_leaves_room_for_the_outputs():
+    # 200 GiB of Fargate ephemeral storage: at most 100 GiB for the bag and its decompressed copy together.
+    assert ros2Job.SOURCE_DOWNLOAD_LIMIT * 2 <= 200 * 1024 ** 3

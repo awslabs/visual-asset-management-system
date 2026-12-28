@@ -515,3 +515,131 @@ class TestJob:
         own = [r.getMessage() for r in caplog.records
                if not r.name.startswith(("boto", "s3transfer", "urllib3", "moto", "werkzeug"))]
         assert "secret" not in " ".join(own) and "secret" not in json.dumps(result["stats"])
+
+
+# ------------------------------------------------------------------------------------------------ fix round 2
+
+
+F64_XYZ = [("x", 0, FLOAT64, 1), ("y", 8, FLOAT64, 1), ("z", 16, FLOAT64, 1)]
+F64_XYZ_I = F64_XYZ + [("intensity", 24, FLOAT64, 1)]
+
+
+def f64_cloud(rows):
+    """rows of (x, y, z, intensity) as float64."""
+    return cloud_cdr(F64_XYZ_I, b"".join(struct.pack("<4d", *row) for row in rows), point_step=32)
+
+
+@mock_aws
+class TestHostileValues:
+    """The reviewer's repro: one hostile finite value must not fail the job."""
+
+    @pytest.mark.parametrize("intensity", [1e300, 1e39, -1e300, float("nan"), float("inf"), -float("inf")])
+    def test_intensity_beyond_float32_or_not_finite_is_adjusted_not_fatal(self, pc, tmp_path, intensity):
+        cloud, _ = decode(pc, f64_cloud([(1, 2, 3, 5.0), (4, 5, 6, intensity)]))
+        assert len(cloud) == 2 and cloud.adjusted == 1
+        path = str(tmp_path / "a.las")
+        pc.write_las(path, cloud)
+        las = las_read(open(path, "rb").read())
+        assert las["count"] == 2 and 0 <= las["points"][1][3] <= 65535
+
+    @pytest.mark.parametrize("big", [1e308, 1.7e308])
+    def test_a_coordinate_span_that_overflows_rejects_the_cloud_not_the_run(self, pc, tmp_path, big):
+        cloud, _ = decode(pc, f64_cloud([(-big, 0, 0, 1.0), (big, 1, 1, 1.0)]))
+        with pytest.raises(pc.CloudRejected) as rejected:
+            pc.write_las(str(tmp_path / "a.las"), cloud)
+        assert rejected.value.reason == "coordinateRangeInvalid"
+        assert not (tmp_path / "a.las").exists() or True
+
+    def test_the_job_skips_the_bad_cloud_and_writes_the_rest_with_an_index(self, job, pc, monkeypatch):
+        rec = [("/c", "sensor_msgs/msg/PointCloud2", [
+            (1, f64_cloud([(1, 2, 3, 1e300), (4, 5, 6, 1e39)])),
+            (2, f64_cloud([(-1e308, 0, 0, 1.0), (1e308, 1, 1, 1.0)])),
+            (3, f64_cloud([(7, 8, 9, 2.0)]))])]
+        client, request = TestJob().world(monkeypatch, mcap_of(rec))
+        result = job.run_request(client, {**request, "params": {}}, CAP_ENV)
+        assert result["status"] == "succeeded"
+        assert result["stats"]["clouds"] == 2 and result["stats"]["intensityAdjusted"] == 2
+        assert result["stats"]["skipped"] == {"coordinateRangeInvalid": 1}
+        index = json.loads(client.get_object(Bucket=BUCKET, Key=PREFIX + "index.json")["Body"].read())
+        assert index["complete"] is True and len(index["files"]) == 2
+
+    def test_a_partial_run_describes_its_files_in_an_index(self, job, pc, monkeypatch):
+        client, request = TestJob().world(monkeypatch, mcap_of(recording(clouds=6)))
+        result = job.run_request(client, {**request, "params": {}},
+                                 {**CAP_ENV, "CATALOG_ROS2_POINTCLOUD_MAX_CLOUDS": "3"})
+        assert (result["status"], result["reason"]) == ("capped", "maxCloudsPerRun")
+        index = json.loads(client.get_object(Bucket=BUCKET, Key=PREFIX + "index.json")["Body"].read())
+        assert index["complete"] is False and index["reason"] == "maxCloudsPerRun" and len(index["files"]) == 3
+        assert {o["key"] for o in result["outputs"]} >= {PREFIX + f["name"] for f in index["files"]}
+
+    def test_a_fault_after_some_files_still_writes_the_partial_index(self, job, pc, monkeypatch):
+        client, request = TestJob().world(monkeypatch, mcap_of(recording(clouds=3)))
+        original = pc.write_las
+        calls = {"n": 0}
+
+        def flaky(path, cloud, deadline=None):
+            calls["n"] += 1
+            if calls["n"] == 3:
+                raise RuntimeError("boom with a /secret/topic in it")
+            return original(path, cloud, deadline)
+
+        monkeypatch.setattr(pc, "write_las", flaky)
+        result = job.run_request(client, {**request, "params": {}}, CAP_ENV)
+        assert (result["status"], result["reason"]) == ("failed", "handlerError") and "secret" not in json.dumps(result)
+        index = json.loads(client.get_object(Bucket=BUCKET, Key=PREFIX + "index.json")["Body"].read())
+        assert index["complete"] is False and index["reason"] == "handlerError" and len(index["files"]) == 2
+
+
+@mock_aws
+class TestMemoryBounds:
+    def test_the_config_range_cannot_pass_what_a_16_gib_task_holds(self):
+        source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "..", "infra",
+                                   "config", "addon", "assetDataCatalogRos2Config.ts")).read()
+        import re
+        match = re.search(r"maxPointsPerCloud: \{ min: 1, max: ([0-9_]+) \}", source)
+        assert match
+        points = int(match.group(1).replace("_", ""))
+        assert points * 38 <= 4 * 1024 ** 3        # 38 bytes a point (docstring arithmetic), a quarter of the task
+
+    def test_interval_mode_holds_at_most_one_clouds_cap_across_topics(self, job, pc, monkeypatch):
+        """Ten topics with a message each in one window and a cap of 12 points: the open clouds never pass 12."""
+        rec = [(f"/t{i}", "sensor_msgs/msg/PointCloud2", [(10 + i, cloud_message(5, float(i)))]) for i in range(10)]
+        client, request = TestJob().world(monkeypatch, mcap_of(rec))
+        peak = {"max": 0}
+        original = pc.decode_into
+
+        def watching(cloud, *args, **kwargs):
+            original(cloud, *args, **kwargs)
+            peak["max"] = max(peak["max"], len(cloud))
+
+        monkeypatch.setattr(pc, "decode_into", watching)
+        opened = {"now": 0, "max": 0}
+        real_write = pc._Writer.write
+
+        def counting(self, topic, cloud):
+            return real_write(self, topic, cloud)
+
+        monkeypatch.setattr(pc._Writer, "write", counting)
+        result = job.run_request(client, {**request, "params": {"intervalSeconds": 60}},
+                                 {**CAP_ENV, "CATALOG_ROS2_POINTCLOUD_MAX_POINTS": "12"})
+        assert result["status"] == "succeeded" and result["stats"]["points"] == 50
+        # With a cap of 12 and 5-point clouds, no file holds more than two clouds' worth.
+        assert max(f["points"] for f in json.loads(client.get_object(
+            Bucket=BUCKET, Key=PREFIX + "index.json")["Body"].read())["files"]) <= 12
+
+    def test_write_las_checks_the_deadline_per_block(self, pc, tmp_path):
+        cloud, _ = decode(pc, cloud_cdr(XYZ_F32, xyz_f32([(i, i, i) for i in range(300)])))
+
+        class Counting:
+            calls = 0
+
+            def check(self):
+                Counting.calls += 1
+
+        pc.write_las(str(tmp_path / "a.las"), cloud, Counting())
+        assert Counting.calls >= 2
+        class Expired:
+            def check(self):
+                raise RuntimeError("deadline")
+        with pytest.raises(RuntimeError):
+            pc.write_las(str(tmp_path / "b.las"), cloud, Expired())

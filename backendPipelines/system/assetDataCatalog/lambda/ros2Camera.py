@@ -75,6 +75,9 @@ def handler(ctx: ros2Job.JobContext) -> Dict[str, Any]:
     try:
         path, size = ctx.download_source(directory)
         if lowered.endswith(".db3.zstd"):
+            # The compressed download and its decompressed copy are on disk at once, so they share one bound:
+            # ``_decompress_db3`` lets the copy use only what ``SOURCE_DOWNLOAD_LIMIT`` leaves after the download
+            # (at most 100 GiB for both, half the task's 200 GiB ephemeral storage).
             deadline = catalogExtract._Deadline(max(1.0, ctx.deadline.remaining()), catalogExtract.FARGATE_MEMORY_BYTES, 0)
             try:
                 path, size = catalogExtract._decompress_db3(
