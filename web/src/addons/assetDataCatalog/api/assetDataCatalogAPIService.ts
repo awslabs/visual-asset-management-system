@@ -15,6 +15,9 @@ export interface DataCatalogApiFailure {
     requestId?: string;
     /** Set only when no response came back (isNetworkFailure). */
     unanswered?: true;
+    /** A summary across assets above one statement: the limit and the readable holders in range. */
+    maxAssetsPerSummary?: number;
+    assetsInScope?: number;
 }
 export type DataCatalogResult<T> = [true, T] | [false, DataCatalogApiFailure];
 export type DataCatalogQueryBody = Record<string, unknown>;
@@ -99,6 +102,10 @@ export function toDataCatalogFailure(error: unknown): DataCatalogApiFailure {
         if (typeof body?.retryAfterSeconds === "number") {
             failure.retryAfterSeconds = body.retryAfterSeconds;
         }
+        if (typeof body?.maxAssetsPerSummary === "number") {
+            failure.maxAssetsPerSummary = body.maxAssetsPerSummary;
+        }
+        if (typeof body?.assetsInScope === "number") failure.assetsInScope = body.assetsInScope;
         if (failure.blocked && typeof body?.requestId === "string") {
             failure.requestId = body.requestId;
         }
