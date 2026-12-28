@@ -42,3 +42,28 @@ def test_two_runs_over_a_capped_asset_catalog_twice_the_cap(pipeline):
     assert len(catalogued(pipeline)) == 6
     third = pipeline.run("exec-3")
     assert len(catalogued(pipeline)) == 7 and third["counts"]["leftForLaterRun"] == 0
+
+
+def queued(pipeline):
+    import json
+    bodies = []
+    while True:
+        got = pipeline.sqs_client.receive_message(QueueUrl=pipeline.queue, MaxNumberOfMessages=10).get("Messages", [])
+        if not got:
+            return bodies
+        for message in got:
+            bodies.append(json.loads(message["Body"]))
+            pipeline.sqs_client.delete_message(QueueUrl=pipeline.queue, ReceiptHandle=message["ReceiptHandle"])
+
+
+def test_a_capped_run_asks_for_the_next_run_and_the_last_run_does_not(pipeline):
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    for number in range(7):
+        pipeline.put(f"/d/{number}.csv", f"v\n{number}\n".encode())
+    pipeline.run("exec-1")
+    kinds = [b["kind"] for b in queued(pipeline)]
+    assert kinds.count("continueRun") == 1
+    pipeline.run("exec-2")
+    assert [b["kind"] for b in queued(pipeline)].count("continueRun") == 1
+    pipeline.run("exec-3")  # nothing left: no continuation, so the chain ends
+    assert "continueRun" not in [b["kind"] for b in queued(pipeline)]
