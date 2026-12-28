@@ -554,14 +554,53 @@ def _launch_rate_of(workflow_row: Dict[str, Any]) -> Dict[str, Any]:
     return dict(block) if isinstance(block, dict) else {}
 
 
+def _limit_of(value: Any) -> Optional[int]:
+    """A stored limit as a whole number, or None for unlimited (absent, null, 0, a bool, negative, fractional or
+    anything else). An integral float such as 10.0, which a JSON round trip can produce, is the whole number 10."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if isinstance(value, int) and value > 0 else None
+
+
 def format_launch_rate(block: Dict[str, Any]) -> str:
     """One line per limit; a limit that is absent, null or 0 reads as unlimited."""
     lines = []
     for field, label in LAUNCH_RATE_FIELDS:
-        value = block.get(field)
-        lines.append(f"Launches per minute, {label}: "
-                     f"{value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 'unlimited'}")
+        limit = _limit_of(block.get(field))
+        lines.append(f"Launches per minute, {label}: {limit if limit is not None else 'unlimited'}")
     return '\n'.join(lines)
+
+
+def _launch_rate_result(database_id: str, workflow_id: str, block: Dict[str, Any],
+                        row: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The one result shape of show, set and clear (and of their --json-output): the database, the workflow, its
+    launch rate block and, when the API sent any, its warnings."""
+    result: Dict[str, Any] = {'databaseId': database_id, 'workflowId': workflow_id, LAUNCH_RATE_KEY: block}
+    warnings = (row or {}).get('warnings')
+    if isinstance(warnings, list) and warnings:
+        result['warnings'] = [str(w) for w in warnings]
+    return result
+
+
+def _format_launch_rate_result(result: Dict[str, Any]) -> str:
+    lines = [format_launch_rate(result[LAUNCH_RATE_KEY])]
+    if result.get('warnings'):
+        lines.append("Warnings:")
+        lines.extend(f"  - {w}" for w in result['warnings'])
+    return '\n'.join(lines)
+
+
+def _launch_rate_refusal(message: str) -> str:
+    """The API's refusal as the user should read it. A message about launchRate is shown as written. Any other
+    refusal (the update route re-checks the whole systemConfig that was sent back) is about a setting this command
+    did not change, and the message says so."""
+    if LAUNCH_RATE_KEY in message:
+        return message
+    return (f"The API refused another part of this workflow's systemConfig, not the launch rate, so nothing was "
+            f"changed: {message} Fix that setting first (for example with 'vamscli workflow update "
+            f"--system-config-file'), then repeat this command.")
 
 
 def _workflow_row(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -612,9 +651,8 @@ def launch_rate_show(ctx: click.Context, database_id: str, workflow_id: str, jso
     except WorkflowNotFoundError as e:
         output_error(e, json_output, error_type="Workflow Not Found")
         raise click.ClickException(str(e))
-    block = _launch_rate_of(row)
-    result = {'databaseId': database_id, 'workflowId': workflow_id, LAUNCH_RATE_KEY: block}
-    output_result(result, json_output, cli_formatter=lambda _r: format_launch_rate(block))
+    result = _launch_rate_result(database_id, workflow_id, _launch_rate_of(row))
+    output_result(result, json_output, cli_formatter=_format_launch_rate_result)
     return result
 
 
@@ -657,12 +695,14 @@ def launch_rate_set(ctx: click.Context, database_id: str, workflow_id: str,
         output_error(e, json_output, error_type="Workflow Not Found")
         raise click.ClickException(str(e))
     except InvalidWorkflowDataError as e:
-        output_error(e, json_output, error_type="Invalid Launch Rate")
-        raise click.ClickException(str(e))
-    saved = _launch_rate_of(_workflow_row(result)) or block
-    output_result(result, json_output, success_message="✓ Launch rate set.",
-                  cli_formatter=lambda _r: format_launch_rate(saved))
-    return result
+        message = _launch_rate_refusal(str(e))
+        output_error(InvalidWorkflowDataError(message), json_output, error_type="Invalid Launch Rate")
+        raise click.ClickException(message)
+    row = _workflow_row(result)
+    shown = _launch_rate_result(database_id, workflow_id, _launch_rate_of(row) or block, row)
+    output_result(shown, json_output, success_message="✓ Launch rate set.",
+                  cli_formatter=_format_launch_rate_result)
+    return shown
 
 
 @launch_rate.command('clear')
@@ -688,10 +728,14 @@ def launch_rate_clear(ctx: click.Context, database_id: str, workflow_id: str, js
         output_error(e, json_output, error_type="Workflow Not Found")
         raise click.ClickException(str(e))
     except InvalidWorkflowDataError as e:
-        output_error(e, json_output, error_type="Invalid Launch Rate")
-        raise click.ClickException(str(e))
-    output_result(result, json_output, success_message="✓ Launch rate cleared (unlimited).")
-    return result
+        message = _launch_rate_refusal(str(e))
+        output_error(InvalidWorkflowDataError(message), json_output, error_type="Invalid Launch Rate")
+        raise click.ClickException(message)
+    row = _workflow_row(result)
+    shown = _launch_rate_result(database_id, workflow_id, _launch_rate_of(row), row)
+    output_result(shown, json_output, success_message="✓ Launch rate cleared (unlimited).",
+                  cli_formatter=_format_launch_rate_result)
+    return shown
 
 
 # ---------------------------------------------------------------------------

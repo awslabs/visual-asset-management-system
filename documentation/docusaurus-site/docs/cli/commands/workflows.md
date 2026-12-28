@@ -212,8 +212,11 @@ vamscli workflow launch-rate clear -d my-db -w my-workflow
 | `--json-output`     | all        | Output the raw JSON response                                              |
 
 -   `set` needs at least one limit. A limit you do not name keeps its stored value.
--   The update route replaces a workflow's whole `systemConfig`, so `set` and `clear` read the workflow first and send every other `systemConfig` key back unchanged. A change another user makes to the same workflow between that read and the write is overwritten.
+-   The update route replaces a workflow's whole `systemConfig`, so `set` and `clear` read the workflow first and send every other `systemConfig` key back unchanged. **Overwrite window:** the read and the write are two calls, so a change another user makes to the same workflow (its `systemConfig`, but also a pipeline list or a trigger setting that the update touches) in the time between them is overwritten by the write. Run these commands when no one else is editing the workflow.
 -   The API checks the values (whole numbers from 0 to 6000). Its message is printed as it is written and the command exits non-zero. A value that is not a whole number is refused by the CLI before any call.
+-   The write sends the whole `systemConfig` back, so the API checks every key in it again. If it refuses a key that is not `launchRate` (an unknown key, or a legacy value an update no longer accepts), the command says that the refusal is about another part of the `systemConfig`, that nothing was changed, and shows the API's message; fix that setting first with `workflow update --system-config-file`.
+-   The API can answer a workflow update with warnings, for example that the workflow's state machine was stale and was redeployed. `set` and `clear` print them under `Warnings:`, and carry them in `--json-output` as `warnings`.
+-   `show`, `set` and `clear` print the same `--json-output` shape: `{"databaseId": ..., "workflowId": ..., "launchRate": {...}}`, plus `warnings` when the API sent any. A limit stored as a whole-valued float such as `10.0` reads as 10, not as unlimited.
 -   `workflow get` prints the limits when the workflow has them. A system workflow is read-only through the API, so `set` and `clear` print the API's refusal; its limits come from the deployment configuration.
 
 ---
