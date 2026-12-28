@@ -1312,38 +1312,41 @@ export const AssetFileInfo = ({
                     </Box>
                 </Container>
 
-                {/* The actions sit above the list, so they never move down as files are added. */}
-                {onCancel && onNext && (
-                    <UploadActionBar
-                        summary={selectionSummary(
-                            planned.length,
-                            formatBytes(planned.reduce((n, p) => n + p.size, 0))
-                        )}
-                        onCancel={onCancel}
-                        primaryLabel="Next"
-                        onPrimary={onNext}
-                        primaryDisabled={!!pathErrorReason}
-                        blockedReason={pathErrorReason}
-                    />
-                )}
-
-                {/* Every file's final asset path, before the upload starts */}
-                {planned.length > 0 && (
-                    <Box padding={{ bottom: "l" }}>
-                        <UploadPreview
-                            flow="createAsset"
-                            destination="/"
-                            roots={roots}
-                            planned={planned}
-                            folderNameMode={folderNameMode}
-                            onFolderNameModeChange={(mode) => applySelection(roots, mode)}
-                            onRemove={(ids) =>
-                                applySelection(removeFromRoots(roots, ids), folderNameMode)
-                            }
-                            onRemoveAll={() => applySelection([], "auto")}
+                {/* The actions sit above the list, so they never move down as files are added.
+                    One wrapper holds both. */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                    {onCancel && onNext && (
+                        <UploadActionBar
+                            summary={selectionSummary(
+                                planned.length,
+                                formatBytes(planned.reduce((n, p) => n + p.size, 0))
+                            )}
+                            onCancel={onCancel}
+                            primaryLabel="Next"
+                            onPrimary={onNext}
+                            primaryDisabled={!!pathErrorReason}
+                            blockedReason={pathErrorReason}
                         />
-                    </Box>
-                )}
+                    )}
+
+                    {/* Every file's final asset path, before the upload starts */}
+                    {planned.length > 0 && (
+                        <Box padding={{ bottom: "l" }}>
+                            <UploadPreview
+                                flow="createAsset"
+                                destination="/"
+                                roots={roots}
+                                planned={planned}
+                                folderNameMode={folderNameMode}
+                                onFolderNameModeChange={(mode) => applySelection(roots, mode)}
+                                onRemove={(ids) =>
+                                    applySelection(removeFromRoots(roots, ids), folderNameMode)
+                                }
+                                onRemoveAll={() => applySelection([], "auto")}
+                            />
+                        </Box>
+                    )}
+                </div>
             </SpaceBetween>
         </Container>
     );

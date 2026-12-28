@@ -41,7 +41,7 @@ const CompletionModeChoice: React.FC<{ onChange?: (mode: CompletionMode) => void
                         <label
                             key={option}
                             htmlFor={id}
-                            className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 ${
+                            className={`orch-outline flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 ${
                                 selected
                                     ? "border-blue-600 bg-surface-hover"
                                     : "border-border-input bg-surface-container hover:bg-surface-hover"

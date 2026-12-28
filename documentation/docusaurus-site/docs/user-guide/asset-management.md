@@ -242,7 +242,7 @@ To add files to an existing asset:
     - **Errors (n)** -- the files that block the upload: **Duplicate path**, **Invalid path**, and an extension the database does not allow (for example **Extension .gltf not allowed**). The reason also shows beside the disabled **Finalize and Upload** button. The error alert's **Show errors only** action switches to this view.
     - **Existing (n)** -- appears once the existing-file check has finished, and lists the files marked **Exists** or **Archived**. These marks are warnings, not errors: they do not block the upload.
 
-5. Select **Finalize and Upload**, or **Cancel** to return to the asset. While the button is disabled, the reason is shown beside it. Upload progress is displayed for each file.
+5. Choose how files are added (**Use an upload session (recommended)** or **Add each file to the asset as it finishes**; see [How files are added](upload-first-asset.md#how-files-are-added)). Then select **Finalize and Upload** in the row above the preview, or **Cancel** to return to the asset. The row shows the number and size of the selected files, and while the button is disabled, the reason. Upload progress is displayed for each file.
 
 On a deployment with resumable upload sessions the files go to the transfer queue instead: the page confirms the hand-over and the upload continues in the **Transfers** panel in the top bar. See [Uploads that continue in the Transfers panel](./upload-first-asset.md#uploads-that-continue-in-the-transfers-panel).
 
@@ -253,6 +253,10 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 :::
 
 ![Move files modal for relocating files within the asset](/img/move_files_modal_20261207_v2.7.png)
+
+**Drop files on the File Manager.** You can also drag files from your computer onto the File Manager. Drop them on a folder to add them to that folder, on a file to add them to that file's folder, or on the empty area of the tree to add them at the asset root. The folder under the pointer is outlined while you drag. The **Modify Asset Files** page opens with the files already selected and the folder set as the destination; nothing is uploaded until you select **Finalize and Upload**. Right-click a folder (or press Shift+F10 or the Menu key on it) and choose **Upload to this folder** to open the same page for that folder without dragging. Dropping and the menu are offered only when your role may upload files to the asset.
+
+**When files fail.** If some files do not upload, the notice on the page and the upload's row in **Transfers** offer **Show all N failed files**: the full list with the reason for each, a filter, **Copy list** and a CSV or text download.
 
 ### Moving and Renaming Files
 

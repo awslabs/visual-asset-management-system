@@ -629,34 +629,42 @@ export default function ModifyAssetsUploadsPage() {
                                 </Grid>
                             </Container>
 
-                            {/* The actions sit above the list, so they never move down as files are added. */}
-                            <UploadActionBar
-                                summary={selectionSummary(
-                                    planned.length,
-                                    formatBytes(planned.reduce((n, p) => n + p.size, 0))
-                                )}
-                                onCancel={handleViewAsset}
-                                primaryLabel="Finalize and Upload"
-                                onPrimary={startUpload}
-                                primaryDisabled={uploadDisabled}
-                                blockedReason={uploadBlockedReason}
-                            />
-                            {/* Every file's final asset path, before the upload starts */}
-                            {planned.length > 0 && (
-                                <UploadPreview
-                                    flow="addFiles"
-                                    destination={destination}
-                                    roots={roots}
-                                    planned={planned}
-                                    folderNameMode={folderNameMode}
-                                    onFolderNameModeChange={(mode) => applySelection(roots, mode)}
-                                    onRemove={(ids) =>
-                                        applySelection(removeFromRoots(roots, ids), folderNameMode)
-                                    }
-                                    onRemoveAll={() => applySelection([], "auto")}
-                                    existingCheck={existingCheck}
+                            {/* The actions sit above the list, so they never move down as files are added.
+                                One wrapper holds both. */}
+                            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                                <UploadActionBar
+                                    summary={selectionSummary(
+                                        planned.length,
+                                        formatBytes(planned.reduce((n, p) => n + p.size, 0))
+                                    )}
+                                    onCancel={handleViewAsset}
+                                    primaryLabel="Finalize and Upload"
+                                    onPrimary={startUpload}
+                                    primaryDisabled={uploadDisabled}
+                                    blockedReason={uploadBlockedReason}
                                 />
-                            )}
+                                {/* Every file's final asset path, before the upload starts */}
+                                {planned.length > 0 && (
+                                    <UploadPreview
+                                        flow="addFiles"
+                                        destination={destination}
+                                        roots={roots}
+                                        planned={planned}
+                                        folderNameMode={folderNameMode}
+                                        onFolderNameModeChange={(mode) =>
+                                            applySelection(roots, mode)
+                                        }
+                                        onRemove={(ids) =>
+                                            applySelection(
+                                                removeFromRoots(roots, ids),
+                                                folderNameMode
+                                            )
+                                        }
+                                        onRemoveAll={() => applySelection([], "auto")}
+                                        existingCheck={existingCheck}
+                                    />
+                                )}
+                            </div>
                         </SpaceBetween>
                     </Form>
                 )}
