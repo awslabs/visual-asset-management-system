@@ -25,6 +25,8 @@ import {
 import {
     BUCKET_ROW_CEILING,
     BUCKETS_OVER_LIMIT_WARNING,
+    buildExtentRequest,
+    extentWindow,
     bucketLabel,
     bucketTooFine,
     guessIntegerUnit,
@@ -85,6 +87,8 @@ const RANGES = [
     { id: "24h", label: "Last 24 hours", ms: 86_400_000 },
     { id: "7d", label: "Last 7 days", ms: 7 * 86_400_000 },
     { id: "30d", label: "Last 30 days", ms: 30 * 86_400_000 },
+    // Recordings are often older than a month: this range asks the table for its first and last time.
+    { id: "data", label: "All the data", ms: 0 },
 ];
 
 const opt = (value: string, label: string) => ({ value, label });
@@ -160,6 +164,11 @@ export default function TimeSeriesView({
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { loading, failed, can, userId } = useAllowedRoutes(queryScope);
     const { state, start, cancel } = useDataCatalogQuery(queryScope, { recordHistory: false });
+    // The first and last time of the table, for the "All the data" range.
+    const extent = useDataCatalogQuery(queryScope, { recordHistory: false });
+    const extentFor = useRef<string | undefined>(undefined);
+    // Set while Plot waits for the extent: only then does a finished extent query start a plot.
+    const extentPending = useRef(false);
 
     const timeChoices = useMemo(() => timeAxisColumns(table), [table]);
     // A link or a saved view is applied only where the table still has what it names.
@@ -279,7 +288,11 @@ export default function TimeSeriesView({
         ),
         scope.kind === "asset" ? ASSET_QUERY_DENIED_MESSAGE : DATABASE_QUERY_DENIED_MESSAGE
     );
-    const active = state.phase === "starting" || state.phase === "running";
+    const active =
+        state.phase === "starting" ||
+        state.phase === "running" ||
+        extent.state.phase === "starting" ||
+        extent.state.phase === "running";
 
     /** The real bucket width in milliseconds for a range (a timestamp column rounds up to a unit). */
     const chosenBucket = useCallback(
@@ -383,14 +396,24 @@ export default function TimeSeriesView({
     }, [state.phase, state.queryId]);
 
     const plotNow = () => {
-        const to = Date.now();
-        const from = to - (RANGES.find((r) => r.id === rangeId)?.ms ?? 86_400_000);
-        base.current = linkWindow.current ?? { from, to };
-        linkWindow.current = undefined;
-        setFromLink(false);
-        setView(base.current);
         setZoomQueries(0);
         setModel(undefined);
+        setFromLink(false);
+        // A link's window is used once, whatever its range; it asks the table for nothing.
+        const fromLinkWindow = linkWindow.current;
+        linkWindow.current = undefined;
+        if (!fromLinkWindow && rangeId === "data") {
+            if (!timeColumn) return;
+            setReadError(undefined);
+            const request = buildExtentRequest(table.table, timeColumn.ref);
+            extentPending.current = true;
+            extent.start(transformRequest ? transformRequest(request) : request);
+            return;
+        }
+        const to = Date.now();
+        const from = to - (RANGES.find((r) => r.id === rangeId)?.ms ?? 86_400_000);
+        base.current = fromLinkWindow ?? { from, to };
+        setView(base.current);
         run(base.current);
     };
 
@@ -466,6 +489,41 @@ export default function TimeSeriesView({
             v.state.table === table.table
     );
     const loadedView = savedHere.find((v) => v.id === loadedId);
+
+    // The extent query finished: read its one row, then plot that window.
+    useEffect(() => {
+        const s = extent.state;
+        if (!extentPending.current) return;
+        if (s.phase === "failed" || s.phase === "blocked" || s.phase === "throttled") {
+            extentPending.current = false;
+            setReadError(s.error ?? "The time span of the table could not be read.");
+            return;
+        }
+        if (s.phase !== "succeeded" || !s.queryId || extentFor.current === s.queryId) return;
+        extentFor.current = s.queryId;
+        extentPending.current = false;
+        const own = new AbortController();
+        void getDataCatalogQueryResults(s.queryId, { pageSize: 1 }, { signal: own.signal }).then(
+            ([ok, result]) => {
+                if (own.signal.aborted) return;
+                if (!ok) {
+                    setReadError("The time span of the table could not be read.");
+                    return;
+                }
+                const window = extentWindow(result as DataCatalogResultsPage, axis);
+                if (!window) {
+                    setModel({ x: [], series: [], bucketCount: 0 });
+                    setView({ from: Date.now() - 86_400_000, to: Date.now() });
+                    return;
+                }
+                base.current = window;
+                setView(window);
+                run(window);
+            }
+        );
+        return () => own.abort();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [extent.state.phase, extent.state.queryId]);
 
     const moveView = (from: number, to: number, counts = true) => {
         const span = Math.max(MIN_VIEW_MS, to - from);
@@ -721,7 +779,16 @@ export default function TimeSeriesView({
                 >
                     Plot
                 </Button>
-                {active && <Button onClick={cancel}>Cancel</Button>}
+                {active && (
+                    <Button
+                        onClick={() => {
+                            cancel();
+                            extent.cancel();
+                        }}
+                    >
+                        Cancel
+                    </Button>
+                )}
                 {(active || reading) && (
                     <StatusIndicator type="loading">Reading the buckets</StatusIndicator>
                 )}
@@ -738,7 +805,11 @@ export default function TimeSeriesView({
                     {state.error}
                 </Box>
             )}
-            {readError && <StatusIndicator type="error">{readError}</StatusIndicator>}
+            {readError && (
+                <div data-testid="timeseries-read-error">
+                    <StatusIndicator type="error">{readError}</StatusIndicator>
+                </div>
+            )}
             {truncated && (
                 <StatusIndicator type="warning">
                     Some buckets were left out because the result was too large. Zoom in or choose a

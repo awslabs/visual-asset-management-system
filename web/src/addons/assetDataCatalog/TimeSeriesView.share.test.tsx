@@ -10,14 +10,25 @@ import { BUCKET_ALIAS } from "./bucketAdapter";
 
 const mockStart = jest.fn();
 let mockState: Record<string, unknown> = { phase: "idle", warnings: [], canRetry: false };
+// The view holds two queries, the plot's and the extent's, in that order; the extent stays idle here.
+let mockHookCalls = 0;
 jest.mock("./useDataCatalogQuery", () => ({
-    useDataCatalogQuery: () => ({
-        state: mockState,
-        start: mockStart,
-        cancel: jest.fn(),
-        retry: jest.fn(),
-        refresh: jest.fn(),
-    }),
+    useDataCatalogQuery: () =>
+        mockHookCalls++ % 2 === 0
+            ? {
+                  state: mockState,
+                  start: mockStart,
+                  cancel: jest.fn(),
+                  retry: jest.fn(),
+                  refresh: jest.fn(),
+              }
+            : {
+                  state: { phase: "idle", warnings: [], canRetry: false },
+                  start: jest.fn(),
+                  cancel: jest.fn(),
+                  retry: jest.fn(),
+                  refresh: jest.fn(),
+              },
 }));
 const mockRoutes = jest.fn();
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
@@ -70,6 +81,7 @@ const flush = async () => {
 };
 const succeed = (view: ReturnType<typeof render>, props: Record<string, unknown> = {}) => {
     mockState = { phase: "succeeded", queryId: "q1", warnings: [], canRetry: false };
+    mockHookCalls = 0;
     view.rerender(<TimeSeriesView scope={scope} table={table} {...(props as object)} />);
 };
 const selects = () => createWrapper(document.body).findAllSelects();
@@ -78,6 +90,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     window.localStorage.clear();
     mockState = { phase: "idle", warnings: [], canRetry: false };
+    mockHookCalls = 0;
     mockRoutes.mockReturnValue({ loading: false, failed: false, can: () => true, userId: "u1" });
     mockResults.mockResolvedValue([
         true,

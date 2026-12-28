@@ -14,7 +14,7 @@ import { BUCKET_LADDER_MS } from "./bucketAdapter";
 import { IDENT_PATTERN, LOGICAL_TABLE_PATTERN } from "./dslTypes";
 import { onPresignedUrlCacheCleared } from "../../visualizerPlugin/core/presignedUrlCache";
 
-export const RANGE_IDS = ["1h", "24h", "7d", "30d"] as const;
+export const RANGE_IDS = ["1h", "24h", "7d", "30d", "data"] as const;
 export const MAX_STATE_VALUES = 4;
 export const LINK_PARAM = "ts";
 /** The longest encoded state a link may carry. */

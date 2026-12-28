@@ -62,6 +62,10 @@ describe("sanitizeState", () => {
         expect(out.bucket).toBe("auto");
     });
 
+    test("the All the data range survives a round trip", () => {
+        expect(sanitizeState({ ...state, range: "data" })!.range).toBe("data");
+    });
+
     test("keeps a known time unit and drops any other", () => {
         expect(sanitizeState({ ...state, timeUnit: "ms" })!.timeUnit).toBe("ms");
         expect(sanitizeState({ ...state, timeUnit: "fortnights" })!.timeUnit).toBeUndefined();

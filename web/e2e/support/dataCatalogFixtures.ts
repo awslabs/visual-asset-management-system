@@ -1,0 +1,153 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Real-data subjects for the Asset Data Catalog specs (no request mocks, so they also run through an
+ * ALB deployment's service worker). The subject comes from the deployment: an asset whose catalog
+ * is ready and holds a table with a time column (an integer or a timestamp) and a numeric column.
+ * `E2E_DATA_CATALOG_ASSET="<databaseId>/<assetId>"` (optional) confines the search to one asset.
+ * Nothing is created; the spec skips with the reason when no subject exists.
+ */
+
+import { expect, type Page } from "@playwright/test";
+import { apiContext, gotoFresh } from "./fixtures";
+
+export interface PlottableTable {
+    databaseId: string;
+    assetId: string;
+    table: string;
+    timeColumn: string;
+    valueColumn: string;
+}
+
+const INTEGER = /^(tinyint|smallint|int|integer|bigint)$/;
+const NUMERIC = /^(tinyint|smallint|int|integer|bigint|float|real|double|decimal.*)$/;
+const PREFERRED_TIME = [
+    "log_time_ns",
+    "log_time",
+    "publish_time_ns",
+    "timestamp",
+    "time",
+    "ts",
+    "stamp",
+];
+const MAX_DATABASES = 6;
+const MAX_ASSETS = 40;
+
+/** The first asset whose ready catalog holds a plottable table, in a bounded scan. */
+export async function findPlottableTable(page: Page): Promise<PlottableTable | null> {
+    const ctx = await apiContext(page);
+    if (!ctx) return null;
+    const headers = { Authorization: `Bearer ${ctx.token}` };
+    const get = async (path: string): Promise<any> => {
+        const r = await page.request.get(`${ctx.base}${path}`, { headers });
+        if (!r.ok()) return null;
+        const b = await r.json().catch(() => null);
+        return b?.message ?? b ?? null;
+    };
+    const itemsOf = (body: any): any[] => {
+        const items = body?.Items ?? body?.items ?? body ?? [];
+        return Array.isArray(items) ? items : [];
+    };
+
+    const targets: { databaseId: string; assetId: string }[] = [];
+    const forced = process.env.E2E_DATA_CATALOG_ASSET;
+    if (forced) {
+        const [databaseId, assetId] = forced.split("/");
+        if (databaseId && assetId) targets.push({ databaseId, assetId });
+    } else {
+        for (const db of itemsOf(await get("/database")).slice(0, MAX_DATABASES)) {
+            if (!db?.databaseId) continue;
+            for (const a of itemsOf(await get(`/database/${db.databaseId}/assets`)).slice(
+                0,
+                MAX_ASSETS
+            )) {
+                if (a?.assetId) targets.push({ databaseId: db.databaseId, assetId: a.assetId });
+            }
+        }
+    }
+
+    for (const { databaseId, assetId } of targets) {
+        const base = `/addon/data-catalog/database/${encodeURIComponent(
+            databaseId
+        )}/assets/${encodeURIComponent(assetId)}`;
+        const status = await get(`${base}/status`);
+        if (
+            status?.catalogStatus !== "ready" ||
+            !Array.isArray(status?.tables) ||
+            !status.tables.length
+        ) {
+            continue;
+        }
+        const schema = await get(`${base}/schema`);
+        for (const table of schema?.tables ?? []) {
+            if (table?.table === "file_index") continue;
+            const columns: { name: string; type: string }[] = table?.columns ?? [];
+            const times = columns.filter((c) => c.type === "timestamp" || INTEGER.test(c.type));
+            const time =
+                PREFERRED_TIME.map((n) => times.find((c) => c.name === n)).find(Boolean) ??
+                times.find((c) => c.type === "timestamp") ??
+                times[0];
+            const value = columns.find((c) => c.name !== time?.name && NUMERIC.test(c.type));
+            if (time && value) {
+                return {
+                    databaseId,
+                    assetId,
+                    table: table.table,
+                    timeColumn: time.name,
+                    valueColumn: value.name,
+                };
+            }
+        }
+    }
+    return null;
+}
+
+/** Opens the asset's Data Catalog tab on the table's Time series view (the range picker is shown). */
+export async function openTimeSeries(page: Page, subject: PlottableTable): Promise<void> {
+    await gotoFresh(
+        page,
+        `/#/databases/${encodeURIComponent(subject.databaseId)}/assets/${encodeURIComponent(
+            subject.assetId
+        )}?tab=assetDataCatalog`
+    );
+    const tables = page.getByRole("button", { name: "Tables", exact: true });
+    await expect(tables).toBeVisible({ timeout: 60_000 });
+    await tables.click();
+    const section = page.getByRole("button", { name: new RegExp(`^${subject.table}\\b`) }).first();
+    await section.click();
+    await page
+        .getByTestId("data-catalog-view-tables")
+        .getByRole("button", { name: "Query this table" })
+        .first()
+        .click();
+    const open = page.getByRole("button", { name: "Time series" });
+    await expect(open).toBeVisible({ timeout: 30_000 });
+    await open.click();
+    await expect(page.getByRole("button", { name: "Plot" })).toBeVisible({ timeout: 30_000 });
+}
+
+/** Picks a range by its label in the view's Range select. */
+export async function chooseRange(page: Page, label: string): Promise<void> {
+    await page
+        .getByRole("button", { name: /^Range/ })
+        .first()
+        .click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+}
+
+/** Plots and waits for the plot, the empty line or an error; returns which one came. */
+export async function plotAndWait(page: Page): Promise<"plotted" | "empty" | "failed"> {
+    await page.getByRole("button", { name: "Plot" }).click();
+    const plotted = page.getByTestId("timeseries-view");
+    const empty = page.getByText(/No buckets in this range/);
+    const failed = page
+        .getByTestId("timeseries-query-error")
+        .or(page.getByTestId("timeseries-read-error"));
+    await expect(plotted.or(empty).or(failed).first()).toBeVisible({ timeout: 180_000 });
+    if (await plotted.isVisible()) return "plotted";
+    if (await empty.isVisible()) return "empty";
+    return "failed";
+}
