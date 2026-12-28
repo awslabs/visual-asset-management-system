@@ -424,6 +424,18 @@ def test_the_database_query_tool_describes_a_table_read_across_assets():
         assert phrase in flat, phrase
 
 
+def test_the_database_query_tool_says_why_a_table_read_in_place_does_not_join():
+    """Deploy smoke L1: the agent learns the tableNotJoinable reason and what to do instead."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    body = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
+    for phrase in ("`unsupportedSource`", "`tableNotJoinable`", "query that table per asset with "
+                   "query_asset_data_catalog"):
+        assert phrase in flat, phrase
+
+
 
 def test_the_database_schema_tool_describes_logical_tables():
     """Review Q1: the agent learns that the database schema lists the tables read across assets with counts."""

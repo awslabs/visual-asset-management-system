@@ -111,18 +111,17 @@ def register(
     @tool_result
     def query_database_data_catalog(database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
         """Use to start a query across the cataloged assets of one database. It creates a short-lived query record
-        and is billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql`
-        key is ignored): `{table, select, where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`
-        with the nodes of query_asset_data_catalog. `table` is `file_index` (columns from
-        get_database_data_catalog_schema) or one table name, such as `imu`, read across every readable asset that
-        holds it (tables and columns from get_database_data_catalog_schema): its rows add `asset_id` and
-        `asset_name`, and the answer adds `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Returns
-        `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read get_data_catalog_query_results
-        (or resolve_data_catalog_query_files for `files` mode). A warning on the answer describes what the scope
-        left out and withholds no row the tool returns. Errors:
-        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
-        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means
-        narrow the query."""
+        and is billed for the data it scans, so it is not read-only. `query` is the JSON DSL of
+        query_asset_data_catalog, never SQL. `table` is `file_index` or one table name
+        read across every readable asset that holds it (names from get_database_data_catalog_schema): rows
+        add `asset_id` and `asset_name`; the answer adds `assetsIncluded` of `assetsReadable` and `assetsExcluded` by
+        reason. Only extracted tables join: `unsupportedSource` counts assets whose table reads files in place, and
+        DATA_CATALOG_QUERY_INVALID with `reason` `tableNotJoinable` means every readable holder's does, so query that
+        table per asset with query_asset_data_catalog. Returns `queryId`, `status` and `warnings`: poll
+        get_data_catalog_query, then read get_data_catalog_query_results (or resolve_data_catalog_query_files for
+        `files` mode). A warning describes what the scope left out and withholds no row the tool returns. Errors:
+        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means
+        wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means narrow the query."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_database_data_catalog(database_id, query)
 
