@@ -5,7 +5,7 @@
 
 One job runs one *kind* of work on one source file version: ``camera`` (camera topics to an image set),
 ``pointCloud`` (PointCloud2 topics to a point cloud), ``conversion`` (``.db3`` and ``.mcap`` conversion, split and
-merge) or ``rangeRead`` (a bag above the whole-file bound, read by S3 range). This module is the shared frame. It
+merge). This module is the shared frame. It
 validates the request, bounds the work and confines every write; a kind's code is a *handler* registered for it.
 
 Contract (the submitter and the handlers rely on it):
@@ -55,7 +55,7 @@ from customLogging.logger import safeLogger
 
 logger = safeLogger(service="Ros2Job")
 
-KINDS = ("camera", "pointCloud", "conversion", "rangeRead")
+KINDS = ("camera", "pointCloud", "conversion")
 
 # Per kind: the cap names the job takes, with the environment variable each deployment cap is read from. Kept in
 # step with ROS2_JOB_ENVIRONMENT in assetDataCatalogRos2Config.ts (a test compares them).
@@ -75,10 +75,6 @@ CAP_ENVIRONMENT: Dict[str, Dict[str, str]] = {
     "conversion": {
         "maxBytesPerRun": "CATALOG_ROS2_CONVERSION_MAX_BYTES",
         "maxSecondsPerRun": "CATALOG_ROS2_CONVERSION_MAX_SECONDS",
-    },
-    "rangeRead": {
-        "maxBagBytes": "CATALOG_ROS2_RANGEREADS_MAX_BAG_BYTES",
-        "maxSecondsPerRun": "CATALOG_ROS2_RANGEREADS_MAX_SECONDS",
     },
 }
 
@@ -234,13 +230,10 @@ class JobContext:
         self.bytes_written = 0
 
     def source_size(self) -> int:
-        """The size of the source version, from a head request; a source above a cap is refused before any read."""
+        """The size of the source version, from a head request."""
         head = self.client.head_object(Bucket=self.request.source_bucket, Key=self.request.source_key,
                                        VersionId=self.request.source_version)
         size = int(head["ContentLength"])
-        for name in ("maxBagBytes",):
-            if name in self.caps and size > self.caps[name]:
-                raise CapExceeded(name)
         return size
 
     def open_source(self, start: Optional[int] = None, end: Optional[int] = None) -> Any:

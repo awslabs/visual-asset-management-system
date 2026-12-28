@@ -10,7 +10,7 @@
  * documentation/docusaurus-site/src/components/ConfigBuilder/addon/assetDataCatalog.ts.
  *
  * `healthStats` runs inside the existing extraction and adds no compute, so it defaults on. The other four
- * (camera extraction, point-cloud extraction, conversion, range reads) are compute-heavy: each defaults off, has
+ * (camera extraction, point-cloud extraction, conversion; range reads are held) are compute-heavy: each defaults off, has
  * numeric caps with a validated range, and runs on the add-on's isolated batch compute (AWS Batch on Fargate in the
  * isolated subnets). Any compute sub-switch that is on turns that compute on: `getConfig()` sets
  * `catalog.useFargateExtractor` to true for it (`deriveFargateExtractor`), and refuses a hand-set true while every
@@ -71,12 +71,19 @@ export const ROS2_COMPUTE_SWITCHES = [
     "cameraExtraction",
     "pointCloudExtraction",
     "conversion",
-    "rangeReads",
 ] as const;
+
+/**
+ * Sub-switches that exist in the block (their caps are validated and kept) but have no feature behind them yet:
+ * `getConfig()` refuses `enabled: true` with a message. They run no compute, publish no feature switch and are not
+ * in `ROS2_COMPUTE_SWITCHES`. `rangeReads` (ranged reads of bags above the whole-file bound) is held for a later
+ * release.
+ */
+export const ROS2_UNAVAILABLE_SWITCHES = ["rangeReads"] as const;
 
 /** The numeric cap keys of each sub-switch with their inclusive range, shared by validation and the docs. */
 export const ROS2_CAP_RANGES: Record<
-    Ros2ComputeSwitch,
+    Ros2ComputeSwitch | Ros2UnavailableSwitch,
     Record<string, { min: number; max: number }>
 > = {
     cameraExtraction: {
@@ -86,7 +93,7 @@ export const ROS2_CAP_RANGES: Record<
         maxSecondsPerRun: { min: 60, max: 21_600 },
     },
     pointCloudExtraction: {
-        maxPointsPerCloud: { min: 1, max: 500_000_000 },
+        maxPointsPerCloud: { min: 1, max: 100_000_000 },
         maxCloudsPerRun: { min: 1, max: 100_000 },
         maxBytesPerRun: { min: 1_048_576, max: 1024 * GIB },
         maxSecondsPerRun: { min: 60, max: 21_600 },
@@ -106,6 +113,7 @@ const ROS2_KEYS = Object.keys(ASSET_DATA_CATALOG_ROS2_DEFAULTS) as Array<
 >;
 
 export type Ros2ComputeSwitch = (typeof ROS2_COMPUTE_SWITCHES)[number];
+export type Ros2UnavailableSwitch = (typeof ROS2_UNAVAILABLE_SWITCHES)[number];
 
 /** `ros2.healthStats`. */
 export interface ConfigRos2HealthStats {
@@ -239,10 +247,6 @@ export const ROS2_JOB_ENVIRONMENT: Record<Ros2ComputeSwitch, Record<string, stri
         maxBytesPerRun: "CATALOG_ROS2_CONVERSION_MAX_BYTES",
         maxSecondsPerRun: "CATALOG_ROS2_CONVERSION_MAX_SECONDS",
     },
-    rangeReads: {
-        maxBagBytes: "CATALOG_ROS2_RANGEREADS_MAX_BAG_BYTES",
-        maxSecondsPerRun: "CATALOG_ROS2_RANGEREADS_MAX_SECONDS",
-    },
 };
 
 /** The job `kind` each compute sub-switch runs, as `ros2Job.py` names it. */
@@ -250,7 +254,6 @@ export const ROS2_JOB_KINDS: Record<Ros2ComputeSwitch, string> = {
     cameraExtraction: "camera",
     pointCloudExtraction: "pointCloud",
     conversion: "conversion",
-    rangeReads: "rangeRead",
 };
 
 /**
@@ -326,7 +329,7 @@ export function validateAssetDataCatalogRos2Config(config: Config): void {
             );
         }
     }
-    for (const name of ROS2_COMPUTE_SWITCHES) {
+    for (const name of [...ROS2_COMPUTE_SWITCHES, ...ROS2_UNAVAILABLE_SWITCHES]) {
         const entry = ros2[name];
         for (const [key, range] of Object.entries(ROS2_CAP_RANGES[name])) {
             const value = entry[key];
@@ -341,6 +344,15 @@ export function validateAssetDataCatalogRos2Config(config: Config): void {
                         `${range.max}. Received: ${JSON.stringify(value)}`
                 );
             }
+        }
+    }
+
+    for (const name of ROS2_UNAVAILABLE_SWITCHES) {
+        if (ros2[name].enabled === true) {
+            fail(
+                `${prefix}.${name}.enabled is true, but ${name} has no feature in this release (ranged reads of bags ` +
+                    `above the whole-file download bound are not built yet). Set it to false.`
+            );
         }
     }
 

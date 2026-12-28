@@ -292,7 +292,7 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
             A(c).catalog.useFargateExtractor = true;
         },
     ],
-    ...["cameraExtraction", "pointCloudExtraction", "conversion", "rangeReads"].map(
+    ...["cameraExtraction", "pointCloudExtraction", "conversion"].map(
         (name): [string, (c: any) => void] => [
             `data-catalog-ros2-${name}-needs-addon`,
             (c) => {
@@ -301,6 +301,12 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
             },
         ]
     ),
+    [
+        "data-catalog-ros2-rangeReads-unavailable",
+        (c) => {
+            A(c).ros2.rangeReads.enabled = true;
+        },
+    ],
     [
         "data-catalog-ros2-compute-eusovereign",
         (c) => {
@@ -811,7 +817,7 @@ describe("core configuration files name no data catalog key", () => {
 });
 
 describe("ROS 2 sub-switches", () => {
-    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion", "rangeReads"];
+    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion"];
 
     test("health statistics are on and every compute sub-switch is off by default", () => {
         const ros2 = block(resolve(() => undefined)()).ros2 as any;
@@ -859,6 +865,31 @@ describe("ROS 2 sub-switches", () => {
         expect(() => validateAssetDataCatalogRos2Config(stub)).not.toThrow();
     });
 
+    test("range reads cannot be switched on: it has no feature yet, and its caps still validate", () => {
+        for (const enabled of [true]) {
+            for (const addon of [true, false]) {
+                expect(
+                    resolve((c) => {
+                        c.app.useGlobalVpc.enabled = true;
+                        A(c).enabled = addon;
+                        A(c).ros2.rangeReads.enabled = enabled;
+                    })
+                ).toThrow(
+                    /rangeReads\.enabled is true, but rangeReads has no feature in this release/
+                );
+            }
+        }
+        const off = resolve((c) => {
+            A(c).ros2.rangeReads.maxBagBytes = 128 * 1024 ** 3;
+        })();
+        expect(block(off).catalog.useFargateExtractor).toBe(false);
+        expect(
+            resolve((c) => {
+                A(c).ros2.rangeReads.maxBagBytes = 1;
+            })
+        ).toThrow(/rangeReads\.maxBagBytes must be a whole number from/);
+    });
+
     test("the shipped templates keep every compute sub-switch off, so the batch compute is off", () => {
         for (const template of [
             commercialTemplate,
@@ -866,7 +897,7 @@ describe("ROS 2 sub-switches", () => {
             eusovereignTemplate,
         ] as any[]) {
             const ros2 = template.app.addons.useAssetDataCatalog.ros2;
-            for (const name of COMPUTE) expect(ros2[name].enabled).toBe(false);
+            for (const name of [...COMPUTE, "rangeReads"]) expect(ros2[name].enabled).toBe(false);
             expect(template.app.addons.useAssetDataCatalog.catalog.useFargateExtractor).toBe(false);
         }
     });
