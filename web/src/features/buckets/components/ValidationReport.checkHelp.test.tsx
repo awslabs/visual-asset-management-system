@@ -17,7 +17,7 @@
 import fs from "fs";
 import path from "path";
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ValidationReport from "./ValidationReport";
 import { ValidationRunState } from "../useValidationRun";
@@ -58,12 +58,13 @@ const everyCheckRun = (ids: string[]): BucketValidation => ({
     checks: ids.map((check) => ({ check, result: "fail", reason: "A fixed reason" })),
 });
 
-/** The on-screen tooltip body (Radix also renders a visually hidden copy with role="tooltip"). */
+/** The explanation on screen, and the live region that reads its text once it is in place. */
 const shownBody = async () => {
-    const copy = await screen.findByRole("tooltip");
-    const bodies = screen.getAllByTestId("info-tooltip-body").filter((el) => !copy.contains(el));
-    expect(bodies).toHaveLength(1);
-    return { body: bodies[0], copy };
+    const tip = await screen.findByRole("tooltip");
+    const body = within(tip).getByTestId("info-tooltip-body");
+    const announcement = within(tip).getByRole("status");
+    await waitFor(() => expect(announcement).not.toBeEmptyDOMElement());
+    return { body, announcement };
 };
 
 describe("check help constants", () => {
@@ -114,7 +115,7 @@ describe("the report's check help", () => {
         });
     });
 
-    it("opens on keyboard focus with both parts of the check's text and describes the control", async () => {
+    it("opens on keyboard focus with both parts of the check's text and announces them", async () => {
         render(
             <ValidationReport
                 run={runState(everyCheckRun(["events"]))}
@@ -130,15 +131,15 @@ describe("the report's check help", () => {
             await userEvent.tab();
         }
         expect(control).toHaveFocus();
-        const { body, copy } = await shownBody();
+        const { body, announcement } = await shownBody();
         expect(body).toHaveTextContent(
             `${VALIDATION_TEXT.checkHelpChecks} ${CHECK_HELP.events.checks}`
         );
         expect(body).toHaveTextContent(
             `${VALIDATION_TEXT.checkHelpToPass} ${CHECK_HELP.events.toPass}`
         );
-        expect(control).toHaveAttribute("aria-describedby", copy.id);
-        expect(copy).toHaveTextContent(CHECK_HELP.events.toPass);
+        expect(announcement).toHaveTextContent(CHECK_HELP.events.toPass);
+        expect(control).toHaveFocus();
         await userEvent.keyboard("{Escape}");
         expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     });

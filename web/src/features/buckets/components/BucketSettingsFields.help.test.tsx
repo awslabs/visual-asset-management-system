@@ -13,7 +13,7 @@
  */
 
 import React from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import BucketSettingsFields from "./BucketSettingsFields";
 import { BucketSettings } from "../bucketRegistrations";
@@ -48,12 +48,13 @@ const SWITCHES = [
     { name: () => SETTINGS_TEXT.tagSyncedObjects(), help: SETTINGS_HELP.tagSyncedObjects },
 ];
 
-/** The on-screen tooltip body (Radix also renders a visually hidden copy with role="tooltip"). */
+/** The explanation on screen, and the live region that reads its text once it is in place. */
 const shownBody = async () => {
-    const copy = await screen.findByRole("tooltip");
-    const bodies = screen.getAllByTestId("info-tooltip-body").filter((el) => !copy.contains(el));
-    expect(bodies).toHaveLength(1);
-    return { body: bodies[0], copy };
+    const tip = await screen.findByRole("tooltip");
+    const body = within(tip).getByTestId("info-tooltip-body");
+    const announcement = within(tip).getByRole("status");
+    await waitFor(() => expect(announcement).not.toBeEmptyDOMElement());
+    return { body, announcement };
 };
 
 describe("the direct-write settings", () => {
@@ -80,11 +81,11 @@ describe("the direct-write settings", () => {
             renderFields(null);
             const control = screen.getByRole("button", { name: SETTINGS_HELP.label(name) });
             act(() => control.focus());
-            const { body, copy } = await shownBody();
+            const { body, announcement } = await shownBody();
             const help = item.help(null);
             expect(body).toHaveTextContent(`${SETTINGS_HELP.whenOn} ${help.on}`);
             expect(body).toHaveTextContent(`${SETTINGS_HELP.whenOff} ${help.off}`);
-            expect(control).toHaveAttribute("aria-describedby", copy.id);
+            expect(announcement).toHaveTextContent(help.off);
         }
     );
 
