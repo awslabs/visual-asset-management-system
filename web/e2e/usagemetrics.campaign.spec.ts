@@ -366,6 +366,35 @@ test.describe("Usage metrics: databases list", () => {
     });
 });
 
+test.describe("Usage metrics: archived asset", () => {
+    test("archived through the UI: the asset page shows the archived notice and no star, no metrics request", async ({
+        page,
+        scratch,
+    }) => {
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        test.skip(!(await usageOn(page)), "USAGEMETRICS is off on this deployment");
+        const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`);
+        await openAsset(page, scratch.databaseId, id);
+        await expect(star(page)).toBeEnabled({ timeout: 30_000 });
+        await page.getByRole("button", { name: /^Delete$/ }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("textbox").fill("e2e archive");
+        await dialog.getByRole("button", { name: "Archive", exact: true }).click();
+        await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+        const calls: string[] = [];
+        page.on("request", (r: any) => {
+            if (/\/metrics|includeMetrics/.test(r.url())) calls.push(r.url());
+        });
+        // The asset is opened through the app's own route (the database id as the app lists it).
+        await openAsset(page, scratch.databaseId, id);
+        await expect(page.getByText(/not shown for an archived/i)).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByText(/Failed to load asset data/i)).toHaveCount(0);
+        await expect(star(page)).toHaveCount(0);
+        expect(calls).toEqual([]);
+    });
+});
+
 test.describe("Usage metrics: accessibility (axe, serious and critical)", () => {
     test.skip(!axeAvailable(), "@axe-core/playwright is not installed (set E2E_AXE_DIR)");
     test.beforeEach(async ({ page }) => {
