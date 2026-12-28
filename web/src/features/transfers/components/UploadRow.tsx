@@ -3,12 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
     TRANSFER_ROW_FAILED_FILES_SHOWN,
     TRANSFER_STATES_NEEDING_USER,
 } from "../../../common/constants/transfers";
 import {
+    EndingAction,
+    FAILED_ACTIONS_COPY,
     HANDLE_COPY,
     PANEL_COPY,
     STATE_COPY,
@@ -25,6 +27,9 @@ import { SavedAccess, useSavedAccess } from "../useSavedAccess";
 import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import type { TransferAction } from "./TransferActions";
 import TransferRow from "./TransferRow";
+import EndUploadDialog from "./EndUploadDialog";
+import FailedFilesDialog, { ShowAllFailedButton } from "./FailedFilesDialog";
+import { failedFilesOf } from "../failedFiles";
 
 const RUNNING_LIKE = ["preparing", "active", "retrying", "offline", "queued"];
 const INDETERMINATE = ["preparing", "finalizing"];
@@ -38,7 +43,8 @@ function actionsFor(
     pickFiles: () => void,
     pickFolder: () => void,
     saved: SavedAccess,
-    startAgain: () => void
+    startAgain: () => void,
+    confirm: (action: EndingAction) => void
 ) {
     const engine = getTransferEngine();
     const terminal = TERMINAL_STATES.includes(item.state);
@@ -55,7 +61,7 @@ function actionsFor(
     if (["paused", "failed", "signInRequired"].includes(item.state)) {
         actions.push({
             key: "resume",
-            label: "Resume",
+            label: item.state === "failed" ? FAILED_ACTIONS_COPY.retry : "Resume",
             icon: "resume",
             tone: "primary",
             disabled: !item.canResume,
@@ -77,7 +83,7 @@ function actionsFor(
         } else {
             actions.push({
                 key: "files",
-                label: item.remote ? PANEL_COPY.remote.choose : "Choose files",
+                label: PANEL_COPY.remote.choose,
                 icon: "files",
                 tone: "primary",
                 disabled: !!item.remote && !item.canResume,
@@ -101,10 +107,13 @@ function actionsFor(
             onClick: startAgain,
         });
     }
+    // Shown from the API's canResume only: the server decides whether the session may still complete.
     if (item.state === "failed" && item.canResume) {
-        menu.push({
-            label: "Finish with the files that landed",
-            onSelect: () => void engine.finishWithoutFailed(item.id),
+        actions.push({
+            key: "submit",
+            label: FAILED_ACTIONS_COPY.submit,
+            icon: "submit",
+            onClick: () => confirm("submit"),
         });
     }
     for (const file of item.files
@@ -120,14 +129,17 @@ function actionsFor(
     if (!terminal || (item.state === "failed" && !!item.sessionId)) {
         const blocked = !!item.sessionId && !item.canAbort;
         menu.push({
-            label: "Cancel",
+            label: item.state === "failed" ? FAILED_ACTIONS_COPY.abort : "Cancel",
             danger: true,
             disabled: blocked,
             disabledReason: blocked ? PANEL_COPY.noCancel : undefined,
-            onSelect: () => void engine.cancel(item.id),
+            onSelect: () => confirm("abort"),
         });
     }
-    if (terminal) {
+    if (item.state === "failed") {
+        // A failed upload may still hold a session: Dismiss only hides the row, so it asks first and says so.
+        menu.push({ label: FAILED_ACTIONS_COPY.dismiss, onSelect: () => confirm("dismiss") });
+    } else if (terminal) {
         actions.push({
             key: "dismiss",
             label: "Dismiss",
@@ -174,6 +186,18 @@ const UploadRow: React.FC<{
               item.files.length
           )}`;
 
+    const [ending, setEnding] = useState<EndingAction | null>(null);
+    const [allFailedOpen, setAllFailedOpen] = useState(false);
+
+    /** The confirmed ending action, run through the engine. A refusal shows on the row afterwards. */
+    const runEnding = async (action: EndingAction) => {
+        const engine = getTransferEngine();
+        setEnding(null);
+        if (action === "submit") await engine.finishWithoutFailed(item.id);
+        else if (action === "abort") await engine.cancel(item.id);
+        else engine.dismiss(item.id);
+    };
+
     const saved = useSavedAccess(item);
 
     /** Chromium reads a folder through its directory picker; the other browsers use the hidden input. */
@@ -205,7 +229,8 @@ const UploadRow: React.FC<{
         () => input.current?.click(),
         () => void pickFolder(),
         saved,
-        () => void startAgain()
+        () => void startAgain(),
+        setEnding
     );
 
     const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -271,6 +296,19 @@ const UploadRow: React.FC<{
                         tabIndex={-1}
                         {...({ webkitdirectory: "" } as any)}
                     />
+                    <EndUploadDialog
+                        action={ending}
+                        item={item}
+                        onClose={() => setEnding(null)}
+                        onConfirm={runEnding}
+                    />
+                    {failedFiles.length > 0 && (
+                        <FailedFilesDialog
+                            open={allFailedOpen}
+                            onOpenChange={setAllFailedOpen}
+                            entries={failedFilesOf(item)}
+                        />
+                    )}
                 </>
             }
         >
@@ -293,6 +331,11 @@ const UploadRow: React.FC<{
                             )}
                         </div>
                     )}
+                    {/* The whole list stays reachable from the row after any toast is gone. */}
+                    <ShowAllFailedButton
+                        count={failedFiles.length}
+                        onClick={() => setAllFailedOpen(true)}
+                    />
                 </div>
             ) : item.state === "needsFiles" ? (
                 <p

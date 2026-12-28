@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import ReloadResumeBanner from "../features/transfers/components/ReloadResumeBanner";
 import React, { useEffect, useRef } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../features/transfers";
@@ -202,6 +203,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                         </div>
                     )}
                     <StorageBlockedNotice />
+                    {loadState === "ready" && <ReloadResumeBanner items={snapshot.items} />}
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         {loadState === "loading" ? (
                             <EmptyState kind="loading" title={PANEL_COPY.loadingTitle} />

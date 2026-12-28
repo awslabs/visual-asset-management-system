@@ -17,6 +17,7 @@ import { apiPacer, sessionApi } from "./sessionApi";
 import { TransferStore } from "./store";
 import { REMOTE_SESSIONS_MIN_REFRESH_MS } from "../common/constants/transfers";
 import { TERMINAL_STATES } from "./types";
+import { continueAfterReload } from "./reloadResume";
 
 let store: TransferStore | null = null;
 let scheduler: StreamScheduler | null = null;
@@ -148,6 +149,15 @@ export function initTransfers(): Promise<void> {
         }
         // The rows for sessions started elsewhere come after the stored ones, so none shows twice.
         void refreshRemoteSessions(true);
+        // Continue what the browser lets this site read without asking; the rest waits for one click.
+        const theEngine = getTransferEngine();
+        const handles = getHandleStore();
+        void continueAfterReload({
+            items: () => getTransferStore().all(),
+            getRecord: (id) => handles.get(id),
+            removeRecord: (id) => handles.remove(id),
+            reselect: (id, sources) => theEngine.reselect(id, sources),
+        });
     })();
     return initPromise;
 }

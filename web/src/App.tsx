@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import HashLocationSync from "./layout/HashLocationSync";
 import ReactDOM from "react-dom";
 import { appCache } from "./services/appCache";
@@ -22,6 +22,7 @@ import { featuresEnabled } from "./common/constants/featuresEnabled";
 import { initTransfers, useTransferSnapshot } from "./transfers";
 import { useDownloadSnapshot } from "./transfers/downloads";
 import { TransferPanel, transferUtility } from "./transfers/TransferPanel";
+import { useReloadPrompt } from "./transfers/reloadResume";
 import { ToastProvider } from "./features/orchestration/components/ToastProvider";
 import {
     PAGE_ITEM_ID_PREFIX,
@@ -64,6 +65,16 @@ function App() {
     useEffect(() => {
         if (transfersEnabled) void initTransfers();
     }, [transfersEnabled]);
+
+    // After a reload stopped uploads, open the Transfers panel once so its prompt is seen (#1528).
+    const reloadPrompt = useReloadPrompt();
+    const reloadPanelShown = useRef(false);
+    useEffect(() => {
+        if (reloadPanelShown.current || !transfersEnabled) return;
+        if (reloadPrompt.needsAccess.length + reloadPrompt.needsFiles.length === 0) return;
+        reloadPanelShown.current = true;
+        setTransfersOpen(true);
+    }, [reloadPrompt, transfersEnabled]);
 
     const user = localStorage.getItem("user")
         ? JSON.parse(localStorage.getItem("user") as string)

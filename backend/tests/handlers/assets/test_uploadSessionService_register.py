@@ -94,6 +94,11 @@ class TestRegister:
         assert env.head(session)["fileCount"] == 0
         assert env.files.scan()["Items"] == []
 
+    def test_a_reserved_folder_refusal_names_the_folder_and_nothing_else(self, env):
+        session = _session(env)
+        result = env.register(session, [{"relativeKey": "/3dRecon/src/pipeline/pipeline.py", "sizeBytes": 5}])
+        assert result[0]["reason"] == "reservedPath" and result[0]["segment"] == "pipeline"
+
     def test_a_blocked_file_type_is_rejected(self, env, monkeypatch):
         checks = sys.modules[svc.check_session_file.__module__]
         monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)

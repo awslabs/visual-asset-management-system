@@ -110,7 +110,7 @@ describe("TransfersPage Uploads segment with saved handles (#2932)", () => {
     it("offers only Choose files when nothing was saved", async () => {
         mockHandleStore.get.mockResolvedValue(undefined);
         render(<TransfersPage />);
-        expect(await screen.findByRole("button", { name: "Choose files" })).toBeInTheDocument();
+        expect(await screen.findByRole("button", { name: "Choose files to continue" })).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
     });
 });

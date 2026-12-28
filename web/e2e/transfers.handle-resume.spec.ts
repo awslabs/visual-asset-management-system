@@ -158,7 +158,8 @@ async function uploadThenReload(
     assetName: string,
     folder: string,
     count: number,
-    allowed: number
+    allowed: number,
+    beforeReload?: () => Promise<void>
 ): Promise<void> {
     await standInForFolderPicker(page, folder);
     let budget = allowed;
@@ -178,28 +179,28 @@ async function uploadThenReload(
     // The queue stores its transitions every 1.5 s; the handle record is written at hand-over.
     await page.waitForTimeout(3_000);
     await page.unroute(PART_PUT);
+    if (beforeReload) await beforeReload();
     await page.reload();
-    await openPanel(page);
-    await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
 }
 
 test.describe("Resume from saved folder handles", () => {
-    test("a reload in the middle of a 200-file folder resumes with one click and finishes", async ({
+    test("a reload in the middle of a 200-file folder continues on its own and finishes", async ({
         page,
         scratch,
     }) => {
+        // Origin private handles stay readable after a reload, so the queue continues without a click
+        // (the same path as a folder the user let this site keep access to). The prompt path, where the
+        // browser asks first, is covered by transfers.reload.lookandfeel.spec.ts on the harness.
         test.setTimeout(600_000);
         const folder = `e2e-hr-${uniqueSuffix()}`;
         const name = `e2e-hr-${uniqueSuffix()}`;
         await seedFolder(page, folder, 200);
         try {
             await uploadThenReload(page, scratch.databaseId, name, folder, 200, 40);
-            const allow = row(page, "needsFiles").getByRole("button", {
-                name: "Allow access and continue",
-            });
-            await expect(allow).toBeVisible();
-            // The folder is not chosen again: no file input is touched.
-            await allow.click();
+            await openPanel(page);
+            // No click and no file input: the upload leaves Needs files by itself.
+            await expect(row(page)).toHaveCount(1, { timeout: 60_000 });
+            await expect(row(page, "needsFiles")).toHaveCount(0, { timeout: 60_000 });
             await expect(row(page, "paused")).toHaveCount(0);
             await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 300_000 });
             await expect(row(page, "failed")).toHaveCount(0);
@@ -213,7 +214,7 @@ test.describe("Resume from saved folder handles", () => {
         }
     });
 
-    test("a moved folder says so and falls back to choosing the files", async ({
+    test("a folder moved before the reload says so, opens the panel and asks for the files", async ({
         page,
         scratch,
     }) => {
@@ -222,20 +223,20 @@ test.describe("Resume from saved folder handles", () => {
         const name = `e2e-hr-${uniqueSuffix()}`;
         await seedFolder(page, folder, 5);
         try {
-            await uploadThenReload(page, scratch.databaseId, name, folder, 5, 0);
-            // The folder is moved away after the reload and before the click.
-            await removeFolder(page, folder);
-            await row(page, "needsFiles")
-                .getByRole("button", { name: "Allow access and continue" })
-                .click();
-            await expect(row(page, "needsFiles")).toContainText(/could not be opened/);
+            await uploadThenReload(page, scratch.databaseId, name, folder, 5, 0, () =>
+                removeFolder(page, folder)
+            );
+            // The panel opens by itself with the prompt.
+            await expect(panel(page)).toBeVisible({ timeout: 60_000 });
+            const banner = page.getByTestId("reload-resume-banner");
+            await expect(banner).toContainText(/could not be opened/);
+            await expect(banner).toContainText("Choose files to continue");
             await expect(
                 row(page, "needsFiles").getByRole("button", { name: "Allow access and continue" })
             ).toHaveCount(0);
             await expect(
-                row(page, "needsFiles").getByRole("button", { name: "Choose files" })
+                row(page, "needsFiles").getByRole("button", { name: "Choose files to continue" })
             ).toBeVisible();
-            // The row still takes the files the old way.
             await expect(row(page, "needsFiles")).toHaveCount(1);
         } finally {
             await removeFolder(page, folder);

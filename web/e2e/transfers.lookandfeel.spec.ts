@@ -70,7 +70,7 @@ const MENU_ITEMS: Record<string, string[]> = {
     signInRequired: ["Cancel"],
     finalizing: ["Cancel"],
     succeeded: [],
-    failed: ["Finish with the files that landed", "Cancel"],
+    failed: ["Abort upload session", "Dismiss"],
     cancelled: [],
     expired: [],
 };
@@ -365,13 +365,15 @@ test.describe("Transfers panel look and feel", () => {
         );
         const panel = await openPanel(page);
         const row = rowFor(page, "failed");
-        expect(await row.locator("button:not([data-action=more])").count()).toBeLessThanOrEqual(2);
+        expect(
+            await row.locator("button[data-action]:not([data-action=more])").count()
+        ).toBeLessThanOrEqual(2);
         await row.locator("button[data-action=more]").click();
         const items = await page.getByRole("menuitem").allTextContents();
         expect(items).toEqual([
-            "Finish with the files that landed",
             "Upload scans/changed.laz again",
-            "Cancel",
+            "Abort upload session",
+            "Dismiss",
         ]);
         await page.keyboard.press("Escape");
         await expectNoHorizontalOverflow(page, panel);
@@ -513,6 +515,7 @@ test.describe("Transfers panel function", () => {
         await expect(row).toHaveAttribute("data-transfer-state", /active|preparing/);
         await row.getByRole("button", { name: /^More actions for / }).click();
         await page.getByRole("menuitem", { name: "Cancel" }).click();
+        await page.getByRole("button", { name: "Abort upload" }).click();
         await expect(row).toHaveAttribute("data-transfer-state", "cancelled");
         await row.getByRole("button", { name: "Dismiss" }).click();
         await expect(page.getByTestId("transfer-empty")).toBeVisible();
@@ -574,20 +577,24 @@ test.describe("Transfers panel function", () => {
             ])
         );
         await openPanel(page);
-        const resume = page.getByRole("button", { name: "Resume" });
+        const resume = page.getByRole("button", { name: "Retry failed files" });
         await expect(resume).toBeDisabled();
         await expect(
             page.getByText("The server does not allow resuming this upload.")
         ).toBeAttached();
         await page.getByRole("button", { name: /^More actions for / }).click();
-        await expect(page.getByRole("menuitem", { name: "Cancel" })).toHaveAttribute(
+        await expect(page.getByRole("menuitem", { name: "Abort upload session" })).toHaveAttribute(
             "aria-disabled",
             "true"
         );
+        await expect(
+            page.getByRole("button", { name: "Submit with the failed files left out" })
+        ).toHaveCount(0);
     });
 
     test("every finished state offers Dismiss and removes the row", async ({ page }) => {
-        const finished = ["succeeded", "failed", "cancelled", "expired"];
+        // A failed row keeps its session and has Dismiss in its menu behind a confirmation (below).
+        const finished = ["succeeded", "cancelled", "expired"];
         await page.evaluate(
             (states) => (window as any).__harness.seed(states.map((state: string) => ({ state }))),
             finished
