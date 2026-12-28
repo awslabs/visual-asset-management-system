@@ -52,6 +52,7 @@ def test_the_union_includes_readable_assets_and_counts_the_excluded(world):
     assert response["statusCode"] == 200, response["body"]
     answer = body_of(response)
     assert answer["assetsIncluded"] == 2
+    assert answer["assetsReadable"] == 3
     assert answer["assetsExcluded"] == {"schemaMismatch": 1}
     assert "excluded:schemaMismatch" in answer["warnings"]
     text = world.athena.started[0]["QueryString"]
@@ -80,6 +81,7 @@ def test_denied_assets_are_never_counted_as_excluded(world):
     world.enforcer.denied = {"r2"}
     answer = body_of(world.run(a6(ROWS)))
     assert answer["assetsIncluded"] == 1 and answer["assetsExcluded"] == {}
+    assert answer["assetsReadable"] == 1  # the denied asset is not counted
 
 
 def test_a_full_caller_over_the_cap_gets_named_assets_never_the_whole_database(world, monkeypatch):
@@ -127,7 +129,7 @@ def test_no_readable_asset_at_all_is_a_finished_empty_query(world):
     response = world.run(a6(ROWS))
     answer = body_of(response)
     assert response["statusCode"] == 200
-    assert answer["status"] == "SUCCEEDED" and answer["assetsIncluded"] == 0
+    assert answer["status"] == "SUCCEEDED" and answer["assetsIncluded"] == 0 and answer["assetsReadable"] == 0
     assert world.athena.started == []
 
 
@@ -168,3 +170,13 @@ def test_the_audit_record_counts_the_included_assets(world):
     world.run(a6(ROWS))
     calls = [call for call in world.audit.call_args_list if call.args[1] == "databaseDataCatalogQueryStart"]
     assert calls and calls[-1].kwargs["item_count"] == 2
+
+
+def test_assets_without_the_table_are_not_readable_holders(world):
+    world.asset("a1")  # readable, holds no imu table
+    recording(world, "r1")
+    recording(world, "r2", span=(0, 99))
+    body = {**ROWS, "where": {"kind": "timeRange", "ref": {"column": "log_time_ns"}, "from": 100, "to": 150}}
+    answer = body_of(world.run(a6(body)))
+    assert answer["assetsIncluded"] == 1 and answer["assetsReadable"] == 2
+    assert answer["assetsExcluded"] == {"noSuchTable": 1, "outOfTimeRange": 1}
