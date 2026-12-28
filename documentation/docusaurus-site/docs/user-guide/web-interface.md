@@ -74,7 +74,6 @@ Each database record displays the following information:
 
 A database whose usage could not be read shows a dash, with the label "Usage not available", never a zero. Each usage column sorts like the others. With the usage columns on, **Restrict Metadata Outside Schemas** and **Restrict File Upload Extensions** start hidden along with **Base Bucket Prefix**, so the table keeps eight columns and fits a 1280 px page. Choose them in the column preferences to show them again.
 
-<!-- SCREENSHOT TO RETAKE: /img/database_page_20261109_v2.7.png - the database list now has Downloads, Uploads and Favorites columns when usage metrics are on -->
 
 ---
 

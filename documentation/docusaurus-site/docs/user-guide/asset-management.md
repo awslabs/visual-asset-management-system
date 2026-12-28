@@ -41,7 +41,7 @@ The details pane is the top section and displays the asset's core properties alo
 
 With usage metrics on (`app.usageMetrics.enabled`, on by default), the details pane also shows how the asset is used and lets you mark it as a favorite. Nothing in this section shows, and the page asks for none of it, when the deployment turns usage metrics off.
 
-<!-- SCREENSHOT TO ADD: /img/asset_usage_favorites_<date>.png - asset detail page, details pane with the star beside Delete and the Usage block under the property columns -->
+![The asset details pane with the favorite star beside Delete and the usage block under the properties](/img/asset_usage_favorites_20261228.png)
 
 | Element         | Description                                                                                                                                                                                                                                                                                                                                                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -218,7 +218,7 @@ The left panel displays a hierarchical directory tree:
 
 With usage metrics on, each file in the tree has a small information button after its name. Select it, or focus it and press Enter, to open a popover with the file's downloads, viewer downloads, last download and last viewed. The tree itself shows no counts, so a long list stays readable, and selecting the button does not select the file.
 
-<!-- SCREENSHOT TO ADD: /img/file_manager_usage_popover_<date>.png - file manager with the usage popover open on a file -->
+![The file manager with the usage popover open on a file](/img/file_manager_usage_popover_20261228.png)
 
 ### File Details Panel
 
