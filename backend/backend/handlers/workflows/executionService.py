@@ -6950,6 +6950,7 @@ def abort_group(event, group_id):
     warnings = []
     not_abortable = []
     skipped_inaccessible = 0
+    abort_attempts = 0
     aborted_this_pass = 0
     more_remaining = False
     for main_item in executions:
@@ -6970,18 +6971,26 @@ def abort_group(event, group_id):
         # Bound the number of (expensive, multi-round-trip) aborts per request. Once the cap is hit,
         # stop and signal moreRemaining so the caller re-invokes to continue — rather than risk a
         # 15-min Lambda timeout mid-group with no way to resume.
-        if aborted_this_pass >= MAX_GROUP_ABORT_PER_REQUEST:
+        if abort_attempts >= MAX_GROUP_ABORT_PER_REQUEST:
             more_remaining = True
             break
         resp = abort_execution(event, execution_id)
-        aborted_this_pass += 1
-        if resp.get("statusCode") == 200 and resp.get("body"):
-            member_body = json.loads(resp["body"])
+        abort_attempts += 1
+        member_status = "error"
+        if resp.get("statusCode") == 200:
+            member_body = json.loads(resp["body"]) if resp.get("body") else {}
             warnings.extend(f"{execution_id}: {warning}" for warning in member_body.get("warnings", []))
             not_abortable.extend({"executionId": execution_id, **entry}
                                  for entry in member_body.get("notAbortable", []) if isinstance(entry, dict))
-        results.append({"executionId": execution_id,
-                        "status": "aborted" if resp.get("statusCode") == 200 else "error"})
+            # The group read is eventually consistent, so a member can finish on its own before its
+            # abort: the abort then answers 200 with the not-running message and leaves the status
+            # alone. Only a member this call stopped is reported aborted and counted.
+            if member_body.get("message") == EXECUTION_ABORTED_MESSAGE:
+                member_status = "aborted"
+                aborted_this_pass += 1
+            else:
+                member_status = "skipped-terminal"
+        results.append({"executionId": execution_id, "status": member_status})
     message = {"groupId": group_id, "results": results}
     if skipped_inaccessible:
         message["skippedInaccessibleCount"] = skipped_inaccessible

@@ -8615,6 +8615,9 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         executionId naming that member. Both arrays are absent when every member
                         stopped cleanly. A SKIPPED member is never aborted and does not fail the group
                         call; it is reported as status "skipped-terminal", like any finished member.
+                        A member that finished on its own before its abort reached it (its own abort
+                        answered that it was not running) is also reported "skipped-terminal"; only a
+                        member the call stopped is reported "aborted".
                 "400":
                     description: >-
                         Invalid or missing executionId; or the execution is SKIPPED (a record of
