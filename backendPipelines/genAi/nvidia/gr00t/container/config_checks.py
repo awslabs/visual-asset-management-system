@@ -63,7 +63,9 @@ FINETUNE_WHOLE_NUMBERS = {
     "maxSteps": (1, 1_000_000),
     "saveSteps": (1, 1_000_000),
     "batchSize": (1, 1_024),
-    "numGpus": (1, 8),
+    # One job reserves one GPU and sees only that one (GPUS_PER_JOB in vamsExecuteGr00tFinetunePipeline.py,
+    # held to the Batch job definition), so a larger value is refused here rather than failing in training.
+    "numGpus": (1, 1),
     "loraRank": (0, 1_024),
     "loraAlpha": (1, 4_096),
 }
@@ -109,7 +111,8 @@ def whole_number(field, value, lowest, highest):
     elif isinstance(value, str) and _WHOLE_NUMBER_TEXT.fullmatch(value):
         number = int(value)
     if number is None or not lowest <= number <= highest:
-        raise ConfigurationError(f"Gr00t {field} must be a whole number from {lowest:,} to {highest:,}.")
+        accepted = f"{lowest:,}" if lowest == highest else f"a whole number from {lowest:,} to {highest:,}"
+        raise ConfigurationError(f"Gr00t {field} must be {accepted}.")
     return number
 
 

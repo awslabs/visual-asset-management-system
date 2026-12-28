@@ -87,6 +87,12 @@ class TestFieldRules:
         with pytest.raises(checks.ConfigurationError, match="learningRate"):
             checks.number("learningRate", value, 0.0, 1.0, False)
 
+    def test_a_single_allowed_whole_number_is_named_as_that_number(self):
+        assert checks.whole_number("numGpus", "1", 1, 1) == 1
+        with pytest.raises(checks.ConfigurationError) as refused:
+            checks.whole_number("numGpus", 2, 1, 1)
+        assert str(refused.value) == "Gr00t numGpus must be 1."
+
     def test_a_lowest_that_is_included_accepts_it(self):
         assert checks.number("weightDecay", "0", 0.0, 1.0, True) == 0.0
 

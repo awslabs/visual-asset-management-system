@@ -283,6 +283,8 @@ class TestTrainingRefusesMalformedValues:
         ("batchSize", 2048),
         ("numGpus", "1 --nnodes=2"),
         ("numGpus", 0),
+        ("numGpus", 2),
+        ("numGpus", "8"),
         ("loraRank", -1),
         ("loraAlpha", "sixteen"),
         ("learningRate", "fast"),
@@ -413,6 +415,20 @@ class TestMainRefusesBeforeTheWorkStarts:
         with pytest.raises(ValueError, match="dataConfig"):
             container.main()
         assert calls["training"] == [] and calls["uploads"] == []
+
+    @pytest.mark.parametrize("num_gpus", [2, "8"])
+    def test_more_gpus_than_the_job_reserves_are_refused_before_training(self, monkeypatch, tmp_path, num_gpus):
+        # The launch function cannot see the asset's gr00t_config.json, so this is the only check of its numGpus.
+        calls = _prepare_main(monkeypatch, tmp_path, "finetune", {"numGpus": num_gpus})
+        with pytest.raises(ValueError, match="Gr00t numGpus must be 1[.]"):
+            container.main()
+        assert calls["training"] == [] and calls["uploads"] == []
+
+    @pytest.mark.parametrize("num_gpus", [1, "1"])
+    def test_the_one_gpu_the_job_reserves_still_trains(self, monkeypatch, tmp_path, num_gpus):
+        calls = _prepare_main(monkeypatch, tmp_path, "finetune", {"numGpus": num_gpus})
+        container.main()
+        assert len(calls["training"]) == 1 and len(calls["uploads"]) == 1
 
     def test_an_ordinary_evaluation_still_runs(self, monkeypatch, tmp_path):
         calls = _prepare_main(monkeypatch, tmp_path, "evaluate", {"evalModalityKeys": "single_arm,gripper"})
