@@ -174,6 +174,20 @@ def set_archived(database_id: str, asset_id: str, file_paths: Iterable[str], arc
     return changed
 
 
+def reset_database_row(database_id: str) -> bool:
+    """Remove the database's usage row. Called when a database is created with the id of a soft-deleted one:
+    creating it purges the old `<id>#deleted` record (the only permanent removal of a database), so the new
+    database starts at zero instead of showing the old one's totals. The asset rows of the old database's
+    archived assets stay with those assets. Returns True when the delete was sent; never raises."""
+    try:
+        table = metrics_table()
+        table.delete_item(Key={"pk": f"D#{database_id}", "sk": "#D"})
+        return True
+    except Exception as error:
+        logger.warning(f"Usage metrics database row not reset ({type(error).__name__})")
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Folder-wide operations
 # ---------------------------------------------------------------------------
