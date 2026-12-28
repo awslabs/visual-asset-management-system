@@ -10,6 +10,7 @@ import { BUCKET_ALIAS } from "./bucketAdapter";
 
 const mockStart = jest.fn();
 const mockCancel = jest.fn();
+const mockRetry = jest.fn();
 let mockState: Record<string, unknown> = { phase: "idle", warnings: [], canRetry: false };
 // The view holds two queries, the plot's and the extent's (for "All the data"), in that order.
 const mockExtentStart = jest.fn();
@@ -22,7 +23,7 @@ jest.mock("./useDataCatalogQuery", () => ({
                   state: mockState,
                   start: mockStart,
                   cancel: mockCancel,
-                  retry: jest.fn(),
+                  retry: mockRetry,
                   refresh: jest.fn(),
               }
             : {
@@ -447,6 +448,32 @@ describe("TimeSeriesView", () => {
         view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
         await flush();
         expect(screen.getByText(/Some buckets were left out/)).toBeTruthy();
+    });
+
+    test("a throttled plot offers Retry once the API's wait is over", async () => {
+        const view = renderView();
+        await plot(false);
+        const throttled = (canRetry: boolean) => {
+            mockState = {
+                phase: "throttled",
+                error: "Too many concurrent queries. Retry in 5 s.",
+                warnings: [],
+                canRetry,
+            };
+            mockHookCalls = 0;
+            view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
+        };
+        mockState = { phase: "starting", warnings: [], canRetry: false };
+        mockHookCalls = 0;
+        view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
+        throttled(false);
+        const retry = screen.getByRole("button", { name: "Retry" });
+        expect(
+            retry.hasAttribute("disabled") || retry.getAttribute("aria-disabled") === "true"
+        ).toBe(true);
+        throttled(true);
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(mockRetry).toHaveBeenCalledTimes(1);
     });
 
     test("Plot again hides the last plot's throttle message while the extent is read", async () => {
