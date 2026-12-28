@@ -203,14 +203,21 @@ def _module_clients_find_no_resource():
 # test that drives a move, archive or delete without stubbing that table gets a table that answers nothing;
 # the tests of the rows set their own (monkeypatch runs after this fixture).
 @pytest.fixture(autouse=True)
-def _usage_metrics_lifecycle_has_no_table(monkeypatch):
+def _usage_metrics_lifecycle_has_no_table():
+    # No `monkeypatch` here: a test that uses it would tear down in a different order than the
+    # request guard's own fixtures expect (tests/test_awsRequestGuard.py).
     lifecycle = sys.modules.get("common.usageMetricsLifecycle")
+    original = getattr(lifecycle, "metrics_table", None)
     if lifecycle is not None and getattr(lifecycle, "__vams_usage_metrics_real__", False):
         table = MagicMock()
         table.get_item.return_value = {}
         table.query.return_value = {"Items": []}
-        monkeypatch.setattr(lifecycle, "metrics_table", lambda: table)
-    yield
+        lifecycle.metrics_table = lambda: table
+    try:
+        yield
+    finally:
+        if original is not None:
+            lifecycle.metrics_table = original
 
 
 # A refused request that no test claimed (sent during collection, by a module or session fixture, or by
