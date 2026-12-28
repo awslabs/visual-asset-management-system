@@ -5,7 +5,6 @@
 
 import React from "react";
 import ToggleButton from "@cloudscape-design/components/toggle-button";
-import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import { SpokenValue } from "./ScreenReaderText";
@@ -28,10 +27,13 @@ interface FavoriteStarButtonProps {
 }
 
 /**
- * The star that adds or removes the caller's favorite, with the asset's favorite count beside it.
- * It is a toggle button (`aria-pressed`), named for the asset, and the state is also said in words,
- * never by color alone. It is disabled while a change is in flight; a refusal restores the star and
- * shows a toast with a dismiss label. The API decides everything: the star only shows what it returned.
+ * The favorite toggle in the asset header, a normal-size Cloudscape toggle button beside Delete, Edit
+ * and Subscribe, so it has the same height, hit target and focus ring as they do. It shows a star
+ * (filled when pressed), the words Favorite / Favorited and the asset's favorite count; it is named
+ * for the asset (`ariaLabel`) and exposes `aria-pressed`, so the state is never told by color alone.
+ * While a change is in flight, or while the caller's own state is unknown, it is disabled; an
+ * unknown state is said in its name and offers Retry beside it. A refusal restores the star and
+ * shows a toast. The API decides everything: the button only shows what it returned.
  */
 export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, assetName }) => {
     const toast = useToast();
@@ -44,35 +46,36 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
     };
 
     const unknown = usage.isFavorite === null;
+    const pressed = usage.isFavorite === true;
     const label = unknown
         ? favoriteStateUnknown(name)
-        : usage.isFavorite
+        : pressed
         ? removeFromFavorites(name)
         : addToFavorites(name);
+    const disabled = usage.loading || usage.favoriteBusy || unknown;
 
     return (
-        <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
+        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
             <ToggleButton
-                variant="icon"
                 iconName="star"
                 pressedIconName="star-filled"
-                pressed={usage.isFavorite === true}
-                disabled={usage.loading || usage.favoriteBusy || unknown}
+                pressed={pressed}
+                disabled={disabled}
                 onChange={onChange}
                 ariaLabel={label}
                 data-testid="favorite-star"
-            />
-            <Box variant="small" color="text-body-secondary">
+            >
+                {pressed ? USAGE_TEXT.favorited : USAGE_TEXT.favorite}{" "}
                 <SpokenValue
                     testId="favorite-count"
-                    visible={formatMetricCount(count)}
+                    visible={`(${formatMetricCount(count)})`}
                     spoken={
                         count === null
                             ? USAGE_TEXT.favoriteCountNotAvailable
                             : favoriteCountSpoken(count)
                     }
                 />
-            </Box>
+            </ToggleButton>
             {unknown && !usage.loading && (
                 <Button
                     variant="inline-link"

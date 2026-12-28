@@ -16,6 +16,7 @@ import { useAssetUsage } from "./useAssetUsage";
 import FavoriteStarButton from "./FavoriteStarButton";
 import AssetUsagePanel, { usageRows } from "./AssetUsagePanel";
 import { FAVORITES_BUSY_MESSAGE } from "../../services/UsageMetricsService";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
 
 const mockFetch = jest.fn();
 const mockSet = jest.fn();
@@ -136,6 +137,30 @@ describe("FavoriteStarButton", () => {
         expect(screen.getByText("4 favorites")).toBeInTheDocument();
     });
 
+    it("is a normal-size toggle button like Delete and Edit beside it, with text and a star", async () => {
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: false }]);
+        const { container } = render(<Star />);
+        const button = await screen.findByRole("button", { name: "Add Widget to your favorites" });
+        const toggle = createWrapper(container).findToggleButton()!;
+        expect(toggle).not.toBeNull();
+        // The icon variant has no text region; the normal variant (the header buttons' size, hit
+        // target and focus ring) has one, holding the words and the count.
+        expect(toggle.findTextRegion()!.getElement().textContent).toContain("Favorite");
+        expect(toggle.findTextRegion()!.getElement().textContent).toContain("(4)");
+        expect(toggle.isPressed()).toBe(false);
+        expect(button.querySelector("svg")).not.toBeNull();
+        expect(button.tagName).toBe("BUTTON");
+    });
+
+    it("says Favorited when pressed", async () => {
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: true }]);
+        const { container } = render(<Star />);
+        await screen.findByRole("button", { name: "Remove Widget from your favorites" });
+        const toggle = createWrapper(container).findToggleButton()!;
+        expect(toggle.isPressed()).toBe(true);
+        expect(toggle.findTextRegion()!.getElement().textContent).toContain("Favorited");
+    });
+
     it("adds, then shows a dismissible toast when the API refuses", async () => {
         mockSet.mockResolvedValue([false, "You have reached the limit of 5000 favorites.", 409]);
         render(<Star />);
@@ -187,6 +212,48 @@ describe("AssetUsagePanel", () => {
             />
         );
         expect(screen.getByText(/by alice/)).toBeInTheDocument();
+    });
+
+    it("lays the nine values out in the three columns of the grid it is given, dates with an actor last", () => {
+        const grid = [
+            { colspan: { default: 12, xs: 4 } },
+            { colspan: { default: 12, xs: 3 } },
+            { colspan: { default: 12, xs: 5 } },
+        ];
+        const { container } = render(
+            <AssetUsagePanel
+                gridDefinition={grid}
+                usage={usage({
+                    metrics: {
+                        ...METRICS,
+                        dl: { ...METRICS.dl, lastBy: "a.very.long.name@example.com" },
+                    },
+                })}
+            />
+        );
+        expect(createWrapper(container).findAllGrids()).toHaveLength(1);
+        const columns = screen.getAllByTestId("asset-usage-column");
+        expect(columns).toHaveLength(3);
+        columns.forEach((c) =>
+            expect(c.querySelectorAll('[data-testid="asset-usage-field"]')).toHaveLength(3)
+        );
+        // The dates that can carry "by <user>" are each column's last field.
+        expect(columns.map((c) => c.lastElementChild?.textContent)).toEqual([
+            expect.stringMatching(/^Last download/),
+            expect.stringMatching(/^Last viewed/),
+            expect.stringMatching(/^Last upload/),
+        ]);
+        expect(screen.getAllByTestId("asset-usage-field")).toHaveLength(9);
+        // No ColumnLayout (its text-grid dividers did not line up with the header above).
+        expect(createWrapper(container).findColumnLayout()).toBeNull();
+        const actor = screen.getByTestId("usage-actor");
+        expect(actor).toHaveTextContent("by a.very.long.name@example.com");
+        expect(actor).toHaveAttribute("title", "by a.very.long.name@example.com");
+        expect(actor).toHaveStyle({
+            display: "block",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+        });
     });
 
     it("says usage is not available after a failed read instead of showing zeros", () => {

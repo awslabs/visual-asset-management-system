@@ -48,15 +48,16 @@ const BreakAnywhere = (props: any) => (
 const MAX_UNBROKEN_SEGMENT = 16;
 
 /**
- * A bucket name breaks after its separators (`-`, `.`, `_`) instead of at any character. With
+ * A long value breaks after its separators (`-`, `.`, `_`) and spaces instead of at any character. With
  * `overflowWrap: anywhere` on the whole name the column's narrowest width is one character, so the
  * table gave it the least room and a 60-character name stacked up in eight-character lines. Here the
  * narrowest width is the longest segment (bounded by MAX_UNBROKEN_SEGMENT), and the name wraps at
- * its separators. Anything other than plain text keeps the break-anywhere wrapper.
+ * its separators. Used for the bucket name and the description (where a file name such as
+ * `seed_compare_smoke.py` broke mid-word). Anything other than plain text keeps break-anywhere.
  */
 export const BreakAtSeparators = ({ children }: { children?: React.ReactNode }) => {
     if (typeof children !== "string") return <BreakAnywhere>{children}</BreakAnywhere>;
-    const parts = children.split(/(?<=[-._])/);
+    const parts = children.split(/(?<=[-._\s])/);
     return (
         <span style={{ overflowWrap: "break-word" }} data-testid="break-at-separators">
             {parts.map((part, index) => (
@@ -168,11 +169,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         new ColumnDefinition({
             id: "description",
             header: "Description",
-            cellWrapper: (props: any) => (
-                <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
-                    {props.children}
-                </span>
-            ),
+            cellWrapper: (props: any) => <BreakAtSeparators>{props.children}</BreakAtSeparators>,
             sortingField: "description",
         }),
         new ColumnDefinition({

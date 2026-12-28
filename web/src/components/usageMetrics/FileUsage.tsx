@@ -8,13 +8,9 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import Popover from "@cloudscape-design/components/popover";
-import {
-    USAGE_LABELS,
-    USAGE_TEXT,
-    lastActor,
-    usageOfFile,
-} from "../../common/constants/usageMetricsLabels";
+import { USAGE_LABELS, USAGE_TEXT, usageOfFile } from "../../common/constants/usageMetricsLabels";
 import { SpokenValue } from "./ScreenReaderText";
+import ActorLine from "./ActorLine";
 import {
     EM_DASH,
     formatMetricCount,
@@ -69,12 +65,7 @@ export const FileUsageList: React.FC<{ metrics: MetricsById }> = ({ metrics }) =
             value: (
                 <>
                     {row.value}
-                    {row.by && (
-                        <Box variant="small" color="text-body-secondary" display="inline">
-                            {" "}
-                            {lastActor(row.by)}
-                        </Box>
-                    )}
+                    {row.by && <ActorLine actor={row.by} />}
                 </>
             ),
         }))}
@@ -97,8 +88,12 @@ export const FileUsagePopover: React.FC<{ fileName: string; metrics: MetricsById
         <Box display="inline-block" margin={{ left: "xs" }}>
             <Popover
                 header={USAGE_TEXT.usage}
+                // Large: the four values sit in two columns, so the popover is two rows high and
+                // stays inside the file pane beside its file instead of rising over the asset's
+                // usage values above. In a portal, so the pane's overflow cannot clip it.
                 position="right"
-                size="medium"
+                size="large"
+                renderWithPortal
                 triggerType="custom"
                 dismissAriaLabel={USAGE_TEXT.closeUsage}
                 content={<FileUsageList metrics={metrics} />}

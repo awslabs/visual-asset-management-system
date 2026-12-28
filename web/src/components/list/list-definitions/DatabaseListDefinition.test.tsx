@@ -90,6 +90,21 @@ describe("the Bucket Name cell breaks at the name's separators (#3103)", () => {
         expect(screen.getByText(long)).toHaveStyle({ overflowWrap: "anywhere" });
     });
 
+    it("breaks a description at spaces and separators, never inside a file name", () => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "description"
+        ).CellWrapper;
+        const text = "Compare-mode e2e smoke fixtures (seed_compare_smoke.py)";
+        const { container } = render(<Cell item={{ description: text }}>{text}</Cell>);
+        const wrapper = screen.getByTestId("break-at-separators");
+        expect(wrapper.textContent).toBe(text);
+        expect(wrapper).toHaveStyle({ overflowWrap: "break-word" });
+        // A break is offered after "seed_" and "compare_", so the file name never splits mid-word.
+        expect(container.innerHTML).toContain("(seed_<wbr>compare_<wbr>smoke.<wbr>py)");
+        expect(wrapper.querySelectorAll("span")).toHaveLength(0);
+    });
+
     it("keeps break-anywhere for a highlighted (non-text) value", () => {
         const { container } = render_(<strong>vams-bucket</strong>);
         expect(screen.queryByTestId("break-at-separators")).toBeNull();

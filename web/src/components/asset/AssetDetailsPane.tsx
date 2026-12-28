@@ -768,13 +768,13 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     )}
                                 </div>
                             </Grid>
+                            {/* Usage under the header fields, in the same column grid, so its
+                                values line up with the columns above at every breakpoint. */}
+                            {usageOn && asset && recordIsRouteAsset && (
+                                <AssetUsagePanel usage={usage} gridDefinition={ASSET_HEADER_GRID} />
+                            )}
                         </div>
                     </div>
-                    {usageOn && asset && recordIsRouteAsset && (
-                        <Box margin={{ top: "xs" }}>
-                            <AssetUsagePanel usage={usage} />
-                        </Box>
-                    )}
                     {usageSwitchOn && isArchived && asset && recordIsRouteAsset && (
                         <Box
                             margin={{ top: "xs" }}

@@ -39,6 +39,9 @@ export const USAGE_TEXT = {
     closeUsage: "Close usage",
     /** Toast title when a favorite change is refused; neighbouring toasts read "<Noun> <verb> failed". */
     favoriteUpdateFailed: "Favorite update failed",
+    /** Visible text of the favorite toggle, like Subscribe / Subscribed beside it. */
+    favorite: "Favorite",
+    favorited: "Favorited",
 } as const;
 
 /** "5 files" beside a download count. */
