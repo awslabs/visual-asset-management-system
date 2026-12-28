@@ -22,6 +22,15 @@ from common.s3PathPatterns import (
 from common.validators import exceeds_s3_object_key_limit
 
 
+def reserved_segment(relative_key: str) -> Optional[str]:
+    """The first path segment of a file path that names a reserved system-data folder, or None. A folder name
+    is part of what the user chose to upload, so a refusal may name it; the key and the file name stay out."""
+    for segment in (relative_key or "").split("/"):
+        if segment in RESERVED_S3_PREFIX_FOLDERS:
+            return segment
+    return None
+
+
 def check_file(relative_key: str, content_type: str, database: Optional[dict], asset_base_key: str, nested: Any,
                max_key_bytes: int, log_label: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
     """The reason code a file is refused for, or ``(None, final key)``.

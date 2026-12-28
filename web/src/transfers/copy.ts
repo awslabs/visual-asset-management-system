@@ -110,6 +110,34 @@ export function displayPath(relativeKey: string): string {
     return relativeKey.replace(/^\/+/, "");
 }
 
+/** What the server refused a file for, in words. `segment` names the reserved folder with `reservedPath`. */
+export function refusalMessage(reason?: string, segment?: string): string {
+    switch (reason) {
+        case "reservedPath":
+            return segment
+                ? `The folder name '${segment}' is reserved for system data. Rename the folder or upload without it.`
+                : "A folder name in this path is reserved for system data. Rename the folder or upload without it.";
+        case "blockedFileType":
+            return "This file type is not allowed.";
+        case "previewExtension":
+            return "This preview file type is not allowed.";
+        case "extensionNotAllowed":
+            return `The ${Synonyms.database} does not accept this file type.`;
+        case "invalidPath":
+        case "sharedLocation":
+        case "nestedAssetPath":
+            return "This file path is not allowed.";
+        case "keyTooLong":
+            return "This file path is too long.";
+        case "sessionLimit":
+            return "This upload is at its file limit. Upload the rest in a new upload.";
+        default:
+            return reason
+                ? `The server refused this file (${reason}).`
+                : "The server refused this file.";
+    }
+}
+
 /** The detail line for an item: its own cause when it has one, else the state's copy. */
 export function detailFor(item: TransferItem): string {
     return item.message || STATE_COPY[item.state].detail;

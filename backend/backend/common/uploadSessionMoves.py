@@ -27,6 +27,7 @@ from typing import Dict, Optional
 from botocore.exceptions import ClientError
 
 from common import uploadSessions as us
+from common.uploadSessionChecks import reserved_segment
 
 # A claim older than this is taken over. The finaliser's own timeout is 5 minutes.
 MOVE_LEASE_SECONDS = 6 * 60
@@ -51,6 +52,16 @@ MOVE_FAILURE_MESSAGES = {
     "moveFailed": "The file could not be moved into the asset.",
     "copyFailed": "The file could not be copied into the asset.",
 }
+
+
+def failure_message(code: str, item: Optional[dict] = None) -> str:
+    """The generic message of a failure code. A reserved folder name in the path is named (the folder the user
+    chose, never the key or the file name) so the person knows what to rename."""
+    if code == "reservedPath":
+        segment = reserved_segment((item or {}).get("relativeKey", ""))
+        if segment:
+            return f"The folder name '{segment}' is reserved for system data. Rename the folder or upload without it."
+    return MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])
 
 
 def _code(error: ClientError) -> str:
@@ -123,7 +134,7 @@ def fail_move(files_table, item: dict, code: str, message: Optional[str] = None)
     rule remove it)."""
     failed = us.transition_file(
         files_table, item["uploadId"], item["fileId"], (us.FILE_UPLOADED, us.FILE_MOVING), us.FILE_FAILED,
-        {"error": {"code": code, "message": message or MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])},
+        {"error": {"code": code, "message": message or failure_message(code, item)},
          "failedAt": us.iso()}, remove=("moveClaimedAt",))
     return failed is not None
 
@@ -133,7 +144,7 @@ def skip_move(files_table, item: dict, code: str) -> bool:
     ``skipFailed``. The generic reason stays on the item so the requester can read why."""
     skipped = us.transition_file(
         files_table, item["uploadId"], item["fileId"], (us.FILE_UPLOADED, us.FILE_MOVING), us.FILE_SKIPPED,
-        {"error": {"code": code, "message": MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])},
+        {"error": {"code": code, "message": failure_message(code, item)},
          "skippedAt": us.iso(), "expiresAt": us.now_epoch() + us.CANCELLED_ITEM_TTL_SECONDS},
         remove=("moveClaimedAt",))
     return skipped is not None
