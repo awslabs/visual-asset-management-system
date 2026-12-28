@@ -4,7 +4,8 @@
  */
 
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import { getDatabaseDataCatalogSchema } from "../api/assetDataCatalogAPIService";
@@ -304,6 +305,37 @@ test("with logical tables the scope line says one table can be read across asset
     expect(scope).toMatch(/one data table across every/);
     expect(scope).not.toMatch(/not the data tables/);
     expect(screen.queryByTestId("data-catalog-tables-truncated")).toBeNull();
+});
+
+test("Query this table in the Tables view opens the Query view with that table chosen", async () => {
+    mockSchema.mockResolvedValue([
+        true,
+        {
+            databaseId: "db1",
+            tables: [
+                { table: "file_index", columns: [{ name: "a", type: "string" }] },
+                { table: "imu", columns: [{ name: "ax", type: "double" }], assetCount: 4 },
+            ],
+            catalogedAssetCount: 5,
+        },
+    ]);
+    renderPage();
+    await settle();
+    pickView("Tables");
+    await settle();
+    expect(screen.getByRole("button", { name: "Tables" })).toHaveAttribute("aria-pressed", "true");
+    // The explorer's sections start closed; open the logical table's to reach its button.
+    const tablesView = screen.getByTestId("data-catalog-view-tables");
+    fireEvent.click(within(tablesView).getByRole("button", { name: /^imu\b/ }));
+    fireEvent.click(within(tablesView).getByRole("button", { name: "Query this table" }));
+    await settle();
+    expect(screen.getByRole("button", { name: "Query" })).toHaveAttribute("aria-pressed", "true");
+    const queryView = screen.getByTestId("data-catalog-view-query");
+    expect(queryView).toBeVisible();
+    expect(tablesView).not.toBeVisible();
+    // The form's first select is Table: the logical table is chosen, not file_index.
+    const table = createWrapper(queryView).findAllSelects()[0];
+    expect(table.findTrigger().getElement().textContent).toContain("imu");
 });
 
 test("a cut table list says more tables may exist", async () => {
