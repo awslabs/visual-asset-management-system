@@ -240,14 +240,8 @@ class VamsClient:
         items_key: str = "Items",
         page_size: Optional[int] = None,
         starting_token: Optional[str] = None,
-        pages_may_overfill: bool = False,
     ) -> Dict[str, Any]:
         """Follow VAMS ``NextToken`` pagination up to configured limits.
-
-        ``pages_may_overfill`` is for an endpoint whose page can hold up to twice its ``pageSize`` less
-        one (``GET /buckets``, which keeps every readable row of each table read that fills a short
-        page). Each page then asks for at most half the rows still wanted, rounded up, so it never
-        holds more than them and is never cut with a ``NextToken`` that has passed rows.
 
         ``fetch_page`` is a callable taking a ``params`` dict and returning a
         response dict shaped like ``{"Items": [...], "NextToken": "..."}``.
@@ -282,11 +276,8 @@ class VamsClient:
             pages += 1
             # The last page asks only for the rows still wanted, so the page's NextToken resumes
             # right after the last row kept. A full page cut to max_items would hand back a token
-            # pointing past rows the caller never saw. A page that may hold up to 2 x pageSize - 1
-            # rows asks for half of them, rounded up (2 x ceil(n / 2) - 1 <= n).
-            wanted = limit - len(items)
-            asked = (wanted + 1) // 2 if pages_may_overfill else wanted
-            params: Dict[str, Any] = {"pageSize": max(1, min(effective_page_size, asked))}
+            # pointing past rows the caller never saw.
+            params: Dict[str, Any] = {"pageSize": max(1, min(effective_page_size, limit - len(items)))}
             if next_token:
                 params["startingToken"] = next_token
 
