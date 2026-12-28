@@ -1049,7 +1049,7 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 
 ### v2.8.0 and later: NVIDIA Cosmos pipelines with the Cosmos block off
 
-With NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`, the update removes a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds; VAMS archives the removed pipelines and their workflows and deletes those workflows' triggers. To keep them, set `useNvidiaCosmos.enabled` to `true` before you deploy. Let a running Cosmos image build finish first.
+With NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`, the update removes a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds; VAMS archives the pipelines and workflows it registered for them and deletes those workflows' triggers. To keep them, set `useNvidiaCosmos.enabled` to `true` before you deploy; this also turns on the Cosmos block's configuration checks and deploys any Cosmos Predict model whose flag is on. Let a running Cosmos image build finish first.
 
 ### v2.6 to v2.7
 
