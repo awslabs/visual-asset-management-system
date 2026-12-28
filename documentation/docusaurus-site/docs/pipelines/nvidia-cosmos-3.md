@@ -25,8 +25,10 @@ VAMS supports the **Cosmos 3** omnimodal Mixture-of-Transformers architecture wi
 A run writes back every artifact it produced, so more than one object can appear under the execution's
 output file path. The **primary** artifact -- the most recently written, then the largest, then the
 first by path -- carries the asset-facing name (`cosmos3-{variant}-{timestamp}` for the text modes,
-`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one the
-`.previewFile.gif` thumbnail is generated from and keyed to. Additional artifacts are written flat
+`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one a
+`.previewFile.gif` thumbnail is generated from and keyed to. The thumbnail is opt-in: the container
+writes it only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true` (see
+[Template Configuration Keys](#template-configuration-keys)), so a default run writes none. Additional artifacts are written flat
 beside the primary, with their path inside the container's output directory folded into the file name
 rather than reproduced as a folder, because the workflow's own output path extension is what separates
 one run's files from another's. Control-signal transfer is where this is most visible: when the
@@ -35,18 +37,22 @@ framework leaves the control signal it computed beside the generated video, both
 
 ### Approximate Run Times
 
-| Phase                             | Duration (Nano: g6e.12xlarge / Super: p5.48xlarge) | Notes                                                  |
-| --------------------------------- | -------------------------------------------------- | ------------------------------------------------------ |
-| Cold start (instance launch)      | 5-10 min                                           | Skipped if `useWarmInstances` is enabled               |
-| Container image pull              | 5-8 min                                            | Cached after first pull on instance                    |
-| Model sync (EFS cached)           | 1-5 min                                            | First run: 30+ min for model download from HuggingFace |
-| Inference (Nano video generation) | 6-10 min                                           | 4x L40S 48GB, parameters sharded across them           |
-| Inference (Super image)           | 5-8 min                                            | Multi-GPU on 8x H100 80GB                              |
-| Inference (Super video)           | 15-25 min                                          | Multi-GPU on 8x H100 80GB                              |
-| S3 upload + callback              | < 1 min                                            | ~1-10MB output                                         |
-| **Total Nano (cached models)**    | **~15-30 min**                                     | Including cold start                                   |
-| **Total Super (cached models)**   | **~30-50 min**                                     | Including cold start                                   |
-| **Total (warm instance, cached)** | **~10-20 min (Nano), ~20-30 min (Super)**          | No cold start                                          |
+| Phase                             | Duration (Edge: g5.4xlarge / Nano: g6e.12xlarge / Super: p5.48xlarge) | Notes                                                                                                                                                             |
+| --------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold start (instance launch)      | 5-10 min                                                              | Skipped if `useWarmInstances` is enabled                                                                                                                          |
+| Container image pull              | 5-8 min                                                               | Cached after first pull on instance                                                                                                                               |
+| Model sync (EFS cached)           | 1-5 min                                                               | First run: 30+ min for model download from HuggingFace                                                                                                            |
+| Inference (Edge video generation) | about 2.5 min                                                         | Measured: a 140 s job for 121 frames at the 480p tier on one A10G 24GB (g5.4xlarge)                                                                               |
+| Inference (Edge reasoning)        | about 1 min                                                           | Measured: 52-68 s jobs on g5.4xlarge, about 28 ms per generated token                                                                                             |
+| Inference (Nano video generation) | 6-10 min                                                              | 4x L40S 48GB, parameters sharded across them                                                                                                                      |
+| Inference (Nano reasoning)        | 2 min for a one-sentence caption                                      | Measured: a 120 s job on g6e.12xlarge. Decoding runs at about 2.2 s per token with the parameters sharded across 4 GPUs, so a 500-token answer takes about 18 min |
+| Inference (Super image)           | 5-8 min                                                               | Multi-GPU on 8x H100 80GB                                                                                                                                         |
+| Inference (Super video)           | 15-25 min                                                             | Multi-GPU on 8x H100 80GB                                                                                                                                         |
+| S3 upload + callback              | < 1 min                                                               | ~1-10MB output                                                                                                                                                    |
+| **Total Edge (cached models)**    | **~8-11 min**                                                         | Measured: 5-8 min instance start plus the job                                                                                                                     |
+| **Total Nano (cached models)**    | **~15-30 min**                                                        | Including cold start                                                                                                                                              |
+| **Total Super (cached models)**   | **~30-50 min**                                                        | Including cold start                                                                                                                                              |
+| **Total (warm instance, cached)** | **~10-20 min (Nano), ~20-30 min (Super)**                             | No cold start                                                                                                                                                     |
 
 :::tip[Higher performance with larger instances]
 Super 64B models require instances with 8 GPUs (p5.48xlarge with 8x H100 80GB, p5e.48xlarge with 8x H200 80GB, or p4de.24xlarge with 8x A100-80GB). Edge 4B runs on one GPU (g6e.2xlarge with one L40S 48GB, or g5.4xlarge with one A10G 24GB), the lowest-cost Cosmos 3 tier. Nano models require at least 4 GPUs: the 16B checkpoint is roughly 32 GB of BF16 weights, which leaves too little of a single L40S's usable 48 GB for the activations of a full-length sequence, so the container shards the parameters across the GPUs the job reserves. Every g6e size carries the same 48 GB L40S, so a larger g6e contributes more devices rather than more memory per device -- g6e.12xlarge (4x L40S) is the smallest instance the Nano tier runs on.
@@ -171,9 +177,9 @@ graph LR
 
 2. **Media Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and, in the input-file modes, the input image or video, and generates an image or video using NVIDIA's Cosmos 3 omnimodal model. Every artifact the run leaves in the container's output directory is written to the auxiliary Amazon S3 bucket, the primary one under the asset-facing name and the rest flat beside it.
 
-3. **Thumbnail Generation** -- For video outputs, the container extracts frames from the primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name.
+3. **Thumbnail Generation (opt-in)** -- When the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`, the container extracts frames from a video primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name. `GENERATE_PREVIEW_GIF` is unset by default, so a default run writes no thumbnail.
 
-4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact and the thumbnail to the asset bucket at the correct file path.
+4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact, and the thumbnail when one was written, to the asset bucket at the correct file path.
 
 ## Prerequisites
 
