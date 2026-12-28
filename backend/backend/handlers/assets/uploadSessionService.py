@@ -92,7 +92,10 @@ from common.s3PathPatterns import (
 )
 from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from common import uploadSessionEvents as session_events
-from common.uploadSessionChecks import check_file as check_session_file
+from common.uploadSessionChecks import (
+    check_file as check_session_file,
+    reserved_folder_notice,
+)
 from common.uploadSessionParts import bump, complete_staged_file
 from common.validators import exceeds_s3_object_key_limit
 from customLogging.auditLogging import audited_handler, log_action
@@ -773,7 +776,7 @@ def _check_file(model, asset: dict, database: dict, bucket: dict, asset_base_key
     log names the client file id (or a fixed phrase), never the key or the file name."""
     label = f"upload session file {model.clientFileId}" if model.clientFileId else "an upload session file"
     return check_session_file(model.relativeKey, model.contentType or "", database, asset_base_key, nested,
-                              max_key_bytes, label)
+                              max_key_bytes, label, base_prefix=(bucket or {}).get("basePrefix", ""))
 
 
 def register_files(req: Request, session_id: str, body: dict):
@@ -813,8 +816,12 @@ def register_files(req: Request, session_id: str, body: dict):
         item = us.build_file_item(head, final_key, file_model.relativeKey, file_model.sizeBytes,
                                   file_model.contentType or "", part_size, bucket["bucketName"], staged_key,
                                   file_model.clientFileId)
+        notice = reserved_folder_notice(file_model.relativeKey)
+        if notice:
+            # Kept on the file row, so a client that reloads still shows it (file_view returns it).
+            item["notices"] = [notice]
         plans.append((index, _FilePlan(file_model, final_key, item)))
-        results[index] = {**base_result, "fileId": item["fileId"]}
+        results[index] = {**base_result, "fileId": item["fileId"], **({"notices": [notice]} if notice else {})}
 
     # Reserve room for the files first (the caps are never exceeded), then write them.
     sizes = [plan.item["sizeBytes"] for _index, plan in plans]

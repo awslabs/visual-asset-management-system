@@ -239,11 +239,21 @@ class TestMoveTimeRechecks:
         item = env.file_item(sid, fid)
         assert item["state"] == "UPLOADED" and "moveClaimedAt" not in item and item["lastMoveError"] == "moveFailed"
 
-    def test_a_reserved_path_is_refused(self, env):
+    def test_a_reserved_folder_name_below_the_asset_moves_like_any_other(self, env):
+        """Option B (#1528): a folder named pipeline below the asset is stored, as the one-shot upload stores it."""
+        sid = env.create()
+        fid = env.upload_file(sid, "src/pipeline/run.py", b"print(1)")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.file_item(sid, fid)["state"] == "DONE"
+        assert env.final_object(f"{FINAL}src/pipeline/run.py")["Body"].read() == b"print(1)"
+
+    def test_a_final_key_under_a_system_prefix_is_refused_at_move_time(self, env, monkeypatch):
+        """The move repeats the bucket-root system-prefix rule of registration."""
+        import sys
+        checks = sys.modules[fin.check_file.__module__]
         sid = env.create()
         fid = env.upload_file(sid, "a.txt")
-        env.files.update_item(Key={"uploadId": sid, "fileId": fid}, UpdateExpression="SET relativeKey = :k",
-                              ExpressionAttributeValues={":k": "/preview/a.txt"})
+        monkeypatch.setattr(checks, "lands_in_system_prefix", lambda key, prefix="": True)
         env.run(env.message("moveFiles", sid, fileIds=[fid]))
         assert env.file_item(sid, fid)["error"]["code"] == "reservedPath"
 

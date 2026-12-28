@@ -20409,6 +20409,14 @@ components:
                             partCount: {type: integer}
                             partSizeBytes: {type: integer}
                             state: {type: string}
+                            notices:
+                                type: array
+                                description: "Present when the path holds a folder named like VAMS system data (pipeline(s), preview(s), temp-upload(s), workspace(s)). The file is stored; such files are not indexed, searchable or started by workflow triggers."
+                                items:
+                                    type: object
+                                    properties:
+                                        code: {type: string, enum: [reservedFolderNotIndexed]}
+                                        segment: {type: string, description: "The folder name. Never the key or the file name."}
         uploadSessionFilesResponse:
             type: object
             properties:
@@ -20426,6 +20434,14 @@ components:
                             state: {type: string}
                             updatedAt: {type: string}
                             clientFileId: {type: string}
+                            notices:
+                                type: array
+                                description: "Present when the path holds a folder named like VAMS system data (pipeline(s), preview(s), temp-upload(s), workspace(s)). The file is stored; such files are not indexed, searchable or started by workflow triggers."
+                                items:
+                                    type: object
+                                    properties:
+                                        code: {type: string, enum: [reservedFolderNotIndexed]}
+                                        segment: {type: string, description: "The folder name. Never the key or the file name."}
                             error:
                                 type: object
                                 properties:
