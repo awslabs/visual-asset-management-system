@@ -179,4 +179,44 @@ def test_assets_without_the_table_are_not_readable_holders(world):
     body = {**ROWS, "where": {"kind": "timeRange", "ref": {"column": "log_time_ns"}, "from": 100, "to": 150}}
     answer = body_of(world.run(a6(body)))
     assert answer["assetsIncluded"] == 1 and answer["assetsReadable"] == 2
-    assert answer["assetsExcluded"] == {"noSuchTable": 1, "outOfTimeRange": 1}
+    # a1 never held imu: it is not left out (review Q2)
+    assert answer["assetsExcluded"] == {"outOfTimeRange": 1}
+
+
+def test_most_readable_assets_without_the_table_are_never_reported_as_left_out(world):
+    """Review Q2: 3 of many readable assets hold the table; the others are not "left out"."""
+    for index in range(12):
+        world.asset(f"other{index}")
+    recording(world, "r1")
+    recording(world, "r2")
+    recording(world, "r3")
+    answer = body_of(world.run(a6(ROWS)))
+    assert answer["assetsIncluded"] == 3 and answer["assetsReadable"] == 3
+    assert answer["assetsExcluded"] == {}
+    assert not any(w.startswith("excluded:") for w in answer["warnings"])
+
+
+def test_a_table_glue_lost_is_reported_as_not_registered(world):
+    recording(world, "r1")
+    recording(world, "r2", columns_hash="h-own-layout")  # one Glue read per layout: give r2 its own
+    world.glue.tables.pop(f"a_{keys.asset_key(D, 'r2')}_imu")
+    answer = body_of(world.run(a6(ROWS)))
+    assert answer["assetsIncluded"] == 1 and answer["assetsReadable"] == 2
+    assert answer["assetsExcluded"] == {"tableNotRegistered": 1}
+
+
+def test_a_summary_above_one_statement_names_the_limit_and_how_to_narrow(world, monkeypatch):
+    """Review Q5: a summary across assets reads one statement; above it the 400 says the limit and the hint."""
+    from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryCompiler as cq
+    monkeypatch.setattr(cq, "MAX_UNION_BRANCHES_PER_STATEMENT", 2)
+    for asset_id in ("r1", "r2", "r3"):
+        recording(world, asset_id)
+    body = {"table": "imu", "mode": "aggregate",
+            "select": [{"kind": "aggregate", "fn": "avg", "ref": {"column": "ax"}, "as": "m"}]}
+    response = world.run(a6(body))
+    assert response["statusCode"] == 400
+    answer = body_of(response)
+    assert answer["code"] == "DATA_CATALOG_SCOPE_TOO_LARGE"
+    assert answer["maxAssetsPerSummary"] == 2 and answer["assetsInScope"] == 3
+    assert "shorter time range" in answer["message"] and "asset_id" in answer["message"]
+    assert world.athena.started == [] and world.rows("SLOT#") == []
