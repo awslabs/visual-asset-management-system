@@ -4,13 +4,16 @@
  */
 
 /**
- * Walking through the splat with the keyboard. The viewer runs over a stand-in PlayCanvas engine whose
- * splat asset is ready at once, and animation frames are run by hand.
+ * Walking through the splat with the keyboard, which acts only while the 3D view has the focus. The viewer
+ * runs over a stand-in PlayCanvas engine whose splat asset is ready at once, and animation frames are run
+ * by hand.
  */
 
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import PlayCanvasGaussianSplatViewerComponent from "./PlayCanvasGaussianSplatViewerComponent";
+import PlayCanvasGaussianSplatViewerComponent, {
+    WALK_KEYS_DESCRIPTION,
+} from "./PlayCanvasGaussianSplatViewerComponent";
 
 const mockDownloadAsset = jest.fn();
 jest.mock("../../../services/APIService", () => ({
@@ -156,10 +159,14 @@ describe("PlayCanvasGaussianSplatViewerComponent walking", () => {
         jest.restoreAllMocks();
     });
 
+    const view = () => screen.getByRole("img", { name: /Gaussian splat 3D view/ });
+
+    // Opens the viewer and moves the focus to the 3D view, as Tab or a click into it does
     const open = async () => {
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
-        return screen.getByRole("img", { name: /Gaussian splat 3D view/ });
+        act(() => view().focus());
+        return view();
     };
 
     // The view opens on the splat's centre (1, 2, 3) from a distance of 3, looking along -Z.
@@ -225,6 +232,54 @@ describe("PlayCanvasGaussianSplatViewerComponent walking", () => {
         pass(0.1);
         expect(target()).toEqual([1, 2, 3.15]);
         other.remove();
+    });
+
+    it("leaves the keys to the page while the page body has the focus", async () => {
+        const canvas = await open();
+        act(() => canvas.blur());
+        expect(document.activeElement).toBe(document.body);
+
+        // Not prevented, so the arrow keys scroll the page
+        expect(fireEvent.keyDown(document.body, { code: "ArrowDown" })).toBe(true);
+        expect(fireEvent.keyDown(window, { code: "KeyW" })).toBe(true);
+        pass(0.1);
+        expect(target()).toEqual([1, 2, 3]);
+        expect(frames.size).toBe(0);
+    });
+
+    it("stops walking when the 3D view loses the focus", async () => {
+        const canvas = await open();
+        fireEvent.keyDown(canvas, { code: "KeyW" });
+        expect(frames.size).toBe(1);
+        act(() => canvas.blur());
+        expect(frames.size).toBe(0);
+        pass(0.1);
+        expect(target()).toEqual([1, 2, 3]);
+    });
+
+    it("shows a focus ring while the 3D view has the focus", async () => {
+        const canvas = await open();
+        const ring = screen.getByTestId("splat-view-focus-ring");
+        expect(ring).toHaveAttribute("aria-hidden", "true");
+        expect(ring.style.boxShadow).toContain("inset");
+        expect(ring.style.pointerEvents).toBe("none");
+
+        act(() => canvas.blur());
+        expect(screen.queryByTestId("splat-view-focus-ring")).toBeNull();
+        act(() => canvas.focus());
+        expect(screen.getByTestId("splat-view-focus-ring")).toBeTruthy();
+    });
+
+    it("describes the keys to whoever reaches the 3D view", async () => {
+        render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+        await screen.findByTitle("Hide panel (Esc)");
+        expect(view()).toHaveAttribute("tabindex", "0");
+        expect(view()).toHaveAccessibleDescription(WALK_KEYS_DESCRIPTION);
+        expect(WALK_KEYS_DESCRIPTION).toMatch(/W, A, S, D or the arrow keys walk/);
+        expect(WALK_KEYS_DESCRIPTION).toMatch(/Q and E move down and up/);
+        expect(WALK_KEYS_DESCRIPTION).toMatch(/Shift walks faster/);
+        // No ring until the view has the focus
+        expect(screen.queryByTestId("splat-view-focus-ring")).toBeNull();
     });
 
     it("leaves browser shortcuts alone and stops when the window loses the focus", async () => {
