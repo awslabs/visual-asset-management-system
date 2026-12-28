@@ -283,3 +283,16 @@ class TestFolderWide:
             body["fileOp"].update(bad)
             with pytest.raises(Exception):
                 models.UsageMetricFileOpMessage.parse_obj(body)
+
+
+@pytest.mark.unit
+class TestDatabaseReset:
+    def test_only_the_database_row_is_removed(self, table):
+        table.put_item(Item={"pk": "D#db1", "sk": "#D", "dlCount": 40})
+        table.put_item(Item={"pk": "D#db2", "sk": "#D", "dlCount": 1})
+        _put(table, "/a.glb")
+        assert life.reset_database_row("db1") is True
+        assert table.get_item(Key={"pk": "D#db1", "sk": "#D"}).get("Item") is None
+        assert table.get_item(Key={"pk": "D#db2", "sk": "#D"})["Item"]["dlCount"] == 1
+        assert _get(table, "/a.glb") is not None
+        assert life.reset_database_row("db1") is True  # nothing left: still fine
