@@ -13,7 +13,7 @@ Any other value fails the run with a message that names the field and its accept
 The launch function checks the sources it can see before the job is queued; the container checks the
 merged configuration again, because the asset's ``gr00t_config.json`` is merged over it there. The two are
 separate deployables, so each carries this file: ``lambda/configChecks.py`` and
-``container/config_checks.py`` are byte-identical, ``container/tests/test_gr00t_run_config_checks.py``
+``container/config_checks.py`` are byte-identical, ``container/tests/test_gr00t_config_checks_twin.py``
 holds them so, and an edit to one is copied to the other.
 
 The named values are the ones Isaac-GR00T accepts at the commit the image is built from (the Dockerfile's

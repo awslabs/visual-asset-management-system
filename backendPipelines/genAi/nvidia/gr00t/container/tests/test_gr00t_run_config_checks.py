@@ -229,6 +229,16 @@ class TestEvaluationCommandStillBuilds:
         cmd, _ = _evaluate(tmp_path, {"loraRank": "not used here"})
         assert _flag_values(cmd, "--trajs") == ["5"]
 
+    def test_named_values_reach_the_command_and_the_metrics_in_their_checked_form(self, tmp_path):
+        """The check accepts a named value with surrounding whitespace; the command and the metrics file carry the
+        checked name, never the value as it was configured."""
+        cmd, _ = _evaluate(tmp_path, {"dataConfig": " so100 ", "embodimentTag": "\tgr1 ", "videoBackend": " decord\n"})
+        assert _flag_values(cmd, "--data-config") == ["so100"]
+        assert _flag_values(cmd, "--embodiment-tag") == ["gr1"]
+        assert _flag_values(cmd, "--video-backend") == ["decord"]
+        metrics = json.loads((tmp_path / "out" / "gr00tEvalMetrics.json").read_text(encoding="utf-8"))
+        assert (metrics["dataConfig"], metrics["embodimentTag"]) == ("so100", "gr1")
+
 
 # ============================ training ============================
 
@@ -335,6 +345,12 @@ class TestTrainingCommandStillBuilds:
     def test_an_evaluation_only_value_does_not_stop_training(self, tmp_path):
         cmd, _ = _train(tmp_path, {"evalSteps": "not used here"})
         assert cmd == ["python", "-u", inference.FINETUNE_SCRIPT]
+
+    def test_named_values_reach_the_environment_in_their_checked_form(self, tmp_path):
+        """The check accepts a named value with surrounding whitespace; the training script receives the checked
+        name, never the value as it was configured."""
+        _, env = _train(tmp_path, {"dataConfig": " so100 ", "embodimentTag": "\tgr1 ", "videoBackend": " decord\n"})
+        assert (env["DATA_CONFIG"], env["EMBODIMENT_TAG"], env["VIDEO_BACKEND"]) == ("so100", "gr1", "decord")
 
 
 # ============================ main(): refused before the checkpoint download ============================
