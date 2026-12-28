@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Documentation** The NVIDIA Cosmos Predict, Reason and Transfer pages give the pipeline ids the deployment registers, with the `nvidia-` prefix (`nvidia-cosmos-predict2-text2world-2b`, `nvidia-cosmos-reason2-2b`, `nvidia-cosmos-transfer2-edge-2b` and the others), so a search for a pipeline, its built-in workflow or a role constraint by the documented id finds it. ([#3196](https://github.com/awslabs/visual-asset-management-system/issues/3196))
 -   **Documentation** The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`; a default run writes none. ([#3198](https://github.com/awslabs/visual-asset-management-system/issues/3198))
 -   **Documentation** The NVIDIA Cosmos Predict page gives the v2.5 Video2World output name the container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. ([#3203](https://github.com/awslabs/visual-asset-management-system/issues/3203))
+-   **Documentation** The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`; a default run writes none. ([#3232](https://github.com/awslabs/visual-asset-management-system/issues/3232))
 
 ### Chores
 
