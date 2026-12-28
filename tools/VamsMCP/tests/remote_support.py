@@ -118,7 +118,7 @@ class FakeDeployment:
 
     def token(self, user: Optional[str] = "alice", *, client_id: str = REMOTE_CLIENT_ID, token_use: str = "access",
               expires_in: int = 600, issuer: Optional[str] = None, key: Optional[SigningKey] = None,
-              extra: Optional[Dict[str, Any]] = None, drop: tuple = ()) -> str:
+              extra: Optional[Dict[str, Any]] = None, drop: tuple = (), nbf_offset: Optional[int] = None) -> str:
         now = int(time.time())
         claims: Dict[str, Any] = {"iss": issuer or self.issuer, "exp": now + expires_in, "iat": now, "sub": f"sub-{user}"}
         if self.provider == "cognito":
@@ -139,6 +139,8 @@ class FakeDeployment:
                 claims.pop("sub")
             else:
                 claims["sub"] = user
+        if nbf_offset is not None:
+            claims["nbf"] = now + nbf_offset
         claims.update(extra or {})
         for name in drop:
             claims.pop(name, None)
