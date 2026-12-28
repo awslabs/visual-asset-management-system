@@ -138,6 +138,56 @@ async function openRos2Jobs(page: any, api: Api, databaseId: string, assetId: st
 const jobsPath = (databaseId: string, assetId: string) =>
     `/addon/data-catalog/database/${databaseId}/assets/${assetId}/ros2-jobs`;
 
+const TERMINAL_STATES = ["succeeded", "capped", "failed", "cancelled"];
+
+/** The asset's file paths as the core file list route returns them (`relativePath`, starting with "/"). */
+async function assetFilePaths(api: Api, databaseId: string, assetId: string): Promise<string[]> {
+    const res = await api.get(`/database/${databaseId}/assets/${assetId}/listFiles?basic=true`);
+    return itemsOf(res.body).map((f: any) => String(f.relativePath ?? f.key ?? ""));
+}
+
+/** Opens the Start job form. Every control of the form is found by its test id, never by a label or text. */
+async function openStartForm(page: any) {
+    await page.getByTestId("ros2-start-open").click();
+    const form = page.getByTestId("ros2-start-form");
+    await expect(form).toBeVisible();
+    return form;
+}
+
+/**
+ * Picks the kind in the Start job form. The form opens on the first kind the deployment runs; another kind is
+ * chosen from the select's own options (role option, name starting with the label: an option carries a
+ * description too).
+ */
+async function chooseKind(page: any, form: any, label: string) {
+    const kind = form.getByTestId("ros2-start-kind");
+    if ((await kind.textContent())?.includes(label)) return;
+    await kind.locator("button").first().click();
+    await page
+        .getByRole("option", {
+            name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+        })
+        .click();
+    await expect(kind).toContainText(label);
+}
+
+/**
+ * Fills the bag in the Start job form: a choice from the asset's bags when the form lists them, otherwise the
+ * typed path. `path` is the bag's path in the asset, starting with "/".
+ */
+async function chooseBag(page: any, form: any, path: string) {
+    const select = form.getByTestId("ros2-start-bag-select");
+    const input = form.getByTestId("ros2-start-bag-input");
+    await expect(select.or(input)).toBeVisible({ timeout: 30_000 });
+    if (await select.isVisible()) {
+        await select.locator("button").first().click();
+        await page.getByRole("option", { name: path, exact: true }).click();
+        await expect(select).toContainText(path);
+    } else {
+        await input.locator("input").fill(path);
+    }
+}
+
 test.describe("Asset Data Catalog ROS 2 jobs", () => {
     test.beforeEach(async ({ page }) => {
         await gotoFresh(page, "/");
@@ -167,19 +217,14 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         test.skip(!kind, "No ROS 2 job kind is enabled in this deployment");
         const assetId = await catalogAsset(scratch);
         await openRos2Jobs(page, scratch.api, scratch.databaseId, assetId);
-        const start = page.getByRole("button", { name: "Start job" });
-        await expect(start).toBeEnabled({ timeout: 30_000 });
-        await start.click();
+        await expect(page.getByTestId("ros2-start-open")).toBeEnabled({ timeout: 30_000 });
+        const form = await openStartForm(page);
         // The scratch asset holds no bag, so the form takes a typed path.
-        await page.getByLabel("Bag").fill(`/e2e-missing-${uniqueSuffix()}/none.mcap`);
+        await chooseBag(page, form, `/e2e-missing-${uniqueSuffix()}/none.mcap`);
         const reply = page.waitForResponse(
             (r) => r.request().method() === "POST" && /\/ros2-jobs$/.test(new URL(r.url()).pathname)
         );
-        await page
-            .getByTestId("data-catalog-view-ros2-jobs")
-            .getByRole("button", { name: "Start job" })
-            .last()
-            .click();
+        await form.getByTestId("ros2-start-submit").click();
         const answer = await reply;
         expect(answer.status()).toBeGreaterThanOrEqual(400);
         expect(answer.status()).toBeLessThan(500);
@@ -220,7 +265,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         const view = limited!.page.getByText("ROS 2 jobs", { exact: true }).first();
         await view.click();
         if (allowed("GET", /ros2-jobs$/)) {
-            const button = limited!.page.getByRole("button", { name: "Start job" });
+            const button = limited!.page.getByTestId("ros2-start-open");
             await expect(button).toHaveAttribute("aria-disabled", "true");
         } else {
             await expect(
@@ -250,29 +295,52 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
             bytes: readFileSync(bagFile!),
         });
 
-        await openRos2Jobs(page, scratch.api, scratch.databaseId, assetId);
-        await page.getByRole("button", { name: "Start job" }).click();
-        await page.getByLabel("Kind").click();
-        await page.getByText(KIND_LABELS[kind!], { exact: true }).click();
-        // The asset holds the bag, so the form offers it as a choice from the asset's files.
-        await page.getByText("Choose a bag", { exact: true }).click();
-        await page.getByText(`/${bagKey}`, { exact: true }).click();
-        await page
-            .getByTestId("data-catalog-view-ros2-jobs")
-            .getByRole("button", { name: "Start job" })
-            .last()
-            .click();
-        const list = page.getByTestId("ros2-job-list");
-        await expect(list.getByText(bagKey)).toBeVisible({ timeout: 60_000 });
+        const bagPath = `/${bagKey}`;
+        // The form lists the asset's bags from the file list, which indexes an upload a little later.
+        await expect
+            .poll(
+                async () =>
+                    (
+                        await assetFilePaths(scratch.api, scratch.databaseId, assetId)
+                    ).includes(bagPath),
+                {
+                    timeout: 5 * 60 * 1000,
+                    intervals: [10_000],
+                    message: `the uploaded bag ${bagPath} is not in the asset's file list`,
+                }
+            )
+            .toBe(true);
 
-        // Follow the job through the API until it ends; the view polls the same route.
+        await openRos2Jobs(page, scratch.api, scratch.databaseId, assetId);
+        await expect(page.getByTestId("ros2-start-open")).toBeEnabled({ timeout: 30_000 });
+        const form = await openStartForm(page);
+        await chooseKind(page, form, KIND_LABELS[kind!]);
+        await chooseBag(page, form, bagPath);
+        const reply = page.waitForResponse(
+            (r: any) =>
+                r.request().method() === "POST" && /\/ros2-jobs$/.test(new URL(r.url()).pathname)
+        );
+        await form.getByTestId("ros2-start-submit").click();
+        const answer = await reply;
+        expect(answer.status(), await answer.text()).toBe(202);
+        const started = await answer.json();
+        const jobId: string = started.jobId ?? started.message?.jobId;
+        expect(jobId).toMatch(/^[0-9a-f]{32}$/);
+        const list = page.getByTestId("ros2-job-list");
+        await expect(list.getByRole("button", { name: `Open job ${jobId}` })).toBeVisible({
+            timeout: 60_000,
+        });
+
+        // Follow this job through the API until it ends; the view polls the same route.
         let state = "";
         await expect
             .poll(
                 async () => {
-                    const res = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
-                    state = (res.body?.jobs ?? res.body?.message?.jobs ?? [])[0]?.state ?? "";
-                    return ["succeeded", "capped", "failed", "cancelled"].includes(state);
+                    const res = await scratch.api.get(
+                        `${jobsPath(scratch.databaseId, assetId)}/${jobId}`
+                    );
+                    state = (res.body?.state ?? res.body?.message?.state ?? "") as string;
+                    return TERMINAL_STATES.includes(state);
                 },
                 { timeout: 20 * 60 * 1000, intervals: [15_000] }
             )
@@ -280,31 +348,36 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         expect(["succeeded", "capped"]).toContain(state);
 
         await page.getByRole("button", { name: "Refresh the ROS 2 jobs" }).click();
-        await list
-            .getByRole("button", { name: /Open job/ })
-            .first()
-            .click();
+        await list.getByRole("button", { name: `Open job ${jobId}` }).click();
         const report = page.getByTestId("ros2-job-report");
         await expect(report).toBeVisible();
-        await expect(report.getByText(/Succeeded|Capped/)).toBeVisible();
+        await expect(report.getByText(/Succeeded|Capped/).first()).toBeVisible();
 
-        const folder = `e2e-ros2-out-${uniqueSuffix()}`;
-        await list
-            .getByRole("button", { name: /Copy the outputs/ })
-            .first()
-            .click();
-        await page.getByLabel("Folder").fill(folder);
-        await page.getByRole("dialog").getByRole("button", { name: "Copy", exact: true }).click();
-        await expect(page.getByText(new RegExp(`Copied \\d+ files? to ${folder}`))).toBeVisible({
+        const folder = `/e2e-ros2-out-${uniqueSuffix()}/`;
+        await list.getByRole("button", { name: `Copy the outputs of job ${jobId}` }).click();
+        const dialog = page.getByTestId("ros2-promote-dialog");
+        await expect(dialog.getByTestId("ros2-promote-folder")).toBeVisible();
+        await dialog.getByTestId("ros2-promote-folder").locator("input").fill(folder);
+        await dialog.getByTestId("ros2-promote-submit").click();
+        await expect(dialog.getByTestId("ros2-promote-done")).toContainText(`to ${folder}`, {
             timeout: 5 * 60 * 1000,
         });
-
-        const files = await scratch.api.get(
-            `/database/${scratch.databaseId}/assets/${assetId}/listFiles?basic=true`
+        await expect(dialog.getByTestId("ros2-promote-done")).toContainText(
+            /Copied [1-9]\d* files?/
         );
-        const keys = itemsOf(files.body).map((f: any) => String(f.relativePath ?? f.key ?? ""));
-        expect(keys.some((k: string) => k.includes(`${folder}/`))).toBe(true);
+
+        // The copies are ordinary files of the asset, indexed a little after the copy.
+        let paths: string[] = [];
+        await expect
+            .poll(
+                async () => {
+                    paths = await assetFilePaths(scratch.api, scratch.databaseId, assetId);
+                    return paths.some((path) => path.startsWith(folder));
+                },
+                { timeout: 5 * 60 * 1000, intervals: [10_000] }
+            )
+            .toBe(true);
         // Nothing was copied under catalog/: the job folder stays the job's own.
-        expect(keys.filter((k: string) => k.includes(`${folder}/catalog/`))).toEqual([]);
+        expect(paths.filter((path) => path.startsWith(`${folder}catalog/`))).toEqual([]);
     });
 });

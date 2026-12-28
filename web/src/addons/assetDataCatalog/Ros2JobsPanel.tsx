@@ -125,6 +125,16 @@ export function reportValueText(value: unknown): string {
     return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
 }
 
+/**
+ * A copy folder as the promote route takes it: one leading and one trailing "/" ("a/b" and "/a/b" become "/a/b/"),
+ * or "" for none (the folder beside the bag). The route checks the rest (no "..", not under catalog/).
+ */
+export function folderPathOf(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    return `${trimmed.startsWith("/") ? "" : "/"}${trimmed}${trimmed.endsWith("/") ? "" : "/"}`;
+}
+
 /** The comma-separated items of a field, trimmed, empty ones dropped. */
 const splitList = (raw: string): string[] =>
     raw
@@ -409,7 +419,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
         setPromoting(true);
         setPromoteError(null);
         setPromoteDone(null);
-        const folder = destination.trim();
+        const folder = folderPathOf(destination);
         const body = folder ? { destinationFolder: folder } : {};
         let start: number | undefined;
         let copied = 0;
@@ -497,7 +507,10 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
     ).map((k) => ({ value: k.kind, label: k.label, description: k.description }));
 
     const startForm = formOpen && (
-        <Container header={<Header variant="h3">Start a ROS 2 job</Header>}>
+        <Container
+            data-testid="ros2-start-form"
+            header={<Header variant="h3">Start a ROS 2 job</Header>}
+        >
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -518,7 +531,11 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                             >
                                 Cancel
                             </Button>
-                            <Button variant="primary" loading={starting}>
+                            <Button
+                                variant="primary"
+                                loading={starting}
+                                data-testid="ros2-start-submit"
+                            >
                                 Start job
                             </Button>
                         </SpaceBetween>
@@ -542,6 +559,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                 options={kindOptions}
                                 placeholder="Choose a kind"
                                 ariaLabel="Kind"
+                                data-testid="ros2-start-kind"
                             />
                         </FormField>
                         <FormField
@@ -569,6 +587,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                     placeholder="Choose a bag"
                                     statusType={bagChoices === null ? "loading" : "finished"}
                                     ariaLabel="Bag"
+                                    data-testid="ros2-start-bag-select"
                                 />
                             ) : (
                                 <Input
@@ -578,6 +597,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                     }
                                     placeholder="/bags/run1.mcap"
                                     ariaLabel="Bag"
+                                    data-testid="ros2-start-bag-input"
                                 />
                             )}
                             {bagOptions.length > 0 && bagChoicesTruncated && (
@@ -792,6 +812,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                         />
                         <Button
                             variant="primary"
+                            data-testid="ros2-start-open"
                             disabled={startReason !== undefined || formOpen}
                             disabledReason={startReason}
                             onClick={() => {
@@ -930,6 +951,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                     `The job on ${confirmCancel.relativeFileKey} stops. What it wrote so far stays in its folder and cannot be copied into the ${Synonyms.asset}.`}
             </Modal>
             <Modal
+                data-testid="ros2-promote-dialog"
                 visible={promoteJob !== null}
                 onDismiss={() => {
                     promoteStop.current = true;
@@ -947,7 +969,12 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                 </Button>
                             )}
                             {!promoteDone && (
-                                <Button variant="primary" loading={promoting} onClick={onPromote}>
+                                <Button
+                                    variant="primary"
+                                    loading={promoting}
+                                    onClick={onPromote}
+                                    data-testid="ros2-promote-submit"
+                                >
                                     Copy
                                 </Button>
                             )}
@@ -972,6 +999,8 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                             disabled={promoting || promoteDone !== null}
                             onChange={({ detail }) => setDestination(detail.value)}
                             ariaLabel="Folder"
+                            placeholder="/recordings/run1-images/"
+                            data-testid="ros2-promote-folder"
                         />
                     </FormField>
                     {(promoting || promoteCopied > 0) && (
@@ -983,7 +1012,11 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                             }`}
                         </StatusIndicator>
                     )}
-                    {promoteDone && <Alert type="success">{promoteDone}</Alert>}
+                    {promoteDone && (
+                        <Alert type="success" data-testid="ros2-promote-done">
+                            {promoteDone}
+                        </Alert>
+                    )}
                     {promoteError && (
                         <Alert type="error" statusIconAriaLabel="Error">
                             {promoteError}

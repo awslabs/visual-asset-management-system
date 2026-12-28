@@ -31,6 +31,7 @@ import Ros2JobsPanel, {
     NOT_A_BAG_HINT,
     NOT_YOUR_JOB_TEXT,
     bagPathOf,
+    folderPathOf,
     formatBytes,
     reportValueText,
     startBodyOf,
@@ -545,7 +546,8 @@ describe("the copy dialog", () => {
             fireEvent.click(screen.getByText("Copy"));
         });
         expect(mockPromote).toHaveBeenCalledTimes(1);
-        expect(mockPromote.mock.calls[0][3]).toEqual({ destinationFolder: "out" });
+        // A typed folder gains the slashes the promote route requires.
+        expect(mockPromote.mock.calls[0][3]).toEqual({ destinationFolder: "/out/" });
         expect(screen.getByText("A file already exists at the destination.")).toBeInTheDocument();
     });
 
@@ -568,5 +570,71 @@ describe("the copy dialog", () => {
         });
         await waitFor(() => expect(mockPromote).toHaveBeenCalledTimes(50));
         expect(screen.getByText(/most batches one run sends/)).toBeInTheDocument();
+    });
+});
+
+describe("stable test ids and the copy folder (round 5)", () => {
+    test("the Start job form's controls carry one test id each", async () => {
+        mockBags.mockResolvedValue([true, { paths: ["/bags/a.mcap"], truncated: false }]);
+        await renderPanel();
+        fireEvent.click(screen.getByTestId("ros2-start-open"));
+        await flush();
+        const form = screen.getByTestId("ros2-start-form");
+        expect(within(form).getAllByTestId("ros2-start-kind")).toHaveLength(1);
+        expect(within(form).getAllByTestId("ros2-start-bag-select")).toHaveLength(1);
+        expect(within(form).queryByTestId("ros2-start-bag-input")).toBeNull();
+        expect(within(form).getAllByTestId("ros2-start-submit")).toHaveLength(1);
+        // The kind starts on the first one the deployment runs, so a spec need not pick it.
+        expect(
+            within(screen.getByTestId("ros2-start-kind")).getByText("Camera images")
+        ).toBeTruthy();
+    });
+
+    test("a typed bag path field carries its own test id, and its submit button starts the job", async () => {
+        mockStart.mockResolvedValue([true, job({ state: "submitted" })]);
+        await renderPanel();
+        fireEvent.click(screen.getByTestId("ros2-start-open"));
+        await flush();
+        const input = screen.getByTestId("ros2-start-bag-input").querySelector("input")!;
+        fireEvent.change(input, { target: { value: "bags/run3.mcap" } });
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("ros2-start-submit"));
+        });
+        expect(mockStart).toHaveBeenCalledWith("db1", "a1", {
+            kind: "camera",
+            relativeFileKey: "/bags/run3.mcap",
+        });
+    });
+
+    test("folderPathOf gives the folder the promote route takes", () => {
+        expect(folderPathOf("")).toBe("");
+        expect(folderPathOf("   ")).toBe("");
+        expect(folderPathOf("out")).toBe("/out/");
+        expect(folderPathOf("/out")).toBe("/out/");
+        expect(folderPathOf("out/")).toBe("/out/");
+        expect(folderPathOf(" /a/b/ ")).toBe("/a/b/");
+    });
+
+    test("the copy dialog sends a typed folder with its slashes and shows the result by test id", async () => {
+        mockPromote.mockResolvedValueOnce([
+            true,
+            { jobId: "j", destinationFolder: "/e2e-out/", copied: 3, skipped: [] },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Copy the outputs/));
+        const dialog = screen.getByTestId("ros2-promote-dialog");
+        fireEvent.change(
+            within(dialog).getByTestId("ros2-promote-folder").querySelector("input")!,
+            {
+                target: { value: "e2e-out" },
+            }
+        );
+        await act(async () => {
+            fireEvent.click(within(dialog).getByTestId("ros2-promote-submit"));
+        });
+        expect(mockPromote.mock.calls[0][3]).toEqual({ destinationFolder: "/e2e-out/" });
+        expect(screen.getByTestId("ros2-promote-done").textContent).toContain(
+            "Copied 3 files to /e2e-out/"
+        );
     });
 });
