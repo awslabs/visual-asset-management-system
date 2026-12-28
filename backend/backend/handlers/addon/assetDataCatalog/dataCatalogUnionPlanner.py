@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from models.addon.assetDataCatalog import (
-    DataCatalogAggregateProjectionModel, DataCatalogBoolPredicateModel,
+    DataCatalogAggregateProjectionModel, DataCatalogBoolPredicateModel, DataCatalogBucketProjectionModel,
     DataCatalogColumnProjectionModel, DataCatalogNotPredicateModel, DataCatalogQueryRequestModel)
 
 from .dataCatalogGlueTypes import HiveType, parse_hive_type
@@ -79,6 +79,10 @@ class UnionPlan:
     excluded: Mapping[str, int]
     warnings: Tuple[str, ...]
 
+    # The readable assets that hold a table of the name (the "M" of "N of M assets"): every asset the plan was given
+    # except those with no such table. Assets the caller may not read never reach the plan, so are never counted.
+    readable: int = 0
+
     @property
     def included(self) -> int:
         return len(self.included_keys)
@@ -105,7 +109,8 @@ def referenced_columns(request: DataCatalogQueryRequestModel) -> Set[str]:
             add(getattr(node, "ref", None))
 
     for item in request.select or []:
-        if isinstance(item, (DataCatalogColumnProjectionModel, DataCatalogAggregateProjectionModel)):
+        if isinstance(item, (DataCatalogColumnProjectionModel, DataCatalogAggregateProjectionModel,
+                             DataCatalogBucketProjectionModel)):
             add(item.ref)
     walk(request.where)
     for ref in request.groupBy or []:
@@ -228,7 +233,8 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
     branches.sort(key=lambda branch: branch.asset_key)
 
     if not branches:
-        return UnionPlan(None, (), dict(excluded), tuple(_warnings(excluded)))
+        return UnionPlan(None, (), dict(excluded), tuple(_warnings(excluded)),
+                         readable=len(assets) - excluded.get(REASON_NO_TABLE, 0))
 
     allow_list: Dict[str, ColumnInfo] = {}
     for name, info in chosen.items():
@@ -262,7 +268,8 @@ def plan_union(request: DataCatalogQueryRequestModel, assets: Sequence[UnionAsse
             union=tuple(branches), union_columns=tuple(chosen), union_database_id=database_id)
         warnings.append(TRUNCATED_ASSETS_WARNING)
     warnings.extend(_warnings(excluded))
-    return UnionPlan(table, tuple(branch.asset_key for branch in branches), dict(excluded), tuple(warnings))
+    return UnionPlan(table, tuple(branch.asset_key for branch in branches), dict(excluded), tuple(warnings),
+                     readable=len(assets) - excluded.get(REASON_NO_TABLE, 0))
 
 
 def _warnings(excluded: Mapping[str, int]) -> List[str]:

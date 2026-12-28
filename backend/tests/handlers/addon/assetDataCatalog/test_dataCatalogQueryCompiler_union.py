@@ -120,6 +120,7 @@ def test_non_extract_tables_and_missing_tables_are_counted():
     p = plan(request(), assets)
     assert p.included == 1
     assert p.excluded == {"unsupportedSource": 2, "noSuchTable": 1}
+    assert p.readable == 3
     assert "excluded:unsupportedSource" in p.warnings
 
 
