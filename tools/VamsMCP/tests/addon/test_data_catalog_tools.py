@@ -423,4 +423,7 @@ def test_the_query_tools_describe_the_time_bucket():
                    "second|minute|hour|day", "never in groupBy", "aggregate mode, at most one"):
         assert phrase in flat, phrase
     database = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
-    assert "with the nodes of query_asset_data_catalog" in " ".join(database.split())
+    # The database tool learns the bucket node from the asset tool: its text must point the agent to
+    # query_asset_data_catalog's query language (the nodes or the DSL of it), whatever the wording.
+    flat_db = " ".join(re.sub(r"[\"']{3}", " ", database).split())
+    assert re.search(r"\b(nodes|DSL) of query_asset_data_catalog\b", flat_db), flat_db[:300]
