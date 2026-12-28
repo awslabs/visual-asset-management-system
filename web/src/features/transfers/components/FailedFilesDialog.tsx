@@ -62,6 +62,7 @@ const FailedFilesDialog: React.FC<{
     entries,
     fileBaseName = "failed-files",
     title = FAILED_FILES_COPY.title,
+    tone = "error",
 }) => {
     const [filter, setFilter] = useState("");
     const [copyNote, setCopyNote] = useState("");
