@@ -47,6 +47,10 @@ export const BUCKET_POLICY_SIZE_LIMIT_TEXT = "20 KB";
 
 export const MAX_PREFIX_LENGTH = 256;
 export const MAX_DESCRIPTION_LENGTH = 256;
+// The longest name of a new fallback database: bucket sync creates it as <name>-<8 hex characters>, and a
+// database ID has at most 63 characters (backend handlers/buckets/bucketService.py
+// FALLBACK_NEW_DATABASE_BASE_MAX). A new registration has no database yet, so its fallback is always new.
+export const FALLBACK_NEW_DATABASE_BASE_MAX = 63 - "-12345678".length;
 
 /**
  * Below this width of the page's content (px), the list shows one card per registration instead of
@@ -242,7 +246,10 @@ export const FIELD_ERRORS = {
     kmsKeyArnFormat: "A KMS key ARN (arn:<partition>:kms:<Region>:<account>:key/<key id>).",
     databaseIdMissing: () => `Choose the fallback ${Synonyms.database}.`,
     databaseIdFormat: "3-63 letters, digits, - and _.",
+    fallbackNewNameTooLong: () =>
+        `At most ${FALLBACK_NEW_DATABASE_BASE_MAX} characters: bucket sync adds -<8 hex characters> to the name of the new ${Synonyms.database}.`,
     descriptionTooLong: `At most ${MAX_DESCRIPTION_LENGTH} characters.`,
+    descriptionControlCharacters: "No line breaks, tabs or other control characters.",
 };
 
 // ----- History line -----
@@ -391,6 +398,10 @@ export const SETTINGS_TEXT = {
         `Where bucket sync puts a file written directly to the bucket when its folder names no ${Synonyms.database} it can use: a new ${Synonyms.database} it creates on this bucket, named <name>-<8 hex characters>. Enter the name to start from; a ${Synonyms.database} on another bucket is refused.`,
     fallbackDatabaseEditDescription: () =>
         `Where bucket sync puts a file written directly to the bucket when its folder names no ${Synonyms.database} it can use: a ${Synonyms.database} on this bucket, or for any other name a new ${Synonyms.database} it creates on this bucket, named <name>-<8 hex characters>. A ${Synonyms.database} on another bucket is refused.`,
+    // The API names a registration's fallback database only to a role that may read that database; the
+    // edit form then shows the field empty and keeps the stored one unless a new name is typed.
+    fallbackDatabaseHiddenDescription: () =>
+        `Your role cannot read this registration's fallback ${Synonyms.database}, so it is not shown. Leave the field empty to keep it, or enter a ${Synonyms.database} on this bucket or a name for a new one.`,
     fallbackDatabasePlaceholder: () => `${Synonyms.Database} ID`,
     fallbackDatabaseSuggestions: () => `${Synonyms.Databases} on this bucket your role can list`,
     kmsKey: "KMS key ARN - optional",

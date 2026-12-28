@@ -68,6 +68,11 @@ export interface BucketSettingsFieldsProps {
     editing?: boolean;
     /** The registration being edited, whose databases the fallback database suggests. */
     bucketId?: string | null;
+    /**
+     * Editing a registration whose fallback database the API did not name to this role (it answered
+     * `defaultSyncDatabaseId` null): the field may stay empty, and an empty field is not sent.
+     */
+    fallbackHidden?: boolean;
     /** The form is being sent: the fields keep focus and their values (`BusyInput`). */
     busy?: boolean;
 }
@@ -84,6 +89,7 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
     showErrors,
     editing = false,
     bucketId = null,
+    fallbackHidden = false,
     busy = false,
 }) => {
     const { options } = useDatabaseIdOptions(editing ? bucketId : null);
@@ -97,12 +103,19 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
         description: `${base}-description-field`,
         directWrites: `${base}-direct-writes`,
     };
-    const databaseErr = showErrors ? databaseIdError(settings.defaultSyncDatabaseId) : undefined;
+    const databaseErr = showErrors
+        ? databaseIdError(settings.defaultSyncDatabaseId, {
+              register: !editing,
+              fallbackHidden: editing && fallbackHidden,
+          })
+        : undefined;
     const kmsErr = showErrors ? kmsKeyArnError(settings.bucketKmsKeyArn) : undefined;
     const descriptionErr = showErrors ? descriptionError(settings.description) : undefined;
-    const databaseHelp = editing
-        ? SETTINGS_TEXT.fallbackDatabaseEditDescription()
-        : SETTINGS_TEXT.fallbackDatabaseRegisterDescription();
+    const databaseHelp = !editing
+        ? SETTINGS_TEXT.fallbackDatabaseRegisterDescription()
+        : fallbackHidden
+        ? SETTINGS_TEXT.fallbackDatabaseHiddenDescription()
+        : SETTINGS_TEXT.fallbackDatabaseEditDescription();
     const kmsHelp = editing
         ? SETTINGS_TEXT.kmsKeyEditDescription
         : SETTINGS_TEXT.kmsKeyRegisterDescription;

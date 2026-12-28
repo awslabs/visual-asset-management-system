@@ -81,6 +81,9 @@ export const EditBucketDialog: React.FC<BucketDialogProps> = ({
     const toast = useToast();
     const location = locationText(bucket);
     const [before] = useState<BucketSettings>(() => settingsOf(bucket));
+    // The API answers the fallback database only to a role that may read it; otherwise the field starts
+    // empty, may stay so, and is then not sent (the stored one stays).
+    const rules = { fallbackHidden: !bucket.defaultSyncDatabaseId };
     const [settings, setSettings] = useState<BucketSettings>(before);
     const [showErrors, setShowErrors] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -90,7 +93,7 @@ export const EditBucketDialog: React.FC<BucketDialogProps> = ({
 
     const save = async () => {
         setShowErrors(true);
-        if (settingsError(settings) || nothingChanged || saving) return;
+        if (settingsError(settings, rules) || nothingChanged || saving) return;
         setSaving(true);
         setError(null);
         const result = await updateBucketRegistration({ bucketId: bucket.bucketId, ...changes });
@@ -146,6 +149,7 @@ export const EditBucketDialog: React.FC<BucketDialogProps> = ({
                     showErrors={showErrors}
                     editing
                     bucketId={bucket.bucketId}
+                    fallbackHidden={rules.fallbackHidden}
                     busy={saving}
                 />
             </div>

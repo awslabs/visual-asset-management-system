@@ -29,6 +29,7 @@ import {
     DELETE_RESULT_DISCONNECTED,
     DELETE_RESULT_REMOVED,
     DENIED_REASONS,
+    FALLBACK_NEW_DATABASE_BASE_MAX,
     FIELD_ERRORS,
     HISTORY_TEXT,
     LAYOUT_ASSET,
@@ -688,15 +689,40 @@ export const kmsKeyArnError = (arn: string): string | undefined => {
     return KMS_KEY_ARN_PATTERN.test(arn.trim()) ? undefined : FIELD_ERRORS.kmsKeyArnFormat;
 };
 
-export const databaseIdError = (databaseId: string): string | undefined => {
-    if (!databaseId.trim()) return FIELD_ERRORS.databaseIdMissing();
-    return DATABASE_ID_PATTERN.test(databaseId.trim()) ? undefined : FIELD_ERRORS.databaseIdFormat;
+/**
+ * Which fallback database rules of the API a form applies. `register`: a new registration has no
+ * database yet, so its fallback is the base name of a new one (at most FALLBACK_NEW_DATABASE_BASE_MAX
+ * characters). `fallbackHidden`: the API did not name the registration's fallback database to this role
+ * (`defaultSyncDatabaseId` null), so an edit may leave the field empty and the stored one stays.
+ */
+export interface FallbackDatabaseRules {
+    register?: boolean;
+    fallbackHidden?: boolean;
+}
+
+export const databaseIdError = (
+    databaseId: string,
+    rules: FallbackDatabaseRules = {}
+): string | undefined => {
+    const id = databaseId.trim();
+    if (!id) return rules.fallbackHidden ? undefined : FIELD_ERRORS.databaseIdMissing();
+    if (!DATABASE_ID_PATTERN.test(id)) return FIELD_ERRORS.databaseIdFormat;
+    if (rules.register && id.length > FALLBACK_NEW_DATABASE_BASE_MAX) {
+        return FIELD_ERRORS.fallbackNewNameTooLong();
+    }
+    return undefined;
 };
 
-export const descriptionError = (description: string): string | undefined =>
-    description.trim().length > MAX_DESCRIPTION_LENGTH
-        ? FIELD_ERRORS.descriptionTooLong
-        : undefined;
+// The characters the API refuses in a description (backend models/buckets.py): C0, DEL and C1.
+// eslint-disable-next-line no-control-regex
+const DESCRIPTION_CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
+
+export const descriptionError = (description: string): string | undefined => {
+    const text = description.trim();
+    if (text.length > MAX_DESCRIPTION_LENGTH) return FIELD_ERRORS.descriptionTooLong;
+    if (DESCRIPTION_CONTROL_CHARACTERS.test(text)) return FIELD_ERRORS.descriptionControlCharacters;
+    return undefined;
+};
 
 /** A check's name as the report shows it; an id the page does not know is shown as it is. */
 export const checkLabel = (check: string): string => CHECK_LABELS[check] ?? check;
@@ -775,8 +801,11 @@ export const EMPTY_SETTINGS: BucketSettings = {
 };
 
 /** The first inline error of the settings, or undefined when the form may be sent. */
-export const settingsError = (settings: BucketSettings): string | undefined =>
-    databaseIdError(settings.defaultSyncDatabaseId) ||
+export const settingsError = (
+    settings: BucketSettings,
+    rules: FallbackDatabaseRules = {}
+): string | undefined =>
+    databaseIdError(settings.defaultSyncDatabaseId, rules) ||
     kmsKeyArnError(settings.bucketKmsKeyArn) ||
     descriptionError(settings.description);
 
@@ -878,7 +907,7 @@ export const detailsError = (
     bucketNameError(details.bucketName) ||
     prefixError(details.baseAssetsPrefix) ||
     regionError(details.bucketRegion, regions) ||
-    settingsError(details.settings);
+    settingsError(details.settings, { register: true });
 
 /** How many fields of the details step have an inline error (the wizard's summary after Next). */
 export const detailsErrorCount = (
@@ -889,7 +918,7 @@ export const detailsErrorCount = (
         bucketNameError(details.bucketName),
         prefixError(details.baseAssetsPrefix),
         regionError(details.bucketRegion, regions),
-        databaseIdError(details.settings.defaultSyncDatabaseId),
+        databaseIdError(details.settings.defaultSyncDatabaseId, { register: true }),
         kmsKeyArnError(details.settings.bucketKmsKeyArn),
         descriptionError(details.settings.description),
     ].filter(Boolean).length;
