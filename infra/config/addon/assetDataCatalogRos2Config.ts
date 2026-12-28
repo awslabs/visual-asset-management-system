@@ -205,6 +205,20 @@ export function assetDataCatalogRos2FeatureSwitches(config: Config): ADDON_APP_F
     );
 }
 
+/**
+ * The environment of the camera extractor's Batch job: the `ros2.cameraExtraction` caps under the names
+ * `catalogCameraEntry.py` reads. The job definition that carries them is built by the isolated batch compute.
+ */
+export function assetDataCatalogRos2CameraEnvironment(config: Config): Record<string, string> {
+    const camera = config.app.addons.useAssetDataCatalog.ros2.cameraExtraction;
+    return {
+        CATALOG_CAMERA_MAX_FRAMES: String(camera.maxFramesPerRun),
+        CATALOG_CAMERA_MAX_PIXELS: String(camera.maxPixelsPerFrame),
+        CATALOG_CAMERA_MAX_BYTES: String(camera.maxBytesPerRun),
+        CATALOG_CAMERA_MAX_SECONDS: String(camera.maxSecondsPerRun),
+    };
+}
+
 function fail(message: string): never {
     throw new Error(`Configuration Error: ${message}`);
 }
