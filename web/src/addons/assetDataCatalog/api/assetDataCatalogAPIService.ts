@@ -364,3 +364,45 @@ export const promoteRos2Job = (
             retryOnThrottle: false,
         })
     );
+
+/** The most `listFiles` pages one bag listing reads before it stops and says the list is cut. */
+export const BAG_LISTING_PAGE_LIMIT = 10;
+const BAG_SUFFIXES = [".mcap", ".db3", ".db3.zstd"];
+
+/**
+ * The asset's bag files (`.mcap`, `.db3`, `.db3.zstd`), as the core file list route returns them (`relativePath`,
+ * starting with `/`), outside `catalog/`. It reads at most `BAG_LISTING_PAGE_LIMIT` pages; `truncated` says it
+ * stopped early. A choice list for the start form only: the start route resolves and checks the path itself.
+ */
+export const listAssetBagFiles = (
+    databaseId: string,
+    assetId: string
+): Promise<DataCatalogResult<{ paths: string[]; truncated: boolean }>> =>
+    call(async () => {
+        const paths: string[] = [];
+        let token: string | undefined;
+        for (let page = 0; page < BAG_LISTING_PAGE_LIMIT; page += 1) {
+            const parameters: Record<string, string> = { basic: "true" };
+            if (token) parameters.startingToken = token;
+            const response: any = await apiClient.get(
+                `database/${databaseId}/assets/${assetId}/listFiles`,
+                { queryStringParameters: parameters }
+            );
+            const items: any[] = response?.items ?? response?.message?.Items ?? [];
+            for (const item of items) {
+                const path = item?.relativePath;
+                if (
+                    typeof path === "string" &&
+                    !item?.isFolder &&
+                    path.startsWith("/") &&
+                    !path.toLowerCase().startsWith("/catalog/") &&
+                    BAG_SUFFIXES.some((suffix) => path.toLowerCase().endsWith(suffix))
+                ) {
+                    paths.push(path);
+                }
+            }
+            token = response?.NextToken ?? response?.message?.NextToken ?? undefined;
+            if (!token) return { paths: paths.sort(), truncated: false };
+        }
+        return { paths: paths.sort(), truncated: true };
+    });

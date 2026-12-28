@@ -12,6 +12,7 @@ import { appCache } from "../../services/appCache";
 import {
     cancelRos2Job,
     getRos2Job,
+    listAssetBagFiles,
     listRos2Jobs,
     promoteRos2Job,
     startRos2Job,
@@ -24,7 +25,12 @@ import {
     ROS2_START_OUTCOME_UNKNOWN_MESSAGE,
 } from "./constants";
 import Ros2JobsPanel, {
+    CATALOG_BAG_HINT,
+    EMPTY_SEGMENT_HINT,
+    MERGE_COUNT_HINT,
     NOT_A_BAG_HINT,
+    NOT_YOUR_JOB_TEXT,
+    bagPathOf,
     formatBytes,
     reportValueText,
     startBodyOf,
@@ -32,6 +38,7 @@ import Ros2JobsPanel, {
 
 jest.mock("./api/assetDataCatalogAPIService", () => ({
     listRos2Jobs: jest.fn(),
+    listAssetBagFiles: jest.fn(),
     getRos2Job: jest.fn(),
     startRos2Job: jest.fn(),
     cancelRos2Job: jest.fn(),
@@ -51,6 +58,7 @@ const mockStart = startRos2Job as jest.Mock;
 const mockCancel = cancelRos2Job as jest.Mock;
 const mockPromote = promoteRos2Job as jest.Mock;
 const mockRoutes = useAllowedRoutes as jest.Mock;
+const mockBags = listAssetBagFiles as jest.Mock;
 
 const job = (over: Record<string, unknown> = {}) => ({
     jobId: "0123456789abcdef0123456789abcdef",
@@ -118,6 +126,8 @@ beforeEach(() => {
     ]);
     allow(ALL);
     mockList.mockResolvedValue([true, { jobs: [job()] }]);
+    // No bag listed: the form falls back to a typed path (the cases below that need choices set them).
+    mockBags.mockResolvedValue([true, { paths: [], truncated: false }]);
     mockGet.mockResolvedValue([
         true,
         { ...job(), outputs: [{ key: "images/0001.png", bytes: 10 }] },
@@ -132,13 +142,13 @@ describe("the start body", () => {
         topics: "/cam, ,/cam2",
         operation: "convert",
         segmentSeconds: "",
-        mergeWith: "",
+        mergeWith: [] as string[],
     };
 
     test("trims the bag and drops empty topics", () => {
         expect(startBodyOf(form)).toEqual({
             kind: "camera",
-            relativeFileKey: "bags/run1.mcap",
+            relativeFileKey: "/bags/run1.mcap",
             params: { topics: ["/cam", "/cam2"] },
         });
     });
@@ -149,6 +159,15 @@ describe("the start body", () => {
         expect(startBodyOf({ ...form, bag: "RUN.DB3.ZSTD" })).not.toBe(NOT_A_BAG_HINT);
     });
 
+    test("a typed path gains its leading slash; catalog/ and empty segments are refused", () => {
+        expect(bagPathOf("bags/run1.mcap")).toEqual({ path: "/bags/run1.mcap" });
+        expect(bagPathOf("/bags/run1.mcap")).toEqual({ path: "/bags/run1.mcap" });
+        expect(bagPathOf("/catalog/ros2/x/out.mcap")).toEqual({ error: CATALOG_BAG_HINT });
+        expect(bagPathOf("CATALOG/a.mcap")).toEqual({ error: CATALOG_BAG_HINT });
+        expect(bagPathOf("/a//b.mcap")).toEqual({ error: EMPTY_SEGMENT_HINT });
+        expect(bagPathOf("  ")).toEqual({ error: "Choose the bag." });
+    });
+
     test("a split needs whole seconds in range, a merge 1 to 15 bags", () => {
         const split = { ...form, kind: "conversion" as const, operation: "split", topics: "" };
         for (const bad of ["", "0", "1.5", "86401", "1e3x", "-1"]) {
@@ -156,19 +175,25 @@ describe("the start body", () => {
         }
         expect(startBodyOf({ ...split, segmentSeconds: "60" })).toEqual({
             kind: "conversion",
-            relativeFileKey: "bags/run1.mcap",
+            relativeFileKey: "/bags/run1.mcap",
             params: { operation: "split", segmentSeconds: 60 },
         });
         const merge = { ...form, kind: "conversion" as const, operation: "merge", topics: "" };
-        expect(typeof startBodyOf({ ...merge, mergeWith: "" })).toBe("string");
-        const sixteen = Array.from({ length: 16 }, (_, i) => `b${i}.mcap`).join(",");
-        expect(typeof startBodyOf({ ...merge, mergeWith: sixteen })).toBe("string");
-        expect(startBodyOf({ ...merge, mergeWith: "b.mcap, c.db3" })).toMatchObject({
-            params: {
-                operation: "merge",
-                mergeWith: [{ relativeFileKey: "b.mcap" }, { relativeFileKey: "c.db3" }],
-            },
-        });
+        expect(startBodyOf({ ...merge, mergeWith: [] })).toBe(MERGE_COUNT_HINT);
+        const sixteen = Array.from({ length: 16 }, (_, i) => `/b${i}.mcap`);
+        expect(startBodyOf({ ...merge, mergeWith: sixteen })).toBe(MERGE_COUNT_HINT);
+        expect(startBodyOf({ ...merge, mergeWith: ["/bags/run1.mcap"] })).toBe(
+            "A bag cannot be merged with itself."
+        );
+        expect(startBodyOf({ ...merge, mergeWith: ["/x.txt"] })).toBe(NOT_A_BAG_HINT);
+        expect(startBodyOf({ ...merge, mergeWith: ["b.mcap", "/c.db3", "/b.mcap"] })).toMatchObject(
+            {
+                params: {
+                    operation: "merge",
+                    mergeWith: [{ relativeFileKey: "/b.mcap" }, { relativeFileKey: "/c.db3" }],
+                },
+            }
+        );
     });
 });
 
@@ -327,7 +352,7 @@ describe("actions", () => {
         });
         expect(mockStart).toHaveBeenCalledWith("db1", "a1", {
             kind: "camera",
-            relativeFileKey: "bags/run2.mcap",
+            relativeFileKey: "/bags/run2.mcap",
         });
         expect(mockList).toHaveBeenCalledTimes(2);
         expect(mockNotify).toHaveBeenCalledWith("success", expect.any(String));
@@ -359,14 +384,69 @@ describe("actions", () => {
         expect(mockStart).not.toHaveBeenCalled();
     });
 
-    test("Cancel calls the cancel route", async () => {
+    test("Cancel asks first, and calls the cancel route only once confirmed", async () => {
         mockList.mockResolvedValue([true, { jobs: [job({ state: "running" })] }]);
         mockCancel.mockResolvedValue([true, job({ state: "cancelled" })]);
         await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Cancel job/));
+        expect(screen.getByText("Cancel this ROS 2 job?")).toBeInTheDocument();
+        fireEvent.click(screen.getByText("Keep running"));
+        expect(mockCancel).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByLabelText(/Cancel job/));
         await act(async () => {
-            fireEvent.click(screen.getByLabelText(/Cancel job/));
+            fireEvent.click(screen.getByText("Cancel job", { selector: "span" }));
         });
         expect(mockCancel).toHaveBeenCalledWith("db1", "a1", job().jobId);
+    });
+
+    test("a cancel the API answers 404 for a listed job says it is another user's job", async () => {
+        mockList.mockResolvedValue([true, { jobs: [job({ state: "running" })] }]);
+        mockCancel.mockResolvedValue([
+            false,
+            { status: 404, message: "Job not found", blocked: false },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Cancel job/));
+        await act(async () => {
+            fireEvent.click(screen.getByText("Cancel job", { selector: "span" }));
+        });
+        expect(mockNotify).toHaveBeenCalledWith("error", NOT_YOUR_JOB_TEXT, { duration: 0 });
+    });
+
+    test("the bag is chosen from the asset's bags when they can be listed", async () => {
+        mockBags.mockResolvedValue([
+            true,
+            { paths: ["/bags/a.mcap", "/bags/b.db3"], truncated: false },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByText("Start job"));
+        await flush();
+        expect(mockBags).toHaveBeenCalledWith("db1", "a1");
+        // A choice list, not a free-text field.
+        expect(screen.getByText("Choose a bag")).toBeInTheDocument();
+        expect(screen.queryByPlaceholderText("/bags/run1.mcap")).toBeNull();
+    });
+
+    test("a bag listing that fails falls back to a typed path", async () => {
+        mockBags.mockResolvedValue([false, { message: "denied", blocked: false, status: 403 }]);
+        await renderPanel();
+        fireEvent.click(screen.getByText("Start job"));
+        await flush();
+        expect(screen.getByPlaceholderText("/bags/run1.mcap")).toBeInTheDocument();
+    });
+
+    test("a typed path under catalog/ is refused in the form", async () => {
+        await renderPanel();
+        fireEvent.click(screen.getByText("Start job"));
+        await flush();
+        fireEvent.change(screen.getByLabelText("Bag"), {
+            target: { value: "/catalog/ros2/x/out.mcap" },
+        });
+        await act(async () => {
+            fireEvent.submit(document.querySelector("form")!);
+        });
+        expect(screen.getByText(CATALOG_BAG_HINT)).toBeInTheDocument();
+        expect(mockStart).not.toHaveBeenCalled();
     });
 
     test("opening a job reads it and pages its outputs", async () => {
@@ -440,6 +520,18 @@ describe("the copy dialog", () => {
             screen.getByText("Copied 2 files to bags/run1-ros2; 1 skipped.")
         ).toBeInTheDocument();
         expect(screen.getByText("blockedExtension")).toBeInTheDocument();
+    });
+
+    test("a copy the API answers 404 says the job is another user's", async () => {
+        mockPromote.mockResolvedValueOnce([
+            false,
+            { status: 404, message: "Job not found", blocked: false },
+        ]);
+        await openDialog();
+        await act(async () => {
+            fireEvent.click(screen.getByText("Copy"));
+        });
+        expect(screen.getByText(NOT_YOUR_JOB_TEXT)).toBeInTheDocument();
     });
 
     test("a refusal stops the walk and shows the API's sentence", async () => {

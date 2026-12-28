@@ -6,6 +6,7 @@
 import {
     cancelRos2Job,
     getRos2Job,
+    listAssetBagFiles,
     listRos2Jobs,
     promoteRos2Job,
     startRos2Job,
@@ -108,4 +109,36 @@ test("a refusal keeps the API's sentence and code", async () => {
     });
     expect(ok).toBe(false);
     expect(failure).toMatchObject({ status: 429, code: "ROS2_ACTIVE_JOB_LIMIT" });
+});
+
+test("the bag listing keeps bag files outside catalog/ and pages the core file list", async () => {
+    mockGet
+        .mockResolvedValueOnce({
+            items: [
+                { relativePath: "/bags/b.mcap", isFolder: false },
+                { relativePath: "/bags/", isFolder: true },
+                { relativePath: "/notes.txt", isFolder: false },
+                { relativePath: "/catalog/ros2/j/out.mcap", isFolder: false },
+            ],
+            NextToken: "t1",
+        })
+        .mockResolvedValueOnce({
+            items: [{ relativePath: "/a.DB3.zstd", isFolder: false }, { relativePath: 7 }],
+        });
+    const [ok, body] = await listAssetBagFiles("d", "a");
+    expect(ok).toBe(true);
+    expect(body).toEqual({ paths: ["/a.DB3.zstd", "/bags/b.mcap"], truncated: false });
+    expect(mockGet.mock.calls[0][0]).toBe("database/d/assets/a/listFiles");
+    expect(mockGet.mock.calls[1][1].queryStringParameters).toEqual({
+        basic: "true",
+        startingToken: "t1",
+    });
+});
+
+test("the bag listing stops after its page limit and says so", async () => {
+    mockGet.mockResolvedValue({ items: [], NextToken: "again" });
+    const [ok, body] = await listAssetBagFiles("d", "a");
+    expect(ok).toBe(true);
+    expect((body as any).truncated).toBe(true);
+    expect(mockGet).toHaveBeenCalledTimes(10);
 });

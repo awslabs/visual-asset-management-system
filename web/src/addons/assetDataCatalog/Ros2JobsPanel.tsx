@@ -14,6 +14,7 @@ import FormField from "@cloudscape-design/components/form-field";
 import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import Modal from "@cloudscape-design/components/modal";
+import Multiselect from "@cloudscape-design/components/multiselect";
 import Select, { type SelectProps } from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator, {
@@ -31,6 +32,7 @@ import { useToast } from "../../features/orchestration/components/ToastProvider"
 import {
     cancelRos2Job,
     getRos2Job,
+    listAssetBagFiles,
     listRos2Jobs,
     promoteRos2Job,
     startRos2Job,
@@ -82,6 +84,13 @@ const OPERATIONS: SelectProps.Option[] = [
 ];
 
 export const NOT_A_BAG_HINT = "A job reads an MCAP or ROS 2 bag: .mcap, .db3 or .db3.zstd.";
+export const CATALOG_BAG_HINT =
+    "A file under catalog/ is a job output or a catalog file. Choose a bag of the asset.";
+export const EMPTY_SEGMENT_HINT = "The path has an empty segment (//). Check the bag's path.";
+/** Shown for a cancel or a copy the API answers 404 for a job the list shows: the job is another user's. */
+export const NOT_YOUR_JOB_TEXT =
+    "Only the user who started this job, or a user who may also update this asset, can cancel it or copy its outputs.";
+export const MERGE_COUNT_HINT = "Choose 1 to 15 other bags of this asset to merge.";
 export const PROMOTE_STOPPED_TEXT =
     "The copy stopped after the most batches one run sends. Copy again to continue.";
 
@@ -134,7 +143,8 @@ interface StartForm {
     topics: string;
     operation: string;
     segmentSeconds: string;
-    mergeWith: string;
+    /** The other bags of a merge, as paths in the asset. */
+    mergeWith: string[];
 }
 
 const EMPTY_FORM: StartForm = {
@@ -143,15 +153,29 @@ const EMPTY_FORM: StartForm = {
     topics: "",
     operation: "convert",
     segmentSeconds: "",
-    mergeWith: "",
+    mergeWith: [],
 };
+
+/**
+ * A bag path as the API takes it: one leading "/" (a typed path without it gets one), or the sentence that says
+ * what is wrong. The API resolves the path and refuses one that is not a file of the asset.
+ */
+export function bagPathOf(raw: string): { path: string } | { error: string } {
+    const trimmed = raw.trim();
+    if (!trimmed) return { error: "Choose the bag." };
+    const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    if (path.includes("//")) return { error: EMPTY_SEGMENT_HINT };
+    if (path.toLowerCase().startsWith("/catalog/")) return { error: CATALOG_BAG_HINT };
+    if (!isRos2BagPath(path)) return { error: NOT_A_BAG_HINT };
+    return { path };
+}
 
 /** The start request body of the form, or the sentence that says what to fix. */
 export function startBodyOf(form: StartForm): Ros2JobStartBody | string {
     if (!form.kind) return "Choose a kind of job.";
-    const bag = form.bag.trim();
-    if (!bag) return "Enter the bag's path in the asset.";
-    if (!isRos2BagPath(bag)) return NOT_A_BAG_HINT;
+    const checked = bagPathOf(form.bag);
+    if ("error" in checked) return checked.error;
+    const bag = checked.path;
     const params: Record<string, unknown> = {};
     const topics = splitList(form.topics);
     if (topics.length > 0) params.topics = topics;
@@ -165,10 +189,14 @@ export function startBodyOf(form: StartForm): Ros2JobStartBody | string {
             params.segmentSeconds = seconds;
         }
         if (form.operation === "merge") {
-            const others = splitList(form.mergeWith);
-            if (others.length < 1 || others.length > 15) {
-                return "Enter 1 to 15 other bags of this asset to merge, separated by commas.";
+            const others: string[] = [];
+            for (const raw of form.mergeWith) {
+                const other = bagPathOf(raw);
+                if ("error" in other) return other.error;
+                if (other.path === bag) return "A bag cannot be merged with itself.";
+                if (!others.includes(other.path)) others.push(other.path);
             }
+            if (others.length < 1 || others.length > 15) return MERGE_COUNT_HINT;
             params.mergeWith = others.map((relativeFileKey) => ({ relativeFileKey }));
         }
     }
@@ -207,6 +235,13 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
     const [selectedFailure, setSelectedFailure] = useState<DataCatalogApiFailure | null>(null);
     const [moreOutputs, setMoreOutputs] = useState(false);
     const [cancelling, setCancelling] = useState<string | null>(null);
+    const [confirmCancel, setConfirmCancel] = useState<Ros2Job | null>(null);
+    // With a listing that stopped early, the user may type a path the list does not hold.
+    const [typedBag, setTypedBag] = useState(false);
+    // The asset's bags for the start form: null until read; a failed read falls back to a typed path.
+    const [bagChoices, setBagChoices] = useState<string[] | null>(null);
+    const [bagChoicesTruncated, setBagChoicesTruncated] = useState(false);
+    const [bagChoicesFailed, setBagChoicesFailed] = useState(false);
 
     const [promoteJob, setPromoteJob] = useState<Ros2Job | null>(null);
     const [destination, setDestination] = useState("");
@@ -295,6 +330,24 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
         return () => clearInterval(timer);
     }, [isActive, anyActive, pollRun, readList, readJob, selectedId, selectedActive]);
 
+    // The bag choices are read once, when the start form first opens.
+    useEffect(() => {
+        if (!formOpen || bagChoices !== null || bagChoicesFailed) return;
+        let cancelled = false;
+        listAssetBagFiles(databaseId, assetId).then(([ok, body]) => {
+            if (cancelled || !mounted.current) return;
+            if (ok) {
+                setBagChoices(body.paths);
+                setBagChoicesTruncated(body.truncated);
+            } else {
+                setBagChoicesFailed(true);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [formOpen, bagChoices, bagChoicesFailed, databaseId, assetId]);
+
     const onRefresh = async () => {
         await readList();
         if (selectedId) await readJob(selectedId);
@@ -327,12 +380,16 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
     };
 
     const onCancel = async (job: Ros2Job) => {
+        setConfirmCancel(null);
         setCancelling(job.jobId);
         const [ok, answer] = await cancelRos2Job(databaseId, assetId, job.jobId);
         if (!mounted.current) return;
         setCancelling(null);
         if (ok) notify("success", "The job was cancelled.");
-        else notify("error", answer.message, { duration: 0 });
+        else
+            notify("error", answer.status === 404 ? NOT_YOUR_JOB_TEXT : answer.message, {
+                duration: 0,
+            });
         await readList();
         if (selectedId === job.jobId) await readJob(job.jobId);
     };
@@ -369,7 +426,11 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
             );
             if (!mounted.current) return;
             if (!ok) {
-                setPromoteError(failureText(answer, ROS2_PROMOTE_OUTCOME_UNKNOWN_MESSAGE));
+                setPromoteError(
+                    answer.status === 404
+                        ? NOT_YOUR_JOB_TEXT
+                        : failureText(answer, ROS2_PROMOTE_OUTCOME_UNKNOWN_MESSAGE)
+                );
                 setPromoting(false);
                 return;
             }
@@ -426,6 +487,11 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
             ROS2_PROMOTE_DENIED_MESSAGE
         ) ?? (bucketDisconnected ? BUCKET_DISCONNECTED_REASON : undefined);
 
+    const bagOptions: SelectProps.Option[] = (bagChoices ?? []).map((path) => ({
+        value: path,
+        label: path,
+    }));
+
     const kindOptions: SelectProps.Option[] = ROS2_JOB_KINDS.filter((k) =>
         kinds.includes(k.kind)
     ).map((k) => ({ value: k.kind, label: k.label, description: k.description }));
@@ -480,13 +546,49 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                         </FormField>
                         <FormField
                             label="Bag"
-                            description={`The bag's path in this ${Synonyms.asset}, for example bags/run1.mcap.`}
+                            description={
+                                bagOptions.length > 0
+                                    ? `A bag of this ${Synonyms.asset} (.mcap, .db3 or .db3.zstd).${
+                                          bagChoicesTruncated
+                                              ? " The list stops at the first files; type a path below if yours is not listed."
+                                              : ""
+                                      }`
+                                    : `The bag's path in this ${Synonyms.asset}, for example /bags/run1.mcap.`
+                            }
                         >
-                            <Input
-                                value={form.bag}
-                                onChange={({ detail }) => setForm({ ...form, bag: detail.value })}
-                                ariaLabel="Bag"
-                            />
+                            {bagOptions.length > 0 && !typedBag ? (
+                                <Select
+                                    selectedOption={
+                                        bagOptions.find((o) => o.value === form.bag) ?? null
+                                    }
+                                    onChange={({ detail }) =>
+                                        setForm({ ...form, bag: detail.selectedOption.value ?? "" })
+                                    }
+                                    options={bagOptions}
+                                    filteringType="auto"
+                                    placeholder="Choose a bag"
+                                    statusType={bagChoices === null ? "loading" : "finished"}
+                                    ariaLabel="Bag"
+                                />
+                            ) : (
+                                <Input
+                                    value={form.bag}
+                                    onChange={({ detail }) =>
+                                        setForm({ ...form, bag: detail.value })
+                                    }
+                                    placeholder="/bags/run1.mcap"
+                                    ariaLabel="Bag"
+                                />
+                            )}
+                            {bagOptions.length > 0 && bagChoicesTruncated && (
+                                <Button
+                                    formAction="none"
+                                    variant="inline-link"
+                                    onClick={() => setTypedBag((typed) => !typed)}
+                                >
+                                    {typedBag ? "Choose from the list" : "Type a path"}
+                                </Button>
+                            )}
                         </FormField>
                         <FormField
                             label={
@@ -536,15 +638,39 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                         {form.kind === "conversion" && form.operation === "merge" && (
                             <FormField
                                 label="Bags to merge"
-                                description={`Other bags of this ${Synonyms.asset}, separated by commas (1 to 15).`}
+                                description={
+                                    bagOptions.length > 0
+                                        ? `1 to 15 other bags of this ${Synonyms.asset}.`
+                                        : `Other bags of this ${Synonyms.asset}, separated by commas (1 to 15).`
+                                }
                             >
-                                <Input
-                                    value={form.mergeWith}
-                                    onChange={({ detail }) =>
-                                        setForm({ ...form, mergeWith: detail.value })
-                                    }
-                                    ariaLabel="Bags to merge"
-                                />
+                                {bagOptions.length > 0 && !typedBag ? (
+                                    <Multiselect
+                                        selectedOptions={bagOptions.filter((o) =>
+                                            form.mergeWith.includes(o.value ?? "")
+                                        )}
+                                        onChange={({ detail }) =>
+                                            setForm({
+                                                ...form,
+                                                mergeWith: detail.selectedOptions
+                                                    .map((o) => o.value ?? "")
+                                                    .filter((v) => v),
+                                            })
+                                        }
+                                        options={bagOptions.filter((o) => o.value !== form.bag)}
+                                        filteringType="auto"
+                                        placeholder="Choose bags"
+                                        ariaLabel="Bags to merge"
+                                    />
+                                ) : (
+                                    <Input
+                                        value={form.mergeWith.join(", ")}
+                                        onChange={({ detail }) =>
+                                            setForm({ ...form, mergeWith: splitList(detail.value) })
+                                        }
+                                        ariaLabel="Bags to merge"
+                                    />
+                                )}
                             </FormField>
                         )}
                     </SpaceBetween>
@@ -748,7 +874,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                         disabled={cancelReason !== undefined}
                                         disabledReason={cancelReason}
                                         loading={cancelling === job.jobId}
-                                        onClick={() => onCancel(job)}
+                                        onClick={() => setConfirmCancel(job)}
                                     >
                                         Cancel
                                     </Button>
@@ -780,6 +906,29 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                 }
             />
             {report}
+            <Modal
+                visible={confirmCancel !== null}
+                onDismiss={() => setConfirmCancel(null)}
+                header="Cancel this ROS 2 job?"
+                footer={
+                    <Box float="right">
+                        <SpaceBetween direction="horizontal" size="xs">
+                            <Button variant="link" onClick={() => setConfirmCancel(null)}>
+                                Keep running
+                            </Button>
+                            <Button
+                                variant="primary"
+                                onClick={() => confirmCancel && onCancel(confirmCancel)}
+                            >
+                                Cancel job
+                            </Button>
+                        </SpaceBetween>
+                    </Box>
+                }
+            >
+                {confirmCancel &&
+                    `The job on ${confirmCancel.relativeFileKey} stops. What it wrote so far stays in its folder and cannot be copied into the ${Synonyms.asset}.`}
+            </Modal>
             <Modal
                 visible={promoteJob !== null}
                 onDismiss={() => {

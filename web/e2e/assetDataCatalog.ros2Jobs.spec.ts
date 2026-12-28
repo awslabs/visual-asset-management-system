@@ -130,7 +130,8 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         const start = page.getByRole("button", { name: "Start job" });
         await expect(start).toBeEnabled({ timeout: 30_000 });
         await start.click();
-        await page.getByLabel("Bag").fill(`e2e-missing-${uniqueSuffix()}/none.mcap`);
+        // The scratch asset holds no bag, so the form takes a typed path.
+        await page.getByLabel("Bag").fill(`/e2e-missing-${uniqueSuffix()}/none.mcap`);
         const reply = page.waitForResponse(
             (r) => r.request().method() === "POST" && /\/ros2-jobs$/.test(new URL(r.url()).pathname)
         );
@@ -213,7 +214,9 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         await page.getByRole("button", { name: "Start job" }).click();
         await page.getByLabel("Kind").click();
         await page.getByText(KIND_LABELS[kind!], { exact: true }).click();
-        await page.getByLabel("Bag").fill(bagKey);
+        // The asset holds the bag, so the form offers it as a choice from the asset's files.
+        await page.getByText("Choose a bag", { exact: true }).click();
+        await page.getByText(`/${bagKey}`, { exact: true }).click();
         await page
             .getByTestId("data-catalog-view-ros2-jobs")
             .getByRole("button", { name: "Start job" })
