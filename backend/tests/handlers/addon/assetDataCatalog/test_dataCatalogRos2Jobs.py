@@ -76,6 +76,7 @@ def _client_error(code):
 class FakeEnforcer:
     def __init__(self):
         self.tier1, self.tier2 = True, True
+        self.denied_actions = set()
         self.calls = []
 
     def enforceAPI(self, event):
@@ -83,7 +84,7 @@ class FakeEnforcer:
 
     def enforce(self, obj, act):
         self.calls.append((obj.get("assetId"), act))
-        return self.tier2
+        return self.tier2 and act not in self.denied_actions
 
 
 class FakeS3:
@@ -385,7 +386,7 @@ def test_a_submission_failure_marks_the_job_failed_and_answers_503_without_raw_t
     world.batch.fail_submit = True
     response = run(start_event({"kind": "camera", "relativeFileKey": BAG}))
     assert response["statusCode"] == 503 and "vams-assets" not in response["body"]
-    rows = world.catalog.scan()["Items"]
+    rows = [r for r in world.catalog.scan()["Items"] if r["recordKey"].startswith(jobs.JOB_RECORD_PREFIX)]
     assert len(rows) == 1 and rows[0]["state"] == "failed" and rows[0]["reason"] == "submitFailed"
 
 
@@ -589,3 +590,148 @@ def test_the_api_caps_match_the_jobs_cap_environment():
             job_caps = ast.literal_eval(node.value)
     for kind, caps in models.ROS2_KIND_CAPS.items():
         assert caps == job_caps[kind]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Fix round 2: the active-job slots (R6 b), creator binding (R6 a), copy destinations (R5)
+# --------------------------------------------------------------------------------------------------------------
+
+def _slots(world):
+    return sorted((item["recordKey"], item["jobId"]) for item in world.catalog.scan()["Items"]
+                  if item["recordKey"].startswith(jobs.SLOT_RECORD_PREFIX))
+
+
+def _job_rows(world):
+    return [item for item in world.catalog.scan()["Items"] if item["recordKey"].startswith(jobs.JOB_RECORD_PREFIX)]
+
+
+def test_a_start_refused_for_the_limit_leaves_no_job_row_and_takes_no_slot(world):
+    world.asset()
+    held = [started(world)["jobId"] for _ in range(jobs.MAX_ACTIVE_JOBS_PER_ASSET)]
+    response = run(start_event({"kind": "camera", "relativeFileKey": BAG}))
+    assert response["statusCode"] == 429 and _body(response)["code"] == "ROS2_ACTIVE_JOB_LIMIT"
+    assert sorted(job for _, job in _slots(world)) == sorted(held)
+    assert len(_job_rows(world)) == jobs.MAX_ACTIVE_JOBS_PER_ASSET
+    assert len(world.batch.submitted) == jobs.MAX_ACTIVE_JOBS_PER_ASSET
+
+
+def test_a_slot_whose_job_ended_is_taken_over(world):
+    world.asset()
+    held = [started(world)["jobId"] for _ in range(jobs.MAX_ACTIVE_JOBS_PER_ASSET)]
+    world.finish(held[1])  # ended in Batch; nobody has read it yet
+    new = started(world)["jobId"]
+    slots = dict(_slots(world))
+    assert new in slots.values() and held[1] not in slots.values()
+    assert len(slots) == jobs.MAX_ACTIVE_JOBS_PER_ASSET
+    assert world.row(held[1])["state"] == "succeeded"  # the takeover reconciled it
+
+
+def test_a_cancelled_job_frees_its_slot_for_the_next_start(world):
+    world.asset()
+    held = [started(world)["jobId"] for _ in range(jobs.MAX_ACTIVE_JOBS_PER_ASSET)]
+    run(job_event("DELETE", held[0]))
+    assert started(world)["jobId"] in dict(_slots(world)).values()
+
+
+def test_concurrent_claims_never_exceed_the_limit(world):
+    """Another start takes the last free slot between this start's read and its write: the conditional write fails
+    and this start is refused, so the asset still holds four active jobs, not five."""
+    world.asset()
+    for _ in range(jobs.MAX_ACTIVE_JOBS_PER_ASSET - 1):
+        started(world)
+    real_put = jobs._put_slot
+    raced = {"done": False}
+
+    def racing_put(key, job_id, held_by):
+        if not raced["done"] and held_by is None and key["recordKey"].endswith("#3"):
+            raced["done"] = True
+            other = "e" * 32
+            world.catalog.put_item(Item={**jobs._job_key(D, A, other), "databaseId": D, "assetId": A, "jobId": other,
+                                         "state": "running", "batchJobId": "batch-x"})
+            world.batch.status["batch-x"] = "RUNNING"
+            world.catalog.put_item(Item={**key, "jobId": other})
+        return real_put(key, job_id, held_by)
+
+    with patch.object(jobs, "_put_slot", side_effect=racing_put):
+        response = run(start_event({"kind": "camera", "relativeFileKey": BAG}))
+    assert response["statusCode"] == 429
+    assert len(_slots(world)) == jobs.MAX_ACTIVE_JOBS_PER_ASSET
+    active = [r for r in _job_rows(world) if r["state"] in models.ACTIVE_STATES]
+    assert len(active) == jobs.MAX_ACTIVE_JOBS_PER_ASSET
+
+
+def test_five_direct_claims_take_four_slots(world):
+    world.asset()
+    ids = [f"{i:032x}" for i in range(5)]
+    for job_id in ids:
+        world.catalog.put_item(Item={**jobs._job_key(D, A, job_id), "databaseId": D, "assetId": A, "jobId": job_id,
+                                     "state": "submitted"})
+    taken = [jobs.claim_active_slot(D, A, job_id) for job_id in ids]
+    assert taken == [True, True, True, True, False]
+
+
+OTHER = {"tokens": ["u2"], "roles": ["r"], "username": "u2"}
+
+
+def _as_other():
+    return patch.object(jobs, "request_to_claims", return_value=OTHER)
+
+
+def test_another_user_without_update_permission_cannot_cancel_or_promote_and_sees_a_404(world):
+    world.asset()
+    job = started(world)
+    missing = _body(run(job_event("DELETE", "f" * 32)))
+    world.enforcer.denied_actions = {"PUT"}
+    with _as_other():
+        cancel = run(job_event("DELETE", job["jobId"]))
+        assert cancel["statusCode"] == 404 and _body(cancel) == missing
+        assert world.batch.terminated == []
+    world.finish(job["jobId"])
+    with _as_other():
+        promote = run(promote_event(job["jobId"]))
+        assert promote["statusCode"] == 404 and _body(promote)["message"] == missing["message"]
+        # Reading the job stays open to anyone who may read the asset.
+        assert run(job_event("GET", job["jobId"]))["statusCode"] == 200
+    assert world.s3.copies == []
+
+
+def test_the_creator_or_a_caller_with_update_permission_may_cancel_and_promote(world):
+    world.asset()
+    world.enforcer.denied_actions = {"PUT"}
+    mine = started(world)
+    assert run(job_event("DELETE", mine["jobId"]))["statusCode"] == 200  # the creator, without PUT
+    theirs = started(world)
+    world.enforcer.denied_actions = set()
+    with _as_other():
+        assert run(job_event("DELETE", theirs["jobId"]))["statusCode"] == 200
+        assert (A, "PUT") in world.enforcer.calls
+    done = started(world)
+    world.finish(done["jobId"])
+    with _as_other():
+        assert run(promote_event(done["jobId"], {"destinationFolder": "/o/"}))["statusCode"] == 200
+
+
+@pytest.mark.parametrize("bag,folder", [("/run_root.mcap", None), (BAG, None), (BAG, "/x/"), (BAG, "/a/b/c/")])
+def test_every_copy_lands_under_the_asset_root_and_outside_catalog(world, bag, folder):
+    """The launcher role may write anywhere under a registration's base prefix; the handler is the containment, so
+    every CopyObject destination must start at the asset's own root and never fall under its catalog/ folder."""
+    world.asset()
+    world.s3.put(f"{A}{bag}", b"bag", "v1")
+    job = started(world, {"kind": "camera", "relativeFileKey": bag})
+    row = world.row(job["jobId"])
+    prefix = row["outputPrefix"]
+    names = ["ok.png", "/abs.png", "a//b.png", "deep/x.png", "%2e%2e/y.png"]
+    for name in names:
+        world.s3.put(prefix + name, b"png", "v1", "image/png")
+    result = {"status": "succeeded", "outputs": [{"key": prefix + name, "bytes": 3} for name in names]}
+    world.aux.put_object(Bucket=AUX, Key=row["resultKey"], Body=json.dumps(result).encode())
+    world.batch.status[row["batchJobId"]] = "SUCCEEDED"
+    body = _body(run(promote_event(job["jobId"], {"destinationFolder": folder} if folder else {})))
+    assert world.s3.copies, body
+    for copy in world.s3.copies:
+        assert copy["Key"].startswith(f"{A}/"), copy["Key"]
+        relative = copy["Key"][len(A):]
+        assert not relative.lower().startswith("/catalog/"), copy["Key"]
+        assert "//" not in relative and "/../" not in relative, copy["Key"]
+    assert {s["key"]: s["reason"] for s in body["skipped"]}.get("/abs.png") == "destinationInvalid"
+    assert {s["key"]: s["reason"] for s in body["skipped"]}.get("a//b.png") == "destinationInvalid"

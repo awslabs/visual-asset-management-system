@@ -1475,7 +1475,7 @@ For a `files`-mode query. The body is optional: `{"startingToken": "<token>", "p
 
 The five routes below run the ROS 2 processing jobs of an asset's bags on the add-on's isolated batch compute. They are deployed only while at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`); the web app and the CLI see the `ASSET_DATA_CATALOG_ROS2_JOBS` feature switch then. Each route checks API-tier access, then `GET` (list, read) or `POST` (start, cancel, promote) on the asset, then the Data Catalog capability. A job id of another asset answers `404` like a missing one.
 
-A job reads one version of a bag and writes only under the asset's `catalog/ros2/<jobId>/` folder; the bag is never changed. Its state is `submitted`, `running`, `succeeded`, `capped` (a cap ended it; what it wrote is kept), `failed` or `cancelled`. An active job is brought up to date from AWS Batch whenever it is read. A job record is kept for 30 days after it ends.
+A job reads one version of a bag and writes only under the asset's `catalog/ros2/<jobId>/` folder; the bag is never changed. Its state is `submitted`, `running`, `succeeded`, `capped` (a cap ended it; what it wrote is kept), `failed` or `cancelled`. An active job is brought up to date from AWS Batch whenever it is read. A job record is kept for 30 days after it ends. Any role that may read the asset lists and reads its jobs. Only the user who started a job, or a caller who also holds update (`PUT`) permission on the asset, may cancel or promote it; anyone else gets the same `404` as for a job that does not exist.
 
 #### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs
 
@@ -1500,7 +1500,7 @@ The job, with `reason` (a code), `stats`, `outputCount`, `outputBytes` and one p
 
 #### DELETE /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}
 
-Cancels an active job (`409` once it has ended). Its files stay in its output folder and cannot be promoted.
+Cancels an active job (`409` once it has ended). Its files stay in its output folder and cannot be promoted. Only the job's creator, or a caller with update permission on the asset, may cancel it (`404` otherwise).
 
 #### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote
 
@@ -1508,7 +1508,7 @@ Cancels an active job (`409` once it has ended). Its files stay in its output fo
 { "destinationFolder": "/recordings/run_0-split/" }
 ```
 
-Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<first 8 characters of the job id>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `catalog/`.
+Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<first 8 characters of the job id>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `catalog/` and cannot be the asset root. Only the job's creator, or a caller with update permission on the asset, may promote it (`404` otherwise).
 
 ### Read-only roles
 

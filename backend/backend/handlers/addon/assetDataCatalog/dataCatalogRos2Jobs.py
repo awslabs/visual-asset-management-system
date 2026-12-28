@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
-from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -77,6 +77,8 @@ from models.addon.assetDataCatalog import (
 )
 from models.addon.assetDataCatalogRos2 import (
     ACTIVE_STATES,
+    ERROR_CODE_ROS2_ACTIVE_JOB_LIMIT,
+    ERROR_CODE_ROS2_KIND_NOT_ENABLED,
     MESSAGE_CAP_ABOVE_DEPLOYMENT,
     MESSAGE_DESTINATION_EXISTS,
     MESSAGE_DESTINATION_INVALID,
@@ -125,6 +127,11 @@ from .dataCatalogState import asset_bucket_details, catalog_state_key, catalog_s
 logger = safeLogger(service_name="AssetDataCatalogRos2Jobs")
 
 JOB_RECORD_PREFIX = "ROS2JOB#"
+# One row per active-job slot of an asset (``ROS2SLOT#0`` to ``ROS2SLOT#3``), holding the id of the job that took
+# it. A start takes a slot with a conditional write, so concurrent starts cannot exceed the limit; a slot whose
+# job has ended is taken over (with a condition on the job id it held) instead of being released when the job
+# ends, so no path has to remember to free it.
+SLOT_RECORD_PREFIX = "ROS2SLOT#"
 # Jobs an asset may have active at once; the deployment-wide bound is the Batch queue's compute environment.
 MAX_ACTIVE_JOBS_PER_ASSET = 4
 # The rows a list reads (newest first after the read), and the active ones it reconciles per call.
@@ -404,18 +411,52 @@ def _resolve_file(event, s3, bucket: str, asset_root: str, nested, relative: str
     return key, resolved
 
 
-def _active_job_count(database_id: str, asset_id: str) -> int:
-    count, kwargs = 0, {"KeyConditionExpression": Key("databaseId:assetId").eq(partition_key(database_id, asset_id))
-                        & Key("recordKey").begins_with(JOB_RECORD_PREFIX),
-                        "FilterExpression": Attr("state").is_in(list(ACTIVE_STATES)),
-                        "ProjectionExpression": "recordKey", "ConsistentRead": True}
-    for _ in range(20):
-        page = catalog_state_table.query(**kwargs)
-        count += len(page.get("Items") or [])
-        if "LastEvaluatedKey" not in page:
-            break
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    return count
+def _slot_key(database_id: str, asset_id: str, index: int) -> Dict[str, str]:
+    return catalog_state_key(database_id, asset_id, f"{SLOT_RECORD_PREFIX}{index}")
+
+
+def _put_slot(key: Dict[str, str], job_id: str, held_by: Optional[str]) -> bool:
+    """Writes ``job_id`` into the slot when it is free (``held_by`` None) or still held by ``held_by``."""
+    if held_by is None:
+        condition: Dict[str, Any] = {"ConditionExpression": "attribute_not_exists(recordKey)"}
+    else:
+        condition = {"ConditionExpression": "jobId = :held", "ExpressionAttributeValues": {":held": held_by}}
+    try:
+        catalog_state_table.put_item(Item={**key, "jobId": job_id}, **condition)
+        return True
+    except ClientError as error:
+        if _is(error, "ConditionalCheckFailedException"):
+            return False
+        raise
+
+
+def claim_active_slot(database_id: str, asset_id: str, job_id: str) -> bool:
+    """Takes one of the asset's ``MAX_ACTIVE_JOBS_PER_ASSET`` slots for ``job_id`` (whose row already exists).
+
+    A free slot is taken first. When none is free, each slot's job is read (and reconciled with Batch), and a slot
+    whose job has ended, or whose job row is gone, is taken over under the condition that it still holds that job.
+    Every write is conditional, so two starts never take the same slot and the limit holds under concurrency."""
+    keys = [_slot_key(database_id, asset_id, index) for index in range(MAX_ACTIVE_JOBS_PER_ASSET)]
+    for key in keys:
+        if _put_slot(key, job_id, None):
+            return True
+    for key in keys:
+        slot = catalog_state_table.get_item(Key=key, ConsistentRead=True).get("Item")
+        if slot is None:
+            if _put_slot(key, job_id, None):
+                return True
+            continue
+        holder = slot.get("jobId")
+        if not isinstance(holder, str) or not JOB_ID.match(holder):
+            if _put_slot(key, job_id, holder if isinstance(holder, str) else ""):
+                return True
+            continue
+        row = catalog_state_table.get_item(Key=_job_key(database_id, asset_id, holder), ConsistentRead=True).get("Item")
+        if row is not None and row.get("state") in ACTIVE_STATES:
+            row = reconcile(row)
+        if (row is None or row.get("state") not in ACTIVE_STATES) and _put_slot(key, job_id, holder):
+            return True
+    return False
 
 
 def _job_tags() -> Dict[str, str]:
@@ -431,7 +472,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
     request = Ros2JobStartRequestModel.parse_obj(json.loads(event.get("body") or "{}"))
     deployment = deployment_caps(request.kind)
     if deployment is None:
-        return validation_error(body={"message": MESSAGE_KIND_NOT_ENABLED, "code": "ROS2_KIND_NOT_ENABLED"},
+        return validation_error(body={"message": MESSAGE_KIND_NOT_ENABLED, "code": ERROR_CODE_ROS2_KIND_NOT_ENABLED},
                                 event=event)
     caps = dict(request.caps or {})
     if any(value > deployment[name] for name, value in caps.items()):
@@ -453,10 +494,6 @@ def _start(event, claims_and_roles, database_id, asset_id):
                 return validation_error(body={"message": "A bag cannot be merged with itself."}, event=event)
             resolved.append({"key": other_key, "versionId": other_version})
         params["mergeWith"] = resolved
-    if _active_job_count(database_id, asset_id) >= MAX_ACTIVE_JOBS_PER_ASSET:
-        return general_error(status_code=429, body={"message": MESSAGE_TOO_MANY_ACTIVE,
-                                                    "code": "ROS2_ACTIVE_JOB_LIMIT"}, event=event)
-
     job_id = uuid.uuid4().hex
     now = _now()
     user = (claims_and_roles.get("tokens") or ["unknown"])[0]
@@ -480,9 +517,15 @@ def _start(event, claims_and_roles, database_id, asset_id):
         item["caps"] = caps
     if stored_params:
         item["params"] = json.loads(json.dumps(stored_params))
+    # The row first, then the slot: a slot always names a job whose row exists, so a slot is taken over only when
+    # that job has really ended. A start refused for the limit removes its row again.
+    catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
+    if not claim_active_slot(database_id, asset_id, job_id):
+        catalog_state_table.delete_item(Key=_job_key(database_id, asset_id, job_id))
+        return general_error(status_code=429, body={"message": MESSAGE_TOO_MANY_ACTIVE,
+                                                    "code": ERROR_CODE_ROS2_ACTIVE_JOB_LIMIT}, event=event)
     aux_s3.put_object(Bucket=aux_bucket, Key=request_key, Body=json.dumps(job_request).encode("utf-8"),
                       ContentType="application/json")
-    catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
     try:
         submitted = batch_client.submit_job(
             jobName=f"vams-ros2-{request.kind}-{job_id[:12]}", jobQueue=_env("ASSET_DATA_CATALOG_ROS2_JOB_QUEUE_ARN"),
@@ -586,9 +629,21 @@ def _get(event, claims_and_roles, database_id, asset_id, job_id):
     return success(body=body)
 
 
+def _job_for_change(event, claims_and_roles, asset_row, database_id, asset_id, job_id) -> Dict[str, Any]:
+    """The job a cancel or a promote acts on. Like a catalog query, a job is changed only by the user who started
+    it, or by a caller who also holds update (``PUT``) permission on the asset; anyone else gets the same 404 as
+    for a job that does not exist, before any Batch or S3 call."""
+    job = _get_job(event, database_id, asset_id, job_id)
+    user = (claims_and_roles.get("tokens") or [None])[0]
+    if job.get("createdBy") != user and not authorize_asset(asset_row, database_id, asset_id, "PUT",
+                                                            claims_and_roles):
+        raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_JOB_NOT_FOUND}, event=event))
+    return job
+
+
 def _cancel(event, claims_and_roles, database_id, asset_id, job_id):
-    _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
-    row = reconcile(_get_job(event, database_id, asset_id, job_id))
+    asset_row = _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
+    row = reconcile(_job_for_change(event, claims_and_roles, asset_row, database_id, asset_id, job_id))
     if row.get("state") not in ACTIVE_STATES:
         return general_error(status_code=409, body={"message": MESSAGE_NOT_CANCELLABLE}, event=event)
     if row.get("batchJobId"):
@@ -628,7 +683,7 @@ def _promote(event, claims_and_roles, database_id, asset_id, job_id):
         start = int(query.get("start", 0))
     except (TypeError, ValueError):
         return validation_error(body={"message": "start must be a whole number."}, event=event)
-    job = reconcile(_get_job(event, database_id, asset_id, job_id))
+    job = reconcile(_job_for_change(event, claims_and_roles, row, database_id, asset_id, job_id))
     if job.get("state") not in PROMOTABLE_STATES:
         return general_error(status_code=409, body={"message": MESSAGE_NOT_PROMOTABLE}, event=event)
     details, asset_root, s3 = _asset_location(event, row)
