@@ -42,9 +42,14 @@ const PREFERRED_TIME = [
 const MAX_DATABASES = 6;
 const MAX_ASSETS = 40;
 
+// The scan's subject, kept for the worker: the tests of a run share one subject and the scan's
+// status and schema reads are not repeated. The scan starts no query, so it takes no query slot.
+let plottable: PlottableTable | undefined;
+
 /** The first asset whose ready catalog holds a plottable table, in a bounded scan. */
 export async function findPlottableTable(page: Page): Promise<PlottableTable | null> {
-    return findTable(page, (columns) => {
+    if (plottable) return plottable;
+    const found = await findTable(page, (columns) => {
         const times = columns.filter(isTimeAxis);
         const time =
             PREFERRED_TIME.map((n) => times.find((c) => c.name === n)).find(Boolean) ??
@@ -53,6 +58,9 @@ export async function findPlottableTable(page: Page): Promise<PlottableTable | n
         const value = columns.find((c) => c.name !== time?.name && NUMERIC.test(c.type));
         return time && value ? { timeColumn: time.name, valueColumn: value.name } : null;
     });
+    // A miss is not kept: the next test looks again (the sign-in may not have been ready).
+    if (found) plottable = found;
+    return found;
 }
 
 type ColumnPick = (
@@ -161,14 +169,59 @@ export async function chooseRange(page: Page, label: string): Promise<void> {
 
 /** Plots and waits for the plot, the empty line or an error; returns which one came. */
 export async function plotAndWait(page: Page): Promise<"plotted" | "empty" | "failed"> {
+    for (let attempt = 0; ; attempt++) {
+        const outcome = await plotOnce(page);
+        if (outcome !== "failed" || attempt >= SLOT_WAITS_MS.length) return outcome;
+        if (!(await waitingForSlot(page))) return outcome;
+        // Both of this user's query slots are taken, usually by an earlier test's query that is
+        // still finishing on the server: wait, then Plot again.
+        await page.waitForTimeout(SLOT_WAITS_MS[attempt]);
+    }
+}
+
+/**
+ * The waits before Plot is selected again after "Too many concurrent queries" (the API's limit is
+ * two running queries per user): 5, 10, 20 and 30 seconds, about a minute in all.
+ */
+const SLOT_WAITS_MS = [5_000, 10_000, 20_000, 30_000];
+const CONCURRENCY_LIMIT_TEXT = /Too many concurrent queries/;
+
+function outcomes(page: Page) {
+    return {
+        plotted: page.getByTestId("timeseries-view"),
+        empty: page.getByText(/No buckets in this range/),
+        failed: page
+            .getByTestId("timeseries-query-error")
+            .or(page.getByTestId("timeseries-read-error")),
+    };
+}
+
+async function plotOnce(page: Page): Promise<"plotted" | "empty" | "failed"> {
     await page.getByRole("button", { name: "Plot" }).click();
-    const plotted = page.getByTestId("timeseries-view");
-    const empty = page.getByText(/No buckets in this range/);
-    const failed = page
-        .getByTestId("timeseries-query-error")
-        .or(page.getByTestId("timeseries-read-error"));
+    const { plotted, empty, failed } = outcomes(page);
     await expect(plotted.or(empty).or(failed).first()).toBeVisible({ timeout: 180_000 });
     if (await plotted.isVisible()) return "plotted";
     if (await empty.isVisible()) return "empty";
     return "failed";
+}
+
+/** True when the view's error says the user's concurrent-query limit is reached. */
+async function waitingForSlot(page: Page): Promise<boolean> {
+    const texts = await outcomes(page)
+        .failed.allTextContents()
+        .catch(() => [] as string[]);
+    return texts.some((text) => CONCURRENCY_LIMIT_TEXT.test(text));
+}
+
+/**
+ * After a zoom or pan: the new buckets, or the line that the zoomed window holds none (the data can
+ * lie on both sides of a gap). A throttled zoom keeps the last plot, so its caption also counts.
+ */
+export async function waitForZoomedPlot(page: Page): Promise<"plotted" | "emptyWindow"> {
+    const caption = page.getByTestId("timeseries-caption");
+    const emptyWindow = page.getByTestId("timeseries-zoom-empty");
+    // The last plot stays up while the zoom query runs; wait for the query and its read to end.
+    await expect(page.getByText("Reading the buckets")).toBeHidden({ timeout: 180_000 });
+    await expect(caption.or(emptyWindow).first()).toBeVisible({ timeout: 180_000 });
+    return (await emptyWindow.isVisible()) ? "emptyWindow" : "plotted";
 }

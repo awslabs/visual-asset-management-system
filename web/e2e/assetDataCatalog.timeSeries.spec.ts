@@ -14,6 +14,7 @@
  */
 
 import { expect, test, type Page } from "@playwright/test";
+import { plotAndWait } from "./support/dataCatalogFixtures";
 import { allowedApiRoutes, gotoFresh, pageAllowed, routeAllowed } from "./support/fixtures";
 
 const SCHEMA_ROUTE = "/addon/data-catalog/database/{databaseId}/schema";
@@ -100,14 +101,17 @@ test.describe("Data Catalog time series (database page)", () => {
             "The first logical table has no time column and numeric column"
         );
         await open.click();
-        await page.getByRole("button", { name: "Plot" }).click();
-
-        const plotted = page.getByTestId("timeseries-view");
-        const empty = page.getByText(/No buckets in this range/);
-        const failed = page.getByTestId("timeseries-query-error");
-        await expect(plotted.or(empty).or(failed).first()).toBeVisible({ timeout: 120_000 });
-        test.skip(await empty.isVisible(), "The table holds no rows in the last 24 hours");
-        test.skip(await failed.isVisible(), `The query failed: ${await failed.textContent()}`);
+        // Plot, and Plot again while both of this user's query slots are taken.
+        const outcome = await plotAndWait(page);
+        test.skip(outcome === "empty", "The table holds no rows in the last 24 hours");
+        test.skip(
+            outcome === "failed",
+            `The query failed: ${await page
+                .getByTestId("timeseries-query-error")
+                .or(page.getByTestId("timeseries-read-error"))
+                .first()
+                .textContent()}`
+        );
 
         // The summary and the caption name the same buckets and say UTC.
         await expect(page.getByTestId("timeseries-summary")).toContainText("UTC");

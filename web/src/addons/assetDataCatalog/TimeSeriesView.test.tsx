@@ -448,4 +448,141 @@ describe("TimeSeriesView", () => {
         await flush();
         expect(screen.getByText(/Some buckets were left out/)).toBeTruthy();
     });
+
+    test("Plot again hides the last plot's throttle message while the extent is read", async () => {
+        const view = renderView();
+        await plot(false);
+        // The hook passes through "starting" on every start, then the API says no.
+        mockState = { phase: "starting", warnings: [], canRetry: false };
+        mockHookCalls = 0;
+        view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
+        mockState = {
+            phase: "throttled",
+            error: "Too many concurrent queries. Retry in 5 s.",
+            warnings: [],
+            canRetry: false,
+        };
+        mockHookCalls = 0;
+        view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
+        expect(screen.getByTestId("timeseries-query-error").textContent).toMatch(
+            /Too many concurrent queries/
+        );
+        const range = createWrapper(document.body)
+            .findAllSelects()
+            .find((s) => s.findTrigger().getElement().textContent?.includes("Last 24 hours"))!;
+        range.openDropdown();
+        range.selectOptionByValue("data");
+        fireEvent.click(screen.getByRole("button", { name: "Plot" }));
+        await flush();
+        expect(mockExtentStart).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId("timeseries-query-error")).toBeNull();
+    });
+
+    // D5, the numbers from a deployed ROS 2 extract table: 30 rows in two runs of about 3 s, at
+    // 0-3 s and 100-103 s, in nanoseconds. "All the data" plots 12 half-second buckets; the first
+    // zoom lands in the gap between the runs and comes back empty.
+    test("All the data on a table with a gap: a zoom into the gap keeps the controls to come back", async () => {
+        const camera = {
+            table: "camera_image",
+            columns: [
+                { name: "height", type: "bigint" },
+                { name: "log_time_ns", type: "bigint" },
+                { name: "publish_time_ns", type: "bigint" },
+            ],
+        };
+        const assetScope = {
+            kind: "asset",
+            databaseId: "r3d2-ros",
+            assetId: "a1",
+            catalogStatus: "ready",
+        } as const;
+        const first = BigInt("1767225600000000000");
+        const halfSecond = BigInt(500_000_000);
+        const offsets = [0, 1, 2, 3, 4, 5, 200, 201, 202, 203, 204, 205];
+        const rows = offsets.map((n) => [
+            (first + BigInt(n) * halfSecond).toString(),
+            240.0,
+            240,
+            240,
+        ]);
+        const bucketPage = (body: unknown[][]) => [
+            true,
+            {
+                columns: [
+                    { name: BUCKET_ALIAS, type: "bigint" },
+                    { name: "v0_avg", type: "double" },
+                    { name: "v0_min", type: "bigint" },
+                    { name: "v0_max", type: "bigint" },
+                ],
+                rows: body,
+                truncated: false,
+                warnings: [],
+            },
+        ];
+        const rerender = (view: ReturnType<typeof render>) => {
+            mockHookCalls = 0;
+            view.rerender(<TimeSeriesView scope={assetScope} table={camera} />);
+        };
+
+        const view = render(<TimeSeriesView scope={assetScope} table={camera} />);
+        const range = createWrapper(document.body)
+            .findAllSelects()
+            .find((s) => s.findTrigger().getElement().textContent?.includes("Last 24 hours"))!;
+        range.openDropdown();
+        range.selectOptionByValue("data");
+        fireEvent.click(screen.getByRole("button", { name: "Plot" }));
+        await flush();
+        mockResults.mockResolvedValueOnce([
+            true,
+            {
+                columns: [
+                    { name: "time_first", type: "bigint" },
+                    { name: "time_last", type: "bigint" },
+                ],
+                rows: [["1767225600000000000", "1767225702900000000"]],
+                truncated: true,
+                warnings: [],
+            },
+        ]);
+        mockExtentState = { phase: "succeeded", queryId: "e1", warnings: [], canRetry: false };
+        rerender(view);
+        await flush();
+        const request = mockStart.mock.calls[0][0];
+        expect(request.where.kind).toBe("timeRange");
+        expect(request.where.from).toBe(first);
+        expect(bucketOf(request).width).toBe(500_000_000);
+
+        mockResults.mockResolvedValueOnce(bucketPage(rows));
+        mockState = { phase: "succeeded", queryId: "q1", warnings: [], canRetry: false };
+        rerender(view);
+        await flush();
+        expect(screen.getByTestId("timeseries-caption").textContent).toContain(
+            "Showing 12 buckets"
+        );
+
+        // Zoom in: the middle half of the window, 26-77 s, holds no row.
+        mockStart.mockClear();
+        fireEvent.keyDown(screen.getByTestId("timeseries-view"), { key: "+" });
+        act(() => {
+            jest.advanceTimersByTime(500);
+        });
+        expect(mockStart).toHaveBeenCalledTimes(1);
+        mockResults.mockResolvedValueOnce(bucketPage([]));
+        mockState = { phase: "succeeded", queryId: "q2", warnings: [], canRetry: false };
+        rerender(view);
+        await flush();
+        expect(screen.getByTestId("timeseries-zoom-empty").textContent).toMatch(
+            /No buckets in this zoomed window/
+        );
+        expect(screen.queryByText("No buckets in this range.")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+
+        // Reset zoom comes back from the cache: the 12 buckets, no new query.
+        mockStart.mockClear();
+        fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+        expect(mockStart).not.toHaveBeenCalled();
+        expect(screen.getByTestId("timeseries-caption").textContent).toContain(
+            "Showing 12 buckets"
+        );
+    });
 });

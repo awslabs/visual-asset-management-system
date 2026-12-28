@@ -22,6 +22,7 @@ import {
     findTableWithoutTimeAxis,
     openTimeSeries,
     plotAndWait,
+    waitForZoomedPlot,
 } from "./support/dataCatalogFixtures";
 
 test.describe("Data Catalog time series on real data (asset tab)", () => {
@@ -90,12 +91,17 @@ test.describe("Data Catalog time series on real data (asset tab)", () => {
         await page.getByTestId("timeseries-view").focus();
         await page.keyboard.press("+");
         await expect.poll(() => queries.length, { timeout: 30_000 }).toBeGreaterThan(before);
-        await expect(page.getByTestId("timeseries-caption")).toBeVisible({ timeout: 180_000 });
+        // The middle half of the range can fall in a gap between recordings: then the zoomed
+        // window says so and keeps Reset zoom.
+        await waitForZoomedPlot(page);
         // Reset zoom comes from the cache.
         const afterZoom = queries.length;
         await page.getByRole("button", { name: "Reset zoom" }).click();
         await page.waitForTimeout(1500);
         expect(queries.length).toBe(afterZoom);
+        await expect(page.getByTestId("timeseries-caption")).toContainText(
+            `Showing ${buckets.toLocaleString("en-US")} buckets`
+        );
 
         // A line switches off and on with its legend button.
         const legend = page.getByRole("group", { name: "Lines" }).getByRole("button").first();
