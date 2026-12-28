@@ -156,6 +156,8 @@ The **Select Files to Upload** step lets you attach files to your asset. This st
 
 When the deployment uses upload sessions, the step also asks how the files reach the asset. **Use an upload session (recommended)**, the default, adds every file to the asset together once all of them have uploaded, so the asset does not change until then. **Add each file to the asset as it finishes** adds each file as soon as it has uploaded while the rest are still sending. Your last choice is remembered for you in this browser. Deployments without upload sessions do not show the choice.
 
+![The Add Files form with the How files are added choice and the action row above the file list](/img/upload_add_files_choice_action_row_20261228_v2.8.png)
+
 **The action row.** **Cancel** and **Next** (on Create Asset) or **Finalize and Upload** (on Add Files) sit in a row above the preview, with the number and total size of the selected files, so they stay in the same place however many files you add. While the main button is disabled, the reason is shown in that row.
 
 ### File Extension Restrictions

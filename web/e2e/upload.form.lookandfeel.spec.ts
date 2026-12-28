@@ -50,7 +50,7 @@ async function addFiles(page: Page, count: number, from = 0) {
 async function shot(page: Page, name: string) {
     if (!SHOT_DIR) return;
     fs.mkdirSync(SHOT_DIR, { recursive: true });
-    await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), fullPage: true });
+    await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`) });
 }
 
 /** Drops in-memory files on `selector` the way the browser delivers a drop from the computer. */
