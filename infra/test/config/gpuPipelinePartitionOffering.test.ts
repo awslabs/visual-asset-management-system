@@ -1261,8 +1261,9 @@ describe("VAMS's default GPU lists in commercial Regions", () => {
 });
 
 /**
- * Checks that depend on a configured list run on the list its compute environment gets, after the commercial
- * partition leaves out the types the Region does not offer (#3110 review M-2, L-3).
+ * Checks on a configured list after the commercial partition leaves out the types the Region does not offer:
+ * a check on the pool runs on the list its compute environment gets, a check on each type on the list as
+ * written.
  */
 describe("checks on a configured GPU list that a commercial Region reduces", () => {
     const cadOn = (types: string[]) => (c: any) => {
@@ -1324,6 +1325,42 @@ describe("checks on a configured GPU list that a commercial Region reduces", () 
         expect(evaluateRules(cfg).map((r) => r.id)).toContain(
             "conversion-3dbasic-native-cad-instance-fitness"
         );
+    });
+
+    // A per-type check (can this type ever hold the job) reads the list as written, in getConfig and the
+    // ConfigBuilder alike, so a type the Region drops does not hide a type that could never run the job.
+    const nanoOn = (types: string[]) => (c: any) => {
+        c.app.useGlobalVpc.enabled = true;
+        enableTier(c, "useNvidiaCosmos3", "modelsOmni.nano16B", "eu-west-1");
+        c.app.pipelines.useNvidiaCosmos3.modelsOmni.nano16B.instanceTypes = types;
+    };
+
+    test("a Cosmos 3 Nano type with too few GPUs is refused although eu-west-1 drops it", () => {
+        expect(loadConfig("eu-west-1", nanoOn(["g5.12xlarge", "g6.4xlarge"]))).toThrow(
+            /nano16B\.instanceTypes includes g6\.4xlarge, which has 1 GPU\(s\)/
+        );
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = "eu-west-1";
+        nanoOn(["g5.12xlarge", "g6.4xlarge"])(cfg);
+        expect(evaluateRules(cfg).map((r) => r.id)).toContain(
+            "cosmos3-nano16b-instancetypes-gpu-count"
+        );
+    });
+
+    test("the GR00T undersized-GPU warning names a type eu-west-1 drops", () => {
+        loadConfig("eu-west-1", (c: any) => {
+            c.app.useGlobalVpc.enabled = true;
+            enableTier(c, "useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "eu-west-1");
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes = [
+                "p4d.24xlarge",
+                "g6.4xlarge",
+            ];
+        })();
+        expect(
+            warnSpy.mock.calls
+                .map((call) => String(call[0]))
+                .filter((m) => m.includes("gr00tN1_5_3B.instanceTypes includes"))
+        ).toEqual([expect.stringContaining("includes g6.4xlarge (NVIDIA L4, 24 GB).")]);
     });
 
     const supersOn = (c: any) => {

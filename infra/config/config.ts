@@ -4447,6 +4447,18 @@ export function getConfig(app: cdk.App): Config {
         );
     }
 
+    // The per-type checks below (can each listed type hold the job: Cosmos 3 GPU counts, the GR00T
+    // undersized-GPU warning) read the lists as written, as the ConfigBuilder does; the checks on the pool a
+    // compute environment gets read the lists checkGpuInstanceTypeOfferings() leaves.
+    const c3Written = config.app.pipelines.useNvidiaCosmos3?.modelsOmni;
+    const writtenGpuLists = {
+        nano16B: c3Written?.nano16B?.instanceTypes,
+        super64B: c3Written?.super64B?.instanceTypes,
+        superText2Image64B: c3Written?.superText2Image64B?.instanceTypes,
+        superImage2Video64B: c3Written?.superImage2Video64B?.instanceTypes,
+        gr00tN1_5_3B:
+            config.app.pipelines.useNvidiaGr00t?.modelsFinetune?.gr00tN1_5_3B?.instanceTypes,
+    };
     // GPU instance type lists that name no type, or some types, the deployment Region does not offer.
     const droppedGpuTypes = checkGpuInstanceTypeOfferings(config);
 
@@ -4648,31 +4660,32 @@ export function getConfig(app: cdk.App): Config {
                     `Super variant per deployment.`
             );
         }
-        // Every tier's instance types must be able to hold the GPUs its jobs reserve.
+        // Every tier's instance types must be able to hold the GPUs its jobs reserve, checked on the lists
+        // as written.
         if (c3?.nano16B?.enabled) {
             validateInstanceTypeGpuCount(
-                c3.nano16B.instanceTypes,
+                writtenGpuLists.nano16B,
                 COSMOS3_NANO_GPU_COUNT,
                 "useNvidiaCosmos3.modelsOmni.nano16B.instanceTypes"
             );
         }
         if (c3?.super64B?.enabled) {
             validateInstanceTypeGpuCount(
-                c3.super64B.instanceTypes,
+                writtenGpuLists.super64B,
                 COSMOS3_SUPER_GPU_COUNT,
                 "useNvidiaCosmos3.modelsOmni.super64B.instanceTypes"
             );
         }
         if (c3?.superText2Image64B?.enabled) {
             validateInstanceTypeGpuCount(
-                c3.superText2Image64B.instanceTypes,
+                writtenGpuLists.superText2Image64B,
                 COSMOS3_SUPER_GPU_COUNT,
                 "useNvidiaCosmos3.modelsOmni.superText2Image64B.instanceTypes"
             );
         }
         if (c3?.superImage2Video64B?.enabled) {
             validateInstanceTypeGpuCount(
-                c3.superImage2Video64B.instanceTypes,
+                writtenGpuLists.superImage2Video64B,
                 COSMOS3_SUPER_GPU_COUNT,
                 "useNvidiaCosmos3.modelsOmni.superImage2Video64B.instanceTypes"
             );
@@ -4705,8 +4718,9 @@ export function getConfig(app: cdk.App): Config {
 
         // A warning, not an error: a run with LoRA or a smaller set of tuned components may fit a
         // 24 GB GPU, and a configuration that names one on purpose must keep deploying.
+        // On the list as written, as the ConfigBuilder reads it.
         const undersized = gr00tModels.gr00tN1_5_3B.enabled
-            ? gr00tModels.gr00tN1_5_3B.instanceTypes.filter(
+            ? (writtenGpuLists.gr00tN1_5_3B ?? []).filter(
                   (t) =>
                       typeof t === "string" &&
                       GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]] !== undefined
