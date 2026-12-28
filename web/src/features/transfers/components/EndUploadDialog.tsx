@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Dialog from "../../orchestration/components/Dialog";
 import { BusyButton } from "../../orchestration/components/BusyControls";
 import { EndingAction, FAILED_ACTIONS_COPY, endingCopy } from "../../../transfers/copy";
+import { getTransferEngine } from "../../../transfers";
 import type { TransferItem } from "../../../transfers/types";
 
 const KEEP =
@@ -28,6 +29,11 @@ const EndUploadDialog: React.FC<{
 }> = ({ action, item, onClose, onConfirm }) => {
     const [busy, setBusy] = useState(false);
     const text = action ? endingCopy(action, item) : null;
+    // The counts in the text come from the server's file states, read when the dialog opens.
+    useEffect(() => {
+        if (action) void getTransferEngine().refreshFileStates(item.id);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [action, item.id]);
     const run = async () => {
         if (!action) return;
         setBusy(true);

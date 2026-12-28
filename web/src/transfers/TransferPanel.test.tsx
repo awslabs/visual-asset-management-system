@@ -25,6 +25,7 @@ const mockEngine = {
     dismiss: jest.fn(),
     reselect: jest.fn(),
     finishWithoutFailed: jest.fn(),
+    refreshFileStates: jest.fn(),
     uploadAgain: jest.fn(),
     startAgain: jest.fn().mockResolvedValue("queued"),
     adoptRemote: jest.fn(),
