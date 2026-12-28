@@ -147,9 +147,9 @@ test.describe("Upload incomplete alert", () => {
         await page.reload();
         await expect(page.getByTestId("notices")).toBeVisible();
         await expect(incomplete(page)).toHaveCount(0);
-        // Only the session id is stored.
+        // Only the session id is stored, under the signed-in user (per-user key).
         const stored = await page.evaluate(() =>
-            localStorage.getItem("vams.uploadIncomplete.dismissed")
+            localStorage.getItem("vams.uploadIncomplete.dismissed.user-1")
         );
         expect(JSON.parse(stored!)).toEqual(["u-1"]);
     });
