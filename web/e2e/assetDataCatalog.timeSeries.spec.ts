@@ -83,7 +83,11 @@ test.describe("Data Catalog time series (database page)", () => {
     }) => {
         await openDatabasePage(page);
         await openView(page, "Tables");
-        const collapsed = page.locator('[aria-expanded="false"]');
+        // Only the table sections of the Tables view: the Query view stays mounted (hidden) beside it,
+        // and its select triggers also carry aria-expanded="false" but are never visible.
+        const collapsed = page
+            .getByTestId("data-catalog-view-tables")
+            .locator('[aria-expanded="false"]');
         for (let i = (await collapsed.count()) - 1; i >= 0; i--) await collapsed.nth(i).click();
         const choose = page.getByRole("button", { name: "Query this table" }).first();
         test.skip((await choose.count()) === 0, "This database lists no logical table");

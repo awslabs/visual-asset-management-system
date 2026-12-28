@@ -89,7 +89,9 @@ a distributable asset whose file has a generated preview and skips when there is
 `E2E_PREVIEW_ASSET="<databaseId>/<assetId>"` (optional) confines the scan to one asset.
 `assetDataCatalog.timeSeriesAsset.spec.ts` (and the saved-view and link spec that uses the same
 `support/dataCatalogFixtures.ts`) scans for an asset whose Data Catalog is ready and holds a table with
-a time column and a numeric column, and skips when there is none.
+a time column and a numeric column (the view's rule: a timestamp or an epoch-named integer), and skips
+when there is none; a second case finds a table with numbers but no time axis (a CSV whose dates are
+text) and expects the no-time-column message and no query.
 `E2E_DATA_CATALOG_ASSET="<databaseId>/<assetId>"` (optional) confines the scan to one asset.
 A second case opens a file at an older file version and expects the notice that its preview belongs to the latest version; it skips when the scan finds no file with a preview and an older version. A third case holds the asset details request back for six seconds (`page.route`) so the file read answers first, and expects the Preview toggle all the same; the toggle follows the file the page holds, so no case reloads the page to find it.
 

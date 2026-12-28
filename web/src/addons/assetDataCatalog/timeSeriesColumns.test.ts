@@ -5,6 +5,8 @@
 
 import {
     canPlotTimeSeries,
+    hasPlottableTimeAxis,
+    looksLikeEpochColumn,
     defaultTimeAxisColumn,
     groupColumns,
     timeAxisColumns,
@@ -57,5 +59,66 @@ describe("time-series columns", () => {
         );
         expect(canPlotTimeSeries({ ...imu, table: "file_index" })).toBe(false);
         expect(canPlotTimeSeries(undefined)).toBe(false);
+    });
+});
+
+describe("which columns can be a time axis (live defect on real CSV data)", () => {
+    const csv = {
+        table: "runs",
+        columns: [
+            { name: "t", type: "string" },
+            { name: "x", type: "bigint" },
+            { name: "y", type: "double" },
+        ],
+    };
+
+    test("a text column of dates and a plain integer are not time axes", () => {
+        expect(timeAxisColumns(csv)).toEqual([]);
+        expect(hasPlottableTimeAxis(csv)).toBe(false);
+        // The view is still offered, so it can say why it cannot plot.
+        expect(canPlotTimeSeries(csv)).toBe(true);
+    });
+
+    test("timestamps and epoch-named integers are time axes; dates and decimals are not", () => {
+        const table = {
+            table: "t",
+            columns: [
+                { name: "when_seen", type: "timestamp" },
+                { name: "day", type: "date" },
+                { name: "stamp_ms", type: "bigint" },
+                { name: "log_time_ns", type: "bigint" },
+                { name: "epoch", type: "int" },
+                { name: "count", type: "bigint" },
+                { name: "id", type: "int" },
+                { name: "time_s", type: "decimal(10,2)" },
+                { name: "v", type: "double" },
+            ],
+        };
+        expect(timeAxisColumns(table).map((c) => c.path)).toEqual([
+            "when_seen",
+            "stamp_ms",
+            "log_time_ns",
+            "epoch",
+        ]);
+        expect(defaultTimeAxisColumn(timeAxisColumns(table))).toBe("log_time_ns");
+    });
+
+    test("epoch names", () => {
+        for (const name of [
+            "log_time_ns",
+            "publish_time_ns",
+            "t_ms",
+            "stamp_us",
+            "created_at_s",
+            "ts",
+            "time",
+            "timestamp",
+            "epoch",
+        ]) {
+            expect(looksLikeEpochColumn(name)).toBe(true);
+        }
+        for (const name of ["x", "count", "id", "status", "sequence", "temps", "items"]) {
+            expect(looksLikeEpochColumn(name)).toBe(false);
+        }
     });
 });

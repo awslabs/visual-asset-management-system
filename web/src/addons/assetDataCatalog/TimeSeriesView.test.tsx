@@ -319,7 +319,9 @@ describe("TimeSeriesView", () => {
         fireEvent.click(screen.getByRole("button", { name: "Plot" }));
         await flush();
         const request = mockStart.mock.calls[0][0];
-        expect(BigInt(request.where.to) - BigInt(request.where.from)).toBe(BigInt(86_400_000));
+        expect(request.where.kind).toBe("between");
+        const [from, last] = request.where.literals;
+        expect(BigInt(last) - BigInt(from)).toBe(BigInt(86_400_000 - 1));
         // One day, 1,000 buckets at most: the next ladder step is 5 min, written in milliseconds.
         expect(bucketOf(request).width).toBe(300_000);
     });
@@ -402,6 +404,35 @@ describe("TimeSeriesView", () => {
         await flush();
         expect(mockResults).not.toHaveBeenCalled();
         expect(mockStart).not.toHaveBeenCalled();
+    });
+
+    test("the real-data CSV case: a text time column and a plain integer get no time axis, and nothing is sent", async () => {
+        const csv = {
+            table: "runs",
+            columns: [
+                { name: "t", type: "string" },
+                { name: "x", type: "bigint" },
+                { name: "y", type: "double" },
+            ],
+        };
+        render(<TimeSeriesView scope={databaseScope} table={csv} />);
+        expect(screen.getByTestId("timeseries-no-time-column").textContent).toMatch(
+            /no column the time series can use/
+        );
+        const plot = screen.getByRole("button", { name: "Plot" });
+        expect(plot.hasAttribute("disabled") || plot.getAttribute("aria-disabled") === "true").toBe(
+            true
+        );
+        fireEvent.click(plot);
+        await flush();
+        expect(mockStart).not.toHaveBeenCalled();
+        expect(mockExtentStart).not.toHaveBeenCalled();
+    });
+
+    test("an extractor time column keeps timeRange; the API takes it there", async () => {
+        renderView();
+        await plot(false);
+        expect(mockStart.mock.calls[0][0].where.kind).toBe("timeRange");
     });
 
     test("a truncated result is flagged", async () => {
