@@ -244,6 +244,12 @@ export class AssetUploadService {
                 throw new Error("No ETag returned from upload");
             }
 
+            // Read the (empty) body to its end. A response left unread is cancelled by the browser, and
+            // some Chromium releases log that as a failed request (net::ERR_ABORTED) beside the 200, which
+            // reads as a second PUT. The part is stored once the ETag is returned, so a failed read of the
+            // body does not fail the part.
+            await response.text().catch(() => undefined);
+
             // Remove quotes from ETag if present
             return etag.replace(/"/g, "");
         } catch (error) {
