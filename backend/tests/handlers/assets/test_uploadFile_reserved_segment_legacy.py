@@ -1,10 +1,9 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""#1528: the legacy upload route accepts a path with a reserved system-data folder name inside it.
-
-The upload-session route refuses such a path (``reservedPath``). This pins what the one-shot route does
-with the same path, so the decision on the session route rests on evidence.
+"""#1528: the legacy upload route accepts a path with a reserved system-data folder name inside it, and so does
+the upload-session route since Option B (with a ``reservedFolderNotIndexed`` notice). This pins the one-shot route
+so the two stay in step.
 """
 
 import pytest

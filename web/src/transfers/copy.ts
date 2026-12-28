@@ -100,9 +100,11 @@ export function displayPath(relativeKey: string): string {
 export function refusalMessage(reason?: string, segment?: string): string {
     switch (reason) {
         case "reservedPath":
+            // Below the asset a reserved folder name is allowed with a notice (#1528); a refusal means the
+            // path would land in a system folder of the bucket, or names one where VAMS keeps its own data.
             return segment
                 ? `The folder name '${segment}' is reserved for system data. Rename the folder or upload without it.`
-                : "A folder name in this path is reserved for system data. Rename the folder or upload without it.";
+                : "This file path is reserved for system data.";
         case "blockedFileType":
             return "This file type is not allowed.";
         case "previewExtension":
@@ -122,6 +124,26 @@ export function refusalMessage(reason?: string, segment?: string): string {
                 ? `The server refused this file (${reason}).`
                 : "The server refused this file.";
     }
+}
+
+/** The notice code of a file stored in a folder named like system data (#1528). */
+export const NOTICE_RESERVED_FOLDER = "reservedFolderNotIndexed";
+
+/**
+ * The sentence for files stored in folders named like system data: how many, which names, and what VAMS
+ * does not do with them. Empty when there are none.
+ */
+export function reservedFolderNotice(segments: string[]): string {
+    if (!segments.length) return "";
+    const names = Array.from(new Set(segments)).sort().join(" / ");
+    const count = segments.length;
+    return `${count} ${
+        count === 1 ? "file is" : "files are"
+    } in folders named ${names} (reserved for system data). ${
+        count === 1 ? "It is" : "They are"
+    } stored but ${
+        count === 1 ? "is" : "are"
+    } not indexed, searchable or started by workflow triggers automatically.`;
 }
 
 /** The detail line for an item: its own cause when it has one, else the state's copy. */
