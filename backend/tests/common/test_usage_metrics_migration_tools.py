@@ -923,7 +923,8 @@ def test_the_counter_attribute_list_matches_the_registry():
 def test_rollup_dry_run_reports_how_much_a_repair_would_lower(world, capsys):
     _rollup_world(world)
     code, lines = world.reconcile(capsys, "download-rollups")
-    assert lines[-1]["lowered-total"] > 0
+    # downloads are history: a database total above its assets' sum is kept, never lowered
+    assert lines[-1]["lowered-total"] == 0 and lines[-1]["history-kept"] == 100 - 7
     code, lines = world.reconcile(capsys, "database-favorite-counts")
     assert lines[-1]["lowered-total"] == 5
 
@@ -1001,7 +1002,8 @@ def test_database_favorite_counts_sum_the_assets_that_exist(world, capsys):
 def test_database_rollups_fix_uploads_and_workflows_and_move_the_last_forward_only(world, capsys):
     _rollup_world(world)
     world.reconcile(capsys, "database-rollups", *APPLY)
-    assert world.num("D#db1", "#D", "ulCount") == 6 and world.num("D#db1", "#D", "wfCount") == 1
+    # uploads are raised to the assets' sum; the workflow total (7, above the sum of 1) is history and stays
+    assert world.num("D#db1", "#D", "ulCount") == 6 and world.num("D#db1", "#D", "wfCount") == 7
     assert world.text("D#db1", "#D", "lastUlAt") == "2026-12-12T00:00:00.000Z"
     assert world.text("D#db1", "#D", "lastUlBy") == "bob"
     world.database_metrics("db1", favCount=0, ulCount=6, wfCount=1, lastUlAt="2026-12-30T00:00:00.000Z", lastUlBy="live")
@@ -1016,7 +1018,8 @@ def test_download_rollups_are_report_only_unless_asked(world, capsys):
     assert world.snapshot() == before and lines[-1]["databases-drifted"] == 1 and lines[-1]["fixed"] == 0
     assert world.num("D#db1", "#D", "dlCount") == 100
     code, lines = world.reconcile(capsys, "download-rollups", "--fix-rollups", *APPLY)
-    assert world.num("D#db1", "#D", "dlCount") == 7 and world.num("D#db1", "#D", "dlFileCount") == 12
+    # the download total above the assets' sum is history (kept); a missing file count is raised to the sum
+    assert world.num("D#db1", "#D", "dlCount") == 100 and world.num("D#db1", "#D", "dlFileCount") == 12
 
 
 def test_rollup_repair_skips_a_database_whose_value_moved_before_the_write(world, capsys):
@@ -1099,7 +1102,7 @@ def test_all_runs_every_repair_in_order(world, capsys):
     assert world.num("A#db1#a2", "#A", "favCount") == 1
     assert world.num("D#db1", "#D", "favCount") == 4
     assert world.num("D#db1", "#D", "ulCount") == 6
-    assert world.num("D#db1", "#D", "dlCount") == 7
+    assert world.num("D#db1", "#D", "dlCount") == 100  # history: above the assets' sum, kept
     again = world.snapshot()
     code, lines = world.reconcile(capsys, "all", *APPLY, "--fix-rollups", "--delete-orphans")
     assert code == 0 and world.snapshot() == again
@@ -1305,3 +1308,16 @@ def test_the_test_fixture_writes_favorites_the_way_the_api_does(world, monkeypat
     world.favorite("alice", "db1", "a1")
     stored = world.ddb.get_item(TableName="favorites", Key={"userId": {"S": "alice"}, "fav": {"S": "A#db1#a1"}})["Item"]
     assert set(stored) == set(row) - {"addedAt", "entityType"}
+
+
+def test_rollups_keep_the_totals_of_a_permanently_deleted_asset_as_history(world, capsys):
+    """An asset counted 5 uploads and 3 downloads into its database, then was permanently deleted (its rows are
+    gone): the database totals keep those counts, and neither roll-up repair lowers them."""
+    world.asset("db1", "live")
+    world.asset_metrics("db1", "live", ulCount=2, dlCount=1, dlFileCount=1)
+    world.database_metrics("db1", ulCount=7, dlCount=4, dlFileCount=4)
+    for command in ("database-rollups", "download-rollups"):
+        code, lines = world.reconcile(capsys, command, *APPLY, "--fix-rollups", "--skip-queue-check") \
+            if command == "download-rollups" else world.reconcile(capsys, command, *APPLY, "--skip-queue-check")
+        assert code == 0 and lines[-1]["history-kept"] > 0 and lines[-1]["fixed"] == 0
+    assert (world.num("D#db1", "#D", "ulCount"), world.num("D#db1", "#D", "dlCount")) == (7, 4)

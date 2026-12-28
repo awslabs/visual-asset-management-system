@@ -21,11 +21,13 @@ Sub-commands (each is a dry run unless ``--apply`` is given; ``all`` runs the re
                             be checked is reported as unverified and never deleted. An archived file counts as
                             existing. Deleted only with ``--apply --delete-orphans``.
   database-favorite-counts  (b) each database row's ``favCount`` = the sum of its assets' ``favCount``.
-  database-rollups          (e) each database row's ``ulCount`` and ``wfCount`` = the sum over its assets; the last
-                            upload and last workflow run only move forward.
+  database-rollups          (e) each database row's ``ulCount`` and ``wfCount`` is raised to the sum over its assets
+                            when it is lower; a higher value is history (the counts of permanently deleted assets
+                            stay in the database total) and is reported as ``history-kept``, never lowered. The
+                            last upload and last workflow run only move forward.
   download-rollups          (f) report only: each database row's download counters versus the sum of its assets'.
-                            Downloads cannot be recomputed from any table. ``--fix-rollups`` sums the asset rows
-                            into the database row.
+                            Downloads cannot be recomputed from any table. ``--fix-rollups`` raises a database
+                            download counter that is below the sum of its assets; a higher value is history.
 
 Order when run by hand: user-favorites, orphan-metrics, orphan-file-rows, favorite-counts, database-favorite-counts,
 database-rollups, download-rollups. ``all`` does exactly that.
@@ -718,10 +720,12 @@ def check_queue_idle(ctx: Context) -> Optional[str]:
 
 
 def rollups(ctx: Context, step: str, metric_ids: Tuple[str, ...], extra_attributes: Tuple[str, ...] = (),
-            write_allowed: bool = True) -> Dict[str, int]:
-    """Recompute database roll-ups from the asset rows. `write_allowed` False reports only."""
+            write_allowed: bool = True, history: bool = False) -> Dict[str, int]:
+    """Recompute database roll-ups from the asset rows. `write_allowed` False reports only. With `history` a
+    database value above the asset sum is kept (the totals of permanently deleted assets stay in the database,
+    owner ruling 2026-12-28): it is reported as `history-kept` and only a value below the sum is raised."""
     counters = Counters(("databases-checked", "databases-drifted", "unstable-skipped", "would-fix", "fixed",
-                         "changed-during-run", "lowered-total", "errors"))
+                         "changed-during-run", "lowered-total", "history-kept", "errors"))
     attributes: List[str] = list(extra_attributes)
     lasts: Dict[str, Optional[str]] = {}
     for metric_id in metric_ids:
@@ -733,6 +737,17 @@ def rollups(ctx: Context, step: str, metric_ids: Tuple[str, ...], extra_attribut
     first = scan_rollup_state(ctx, attributes_tuple, lasts)
     counters.add("databases-checked", len(set(first.sums) | set(first.database_values)))
     drifted = first.drifted()
+    if history:
+        kept: Dict[str, List[str]] = {}
+        for database_id, names in drifted.items():
+            for name in names:
+                stored = (first.database_values.get(database_id) or {}).get(name) or 0
+                if first.sums.get(database_id, {}).get(name, 0) < stored:
+                    counters.add("history-kept", stored - first.sums.get(database_id, {}).get(name, 0))
+                    ctx.report.write(step=step, event="history-kept", databaseId=database_id, attribute=name)
+                else:
+                    kept.setdefault(database_id, []).append(name)
+        drifted = kept
     last_gaps = {}
     for database_id, newest in first.newest.items():
         for at_attr, (moment, _user) in newest.items():
@@ -871,9 +886,10 @@ def run_command(ctx: Context, name: str) -> Dict[str, int]:
     if name == "database-favorite-counts":
         return rollups(ctx, name, ("fav",))
     if name == "database-rollups":
-        return rollups(ctx, name, ("ul", "wf"))
+        return rollups(ctx, name, ("ul", "wf"), history=True)
     if name == "download-rollups":
-        return rollups(ctx, name, (), DOWNLOAD_COUNTERS, write_allowed=bool(getattr(ctx.args, "fix_rollups", False)))
+        return rollups(ctx, name, (), DOWNLOAD_COUNTERS, write_allowed=bool(getattr(ctx.args, "fix_rollups", False)),
+                       history=True)
     raise ValueError(name)
 
 
