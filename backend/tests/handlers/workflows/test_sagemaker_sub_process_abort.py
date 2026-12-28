@@ -490,11 +490,11 @@ class TestTheAbortResponseListsWhatVamsCannotStop:
 
     def test_a_clean_abort_of_abortable_types_carries_neither_list(self):
         body = _abort([_row(TRAINING_SUB, PIPELINE_SUB)])
-        assert body == {"message": "Execution aborted"}
+        assert body == {"message": "Execution aborted", "aborted": True}
 
     def test_a_finished_row_contributes_nothing(self):
         body = _abort([_row(SLURM_SUB, status="SUCCEEDED")])
-        assert body == {"message": "Execution aborted"}
+        assert body == {"message": "Execution aborted", "aborted": True}
 
     def test_a_group_abort_lists_each_members_not_abortable_entry_with_its_execution_id(self):
         """The group path runs each member's real abort, so the entry is classified once, by the same
