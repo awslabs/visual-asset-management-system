@@ -88,10 +88,11 @@ export const FileUsagePopover: React.FC<{ fileName: string; metrics: MetricsById
         <Box display="inline-block" margin={{ left: "xs" }}>
             <Popover
                 header={USAGE_TEXT.usage}
-                // Large: the four values sit in two columns, so the popover is two rows high and
-                // stays inside the file pane beside its file instead of rising over the asset's
-                // usage values above. In a portal, so the pane's overflow cannot clip it.
-                position="right"
+                // Large: the four values sit in two columns, so the popover is two rows high. It
+                // opens below its file, so it covers neither the row's own icons nor the details
+                // pane's actions to the right, nor the asset's usage values above. In a portal, so
+                // the pane's overflow cannot clip it.
+                position="bottom"
                 size="large"
                 renderWithPortal
                 triggerType="custom"

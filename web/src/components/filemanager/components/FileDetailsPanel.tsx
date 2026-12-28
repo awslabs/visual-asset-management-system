@@ -1671,10 +1671,13 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                             </Alert>
                         )}
 
+                        {/* A gap below the notice, so it does not abut the Name row. */}
                         {assetArchived && !selectedItem.isPermanentlyDeleted && (
-                            <Alert type="info" statusIconAriaLabel="Info">
-                                {ARCHIVED_TRANSFER_REASON}
-                            </Alert>
+                            <Box margin={{ bottom: "s" }}>
+                                <Alert type="info" statusIconAriaLabel="Info">
+                                    {ARCHIVED_TRANSFER_REASON}
+                                </Alert>
+                            </Box>
                         )}
 
                         {selectedItem.isPermanentlyDeleted && (

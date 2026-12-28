@@ -200,6 +200,30 @@ describe("FavoriteStarButton", () => {
             expect(screen.getByRole("button", { name: /Widget.*favorites/ })).toBeDisabled()
         );
     });
+
+    it("shows Cloudscape's loading spinner in the button while a change is in flight", async () => {
+        mockSet.mockReturnValue(new Promise(() => {}));
+        const { container } = render(<Star />);
+        const button = await screen.findByRole("button", { name: /Add Widget to your favorites/ });
+        expect(createWrapper(container).findToggleButton()!.findLoadingIndicator()).toBeNull();
+        await userEvent.click(button);
+        await waitFor(() =>
+            expect(
+                createWrapper(container).findToggleButton()!.findLoadingIndicator()
+            ).not.toBeNull()
+        );
+    });
+
+    it("offers Retry as a button-sized link with an icon when the state is unknown", async () => {
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: null }]);
+        const { container } = render(<Star />);
+        const retry = await screen.findByRole("button", {
+            name: "Retry reading your favorite state for Widget",
+        });
+        expect(retry.querySelector("svg")).not.toBeNull();
+        const wrapper = createWrapper(container).findButton('[data-testid="favorite-retry"]')!;
+        expect(wrapper.findTextRegion()!.getElement().textContent).toBe("Retry");
+    });
 });
 
 describe("AssetUsagePanel", () => {

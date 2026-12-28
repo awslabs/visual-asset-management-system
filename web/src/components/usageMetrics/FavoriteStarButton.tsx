@@ -66,6 +66,10 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
                 pressedIconName="star-filled"
                 pressed={pressed}
                 disabled={disabled}
+                // A change in flight shows Cloudscape's own spinner in the button (it takes
+                // precedence over disabled), so the busy state is not told by grey alone.
+                loading={usage.favoriteBusy}
+                loadingText={label}
                 onChange={onChange}
                 ariaLabel={label}
                 data-testid="favorite-star"
@@ -82,8 +86,11 @@ export const FavoriteStarButton: React.FC<FavoriteStarButtonProps> = ({ usage, a
                 />
             </ToggleButton>
             {unknown && !usage.loading && (
+                // `link`, not `inline-link`: the button-sized target and padding of the header's
+                // other actions, with the link look that says it is secondary.
                 <Button
-                    variant="inline-link"
+                    variant="link"
+                    iconName="refresh"
                     onClick={usage.retry}
                     ariaLabel={retryFavoriteState(name)}
                     data-testid="favorite-retry"
