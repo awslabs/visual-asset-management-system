@@ -99,6 +99,19 @@ export const HANDLE_COPY = {
     stale: "The saved files or folder could not be opened. They may have been moved or removed. Choose the files again.",
 } as const;
 
+/** The prompt after a reload stopped uploads (#1528, owner UAT): one action for every saved upload. */
+export const RELOAD_COPY = {
+    title: (count: number) =>
+        count === 1
+            ? "1 upload stopped when the page reloaded"
+            : `${count} uploads stopped when the page reloaded`,
+    access: "This browser kept the files you chose. Allow access once to continue every upload that has them.",
+    choose: "Choose files to continue on each upload below. Files are matched by path and size.",
+    continued: (count: number) =>
+        count === 1 ? "1 upload continued on its own." : `${count} uploads continued on their own.`,
+    close: "Close this message",
+} as const;
+
 /** Shown when another VAMS tab holds this tab's transfer storage back (#2932). */
 export const STORAGE_BLOCKED_COPY = {
     header: "Close your other VAMS tabs",
@@ -108,6 +121,34 @@ export const STORAGE_BLOCKED_COPY = {
 /** A file's path as the user reads it: the stored key starts with a slash, which is not shown. */
 export function displayPath(relativeKey: string): string {
     return relativeKey.replace(/^\/+/, "");
+}
+
+/** What the server refused a file for, in words. `segment` names the reserved folder with `reservedPath`. */
+export function refusalMessage(reason?: string, segment?: string): string {
+    switch (reason) {
+        case "reservedPath":
+            return segment
+                ? `The folder name '${segment}' is reserved for system data. Rename the folder or upload without it.`
+                : "A folder name in this path is reserved for system data. Rename the folder or upload without it.";
+        case "blockedFileType":
+            return "This file type is not allowed.";
+        case "previewExtension":
+            return "This preview file type is not allowed.";
+        case "extensionNotAllowed":
+            return `The ${Synonyms.database} does not accept this file type.`;
+        case "invalidPath":
+        case "sharedLocation":
+        case "nestedAssetPath":
+            return "This file path is not allowed.";
+        case "keyTooLong":
+            return "This file path is too long.";
+        case "sessionLimit":
+            return "This upload is at its file limit. Upload the rest in a new upload.";
+        default:
+            return reason
+                ? `The server refused this file (${reason}).`
+                : "The server refused this file.";
+    }
 }
 
 /** The detail line for an item: its own cause when it has one, else the state's copy. */
@@ -188,6 +229,123 @@ export const PANEL_COPY = {
         expired: "Upload expired",
     },
 } as const;
+
+/** Words of the full failed-files list (dialog), its actions and its trigger. */
+export const FAILED_FILES_COPY = {
+    title: "Files that did not upload",
+    showAll: (count: number) => `Show all ${count} failed files`,
+    count: (shown: number, total: number) =>
+        shown === total
+            ? `${total} ${total === 1 ? "file" : "files"}`
+            : `${shown} of ${total} files`,
+    search: "Search failed files",
+    searchPlaceholder: "Filter by path or reason",
+    noMatch: "No failed file matches the filter.",
+    copy: "Copy list",
+    copied: "List copied",
+    copyFailed: "The list could not be copied. Download it instead.",
+    downloadCsv: "Download CSV",
+    downloadText: "Download text",
+    close: "Close",
+    columns: { path: "File", reason: "Reason" },
+} as const;
+
+/** Words of the failed row's actions (#1528, owner UAT). */
+export const FAILED_ACTIONS_COPY = {
+    retry: "Retry failed files",
+    submit: "Submit with the failed files left out",
+    abort: "Abort upload session",
+    dismiss: "Dismiss",
+    keep: "Keep the upload",
+    cannotUndo: "This cannot be undone.",
+} as const;
+
+export type EndingAction = "submit" | "abort" | "dismiss";
+
+/** What the confirmation of an ending action says: the title, the sentences, the confirm button. */
+export interface EndingCopy {
+    title: string;
+    lines: string[];
+    confirm: string;
+    danger: boolean;
+}
+
+function filesWord(count: number): string {
+    return `${count} ${count === 1 ? "file" : "files"}`;
+}
+
+/**
+ * The confirmation of Submit, Abort and Dismiss. It says plainly that this is an upload session, the
+ * completion mode and so whether files already landed in the asset, what is discarded and, for the
+ * ending actions, that it cannot be undone. Counts come from the item's own file states.
+ */
+export function endingCopy(action: EndingAction, item: TransferItem): EndingCopy {
+    const total = item.files.length;
+    const landed = item.files.filter((file) => file.state === "done").length;
+    const staged = item.files.filter((file) => file.state === "uploaded").length;
+    const failed = item.files.filter((file) => file.state === "failed").length;
+    const held = item.completionMode === "holdUntilComplete";
+    const kind = item.sessionId
+        ? held
+            ? `This is an upload session that adds its files to the ${Synonyms.asset} when the whole session completes.`
+            : `This is an upload session that adds each file to the ${Synonyms.asset} as it finishes.`
+        : `This upload has not started a session on the server yet, so nothing has been sent.`;
+    const inAsset = held
+        ? `Nothing has been added to the ${Synonyms.asset} yet.`
+        : `${landed} of ${total} files are already in the ${Synonyms.asset} and stay there.`;
+    const waiting = `${filesWord(staged)} still waiting ${staged === 1 ? "is" : "are"} added`;
+    const closing = staged ? `${waiting}, and the session closes.` : "The session closes.";
+    if (action === "submit") {
+        return {
+            title: FAILED_ACTIONS_COPY.submit,
+            lines: [
+                kind,
+                held
+                    ? `The ${filesWord(staged + landed)} that uploaded ${
+                          staged + landed === 1 ? "is" : "are"
+                      } added to the ${Synonyms.asset} now.`
+                    : `${inAsset} ${closing}`,
+                `The ${filesWord(failed)} that failed ${
+                    failed === 1 ? "is" : "are"
+                } left out, and any parts of ${
+                    failed === 1 ? "it" : "them"
+                } already sent are discarded.`,
+                FAILED_ACTIONS_COPY.cannotUndo,
+            ],
+            confirm: "Submit",
+            danger: false,
+        };
+    }
+    if (action === "abort") {
+        return {
+            title: FAILED_ACTIONS_COPY.abort,
+            lines: [
+                kind,
+                inAsset,
+                held
+                    ? `The ${filesWord(staged)} uploaded so far ${
+                          staged === 1 ? "is" : "are"
+                      } discarded, and nothing is added.`
+                    : `The files not yet in the ${Synonyms.asset} are discarded.`,
+                FAILED_ACTIONS_COPY.cannotUndo,
+            ],
+            confirm: "Abort upload",
+            danger: true,
+        };
+    }
+    return {
+        title: "Dismiss this upload",
+        lines: [
+            "Dismiss only hides the row in this browser. It does not abort or complete the upload session on the server.",
+            held
+                ? `Nothing has been added to the ${Synonyms.asset}; the uploaded files stay staged until the session expires.`
+                : `${landed} of ${total} files are in the ${Synonyms.asset} and stay there.`,
+            "To end the session, abort it or submit it instead.",
+        ],
+        confirm: "Dismiss",
+        danger: false,
+    };
+}
 
 /**
  * The name a row shows for its asset: the asset's name when it is known, else the id with the

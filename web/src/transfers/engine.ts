@@ -4,6 +4,7 @@
  */
 
 import Synonyms from "../synonyms";
+import { refusalMessage } from "./copy";
 import type { CrossTabCoordinator } from "./crossTab";
 import { fingerprintOf } from "./fingerprint";
 import { matchesStored, TransferPersistence } from "./persistence";
@@ -790,9 +791,12 @@ export class TransferEngine {
 
     private filesMissingSource(item: TransferItem): TransferFile[] {
         const map = this.sources.get(item.id);
+        // Finishing without the failed files sends none of them, so they need no source.
+        const unneeded = item.skipFailed
+            ? ["done", "uploaded", "skipped", "failed"]
+            : ["done", "uploaded", "skipped"];
         return item.files.filter(
-            (file) =>
-                !["done", "uploaded", "skipped"].includes(file.state) && !map?.has(file.relativeKey)
+            (file) => !unneeded.includes(file.state) && !map?.has(file.relativeKey)
         );
     }
 
@@ -1026,7 +1030,7 @@ export class TransferEngine {
             else if (state === "FAILED") file.state = "pending";
         } else if (result.status === "rejected" || result.status === "limit") {
             file.state = "failed";
-            file.error = `The server refused this file (${result.reason ?? "not allowed"}).`;
+            file.error = refusalMessage(result.reason, result.segment);
         } else if (result.status === "conflict") {
             file.state = "failed";
             file.error =
