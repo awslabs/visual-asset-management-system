@@ -277,7 +277,7 @@ While a ROS 2 compute sub-switch is on, a user with `POST` on a catalogued asset
 2. Read it (`GET .../ros2-jobs/{jobId}`): a job that ended is `succeeded`, `capped` (a cap stopped it and its files so far are kept), `failed` (with a reason code) or `cancelled`.
 3. Promote it (`POST .../ros2-jobs/{jobId}/promote`): the outputs are copied, as ordinary file copies, into a folder you name, by default one beside the bag. From there the image set opens in the Image Set viewer and a `.las` file in the point-cloud viewer, as any uploaded file would.
 
-A read-only role (the `asset-data-catalog-readonly.json` template, and the seeded read-only role) can list and read jobs but not start, cancel or promote one. An asset may have 4 active jobs at once. Nothing starts a job on its own: there is no trigger on upload.
+A read-only role (the `asset-data-catalog-readonly.json` template, and the seeded read-only role) can list and read jobs but not start, cancel or promote one. Only the user who started a job, or a user who may also update the asset, can cancel or promote it. An asset may have 4 active jobs at once; the limit holds when several users start jobs at the same moment, and a fifth start answers `429` until one of the four ends. Nothing starts a job on its own: there is no trigger on upload.
 
 ## Web interface
 

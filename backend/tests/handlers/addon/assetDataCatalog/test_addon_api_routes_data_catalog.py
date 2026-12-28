@@ -44,7 +44,13 @@ def test_each_data_catalog_route_is_deployed_under_the_data_catalog_switch():
 
 
 def test_addon_routes_end_with_the_data_catalog_routes():
-    assert routes.ADDON_ROUTES[-9:] == routes.ADDON_ASSET_DATA_CATALOG_ROUTES
+    # The add-on's own routes close the registry: the nine catalog routes, then the ROS 2 job routes (three
+    # paths, five methods), which carry their own feature switch.
+    ros2 = routes.ADDON_ASSET_DATA_CATALOG_ROS2_ROUTES
+    assert len(routes.ADDON_ASSET_DATA_CATALOG_ROUTES) == 9
+    assert sum(len(route.methods) for route in ros2) == 5
+    assert routes.ADDON_ROUTES[-len(ros2):] == ros2
+    assert routes.ADDON_ROUTES[-(9 + len(ros2)):-len(ros2)] == routes.ADDON_ASSET_DATA_CATALOG_ROUTES
     assert routes.ADDON_ROUTES[0] is routes.API_ADDON_PHYSNA_VIEWER
 
 
