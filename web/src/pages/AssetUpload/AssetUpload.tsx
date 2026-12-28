@@ -92,6 +92,23 @@ import { usePageTitle } from "../../hooks/usePageTitle";
 
 const previewFileFormatsStr = previewFileFormats.join(", ");
 
+/** The wizard step that holds the file picker and its own action bar (0-based). */
+const FILE_STEP_INDEX = 3;
+/**
+ * The wizard footer's actions. The file step has its own Cancel and Next in the action bar above the
+ * list, so the footer shows only Previous there: one set of controls, not two. Other steps keep the
+ * wizard's own footer (undefined).
+ */
+export const wizardFooterActions = (
+    activeStepIndex: number,
+    goTo: (index: number) => void
+): React.ReactNode =>
+    activeStepIndex === FILE_STEP_INDEX ? (
+        <Button data-testid="file-step-previous" onClick={() => goTo(FILE_STEP_INDEX - 1)}>
+            Previous
+        </Button>
+    ) : undefined;
+
 // Compliance routes behind the schema-binding field.
 const COMPLIANCE_SCHEMAS_API_ROUTE = "/compliance/schemas";
 const COMPLIANCE_BIND_ASSET_API_ROUTE = "/compliance/bind/{databaseId}/{assetId}";
@@ -1682,6 +1699,11 @@ const UploadForm = () => {
                         optional: "optional",
                     }}
                     isLoadingNextStep={freezeWizardButtons}
+                    // The file step has its own Cancel and Next in the action bar above the list, so
+                    // the wizard footer shows only Previous there: one set of controls, not two.
+                    customPrimaryActions={wizardFooterActions(activeStepIndex, (index) =>
+                        setActiveStepIndex(index)
+                    )}
                     onCancel={(event) => {
                         setCancelVisible(true);
                     }}
@@ -1789,8 +1811,9 @@ const UploadForm = () => {
                                     showErrors={showErrorsForPage >= 3}
                                     onCancel={() => setCancelVisible(true)}
                                     onNext={() => {
-                                        setShowErrorsForPage(3);
-                                        if (validSteps[3] !== false) setActiveStepIndex(4);
+                                        setShowErrorsForPage(FILE_STEP_INDEX);
+                                        if (validSteps[FILE_STEP_INDEX] !== false)
+                                            setActiveStepIndex(FILE_STEP_INDEX + 1);
                                     }}
                                 />
                             ),
