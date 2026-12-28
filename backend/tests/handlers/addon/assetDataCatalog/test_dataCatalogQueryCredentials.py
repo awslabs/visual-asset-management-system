@@ -104,27 +104,30 @@ SHAPED_BUCKET = "vams-core-demo-us-east-1-assetbucket1d025086-0123456789ab"
 
 
 def _branches(n, table="imu"):
+    """``n`` assets' exact grants and Glue tables: a union branch each (``table``), or ``file_index`` (``None``)."""
     exact = [creds.asset_catalog_grant(SHAPED_BUCKET, f"{'x' * 32}{i:03d}/", table) for i in range(n)]
-    tables = [f"a_{'f' * 29}{i:03d}_{table}" for i in range(n)]
+    tables = [f"a_{'f' * 29}{i:03d}_{table}" for i in range(n)] if table else ["file_index"]
     return exact, tables
 
 
+@pytest.mark.parametrize("table,most", [("imu", 2), (None, creds.EXACT_DATABASE_ASSETS)])
 @pytest.mark.parametrize("kms", [None, FIXED["kms_key_arn"]])
-def test_the_exact_rung_capacity_is_the_text_arithmetic(kms):
-    """fixed + n * per_branch <= MAX_SESSION_POLICY_CHARS decides how many branches the exact rung holds, and the
-    ladder agrees with the arithmetic at n and n + 1."""
+def test_the_exact_rung_capacity_is_the_text_arithmetic(kms, table, most):
+    """fixed + n * per_asset <= MAX_SESSION_POLICY_CHARS decides how many assets the exact rung holds, and the ladder
+    agrees with the arithmetic at n and n + 1. A union branch also names its Glue table, so it costs more."""
     sizes = []
     for n in (1, 2):
-        exact, tables = _branches(n)
+        exact, tables = _branches(n, table)
         sizes.append(len(creds.build_session_policy(glue_tables=tables, s3=exact, kms_key_arn=kms, **SHAPED)))
-    per_branch = sizes[1] - sizes[0]
-    fixed = sizes[0] - per_branch
-    fits = (creds.MAX_SESSION_POLICY_CHARS - fixed) // per_branch
-    assert per_branch > 0 and 1 <= fits < creds.EXACT_DATABASE_ASSETS
-    coarse = creds.coarse_catalog_grants([SHAPED_BUCKET], "imu")
+    per_asset = sizes[1] - sizes[0]
+    fixed = sizes[0] - per_asset
+    fits = (creds.MAX_SESSION_POLICY_CHARS - fixed) // per_asset
+    assert per_asset > 0 and 1 <= fits <= most <= creds.EXACT_DATABASE_ASSETS
+    coarse = creds.coarse_catalog_grants([SHAPED_BUCKET], table)
+    coarse_tables = [f"a_*_{table}"] if table else ["file_index"]
     for n, rung in ((fits, "exact"), (fits + 1, "tables")):
-        exact, tables = _branches(n)
-        assert creds.ladder_policy(exact=exact, coarse=coarse, exact_tables=tables, coarse_tables=["a_*_imu"],
+        exact, tables = _branches(n, table)
+        assert creds.ladder_policy(exact=exact, coarse=coarse, exact_tables=tables, coarse_tables=coarse_tables,
                                    kms_key_arn=kms, **SHAPED)[1] == rung, n
 
 

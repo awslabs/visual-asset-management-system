@@ -57,8 +57,9 @@ SESSION_MARGIN_SECONDS = 300
 # At most this many exact prefixes before the ladder moves to the coarse rung (spike S4 measures the packed size).
 EXACT_PREFIX_LIMIT = 16
 # A database query reads its assets' rows for the exact rung only up to this many assets. With the fixed statements
-# inline (about 1,350 characters; 1,500 with a customer managed key) and about 240 characters per asset (its object
-# ARN, its s3:prefix and, for a union, its Glue table ARN), 1 or 2 assets fit in MAX_SESSION_POLICY_CHARS
+# inline (about 1,250 to 1,500 characters, the customer managed key adding about 160) and per asset about 170
+# characters for file_index (its object ARN and s3:prefix) or 300 for a union (plus its Glue table ARN), 3 or 4
+# file_index assets or 1 or 2 union branches fit in MAX_SESSION_POLICY_CHARS
 # (test_the_exact_rung_capacity_is_the_text_arithmetic); above this bound the exact rung cannot fit, so no row is read.
 EXACT_DATABASE_ASSETS = 4
 
