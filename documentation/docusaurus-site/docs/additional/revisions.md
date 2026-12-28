@@ -89,6 +89,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build (issue #3171)
 -   **Three.js viewer binary USD** — Binary USD (`.usdc`) files that store a small double-precision vector inline, such as a `xformOp:translate` of `(0, 0, 5)`, open in the Three.js Viewer instead of failing with "Cannot read properties of undefined (reading 'isVector3')" (issue #2901).
 -   **Folder filters** — The pipeline, workflow and upload trigger forms now show the wildcard needed to include or exclude files in a folder (#2851)
 -   **Potree annotation titles** — Clicking the title of an annotation without a saved view no longer raises an error or moves the camera (issue #2699).
