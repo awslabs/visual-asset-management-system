@@ -2,11 +2,12 @@ import * as cdk from "aws-cdk-lib";
 import { HttpMethod } from "aws-cdk-lib/aws-apigatewayv2";
 import { ApiBuilder4NestedStack } from "../../lib/nestedStacks/apiLambda/apiBuilder4-nestedStack";
 import { RouteRegistry } from "../../lib/nestedStacks/apiLambda/apiRouteRegistry";
+import { newTestApp } from "../support/testApp";
 
 // A feature places its routes in ApiBuilder4 with attachRoutes (#3165).
 describe("ApiBuilder4NestedStack.attachRoutes", () => {
     const build = (registry: RouteRegistry): ApiBuilder4NestedStack => {
-        const root = new cdk.Stack(new cdk.App(), "Root");
+        const root = new cdk.Stack(newTestApp(), "Root");
         return new ApiBuilder4NestedStack(root, "ApiBuilder4", {
             registry,
         } as any);
