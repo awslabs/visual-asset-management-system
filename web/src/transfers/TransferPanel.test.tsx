@@ -270,6 +270,35 @@ describe("TransferPanel", () => {
         expect(mockEngine.dismiss).not.toHaveBeenCalled();
     });
 
+    it("says which stored files are in folders reserved for system data, with the full list", async () => {
+        const files = ["/src/pipeline/a.py", "/src/pipeline/b.py", "/docs/preview/c.png"].map(
+            (relativeKey) => ({
+                relativeKey,
+                sizeBytes: 1,
+                lastModified: 1,
+                state: "done" as const,
+                partsDone: 1,
+                bytesDone: 1,
+                notices: [
+                    {
+                        code: "reservedFolderNotIndexed",
+                        segment: relativeKey.includes("preview") ? "preview" : "pipeline",
+                    },
+                ],
+            })
+        );
+        mockSnapshot = buildSnapshot([item("succeeded", { files })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-reserved-notice").textContent).toContain(
+            "3 files are in folders named pipeline / preview (reserved for system data)"
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Show the 3 files" }));
+        expect(
+            await screen.findByText("Files in folders reserved for system data")
+        ).toBeInTheDocument();
+        expect(screen.getByTestId("failed-files-count").textContent).toBe("3 files");
+    });
+
     it("opens the full list of failed files from the row", async () => {
         const files = Array.from({ length: 5 }, (_, index) => ({
             relativeKey: `/dir/f${index}.bin`,

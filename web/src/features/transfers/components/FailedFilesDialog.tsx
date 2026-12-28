@@ -24,17 +24,20 @@ const QUIET =
     "orch-outline rounded-md border border-border-input px-3 py-1.5 text-sm text-text-primary hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 
 /** The trigger a list of failed files shows under its first lines: "Show all N failed files". */
-export const ShowAllFailedButton: React.FC<{ count: number; onClick: () => void }> = ({
-    count,
-    onClick,
-}) => (
+export const ShowAllFailedButton: React.FC<{
+    count: number;
+    onClick: () => void;
+    /** Another label for the same list (the reserved-folder notice). */
+    label?: string;
+    testId?: string;
+}> = ({ count, onClick, label, testId = "failed-files-show-all" }) => (
     <button
         type="button"
         onClick={onClick}
-        data-testid="failed-files-show-all"
+        data-testid={testId}
         className="self-start rounded px-0 py-0.5 text-xs font-semibold text-blue-700 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
     >
-        {FAILED_FILES_COPY.showAll(count)}
+        {label ?? FAILED_FILES_COPY.showAll(count)}
     </button>
 );
 
@@ -47,9 +50,20 @@ const FailedFilesDialog: React.FC<{
     open: boolean;
     onOpenChange: (open: boolean) => void;
     entries: FailedFileEntry[];
+    /** The dialog's title; the failed-files title when absent. The same list shows notices too. */
+    title?: string;
+    /** `info` for notices (stored files), so their reasons do not read as errors. */
+    tone?: "error" | "info";
     /** The download's base file name, without extension. */
     fileBaseName?: string;
-}> = ({ open, onOpenChange, entries, fileBaseName = "failed-files" }) => {
+}> = ({
+    open,
+    onOpenChange,
+    entries,
+    fileBaseName = "failed-files",
+    title = FAILED_FILES_COPY.title,
+    tone = "error",
+}) => {
     const [filter, setFilter] = useState("");
     const [copyNote, setCopyNote] = useState("");
     const shown = useMemo(() => filterFailedFiles(entries, filter), [entries, filter]);
@@ -73,7 +87,7 @@ const FailedFilesDialog: React.FC<{
                 }
                 onOpenChange(next);
             }}
-            title={FAILED_FILES_COPY.title}
+            title={title}
             size="lg"
             footer={
                 <button type="button" className={QUIET} onClick={() => onOpenChange(false)}>
@@ -140,7 +154,7 @@ const FailedFilesDialog: React.FC<{
                         rowHeight={ROW_HEIGHT}
                         height={LIST_HEIGHT}
                         rowKey={(entry, index) => `${entry.path}-${index}`}
-                        aria-label={FAILED_FILES_COPY.title}
+                        aria-label={title}
                         testId="failed-files-list"
                         className="orch-outline rounded-md border border-border-default"
                         renderRow={(entry) => (
@@ -155,7 +169,9 @@ const FailedFilesDialog: React.FC<{
                                     {entry.path}
                                 </span>
                                 <span
-                                    className="truncate text-xs text-vams-error"
+                                    className={`truncate text-xs ${
+                                        tone === "info" ? "text-text-secondary" : "text-vams-error"
+                                    }`}
                                     title={entry.reason}
                                 >
                                     {entry.reason}

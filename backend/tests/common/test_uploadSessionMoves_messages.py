@@ -1,22 +1,71 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""#1528: the failure message of a file refused for a reserved folder name names the folder, not the key."""
+"""#1528: reserved folder names below the asset are allowed with a notice; system prefixes stay refused."""
 
 import pytest
 
+from backend.backend.common import uploadSessionChecks as checks
 from backend.backend.common import uploadSessionMoves as moves
 
 
-@pytest.mark.unit
-def test_reserved_path_message_names_the_folder_only():
-    message = moves.failure_message("reservedPath", {"relativeKey": "/3dRecon/src/pipeline/pipeline.py"})
-    assert message == "The folder name 'pipeline' is reserved for system data. Rename the folder or upload without it."
-    assert "3dRecon" not in message and ".py" not in message
+class _NoNested:
+    def holder(self, _key):
+        return None
+
+    def is_shared_key(self, _key):
+        return False
+
+
+def _check(relative_key, base_key="assets/a1/", base_prefix=""):
+    return checks.check_file(relative_key, "", None, base_key, _NoNested(), 1024, "a test file",
+                             base_prefix=base_prefix)
 
 
 @pytest.mark.unit
-def test_other_codes_and_a_missing_segment_keep_the_generic_message():
-    assert moves.failure_message("invalidPath", {"relativeKey": "/a/pipeline/b"}) == "The file path is not allowed."
-    assert moves.failure_message("reservedPath", None) == "The file path is not allowed."
+@pytest.mark.parametrize("key", [
+    "/3dRecon/splatToolbox/container/src/pipeline/pipeline.py",
+    "/pipeline/readme.txt",
+    "/a/preview/b.txt",
+    "/workspace/x.txt",
+    "/temp-uploads/x.txt",
+])
+def test_a_reserved_folder_below_the_asset_is_accepted(key):
+    reason, final_key = _check(key)
+    assert reason is None and final_key.startswith("assets/a1/")
+
+
+@pytest.mark.unit
+def test_the_notice_names_the_folder_and_nothing_else():
+    notice = checks.reserved_folder_notice("/3dRecon/src/pipeline/pipeline.py")
+    assert notice == {"code": "reservedFolderNotIndexed", "segment": "pipeline"}
+    # A file named like a reserved folder is not a folder.
+    assert checks.reserved_folder_notice("/docs/pipeline") is None
+    assert checks.reserved_folder_notice("/a/b.txt") is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("base_key,base_prefix", [
+    ("temp-uploads/", ""),
+    ("previews/a1/", ""),
+    ("pipelines/run/", ""),
+    ("vams.preparedDownloads/", ""),
+    ("area/pipelines/x/", "area/"),
+])
+def test_a_final_key_under_a_system_prefix_at_the_bucket_root_is_still_refused(base_key, base_prefix):
+    reason, final_key = _check("/a.txt", base_key=base_key, base_prefix=base_prefix)
+    assert reason == "reservedPath" and final_key is None
+
+
+@pytest.mark.unit
+def test_a_folder_named_like_a_system_prefix_below_the_asset_is_not_the_system_prefix():
+    reason, _ = _check("/pipelines/a.txt", base_key="area/assets/a1/", base_prefix="area/")
+    assert reason is None
+
+
+@pytest.mark.unit
+def test_failure_messages_stay_generic():
+    assert moves.failure_message("reservedPath", {"relativeKey": "/a/pipeline/b"}) == \
+        "The file path is reserved for system data."
+    assert moves.failure_message("invalidPath") == "The file path is not allowed."
     assert moves.failure_message("unknownCode") == moves.MOVE_FAILURE_MESSAGES["moveFailed"]
