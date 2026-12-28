@@ -12,7 +12,7 @@ triggers. What the operator built on them stays as it was, and this report lists
 the N1.7 ids:
 
 - the retired GLOBAL pipeline and workflow rows (present, archived, enabled) and the retired pipeline's templates;
-- executions of the retired workflow that are not finished;
+- unfinished runs of the retired workflow and of every workflow with a step on the retired pipeline;
 - workflows whose steps name the retired pipeline (they fail at execute once it is archived);
 - workflow triggers on the retired workflow, and triggers whose default templates name the retired pipeline;
 - pipelines, in any database, whose Lambda target is the retired pipeline's function (deleted by the deploy);
@@ -178,27 +178,33 @@ def list_retired_templates(dynamodb_client, tables: Dict) -> List[Dict]:
     return found
 
 
-def list_inflight_executions(dynamodb_client, tables: Dict, limit: Optional[int] = None) -> List[Dict]:
-    """Executions of the retired GLOBAL workflow whose status is not terminal."""
+def list_inflight_executions(dynamodb_client, tables: Dict, workflows: List[str],
+                             limit: Optional[int] = None) -> List[Dict]:
+    """Executions whose status is not terminal, of each workflow in ``workflows`` ('databaseId:workflowId'
+    composites, read through WorkflowExecutionsByWorkflowGSI): the retired GLOBAL workflow and every workflow with a
+    step on the retired pipeline. A run of any of them reaches the N1.5 job queue and state machine. ``limit`` caps
+    the rows returned."""
     found: List[Dict] = []
-    for row in _paginate(
-        dynamodb_client.query,
-        TableName=tables["executions_table"],
-        IndexName=EXECUTIONS_BY_WORKFLOW_GSI,
-        KeyConditionExpression="#wk = :w",
-        ExpressionAttributeNames={"#wk": "workflowDatabaseId:workflowId"},
-        ExpressionAttributeValues={":w": {"S": RETIRED_COMPOSITE}},
-    ):
-        status = _s(row, "executionStatus")
-        if status in TERMINAL_EXECUTION_STATUSES:
-            continue
-        found.append({
-            "executionId": _s(row, "workflowExecutionId"),
-            "status": status or "UNKNOWN",
-            "startDate": _s(row, "executionStartDate"),
-        })
-        if limit is not None and len(found) >= limit:
-            break
+    for workflow in dict.fromkeys(workflows):
+        for row in _paginate(
+            dynamodb_client.query,
+            TableName=tables["executions_table"],
+            IndexName=EXECUTIONS_BY_WORKFLOW_GSI,
+            KeyConditionExpression="#wk = :w",
+            ExpressionAttributeNames={"#wk": "workflowDatabaseId:workflowId"},
+            ExpressionAttributeValues={":w": {"S": workflow}},
+        ):
+            status = _s(row, "executionStatus")
+            if status in TERMINAL_EXECUTION_STATUSES:
+                continue
+            found.append({
+                "executionId": _s(row, "workflowExecutionId"),
+                "workflow": workflow,
+                "status": status or "UNKNOWN",
+                "startDate": _s(row, "executionStartDate"),
+            })
+            if limit is not None and len(found) >= limit:
+                return found
     return found
 
 
@@ -394,8 +400,11 @@ def build_report(dynamodb_client, tables: Dict, limit: Optional[int] = None) -> 
     run("definitions", lambda: describe_retired_definitions(dynamodb_client, tables))
     lambda_name = next((d.get("lambdaName", "") for d in report["definitions"] if d["kind"] == "pipeline"), "")
     run("templates", lambda: list_retired_templates(dynamodb_client, tables))
-    run("inflightExecutions", lambda: list_inflight_executions(dynamodb_client, tables, limit))
     run("referencingWorkflows", lambda: find_referencing_workflows(dynamodb_client, tables, limit))
+    # The runs of the retired workflow and of every workflow found above. When the workflow scan failed, only the
+    # retired workflow's runs are listed, and the report carries the referencingWorkflows error.
+    workflows = [RETIRED_COMPOSITE] + [f"{w['databaseId']}:{w['workflowId']}" for w in report["referencingWorkflows"]]
+    run("inflightExecutions", lambda: list_inflight_executions(dynamodb_client, tables, workflows, limit))
     run("namingTriggers", lambda: find_naming_triggers(dynamodb_client, tables, limit))
     run("pipelinesUsingRetiredLambda",
         lambda: find_pipelines_using_retired_lambda(dynamodb_client, tables, lambda_name, limit))
@@ -439,9 +448,10 @@ def print_report(report: Dict) -> None:
         logger.info(f"  {template['templateId']}  -> {replacement}")
 
     logger.info("")
-    logger.info(f"Executions of the retired workflow that are not finished: {len(report['inflightExecutions'])}")
+    logger.info("Unfinished runs of the retired workflow and of workflows with a step on the retired pipeline: "
+                f"{len(report['inflightExecutions'])}")
     for execution in report["inflightExecutions"]:
-        logger.info(f"  {execution['executionId']}  {execution['status']}  "
+        logger.info(f"  {execution['executionId']}  {execution['workflow']}  {execution['status']}  "
                     f"started {execution['startDate'] or 'unknown'}")
     if report["inflightExecutions"]:
         logger.warning("  ACTION REQUIRED: let each one finish, or abort it, before you deploy v2.8: the deploy "

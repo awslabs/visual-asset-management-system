@@ -114,6 +114,16 @@ def deployment():
              "executionStatus": S("SUCCEEDED"), "executionStartDate": S("2026-12-27T10:00:00Z")},
             {"workflowDatabaseId:workflowId": S(f"GLOBAL:{N17}"), "workflowExecutionId": S("run-n17"),
              "executionStatus": S("RUNNING"), "executionStartDate": S("2026-12-28T11:00:00Z")},
+            # Runs of operator workflows: one with an N1.5 step (unfinished and finished), one archived workflow with
+            # an N1.5 step still running, and one workflow on N1.7 only.
+            {"workflowDatabaseId:workflowId": S("db1:train-then-eval"), "workflowExecutionId": S("run-op-1"),
+             "executionStatus": S("IN_PROGRESS"), "executionStartDate": S("2026-12-28T12:00:00Z")},
+            {"workflowDatabaseId:workflowId": S("db1:train-then-eval"), "workflowExecutionId": S("run-op-0"),
+             "executionStatus": S("FAILED"), "executionStartDate": S("2026-12-27T12:00:00Z")},
+            {"workflowDatabaseId:workflowId": S("db2:archived-old"), "workflowExecutionId": S("run-op-archived"),
+             "executionStatus": S("RUNNING"), "executionStartDate": S("2026-12-28T13:00:00Z")},
+            {"workflowDatabaseId:workflowId": S("db1:already-on-n17"), "workflowExecutionId": S("run-op-n17"),
+             "executionStatus": S("RUNNING"), "executionStartDate": S("2026-12-28T14:00:00Z")},
         ],
         "t-constraints": [
             constraint("n15-only#group#robots", [{"field": "pipelineId", "operator": "equals", "value": RETIRED}],
@@ -229,7 +239,8 @@ def main():
     after["t-pipelines"] = [r for r in after["t-pipelines"] if r["pipelineId"]["S"] != "my-gr00t-copy"]
     after["t-workflows"] = [r for r in after["t-workflows"] if r["databaseId"]["S"] == "GLOBAL"]
     after["t-triggers"] = [r for r in after["t-triggers"] if RETIRED not in json.dumps(r)]
-    after["t-executions"] = [r for r in after["t-executions"] if r["executionStatus"]["S"] != "RUNNING"]
+    after["t-executions"] = [r for r in after["t-executions"]
+                             if r["executionStatus"]["S"] not in ("RUNNING", "IN_PROGRESS")]
     after["t-constraints"] = [r for r in after["t-constraints"] if RETIRED not in json.dumps(r)
                               and "broken" not in json.dumps(r)]
     clean_report, clean_log = capture(module, lambda: (module.print_report(r := module.build_report(
@@ -244,6 +255,12 @@ def main():
     out["refused"] = {"errors": refused_report["errors"], "log": refused_log,
                       "referencingWorkflows": len(refused_report["referencingWorkflows"]),
                       "namingConstraints": len(refused_report["namingConstraints"])}
+
+    # The workflow table refuses its reads: the retired workflow's own runs are still listed.
+    no_workflows = FakeDynamo(deployment(), refuse={"t-workflows"})
+    no_workflows_report = module.build_report(no_workflows, TABLES)
+    out["refusedWorkflows"] = {"errors": sorted(no_workflows_report["errors"]),
+                               "inflight": [e["executionId"] for e in no_workflows_report["inflightExecutions"]]}
 
     # The command line, end to end, with a fake boto3 that hands out the fake client: exit code and report file.
     fake_boto3 = types.ModuleType("boto3")

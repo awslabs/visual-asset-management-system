@@ -15,7 +15,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### ⚠ BREAKING CHANGES
 
 -   **The GR00T N1.5 fine-tuning pipeline is removed and replaced by GR00T N1.7** (issues #3170, #3201). With `app.pipelines.useNvidiaGr00t` enabled, an enabled `modelsFinetune.gr00tN1_5_3B` block stops `cdk synth` with a message that names `gr00tN1_7_3B`; set it to `false` or remove it, and enable `gr00tN1_7_3B`. A disabled block is ignored. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune again on N1.7; the N1.5 outputs stay in the assets. The deploy removes the N1.5 resources and archives the built-in pipeline and workflow `nvidia-gr00t-finetune-n1-5-3b`.
-    -   **Migration note:** let N1.5 runs finish before you deploy, and run the read-only GR00T N1.5 retirement report in `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade` before and after: it lists the workflows, triggers, pipelines and role constraints that still name the N1.5 ids, with their N1.7 replacements.
+    -   **Migration note:** let N1.5 runs finish before you deploy, and run the read-only GR00T N1.5 retirement report in `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade` before and after: it lists the unfinished runs of the N1.5 workflow and of every workflow with an N1.5 step, and the workflows, triggers, pipelines and role constraints that still name the N1.5 ids, with their N1.7 replacements.
 
 ### Features
 

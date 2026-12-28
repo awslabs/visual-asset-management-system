@@ -21,6 +21,13 @@ const RETIRED = "nvidia-gr00t-finetune-n1-5-3b";
 
 let result: Record<string, any>;
 
+/** One unfinished run the report lists. */
+interface InflightExecution {
+    executionId: string;
+    workflow: string;
+    status: string;
+}
+
 beforeAll(() => {
     const run = spawnSync("python3", ["-B", HARNESS, UPGRADE_DIR], { encoding: "utf8" });
     if (run.status !== 0) {
@@ -58,8 +65,31 @@ describe("the GR00T N1.5 retirement report", () => {
         ]);
     });
 
-    it("lists the unfinished executions of the retired workflow only", () => {
-        expect(result.report.inflightExecutions.map((e: any) => e.executionId)).toEqual(["run-1"]);
+    it("lists the unfinished runs of the retired workflow and of every workflow with an N1.5 step", () => {
+        expect(
+            (result.report.inflightExecutions as InflightExecution[]).map((e) => [
+                e.executionId,
+                e.workflow,
+                e.status,
+            ])
+        ).toEqual([
+            ["run-1", `GLOBAL:${RETIRED}`, "RUNNING"],
+            ["run-op-1", "db1:train-then-eval", "IN_PROGRESS"],
+            // An archived workflow's run that is still going reaches the N1.5 queue too.
+            ["run-op-archived", "db2:archived-old", "RUNNING"],
+        ]);
+        // Finished runs, the N1.7 built-in's run and a run of a workflow on N1.7 only are left out.
+        const ids = (result.report.inflightExecutions as InflightExecution[]).map(
+            (e) => e.executionId
+        );
+        for (const id of ["run-0", "run-op-0", "run-n17", "run-op-n17"]) {
+            expect([id, ids.includes(id)]).toEqual([id, false]);
+        }
+    });
+
+    it("still lists the retired workflow's runs when the workflow table cannot be read", () => {
+        expect(result.refusedWorkflows.errors).toEqual(["definitions", "referencingWorkflows"]);
+        expect(result.refusedWorkflows.inflight).toEqual(["run-1"]);
     });
 
     it("lists every workflow whose steps name the retired pipeline, across pages, with the step numbers", () => {
@@ -116,6 +146,10 @@ describe("the GR00T N1.5 retirement report", () => {
         expect(log).toContain(`replace each step with GLOBAL:nvidia-gr00t-finetune-n1-7-3b`);
         expect(log).toContain("gr00t-finetune-default  -> gr00t-n1-7-finetune-default");
         expect(log).toContain("let each one finish, or abort it, before you deploy v2.8");
+        expect(log).toContain(
+            "Unfinished runs of the retired workflow and of workflows with a step on the retired pipeline: 3"
+        );
+        expect(log).toContain("run-op-1  db1:train-then-eval  IN_PROGRESS");
         expect(log).not.toContain("Nothing to do");
         expect(result.needsAction).toBe(true);
     });

@@ -49,7 +49,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Breaking changes:**
 
--   **GR00T N1.5 fine-tuning is replaced by GR00T N1.7.** With `app.pipelines.useNvidiaGr00t` enabled, an enabled `modelsFinetune.gr00tN1_5_3B` block fails the deployment with a message that names `gr00tN1_7_3B`; a disabled one is ignored. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune again on N1.7. Let N1.5 runs finish before you deploy, and re-point the workflows, triggers, pipelines and role constraints that the GR00T N1.5 retirement report of the v2.7 to v2.8 migration lists. See [Upgrading from GR00T N1.5](../pipelines/nvidia-gr00t-finetune.md#upgrading-from-gr00t-n15). (issues #3170, #3201)
+-   **GR00T N1.5 fine-tuning is replaced by GR00T N1.7.** With `app.pipelines.useNvidiaGr00t` enabled, an enabled `modelsFinetune.gr00tN1_5_3B` block fails the deployment with a message that names `gr00tN1_7_3B`; a disabled one is ignored. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune again on N1.7. Let N1.5 runs finish before you deploy, and re-point the workflows, triggers, pipelines and role constraints that the GR00T N1.5 retirement report of the v2.7 to v2.8 migration lists; it also lists the unfinished runs of the N1.5 workflow and of every workflow with an N1.5 step. See [Upgrading from GR00T N1.5](../pipelines/nvidia-gr00t-finetune.md#upgrading-from-gr00t-n15). (issues #3170, #3201)
 
 **Added:**
 
