@@ -90,6 +90,9 @@ class Database(ToolResult):
     )
     complianceSchemaName: Optional[str] = Field(None, description="The bound compliance schema; absent without a binding.")
     complianceAutoEval: Optional[bool] = Field(None, description="Evaluates automatically; absent without a binding.")
+    metrics: Optional[Any] = Field(
+        None, description="Usage counters of the database; present only when the list asked for them (include_metrics); null when unreadable, never zeros."
+    )
 
 
 class AssetPage(Page):
