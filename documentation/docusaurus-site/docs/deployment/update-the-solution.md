@@ -875,7 +875,11 @@ In AWS GovCloud (US), the policy accepts six ciphers: `TLS_AES_128_GCM_SHA256` a
 
 ### v2.8.0 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com
 
-The Isaac Lab training, NVIDIA Cosmos (Cosmos 3, Predict 2.5, Reason and Transfer) and GR00T container builds install their pinned security updates (glibc in all of them, shadow in Isaac Lab and Cosmos) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for these images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys any of these pipelines, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
+The Isaac Lab training, NVIDIA Cosmos (Cosmos 3, Predict 2.5, Reason and Transfer), NVIDIA FoundationFlow and GR00T container builds install their pinned security updates (glibc in all of them, shadow in Isaac Lab, Cosmos and FoundationFlow) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for these images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys any of these pipelines, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
+
+### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
+
+The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).
 
 ### v2.7.0 and later: compliance roles built from pre-release templates
 

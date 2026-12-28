@@ -5,9 +5,10 @@ description = "NVIDIA FoundationFlow scene-flow pipeline container image: the Py
 # The Ubuntu 24.04 system CPython the image's virtual environment is made from (upstream needs 3.10 or newer).
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    # The PyTorch build upstream's environment.yml pins, for CUDA 12.8. The correlation kernel is compiled
-    # against it in the builder stage.
-    "torch==2.9.1",
+    # Upstream's environment.yml pins torch 2.9.1, which has published advisories; 2.13.0 is the first release
+    # without them that has CUDA 12 wheels (from the PyTorch CUDA 12.9 index). The correlation kernel is
+    # compiled against it in the builder stage with the base image's CUDA 12.8 toolkit (same major version).
+    "torch==2.13.0",
     # Upstream's own dependencies (its pyproject.toml). FoundationFlow is installed from the pinned clone
     # with --no-deps, so the lock holds what it declares.
     "numpy>=2,<3",
@@ -38,12 +39,12 @@ required-version = "==0.13.8"
 exclude-newer = "7 days"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
-# torch comes from the CUDA 12.8 index. The index is explicit, so no other package is taken from it: the NVIDIA
+# torch comes from the CUDA 12.9 index. The index is explicit, so no other package is taken from it: the NVIDIA
 # runtime wheels torch pins come from PyPI.
 [[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
+torch = { index = "pytorch-cu129" }

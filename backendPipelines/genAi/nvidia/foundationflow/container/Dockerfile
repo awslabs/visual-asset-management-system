@@ -38,14 +38,14 @@ RUN curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_V
     rm -rf aws awscliv2.zip
 
 # The image's Python set: the hashed exports of this folder's uv.lock, wheels only. torch comes from the
-# PyTorch CUDA 12.8 index; every other package from PyPI.
+# PyTorch CUDA 12.9 index; every other package from PyPI.
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 ENV VIRTUAL_ENV=/opt/venv
 COPY requirements-build.lock requirements.lock out-of-lock.json /opt/locks/
 RUN pip install --no-cache-dir --require-hashes --no-deps --only-binary :all: -r /opt/locks/requirements-build.lock
 RUN pip install --no-cache-dir --require-hashes --no-deps --only-binary :all: \
-    --extra-index-url https://download.pytorch.org/whl/cu128 \
+    --extra-index-url https://download.pytorch.org/whl/cu129 \
     -r /opt/locks/requirements.lock
 
 # FoundationFlow, pinned to a commit: a clone with no ref would make the model code part of WHEN the image
