@@ -322,6 +322,8 @@ export function buildAssetFiles(
     globalLambdaEnvironmentsAndPermissions(fun, config);
     grantUsageMetricsRead(fun, storageResources);
     grantUsageMetricsFileRowWrite(fun, storageResources);
+    // A folder-wide archive or delete hands the rest of its file rows to the usage metrics queue.
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
