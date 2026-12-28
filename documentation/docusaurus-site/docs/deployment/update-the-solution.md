@@ -1521,11 +1521,11 @@ Review the items below before you deploy; the [revision history](../additional/r
 
 ### v2.7.1 to v2.7.2
 
-v2.7.2 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update).
+v2.7.2 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update). A v2.6 deployment that updates straight to v2.7.2 follows [v2.6 to v2.7](#v26-to-v27) and runs that migration, as for v2.7.0, and a v2.6 or v2.7.0 deployment also reviews [v2.7.0 to v2.7.1](#v270-to-v271).
 
 Review the items below before you deploy; the [revision history](../additional/revisions.md#272) lists every behavior change of the release.
 
--   **NVIDIA Cosmos pipelines with the Cosmos block off.** With NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`, the update removes a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds; VAMS archives the removed pipelines and their workflows and deletes those workflows' triggers. To keep them, set `useNvidiaCosmos.enabled` to `true` before you deploy. Let a running Cosmos image build finish first.
+-   **NVIDIA Cosmos pipelines with the Cosmos block off.** With NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`, the update removes a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds; VAMS archives the pipelines and workflows it registered for them and deletes those workflows' triggers. To keep them, set `useNvidiaCosmos.enabled` to `true` before you deploy; this also turns on the Cosmos block's configuration checks and deploys any Cosmos Predict model whose flag is on. Let a running Cosmos image build finish first.
 
 ## Breaking changes checklist
 

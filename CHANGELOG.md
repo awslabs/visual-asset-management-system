@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Major Change Summary:
 
 -   Behavior changes to review before upgrading:
-    -   Deployments with NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`: a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds, are removed on upgrade, and VAMS archives the removed pipelines and their workflows and deletes those workflows' triggers. Set `useNvidiaCosmos.enabled` to `true` before upgrading to keep them. ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
+    -   Deployments with NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`: a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds, are removed on upgrade, and VAMS archives the pipelines and workflows it registered for them and deletes those workflows' triggers. To keep them, set `useNvidiaCosmos.enabled` to `true` before upgrading; this also turns on the Cosmos block's configuration checks and deploys any Cosmos Predict model whose flag is on. ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
 
 ### ⚠ BREAKING CHANGES
 
