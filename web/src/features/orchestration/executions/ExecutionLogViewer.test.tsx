@@ -461,6 +461,151 @@ describe("ExecutionLogViewer log source", () => {
         expect(getExecutionLogs.mock.calls.at(-1)[1]).not.toHaveProperty("stageName");
     });
 
+    it("finds later events in the chosen log without repeating the step history", async () => {
+        const { getExecutionLogs } = jest.requireMock("../api/executions");
+        render(<ExecutionLogViewer executionId="e1" pipelines={PIPELINES} />);
+        await userEvent.selectOptions(screen.getByLabelText("Log scope"), "pe1");
+        const logId = "aaaa000000000002";
+        const history = [{ message: "step started" }];
+        getExecutionLogs.mockResolvedValueOnce([
+            true,
+            {
+                events: Array.from({ length: 100 }, (_, i) => ({ message: "line " + i })),
+                nextToken: "page-two",
+                sfnHistoryEvents: history,
+                logSources: [{ logId, status: "read", eventCount: 100 }],
+            },
+        ]);
+        await userEvent.selectOptions(screen.getByLabelText("Available log source"), logId);
+        await userEvent.type(screen.getByLabelText("Find in log"), "refused");
+        expect(screen.getByTestId("log-match-count")).toHaveTextContent("No matches");
+
+        getExecutionLogs.mockResolvedValueOnce([
+            true,
+            {
+                events: [{ message: "refused" }],
+                sfnHistoryEvents: history,
+                logSources: [{ logId, status: "read", eventCount: 1 }],
+            },
+        ]);
+        await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+        expect(getExecutionLogs).toHaveBeenLastCalledWith("e1", {
+            mode: "full",
+            pipelineExecutionId: "pe1",
+            logId,
+            nextToken: "page-two",
+        });
+        const editor = screen.getByTestId("editor");
+        expect(editor).toHaveTextContent("line 99 refused");
+        expect(editor.textContent?.match(/step started/g)).toHaveLength(1);
+        expect(screen.getByTestId("log-match-count")).toHaveTextContent("1 of 1");
+        expect(screen.getByTestId("log-sources")).toHaveTextContent("read 101");
+        expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    });
+
+    it.each(["error", "denied", "notFound"])(
+        "retains the first page and retry token when the selected log reports %s",
+        async (status) => {
+            const { getExecutionLogs } = jest.requireMock("../api/executions");
+            render(<ExecutionLogViewer executionId="e1" pipelines={PIPELINES} />);
+            await userEvent.selectOptions(screen.getByLabelText("Log scope"), "pe1");
+            const logId = "aaaa000000000002";
+            getExecutionLogs.mockResolvedValueOnce([
+                true,
+                {
+                    events: [{ message: "first line" }],
+                    nextToken: "page-two",
+                    logSources: [{ logId, status: "read", eventCount: 1 }],
+                },
+            ]);
+            await userEvent.selectOptions(screen.getByLabelText("Available log source"), logId);
+
+            getExecutionLogs.mockResolvedValueOnce([
+                true,
+                { events: [], logSources: [{ logId, status }], warnings: ["Source unavailable"] },
+            ]);
+            await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+            expect(await screen.findByRole("alert")).toHaveTextContent("Source unavailable");
+            expect(screen.getByTestId("editor")).toHaveTextContent("first line");
+
+            getExecutionLogs.mockResolvedValueOnce([
+                true,
+                { events: [{ message: "second line" }] },
+            ]);
+            await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+            expect(getExecutionLogs).toHaveBeenLastCalledWith("e1", {
+                mode: "full",
+                pipelineExecutionId: "pe1",
+                logId,
+                nextToken: "page-two",
+            });
+            expect(screen.getByTestId("editor")).toHaveTextContent("first line second line");
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        }
+    );
+
+    it("retains the first page on failure and ignores a late retry after a scope change", async () => {
+        const { getExecutionLogs } = jest.requireMock("../api/executions");
+        getExecutionLogs.mockResolvedValueOnce([
+            true,
+            { events: [{ message: "first" }], nextToken: "t" },
+        ]);
+        render(<ExecutionLogViewer executionId="e1" pipelines={PIPELINES} />);
+        const more = await screen.findByRole("button", { name: "Load more" });
+        getExecutionLogs.mockResolvedValueOnce([false, "Read failed"]);
+        await userEvent.click(more);
+        expect(await screen.findByText("Read failed")).toBeInTheDocument();
+        expect(screen.getByTestId("editor")).toHaveTextContent("first");
+
+        let finish: (value: unknown) => void = jest.fn();
+        getExecutionLogs.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        );
+        await userEvent.click(more);
+        expect(getExecutionLogs).toHaveBeenLastCalledWith("e1", { mode: "full", nextToken: "t" });
+        await userEvent.selectOptions(screen.getByLabelText("Log scope"), "pe2");
+        await act(async () =>
+            finish([true, { events: [{ message: "late" }], nextToken: "stale" }])
+        );
+        expect(screen.getByTestId("editor")).toHaveTextContent(/^x$/);
+        expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    });
+
+    it("explains how to page individual logs in the all-sources view", async () => {
+        const { getExecutionLogs } = jest.requireMock("../api/executions");
+        render(<ExecutionLogViewer executionId="e1" pipelines={PIPELINES} />);
+        getExecutionLogs.mockResolvedValueOnce([
+            true,
+            {
+                events: [],
+                logSources: [{ logId: "aaaa000000000002", status: "read", eventCount: 100 }],
+            },
+        ]);
+        await userEvent.selectOptions(screen.getByLabelText("Log scope"), "pe1");
+        expect(await screen.findByText(/select a single log source/i)).toHaveTextContent(
+            "up to 100 events per registered log"
+        );
+    });
+
+    it("can page past an empty result and refresh without the old token", async () => {
+        const { getExecutionLogs } = jest.requireMock("../api/executions");
+        getExecutionLogs.mockResolvedValueOnce([true, { events: [], nextToken: "one" }]);
+        render(<ExecutionLogViewer executionId="e1" pipelines={PIPELINES} />);
+        getExecutionLogs.mockResolvedValueOnce([
+            true,
+            { events: [{ message: "later" }], nextToken: "two" },
+        ]);
+        await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+        expect(screen.getByTestId("editor")).toHaveTextContent("later");
+        await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(getExecutionLogs).toHaveBeenLastCalledWith("e1", { mode: "full" });
+        expect(screen.getByTestId("editor")).toHaveTextContent(/^x$/);
+        expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    });
+
     it("returns to all sources when the scope changes, so a source never crosses steps", async () => {
         const { getExecutionLogs } = require("../api/executions");
         render(<ExecutionLogViewer executionId="e1" pipelines={PIPELINES} />);
