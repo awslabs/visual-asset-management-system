@@ -9,7 +9,7 @@ VAMS distributes neither the code nor the weights. The container image clones th
 :::
 
 :::info[An NVIDIA Isaac model, not a Cosmos model]
-FoundationFlow is an NVIDIA Isaac research model. VAMS hosts it in the `useNvidiaCosmos` configuration block because it shares that block's Hugging Face token, container build, GPU network and model cache. It has its own AWS Batch compute environment, job queue and state machine, and a deployment whose only `useNvidiaCosmos` model is FoundationFlow creates no Cosmos Predict, Transfer or Reason resources.
+FoundationFlow is an NVIDIA Isaac research model. It has its own configuration block, `app.pipelines.useNvidiaFoundationFlow`, and its own nested stack with its own Hugging Face token, container build, model cache, AWS Batch compute environment, job queue and state machine. It needs no NVIDIA Cosmos setting, and it deploys with or without the Cosmos pipelines.
 :::
 
 ## Overview
@@ -18,7 +18,7 @@ FoundationFlow is an NVIDIA Isaac research model. VAMS hosts it in the `useNvidi
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | **Model**                    | `nvidia/FoundationFlow` (DINOv3 ViT-L/16 frozen backbone, about 300M parameters, plus a 13.9M-parameter decoder) |
 | **Pipeline and workflow ID** | `nvidia-foundationflow-v1`                                                                                       |
-| **Configuration flag**       | `app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.enabled`                                         |
+| **Configuration flag**       | `app.pipelines.useNvidiaFoundationFlow.enabled`                                                                  |
 | **Execution type**           | Lambda (asynchronous with callback), running an AWS Batch GPU job                                                |
 | **Category**                 | WFM                                                                                                              |
 | **Input**                    | One `.zip` frame-pair bundle, one `.zip` sequence bundle, or five selected pair files                            |
@@ -62,32 +62,29 @@ graph LR
 `nvidia/FoundationFlow` is a gated repository. The Hugging Face account that owns the token must open the [model page](https://huggingface.co/nvidia/FoundationFlow), accept the licence and be granted access. Without it, every job fails at the checkpoint download with a 401 or 403 error.
 :::
 
--   **Hugging Face token** -- A Read access token of the account that accepted the licence. Store it in AWS Secrets Manager as a plain-text secret and set `huggingFaceTokenSecretArn` in the `useNvidiaCosmos` block to the secret's complete ARN. The same token serves every model in the block. For a test deployment you can set `huggingFaceToken` instead; the [Cosmos Reason prerequisites](nvidia-cosmos-reason.md#prerequisites) describe what that form exposes.
+-   **Hugging Face token** -- A Read access token of the account that accepted the licence. Store it in AWS Secrets Manager as a plain-text secret in the deployment Region and set `huggingFaceTokenSecretArn` in the `useNvidiaFoundationFlow` block to the secret's complete ARN. For a test deployment you can set `huggingFaceToken` instead; the [Cosmos Reason prerequisites](nvidia-cosmos-reason.md#prerequisites) describe what that form exposes.
 -   **GPU capacity** -- The deployment Region must offer at least one of the configured instance types. See [GPU recommendations](#gpu-recommendations).
--   **Network** -- The jobs run in private subnets and reach Hugging Face over HTTPS through the NAT gateway the Cosmos stack creates. Their security group allows outbound TCP 443 and NFS (TCP 2049) to the model cache file system only.
+-   **Network** -- `app.useGlobalVpc.enabled` must be `true`. The jobs run in the private pipeline subnets and reach Hugging Face over HTTPS through the VPC's NAT gateway. Their security group allows outbound TCP 443 and NFS (TCP 2049) to the pipeline's model cache file system only.
 
 ## Configuration
 
-Add the `modelsSceneFlow` block under `app.pipelines.useNvidiaCosmos` in `config.json`:
+Set the `useNvidiaFoundationFlow` block under `app.pipelines` in `config.json`:
 
 ```json
 {
     "app": {
+        "useGlobalVpc": { "enabled": true },
         "pipelines": {
-            "useNvidiaCosmos": {
+            "useNvidiaFoundationFlow": {
                 "enabled": true,
+                "acceptNvidiaNonCommercialLicense": true,
+                "huggingFaceToken": "",
                 "huggingFaceTokenSecretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:team/hf-token-AbC123",
                 "useCodeBuild": true,
-                "modelsSceneFlow": {
-                    "foundationFlowV1": {
-                        "enabled": true,
-                        "acceptNvidiaNonCommercialLicense": true,
-                        "autoRegisterWithVAMS": true,
-                        "autoTriggerOnFileExtensionsUpload": "",
-                        "instanceTypes": ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
-                        "maxVCpus": 32
-                    }
-                }
+                "autoRegisterWithVAMS": true,
+                "autoTriggerOnFileExtensionsUpload": "",
+                "instanceTypes": ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
+                "maxVCpus": 32
             }
         }
     }
@@ -96,18 +93,23 @@ Add the `modelsSceneFlow` block under `app.pipelines.useNvidiaCosmos` in `config
 
 | Option                              | Default                                      | Description                                                                                                                                                                                                                                                                             |
 | ----------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`                           | `false`                                      | Deploys the FoundationFlow pipeline. Needs `useNvidiaCosmos.enabled` and the block's Hugging Face token.                                                                                                                                                                                |
+| `enabled`                           | `false`                                      | Deploys the FoundationFlow nested stack. Needs `app.useGlobalVpc.enabled` and a Hugging Face token.                                                                                                                                                                                     |
 | `acceptNvidiaNonCommercialLicense`  | `false`                                      | Must be `true` when `enabled` is `true`, or deployment stops with a configuration error. Setting it confirms that you have read the NVIDIA License and the DINOv3 License and that your use complies with both.                                                                         |
+| `huggingFaceTokenSecretArn`         | `""`                                         | Recommended. The complete ARN of an existing Secrets Manager secret in the deployment Region that holds the token as plain text. Set this or `huggingFaceToken`, not both.                                                                                                              |
+| `huggingFaceToken`                  | `""`                                         | For test deployments: the token value itself, stored in Secrets Manager at deploy through a Lambda function's code. Deployment prints a warning when it is set.                                                                                                                         |
+| `useCodeBuild`                      | `false`                                      | Builds the image in AWS CodeBuild into an Amazon ECR repository VAMS owns instead of a local Docker build. The build starts during the deployment and finishes after it, so wait for the CodeBuild project in the stack outputs to report `SUCCEEDED` before the first run.             |
 | `autoRegisterWithVAMS`              | `true`                                       | Registers the pipeline, the workflow and its three templates with VAMS at deploy time.                                                                                                                                                                                                  |
 | `autoTriggerOnFileExtensionsUpload` | `""`                                         | Comma-separated extensions that start the workflow on upload. Empty means no upload trigger. Avoid `.zip` on a database that holds other archives: every upload of one would start a GPU job that then refuses the input.                                                               |
 | `instanceTypes`                     | `["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"]` | EC2 GPU instance types for the AWS Batch compute environment (`BEST_FIT_PROGRESSIVE`). Each type needs at least one GPU of the Ampere, Ada Lovelace or Hopper family. The AWS GovCloud (US) and AWS European Sovereign Cloud templates and defaults use `["g6.2xlarge", "g6.4xlarge"]`. |
 | `maxVCpus`                          | `32`                                         | Scales the compute environment: its maximum vCPUs is twice this value. Each job takes one GPU, so with the default one-GPU types the default of 64 vCPUs runs up to 8 jobs at once on `g6.2xlarge` (8 vCPUs each).                                                                      |
 
-The block-level `useCodeBuild` builds the FoundationFlow image in AWS CodeBuild with the other images of the block. `useWarmInstances` and `warmInstanceCount` apply to Cosmos Predict only: the FoundationFlow compute environment always scales to zero between jobs.
+The compute environment always scales to zero between jobs; the block has no warm-instance option.
 
-**Configuration validation** stops the deployment when the model is enabled and:
+**Configuration validation** stops the deployment when the pipeline is enabled and:
 
 -   `acceptNvidiaNonCommercialLicense` is not `true`;
+-   neither or both of `huggingFaceToken` and `huggingFaceTokenSecretArn` are set;
+-   `app.useGlobalVpc.enabled` is not `true`;
 -   `instanceTypes` is empty, or holds an entry that is not a non-empty string;
 -   `instanceTypes` names a `g4dn` (NVIDIA T4, Turing), `p3` or `p3dn` (NVIDIA V100, Volta) type, which FoundationFlow's correlation kernel does not support, or a type with no GPU;
 -   `maxVCpus` is not a positive whole number;
@@ -196,10 +198,10 @@ T4 (`g4dn`) and V100 (`p3`, `p3dn`) instances are refused at deploy time.
 
 ## Model caching
 
-The checkpoint, `foundationflow_v1.pth` (1,268,619,147 bytes) at revision `099f320679a3a64c8564d6ceaf056211493aadd2`, is cached on the Amazon EFS file system the Cosmos pipelines share, under `/mnt/efs/cosmos-models/hf_cache/foundationflow`, and backed up to the Cosmos Amazon S3 model cache bucket under the `foundationflow/hf_cache` prefix. The container pins the checkpoint's SHA-256 and loads only a file that matches it, whichever cache it comes from.
+The checkpoint, `foundationflow_v1.pth` (1,268,619,147 bytes) at revision `099f320679a3a64c8564d6ceaf056211493aadd2`, is cached on the pipeline's own Amazon EFS file system, under `/mnt/efs/foundationflow-models/hf_cache/foundationflow`, and backed up to the pipeline's Amazon S3 model cache bucket under the `foundationflow/hf_cache` prefix. The container pins the checkpoint's SHA-256 and loads only a file that matches it, whichever cache it comes from.
 
 :::warning[The Amazon S3 model cache bucket is RETAINED]
-The Cosmos model cache bucket uses a `RETAIN` removal policy, so the cached checkpoint survives `cdk destroy` and turning the model off. See [AWS resources](../architecture/aws-resources.md#amazon-s3-buckets) and [Uninstall the solution](../deployment/uninstall.md#step-2-delete-s3-buckets).
+The FoundationFlow model cache bucket uses a `RETAIN` removal policy, so the cached checkpoint survives `cdk destroy` and turning the pipeline off. See [AWS resources](../architecture/aws-resources.md#amazon-s3-buckets) and [Uninstall the solution](../deployment/uninstall.md#step-2-delete-s3-buckets).
 :::
 
 ## Container build

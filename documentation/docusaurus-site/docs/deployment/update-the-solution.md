@@ -879,7 +879,7 @@ The Isaac Lab training, NVIDIA Cosmos (Cosmos 3, Predict 2.5, Reason and Transfe
 
 ### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
 
-The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).
+The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaFoundationFlow`, in its own nested stack) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).
 
 ### v2.7.0 and later: compliance roles built from pre-release templates
 

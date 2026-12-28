@@ -499,7 +499,7 @@ The bucket is auto-named, so a retained copy does **not** block a redeploy. See
 
 ## Warm vs Cold Instances
 
-The `useWarmInstances` configuration option controls whether AWS Batch compute instances remain running when idle. [NVIDIA FoundationFlow](nvidia-foundationflow.md), which the same `useNvidiaCosmos` block hosts, does not use it: its compute environment always scales to zero.
+The `useWarmInstances` configuration option controls whether AWS Batch compute instances remain running when idle:
 
 ### Cold Instances (useWarmInstances: false, default)
 
@@ -611,7 +611,6 @@ The container image installs the Ubuntu `ffmpeg` package at image build time and
 
 ## Related pages
 
--   [NVIDIA FoundationFlow](nvidia-foundationflow.md)
 -   [Pipeline overview](overview.md)
 -   [Custom pipelines](custom-pipelines.md)
 -   [Deployment configuration](../deployment/configuration-reference.md)
