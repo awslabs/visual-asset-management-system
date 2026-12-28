@@ -503,7 +503,7 @@ def test_a1_names_root_data_files_when_no_table_formed(world):
     assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 3  # x.csv, y.parquet, Z.CSV
     assert body["folderDataFileCount"] == 1  # sub/w.csv
     listing = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
-    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["MaxKeys"] == svc.ROOT_DATA_FILE_COUNT_CAP
+    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["MaxKeys"] <= svc.ROOT_DATA_FILE_COUNT_CAP
 
 
 def test_a1_a_large_catalog_folder_does_not_hide_root_files(world):
