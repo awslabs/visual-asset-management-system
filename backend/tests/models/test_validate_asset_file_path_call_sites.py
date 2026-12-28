@@ -31,6 +31,10 @@ _FUNCTION = "validate_asset_file_path"
 READ_PATHS = {
     "models/addon/assetDataCatalog.py::DataCatalogReprocessRequestModel.relativeFileKey":
         "an existing file of the asset that is cataloged again",
+    "models/addon/assetDataCatalogRos2.py::MergeInputModel.relativeFileKey":
+        "an existing bag of the asset that a ROS 2 merge job reads",
+    "models/addon/assetDataCatalogRos2.py::Ros2JobStartRequestModel.relativeFileKey":
+        "an existing bag of the asset that a ROS 2 job reads",
     "models/assetsV3.py::ExternalFileModel.tempKey": "temp object the completion copies from",
     "models/assetsV3.py::FileInfoRequestModel.filePath": "describes a stored object",
     "models/assetsV3.py::MoveFileRequestModel.sourcePath": "object being moved; destinationPath is created",

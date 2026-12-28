@@ -103,8 +103,9 @@ def is_bag_path(path: str) -> bool:
     return path.lower().endswith(BAG_SUFFIXES)
 
 
-def _file_path(name: str, value: str) -> str:
-    validate_asset_file_path(name, value, file_only=True)
+def _bag_path_rules(name: str, value: str) -> str:
+    """The rules a bag path keeps beyond ``validate_asset_file_path``, which each validator calls itself (a READ
+    path: the bag already exists, so ``new_object`` is False)."""
     if not value.startswith("/") or "//" in value:
         raise ValueError(f"{name} must be a path in the asset that starts with / and has no empty segment")
     if value.lower().startswith("/catalog/"):
@@ -127,7 +128,8 @@ class MergeInputModel(BaseModel, extra="forbid"):
 
     @validator("relativeFileKey")
     def _path(cls, value):
-        return _file_path("mergeWith.relativeFileKey", value)
+        validate_asset_file_path("mergeWith.relativeFileKey", value, new_object=False, file_only=True)
+        return _bag_path_rules("mergeWith.relativeFileKey", value)
 
 
 class ConversionParamsModel(BaseModel, extra="forbid"):
@@ -167,7 +169,8 @@ class Ros2JobStartRequestModel(BaseModel, extra="forbid"):
 
     @validator("relativeFileKey")
     def _path(cls, value):
-        _file_path("relativeFileKey", value)
+        validate_asset_file_path("relativeFileKey", value, new_object=False, file_only=True)
+        _bag_path_rules("relativeFileKey", value)
         if not is_bag_path(value):
             raise ValueError(MESSAGE_NOT_A_BAG)
         return value
