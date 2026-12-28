@@ -167,6 +167,63 @@ def test_list_buckets_sends_show_inactive_only_when_asked(switched_on, kwargs, e
     assert result["Items"][0]["status"] == "pending"
 
 
+class _OverfillingBucketListing:
+    """GET /buckets as the API pages it: a page keeps every readable row of each table read of `pageSize`
+    rows until it holds `pageSize`, so it can hold up to 2 x pageSize - 1 rows, and NextToken is the last
+    scanned position. Three rows in four are readable (each row's own property)."""
+
+    def __init__(self, count):
+        self.rows = [{"bucketId": f"b{index:03d}", "readable": index % 4 != 3} for index in range(count)]
+        self.sizes = []
+
+    def readable(self):
+        return [row["bucketId"] for row in self.rows if row["readable"]]
+
+    def __call__(self, params):
+        page_size = int(params["pageSize"])
+        self.sizes.append(page_size)
+        position = int(params.get("startingToken") or 0)
+        items = []
+        while position < len(self.rows) and len(items) < page_size:
+            # One table read of page_size rows; each of its readable rows stays on the page.
+            items.extend({"bucketId": row["bucketId"]} for row in self.rows[position:position + page_size]
+                         if row["readable"])
+            position += page_size
+        assert len(items) < 2 * page_size
+        return {"Items": items, "NextToken": str(position) if position < len(self.rows) else None}
+
+
+@pytest.mark.parametrize("max_items", [1, 2, 5, 7, 20])
+def test_list_buckets_with_max_items_never_cuts_a_page_that_overfills(switched_on, max_items):
+    """Each bounded walk asks for at most half the rows it still wants, so a page that holds up to twice its
+    size is never cut with a NextToken that has passed rows: walking on with the token lists every row once."""
+    listing = _OverfillingBucketListing(count=40)
+    switched_on.api.list_buckets.side_effect = lambda params: listing(params)
+    listed, token, calls = [], None, 0
+    while True:
+        calls += 1
+        result = server.list_buckets(max_items=max_items, starting_token=token)
+        assert len(result["Items"]) <= max_items
+        listed.extend(row["bucketId"] for row in result["Items"])
+        token = result.get("NextToken")
+        if not token or calls > 100:
+            break
+    assert listed == listing.readable()
+    assert all(size <= (max_items + 1) // 2 for size in listing.sizes)
+
+
+def test_control_without_halving_a_cut_page_skips_rows(switched_on):
+    """The walk as other list tools page it (pageSize = the rows still wanted) cuts an overfilled page and
+    hands back a token past the rows it dropped."""
+    listing = _OverfillingBucketListing(count=40)
+    result = client_module.VamsClient.paginate(switched_on, listing, max_items=5)
+    assert len(result["Items"]) == 5 and result["NextToken"]
+    resumed = client_module.VamsClient.paginate(switched_on, listing, max_items=40,
+                                                starting_token=result["NextToken"])
+    seen = [row["bucketId"] for row in result["Items"] + resumed["Items"]]
+    assert set(seen) < set(listing.readable())
+
+
 def test_list_buckets_needs_no_switch(monkeypatch):
     """GET /buckets is on every deployment; only the registration routes need RUNTIMEBUCKETS."""
     client = _client({"AUTHPROVIDER_COGNITO"})

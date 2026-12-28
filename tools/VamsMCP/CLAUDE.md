@@ -167,7 +167,9 @@ source. Document a new variable in `.env.example` **and** in the README's `env` 
    attributes come from the current request's `TokenVamsClient` (Rule 16).
 
 `client.py` helpers worth knowing: `paginate()` (follows `NextToken`, normalizes
-any list field onto `Items`, flags `truncated`), `unwrap_message()` (strips the
+any list field onto `Items`, flags `truncated`; `pages_may_overfill=True` for an
+endpoint whose page can hold up to twice its `pageSize` less one, as `GET /buckets`
+does, so each page asks for half the rows still wanted and is never cut past rows), `unwrap_message()` (strips the
 legacy `message` envelope), `trim_search_results()` (compacts an OpenSearch
 response to `total` / `total_is_lower_bound` / `total_display` / `returned` /
 `results`; `total` stays numeric, and `total_display` is `"N+"` when the API

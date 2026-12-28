@@ -1002,10 +1002,13 @@ def list_buckets(
             params = {**params, BUCKET_QUERY_SHOW_INACTIVE: "true"}
         return CLIENT.api.list_buckets(params=params)
 
+    # A GET /buckets page keeps every readable row of each table read that fills it, so it can hold up to
+    # twice its pageSize less one: the walk asks for half the rows it still wants and never cuts a page.
     return CLIENT.paginate(
         fetch,
         max_items=max_items,
         starting_token=starting_token,
+        pages_may_overfill=True,
     )
 
 
