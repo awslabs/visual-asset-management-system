@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **CDK** A scoped AWS WAF rule exclusion can name route shapes (a method and a path with `*` for one path parameter) instead of path prefixes. A shape is matched exactly, on the path as received and after URL decoding and normalization, and any other request is still blocked. The shipped web ACLs are unchanged. ([#3189](https://github.com/awslabs/visual-asset-management-system/issues/3189))
 -   **Asset Data Catalog** The Data Catalog tab, the status route, the CLI status command and the MCP status tool now say when data files sit directly at the asset root and so form no table, and tell you to move them into a sub-folder. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The Data Catalog capability description ends "so the files can be queried with Amazon Athena directly or through new capability features in the web, CLI, MCP, and API." ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The Databases list has a Data Catalog link under the name of a database that allows the Data Catalog capability, next to Compliance, for a role allowed to read the database's Data Catalog schema. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
