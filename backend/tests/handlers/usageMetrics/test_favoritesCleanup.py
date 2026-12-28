@@ -83,6 +83,31 @@ class TestWhichRecordsAct:
         _run(mod, _record(_stream(), "m1"), _record(_stream(database="db1#deleted"), "m2"))
         assert mod.cleaned == [("db1", "asset1")]
 
+    def test_a_redelivered_delete_event_cleans_again_and_the_cleanup_finds_nothing_left(self, mod):
+        """SQS delivers at least once: a second delivery of the same REMOVE runs the (idempotent) cleanup
+        again; the counts stay exact because the cleanup only acts on rows that still exist."""
+        _run(mod, _record(_stream(), "m1"))
+        _run(mod, _record(_stream(), "m1"))
+        assert mod.cleaned == [("db1", "asset1"), ("db1", "asset1")]
+
+    def test_a_permanent_delete_of_an_archived_asset_cleans_it(self, mod):
+        """Archive moves the row to `<db>#deleted` (the live REMOVE is ignored because the archived row
+        exists); the later permanent delete removes the archived row and that REMOVE cleans the asset."""
+        mod.rows = {("db1#deleted", "asset1")}
+        _run(mod, _record(_stream(), "archive"))
+        assert mod.cleaned == []
+        mod.rows = set()
+        _run(mod, _record(_stream(database="db1#deleted"), "delete"))
+        assert mod.cleaned == [("db1", "asset1")]
+
+    def test_a_late_archive_event_after_the_delete_only_repeats_the_cleanup(self, mod):
+        """A delete during an archive: the archive's REMOVE of the live row is delivered after the permanent
+        delete. Neither partition holds a row, so it runs the idempotent cleanup once more."""
+        _run(mod, _record(_stream(database="db1#deleted"), "delete"), _record(_stream(), "archive"))
+        assert mod.cleaned == [("db1", "asset1")]  # both events in one batch clean once
+        _run(mod, _record(_stream(), "archive-late"))
+        assert mod.cleaned == [("db1", "asset1"), ("db1", "asset1")]
+
     def test_other_events_and_other_tables_are_dropped(self, mod):
         records = [
             _record(_stream("INSERT")), _record(_stream("MODIFY"), "m2"),
