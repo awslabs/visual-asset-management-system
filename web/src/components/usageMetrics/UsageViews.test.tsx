@@ -127,6 +127,14 @@ describe("file usage", () => {
         expect(onRowClick).not.toHaveBeenCalled();
     });
 
+    it("names the file first in the popover, since the popover may cover its row", async () => {
+        render(<FileUsagePopover fileName="pump.glb" metrics={METRICS as any} />);
+        await userEvent.click(screen.getByRole("button", { name: "Usage of pump.glb" }));
+        const name = await screen.findByTestId("file-usage-name");
+        expect(name).toHaveTextContent("pump.glb");
+        expect(screen.getByRole("dialog")).toContainElement(name);
+    });
+
     it("uses a Cloudscape button as the trigger, with no raw button or inline layout styles", () => {
         const { container } = render(
             <FileUsagePopover fileName="pump.glb" metrics={METRICS as any} />

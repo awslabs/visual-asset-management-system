@@ -105,6 +105,22 @@ describe("the Bucket Name cell breaks at the name's separators (#3103)", () => {
         expect(wrapper.querySelectorAll("span")).toHaveLength(0);
     });
 
+    it("keeps a short database name on one line and breaks a long one at its separators", () => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "databaseId"
+        ).CellWrapper;
+        const short = render(<Cell item={{ databaseId: "demo-training" }}>demo-training</Cell>);
+        expect(screen.getByTestId("kept-whole")).toHaveStyle({ whiteSpace: "nowrap" });
+        expect(screen.getByTestId("kept-whole")).toHaveTextContent("demo-training");
+        short.unmount();
+        const long = "plant-north-maintenance-archive-2026";
+        const { container } = render(<Cell item={{ databaseId: long }}>{long}</Cell>);
+        expect(screen.queryByTestId("kept-whole")).toBeNull();
+        expect(screen.getByTestId("break-at-separators").textContent).toBe(long);
+        expect(container.querySelectorAll("wbr")).toHaveLength(4);
+    });
+
     it("keeps break-anywhere for a highlighted (non-text) value", () => {
         const { container } = render_(<strong>vams-bucket</strong>);
         expect(screen.queryByTestId("break-at-separators")).toBeNull();

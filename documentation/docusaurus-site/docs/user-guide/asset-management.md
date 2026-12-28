@@ -216,7 +216,7 @@ The left panel displays a hierarchical directory tree:
 
 ### File Usage in the File Tree
 
-With usage metrics on, each file in the tree has a small information button after its name. Select it, or focus it and press Enter, to open a popover with the file's downloads, viewer downloads, last download and last viewed. The tree itself shows no counts, so a long list stays readable, and selecting the button does not select the file.
+With usage metrics on, each file in the tree has a small information button after its name. Select it, or focus it and press Enter, to open a popover beside the file tree that names the file and shows its downloads, viewer downloads, last download and last viewed. The tree itself shows no counts, so a long list stays readable, and selecting the button does not select the file.
 
 ![The file manager with the usage popover open on a file](/img/file_manager_usage_popover_20261228.png)
 

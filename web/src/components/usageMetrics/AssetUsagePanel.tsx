@@ -94,22 +94,29 @@ const DEFAULT_GRID: GridProps.ElementDefinition[] = [
 ];
 
 /**
- * The panel's three columns, top to bottom: counts first, then the dates. The three dates that can
- * carry "by <user>" share the last row, so a line under one of them never pushes a row out of line
- * with its neighbours.
+ * The panel's nine fields in reading order, row by row: counts first, then the dates. The three
+ * dates that can carry "by <user>" share the last row, so a line under one of them never pushes a
+ * row out of line with its neighbours.
  */
-const COLUMNS: string[][] = [
-    [USAGE_LABELS.downloads, USAGE_LABELS.workflowRuns, USAGE_LABELS.lastDownload],
-    [USAGE_LABELS.viewerDownloads, USAGE_LABELS.favorites, USAGE_LABELS.lastViewed],
-    [USAGE_LABELS.uploads, USAGE_LABELS.lastWorkflowRun, USAGE_LABELS.lastUpload],
+const FIELD_ORDER: string[] = [
+    USAGE_LABELS.downloads,
+    USAGE_LABELS.viewerDownloads,
+    USAGE_LABELS.uploads,
+    USAGE_LABELS.workflowRuns,
+    USAGE_LABELS.favorites,
+    USAGE_LABELS.lastWorkflowRun,
+    USAGE_LABELS.lastDownload,
+    USAGE_LABELS.lastViewed,
+    USAGE_LABELS.lastUpload,
 ];
 
 /**
  * Overall usage of one asset: counts, last dates and, only when the API sent it, who acted last.
- * One Cloudscape `Grid` with the column definition the page passes (the asset header passes its own,
- * so the values line up under the header's columns at every breakpoint); each column stacks three
- * fields with the header's label size and spacing, so a narrow page stacks them the way it stacks
- * the header. "by <user>" is a line of its own. A failed read says so; it is never shown as zeros.
+ * One Cloudscape `Grid` of nine cells in reading order. Each row of three repeats the column
+ * definition the page passes (the asset header passes its own), so on a wide page the values line up
+ * under the header's columns, and on a narrow page the cells wrap in the same order they are read:
+ * row by row, never jumping between columns. Labels follow the header's fields; "by <user>" is a
+ * line of its own. A failed read says so; it is never shown as zeros.
  */
 export const AssetUsagePanel: React.FC<{
     usage: AssetUsageState;
@@ -134,39 +141,36 @@ export const AssetUsagePanel: React.FC<{
         );
     }
     const byLabel = new Map(usageRows(usage.metrics).map((row) => [row.label, row]));
+    const cells = FIELD_ORDER.map((_, index) => gridDefinition[index % gridDefinition.length]);
     return (
         <section aria-label={usageSectionLabel()} data-testid="asset-usage-panel">
             <Box margin={{ top: "xxs" }}>
-                <Grid gridDefinition={gridDefinition}>
-                    {COLUMNS.map((column, index) => (
-                        <div key={index} data-testid="asset-usage-column">
-                            {column.map((label) => {
-                                const row = byLabel.get(label)!;
-                                return (
-                                    <div key={label} data-testid="asset-usage-field">
-                                        <Box
-                                            fontSize="heading-s"
-                                            fontWeight="bold"
-                                            margin={{ bottom: "xxs" }}
-                                        >
-                                            {row.label}
-                                        </Box>
-                                        <Box margin={{ bottom: "m" }}>
-                                            {row.value === EM_DASH ? (
-                                                <SpokenValue
-                                                    visible={row.value}
-                                                    spoken={USAGE_TEXT.noneRecorded}
-                                                />
-                                            ) : (
-                                                row.value
-                                            )}
-                                            {row.by && <ActorLine actor={row.by} />}
-                                        </Box>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    ))}
+                <Grid gridDefinition={cells}>
+                    {FIELD_ORDER.map((label) => {
+                        const row = byLabel.get(label)!;
+                        return (
+                            <div key={label} data-testid="asset-usage-field">
+                                <Box
+                                    fontSize="heading-s"
+                                    fontWeight="bold"
+                                    margin={{ bottom: "xxs" }}
+                                >
+                                    {row.label}
+                                </Box>
+                                <Box margin={{ bottom: "xs" }}>
+                                    {row.value === EM_DASH ? (
+                                        <SpokenValue
+                                            visible={row.value}
+                                            spoken={USAGE_TEXT.noneRecorded}
+                                        />
+                                    ) : (
+                                        row.value
+                                    )}
+                                    {row.by && <ActorLine actor={row.by} />}
+                                </Box>
+                            </div>
+                        );
+                    })}
                 </Grid>
             </Box>
         </section>

@@ -8,9 +8,10 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import Popover from "@cloudscape-design/components/popover";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import { USAGE_LABELS, USAGE_TEXT, usageOfFile } from "../../common/constants/usageMetricsLabels";
 import { SpokenValue } from "./ScreenReaderText";
-import ActorLine from "./ActorLine";
+import ActorLine, { UsageFileName } from "./ActorLine";
 import {
     EM_DASH,
     formatMetricCount,
@@ -88,16 +89,24 @@ export const FileUsagePopover: React.FC<{ fileName: string; metrics: MetricsById
         <Box display="inline-block" margin={{ left: "xs" }}>
             <Popover
                 header={USAGE_TEXT.usage}
-                // Large: the four values sit in two columns, so the popover is two rows high. It
-                // opens below its file, so it covers neither the row's own icons nor the details
-                // pane's actions to the right, nor the asset's usage values above. In a portal, so
-                // the pane's overflow cannot clip it.
-                position="bottom"
-                size="large"
+                // Left of the trigger, in the file tree's own column: the details pane beside the
+                // tree holds the action buttons, and with its layout (issue #2912) they can sit at
+                // any height, so a popover that reaches into that pane can cover them. Medium is the
+                // width that fits the tree column; Cloudscape flips it when there is no room on the
+                // left. In a portal, so the pane's overflow cannot clip it.
+                position="left"
+                size="medium"
                 renderWithPortal
                 triggerType="custom"
                 dismissAriaLabel={USAGE_TEXT.closeUsage}
-                content={<FileUsageList metrics={metrics} />}
+                content={
+                    // The file is named first, because the popover may cover the row it belongs to.
+                    // A long name wraps (the header line would cut it at the close button).
+                    <SpaceBetween size="s">
+                        <UsageFileName name={fileName} />
+                        <FileUsageList metrics={metrics} />
+                    </SpaceBetween>
+                }
             >
                 {/* inline-icon: a 24 px target with Cloudscape's own focus ring */}
                 <Button

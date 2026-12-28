@@ -252,7 +252,7 @@ describe("AssetUsagePanel", () => {
         expect(screen.getByText(/by alice/)).toBeInTheDocument();
     });
 
-    it("lays the nine values out in the three columns of the grid it is given, dates with an actor last", () => {
+    it("lays the nine values out row by row in the grid it is given, dates with an actor last", () => {
         const grid = [
             { colspan: { default: 12, xs: 4 } },
             { colspan: { default: 12, xs: 3 } },
@@ -270,18 +270,22 @@ describe("AssetUsagePanel", () => {
             />
         );
         expect(createWrapper(container).findAllGrids()).toHaveLength(1);
-        const columns = screen.getAllByTestId("asset-usage-column");
-        expect(columns).toHaveLength(3);
-        columns.forEach((c) =>
-            expect(c.querySelectorAll('[data-testid="asset-usage-field"]')).toHaveLength(3)
-        );
-        // The dates that can carry "by <user>" are each column's last field.
-        expect(columns.map((c) => c.lastElementChild?.textContent)).toEqual([
-            expect.stringMatching(/^Last download/),
-            expect.stringMatching(/^Last viewed/),
-            expect.stringMatching(/^Last upload/),
+        // Nine cells in reading order, row by row, so a narrow page that stacks them reads the
+        // same order (counts, then the dates, the dates with an actor last).
+        const fields = screen
+            .getAllByTestId("asset-usage-field")
+            .map((f) => f.firstElementChild?.textContent);
+        expect(fields).toEqual([
+            "Downloads",
+            "Viewer downloads",
+            "Uploads",
+            "Workflow runs",
+            "Favorites",
+            "Last workflow run",
+            "Last download",
+            "Last viewed",
+            "Last upload",
         ]);
-        expect(screen.getAllByTestId("asset-usage-field")).toHaveLength(9);
         // No ColumnLayout (its text-grid dividers did not line up with the header above).
         expect(createWrapper(container).findColumnLayout()).toBeNull();
         const actor = screen.getByTestId("usage-actor");

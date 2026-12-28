@@ -43,6 +43,9 @@ const BreakAnywhere = (props: any) => (
     <span style={{ overflowWrap: "anywhere" }}>{props.children}</span>
 );
 
+// A database name up to this length stays on one line; a longer one breaks at its separators.
+const NAME_KEPT_WHOLE = 20;
+
 // Segments up to this length stay whole; a longer one may break anywhere, so no single value can
 // make the column wider than this many characters.
 const MAX_UNBROKEN_SEGMENT = 16;
@@ -55,8 +58,22 @@ const MAX_UNBROKEN_SEGMENT = 16;
  * its separators. Used for the bucket name and the description (where a file name such as
  * `seed_compare_smoke.py` broke mid-word). Anything other than plain text keeps break-anywhere.
  */
-export const BreakAtSeparators = ({ children }: { children?: React.ReactNode }) => {
+export const BreakAtSeparators = ({
+    children,
+    keepWholeUpTo = 0,
+}: {
+    children?: React.ReactNode;
+    /** A value of at most this many characters never wraps (a short name such as demo-training). */
+    keepWholeUpTo?: number;
+}) => {
     if (typeof children !== "string") return <BreakAnywhere>{children}</BreakAnywhere>;
+    if (children.length <= keepWholeUpTo) {
+        return (
+            <span style={{ whiteSpace: "nowrap" }} data-testid="kept-whole">
+                {children}
+            </span>
+        );
+    }
     const parts = children.split(/(?<=[-._\s])/);
     return (
         <span style={{ overflowWrap: "break-word" }} data-testid="break-at-separators">
@@ -128,19 +145,29 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             cellWrapper: (props: any) => {
                 const { item } = props;
                 const linkTarget = perRow(nameLinkTarget, item);
+                // A name of up to NAME_KEPT_WHOLE characters (demo-training) stays on one line; a
+                // longer one breaks only at its separators, never mid-word.
                 let name;
                 if (linkTarget === "compliance") {
                     name = (
                         <Link href={`#/databases/${item.databaseId}/compliance`}>
-                            {props.children}
+                            <BreakAtSeparators keepWholeUpTo={NAME_KEPT_WHOLE}>
+                                {props.children}
+                            </BreakAtSeparators>
                         </Link>
                     );
                 } else if (linkTarget === "none") {
-                    name = <>{props.children}</>;
+                    name = (
+                        <BreakAtSeparators keepWholeUpTo={NAME_KEPT_WHOLE}>
+                            {props.children}
+                        </BreakAtSeparators>
+                    );
                 } else {
                     name = (
                         <Link href={`#/databases/${item.databaseId}/assets/`}>
-                            {props.children}
+                            <BreakAtSeparators keepWholeUpTo={NAME_KEPT_WHOLE}>
+                                {props.children}
+                            </BreakAtSeparators>
                         </Link>
                     );
                 }

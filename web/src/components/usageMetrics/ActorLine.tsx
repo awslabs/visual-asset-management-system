@@ -31,4 +31,14 @@ export const ActorLine: React.FC<{ actor: string }> = ({ actor }) => {
     );
 };
 
+/**
+ * The file a usage popover belongs to, as a secondary line that wraps anywhere, so a long name with
+ * no spaces stays inside the popover.
+ */
+export const UsageFileName: React.FC<{ name: string }> = ({ name }) => (
+    <Box color="text-body-secondary" fontSize="body-s" data-testid="file-usage-name">
+        <span style={{ overflowWrap: "anywhere" }}>{name}</span>
+    </Box>
+);
+
 export default ActorLine;
