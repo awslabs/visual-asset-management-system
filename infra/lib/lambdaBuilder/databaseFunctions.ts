@@ -20,7 +20,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
     grantPagingTokenSecretRead,
 } from "../helper/security";
-import { grantUsageMetricsRead } from "./usageMetricsFunctions";
+import { grantUsageMetricsRead, grantUsageMetricsTableWriteScoped } from "./usageMetricsFunctions";
 
 export function buildCreateDatabaseLambdaFunction(
     scope: Construct,
@@ -53,7 +53,8 @@ export function buildCreateDatabaseLambdaFunction(
     storageResources.dynamo.databaseStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // A database created with the id of a soft-deleted one starts its usage totals at zero (#3103).
-    storageResources.dynamo.usageMetricsStorageTable.grant(fun, "dynamodb:DeleteItem");
+    // Only the database row (partition key `D#<databaseId>`).
+    grantUsageMetricsTableWriteScoped(fun, storageResources, ["dynamodb:DeleteItem"], "D#*");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
