@@ -288,6 +288,13 @@ def _read_result(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     except ClientError as error:
         if _is(error, "NoSuchKey", "404", "NotFound"):
             return None
+        if _is(error, "AccessDenied", "403"):
+            # A job cancelled or failed before it wrote its result has no object; S3 answers 403 for that when the
+            # role cannot list the prefix. Either way there is no result to read, so the job reads as having none
+            # (no outputs) instead of failing the request. The code is logged, never the key or the message.
+            logger.warning("ROS 2 job result not readable", extra={"errorCode": error.response.get("Error", {}).get(
+                "Code")})
+            return None
         raise
     if len(raw) > RESULT_READ_LIMIT:
         return {"status": "failed", "reason": "resultTooLarge", "outputs": []}
@@ -780,8 +787,11 @@ def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested,
         VAMS_CHANGE_USER_ID_METADATA_KEY: user,
         VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY: "/" + source_key[len(asset_root):],
     }
+    # TaggingDirective REPLACE with no tag set: a job writes its outputs without tags, so there is nothing to
+    # carry, and the copy needs no s3:GetObject(Version)Tagging on the source or s3:PutObjectTagging on the target
+    # (the default COPY directive reads and writes tags and is refused without them).
     s3.copy_object(Bucket=bucket, Key=dest_key, ACL="bucket-owner-full-control", MetadataDirective="REPLACE",
-                   Metadata=metadata, ContentType=head.get("ContentType") or "application/octet-stream",
+                   TaggingDirective="REPLACE", Metadata=metadata, ContentType=head.get("ContentType") or "application/octet-stream",
                    CopySource={"Bucket": bucket, "Key": source_key, "VersionId": head.get("VersionId")}
                    if head.get("VersionId") else {"Bucket": bucket, "Key": source_key})
     return None
