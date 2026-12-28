@@ -420,5 +420,5 @@ def test_the_database_query_tool_describes_a_table_read_across_assets():
     body = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
     flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
     for phrase in ("read across every readable asset that holds it", "`asset_id`", "`asset_name`",
-                   "`assetsIncluded`", "`assetsExcluded`"):
+                   "`assetsIncluded`", "`assetsReadable`", "`assetsExcluded`"):
         assert phrase in flat, phrase

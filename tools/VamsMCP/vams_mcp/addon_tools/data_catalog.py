@@ -115,7 +115,7 @@ def register(
         with the nodes of query_asset_data_catalog. `table` is `file_index` (columns from
         get_database_data_catalog_schema) or one table name, such as `imu`, read across every readable asset that
         holds it (columns from get_asset_data_catalog_schema of one such asset): its rows add `asset_id` and
-        `asset_name`, and the answer adds `assetsIncluded` and `assetsExcluded` (counts by reason). Returns
+        `asset_name`, and the answer adds `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Returns
         `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read get_data_catalog_query_results
         (or resolve_data_catalog_query_files for `files` mode). A warning on the answer describes what the scope
         left out and withholds no row the tool returns. Errors:
