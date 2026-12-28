@@ -2,12 +2,13 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 import os
+import random
 import time
 import boto3
 import json
 import uuid
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionClosedError
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from common.timestamps import utc_now
@@ -52,6 +53,7 @@ from common.workflows import executionOutputs as eo
 from common.workflows import outputPathExtension as ope
 from common.workflows import executionLogCapture as elc
 from common.workflows import executionLocks as el
+from common.workflows.executeWorkflowInvoke import CONNECTION_ERRORS
 from common import largeObjectCopy as loc
 from common.constants import SYSTEM_USER_ID
 
@@ -100,10 +102,14 @@ OUTPUT_ROWS_TRUNCATED_NOTE = (
 # Read timeout of the synchronous cross-calls (file completion, metadata service): above the 900 s
 # (15 minute) timeout of the invoked functions, so a call is never abandoned while it still runs.
 CROSS_CALL_READ_TIMEOUT_SECONDS = 910
+# Connect timeout of the same calls. It also bounds which closed connections are sent again: only an
+# attempt that failed within this many seconds (_invoke_request_response), so changing it moves that window.
 CROSS_CALL_CONNECT_TIMEOUT_SECONDS = 10
-# Attempts of a synchronous cross-call that Lambda throttled (refused before the function ran).
-CROSS_CALL_THROTTLE_ATTEMPTS = 4
-CROSS_CALL_THROTTLE_BACKOFF_SECONDS = 1
+# Attempts of a synchronous cross-call that Lambda throttled (refused before the function ran) or whose
+# connection failed (CONNECTION_ERRORS), and the base of the jittered backoff between them
+# (_cross_call_delay: at most 1, 2 and 4 s).
+CROSS_CALL_ATTEMPTS = 4
+CROSS_CALL_BACKOFF_SECONDS = 1
 # The error type a VAMS function answers with when Parameter Store throttling refused the resource
 # names it resolves at import (common.resourceNames): it could not start, so its handler did not run.
 # A synchronous callee answering with it ends this step's attempt with the same error, which the
@@ -220,12 +226,12 @@ dynamodb = boto3.resource('dynamodb', config=Config(
     max_pool_connections=max(eo.INGEST_CLAIM_WORKERS, MAX_PARALLEL_S3_WORKERS)))
 # Asynchronous (Event) invokes only: they return at once and are safe to retry.
 client = boto3.client('lambda', config=retry_config)
-# Synchronous (RequestResponse) cross-calls to the file completion and the metadata service. Their
-# work is not safe to repeat, so botocore must neither retry them nor give up on them while they
-# still run: botocore's default 60 s read timeout with retries sent a completion that ran longer a
-# second (and third) time in parallel, which failed the run although its files had landed. The read
-# timeout is above the invoked functions' own timeout, and only a throttle the function never ran
-# for is retried (_invoke_request_response).
+# Synchronous (RequestResponse) cross-calls to the file completion and the metadata service.
+# botocore must neither retry them nor give up on them while they still run: botocore's default 60 s
+# read timeout with retries sent a completion that ran longer a second (and third) time in parallel,
+# which failed the run although its files had landed. The read timeout is above the invoked functions'
+# own timeout, and only a throttle the function never ran for and a failed connection are sent again
+# (_invoke_request_response).
 invoke_config = Config(retries={'total_max_attempts': 1},
                        read_timeout=CROSS_CALL_READ_TIMEOUT_SECONDS,
                        connect_timeout=CROSS_CALL_CONNECT_TIMEOUT_SECONDS)
@@ -323,26 +329,82 @@ class CrossCallThrottled(ResourceNameUnavailableError):
     it; Step Functions matches the error type by this class's own name."""
 
 
+# The jitter source of _cross_call_delay and the clock that times an attempt (module attributes so tests can
+# pin them).
+_uniform = random.uniform
+_monotonic = time.monotonic
+
+
+def _cross_call_delay(attempt):
+    """The wait after attempt ``attempt + 1`` of a synchronous cross-call: CROSS_CALL_BACKOFF_SECONDS *
+    2 ** attempt seconds with its upper half jittered, so the runs of a burst that failed together do
+    not all send again at the same moment."""
+    ceiling = CROSS_CALL_BACKOFF_SECONDS * (2 ** attempt)
+    return ceiling / 2 + _uniform(0, ceiling / 2)
+
+
+def _cross_call_time_allows(delay):
+    """True when this invocation can wait ``delay`` seconds and still keep the safety margin
+    (loc.INVOCATION_SAFETY_MARGIN_MS) for the next attempt and the rest of the step; True when no
+    invocation context is known."""
+    remaining = getattr(_invocation_context, "get_remaining_time_in_millis", None)
+    return remaining is None or remaining() - loc.INVOCATION_SAFETY_MARGIN_MS >= delay * 1000
+
+
 def _invoke_request_response(function_name, payload):
-    """Invoke a function synchronously, once. Lambda refuses a throttled invoke before the function
-    runs (TooManyRequestsException), so that one is retried with a short backoff and, when still
-    throttled after the last attempt, raised as CrossCallThrottled for the workflow to retry; any
-    other error, including a read timeout, is raised and never repeated, since the call may have done
-    its work."""
+    """Invoke a function synchronously. Two failures are sent again, at most CROSS_CALL_ATTEMPTS
+    attempts in all, after a jittered backoff (_cross_call_delay) that never runs into the invocation's
+    safety margin (_cross_call_time_allows):
+
+    - A throttle (TooManyRequestsException): Lambda refused the invoke before the function ran. Still
+      throttled after the last attempt, it is raised as CrossCallThrottled for the workflow to retry.
+    - A connection failure (CONNECTION_ERRORS, the classes #1521 retries): no connection was made, or
+      the connection closed before any response, typically a pooled connection the network dropped
+      while it was idle (#2949). urllib3 discards that connection, so the next attempt opens a new one.
+      A closed connection may still have delivered the call; both callees answer a repeat safely. The
+      metadata service writes the same rows again (puts, and for replace_all the deletes of keys the
+      file does not list), and the external file completion runs once per upload id and answers a
+      repeat with the first call's stored result. A closed connection is sent again only when its
+      attempt failed within CROSS_CALL_CONNECT_TIMEOUT_SECONDS, the fast drop #2949 shows: after a
+      longer delivered call, a repeat of the completion would wait for the first call's result, which
+      can run past this step's time. The last connection failure is raised, as before.
+
+    Anything else is raised at once and never repeated: another ClientError, and a read timeout, which
+    with CROSS_CALL_READ_TIMEOUT_SECONDS cannot come before this function's own 15-minute timeout. A
+    function error is an answer, not an exception, and the caller handles it."""
     body = json.dumps(payload).encode('utf-8')
-    for attempt in range(CROSS_CALL_THROTTLE_ATTEMPTS):
+    for attempt in range(CROSS_CALL_ATTEMPTS):
+        started = _monotonic()
         try:
             return invoke_client.invoke(
                 FunctionName=function_name, InvocationType='RequestResponse', Payload=body)
         except ClientError as e:
-            throttled = e.response.get('Error', {}).get('Code') == 'TooManyRequestsException'
-            if not throttled:
+            if e.response.get('Error', {}).get('Code') != 'TooManyRequestsException':
                 raise
-            if attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+            error, reason = e, "was throttled"
+        except CONNECTION_ERRORS as e:
+            # shortcut: the bound times this client's attempt, not the callee's run, so a fast close of a
+            # delivered long completion is still sent again and its repeat can wait past this step's time
+            # (the step then times out and the workflow's retry ingests the rest once). Upgrade when that
+            # shows up: send the step's deadline with the completion so its repeat wait stops in time.
+            if isinstance(e, ConnectionClosedError):
+                elapsed = _monotonic() - started
+                if elapsed > CROSS_CALL_CONNECT_TIMEOUT_SECONDS:
+                    logger.warning(f"Invoke of {function_name} failed on its connection (ConnectionClosedError) "
+                                   f"after {elapsed:.1f} s, over {CROSS_CALL_CONNECT_TIMEOUT_SECONDS} s; not "
+                                   f"sending it again (attempt {attempt + 1} of {CROSS_CALL_ATTEMPTS})")
+                    raise
+            error, reason = e, f"failed on its connection ({type(e).__name__})"
+        delay = _cross_call_delay(attempt)
+        if attempt == CROSS_CALL_ATTEMPTS - 1 or not _cross_call_time_allows(delay):
+            if isinstance(error, ClientError):
                 raise CrossCallThrottled(
-                    f"Invoke of {function_name} was throttled on every attempt; nothing ran") from e
-            logger.warning(f"Invoke of {function_name} throttled; retrying (attempt {attempt + 2})")
-            time.sleep(CROSS_CALL_THROTTLE_BACKOFF_SECONDS * (2 ** attempt))
+                    f"Invoke of {function_name} was still throttled after {attempt + 1} attempts; "
+                    f"nothing ran") from error
+            raise error
+        logger.warning(f"Invoke of {function_name} {reason}; sending it again in {delay:.1f} s "
+                       f"(attempt {attempt + 2} of {CROSS_CALL_ATTEMPTS})")
+        time.sleep(delay)
 
 
 def emit_workflow_execution_completed(workflow_execution_id, workflow_database_id, workflow_id,

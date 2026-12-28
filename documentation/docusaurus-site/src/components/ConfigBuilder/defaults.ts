@@ -635,6 +635,34 @@ function buildGovCloud(): ConfigShape {
         "g6.8xlarge",
         "g6.16xlarge",
     ];
+    // The other GPU pipelines list only offered types too: neither GovCloud Region offers G5 or G6e, so
+    // Isaac Lab keeps its G6 and Gr6 sizes (config.ts RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES) and
+    // Image to 3D its G6 sizes, and the Cosmos tiers sized for P5 list p5.48xlarge alone, which AWS
+    // GovCloud (US-West) offers (P5e and P4de are offered in neither Region). The tiers sized for G6e or
+    // G5 keep the commercial lists, which name no type offered here, so getConfig() refuses them
+    // (checkGpuInstanceTypeOfferings).
+    cfg.app.pipelines.useIsaacLabTraining.instanceTypes = [
+        "g6.4xlarge",
+        "g6.8xlarge",
+        "g6.16xlarge",
+        "gr6.4xlarge",
+        "gr6.8xlarge",
+    ];
+    cfg.app.pipelines.useImageTo3d.instanceTypes = ["g6.2xlarge", "g6.4xlarge", "g6.8xlarge"];
+    cfg.app.pipelines.useNvidiaCosmos.modelsPredict.text2world14B_v2.instanceTypes = [
+        "p5.48xlarge",
+    ];
+    cfg.app.pipelines.useNvidiaCosmos.modelsPredict.video2world14B_v2.instanceTypes = [
+        "p5.48xlarge",
+    ];
+    cfg.app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.instanceTypes = ["p5.48xlarge"];
+    cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.super64B.instanceTypes = ["p5.48xlarge"];
+    cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.superText2Image64B.instanceTypes = [
+        "p5.48xlarge",
+    ];
+    cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.superImage2Video64B.instanceTypes = [
+        "p5.48xlarge",
+    ];
     return cfg;
 }
 
@@ -676,6 +704,16 @@ function buildEuSovereign(): ConfigShape {
     // Audit log search needs Amazon CloudWatch Logs Insights, which the EU Sovereign Cloud lacks.
     // The recording of audit events is not affected.
     cfg.app.auditLogging.search.enabled = false;
+    // G6 is the partition's only accelerated family, so Isaac Lab lists G6 sizes alone. No P5 either:
+    // getConfig() refuses every Cosmos, Cosmos 3 and Gr00t tier's shipped list here, so the lists stay
+    // commercial.
+    cfg.app.pipelines.useIsaacLabTraining.instanceTypes = [
+        "g6.4xlarge",
+        "g6.8xlarge",
+        "g6.16xlarge",
+    ];
+    cfg.app.pipelines.useNvidiaCosmos = cloneConfig(COSMOS_DEFAULT);
+    cfg.app.pipelines.useNvidiaCosmos3 = cloneConfig(COSMOS3_DEFAULT);
     return cfg;
 }
 

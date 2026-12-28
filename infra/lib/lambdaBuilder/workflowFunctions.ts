@@ -2070,6 +2070,9 @@ export function buildWorkflowServiceV2Function(
             effect: iam.Effect.ALLOW,
             actions: [
                 "states:CreateStateMachine",
+                // A new state machine is tagged VAMS:createdBy and VAMS:stack, best effort, so it can
+                // be found after the stack is deleted
+                "states:TagResource",
                 "states:DescribeStateMachine",
                 "states:UpdateStateMachine",
                 "states:PublishStateMachineVersion",
