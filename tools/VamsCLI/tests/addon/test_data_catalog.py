@@ -371,3 +371,43 @@ class TestResultsOutput:
         for path in (MODULE, CLIENT_MODULE):
             assert not _float_uses(path.read_text(encoding="utf-8"))
         assert len(_float_uses("float(x); json.loads(s, parse_float=float)")) == 2
+
+
+class TestLogicalTableAcrossAssets:
+    """A database query over one table across assets (#3181): the start answer's asset counts are shown."""
+
+    STARTED = {"queryId": "q1", "status": "QUEUED", "warnings": ["excluded:schemaMismatch"],
+               "assetsIncluded": 2, "assetsExcluded": {"schemaMismatch": 1, "outOfTimeRange": 0}}
+
+    def test_start_shows_included_and_left_out_assets(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].query_database_data_catalog.return_value = dict(self.STARTED)
+            result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "--table", "imu"])
+            assert result.exit_code == 0, result.output
+            assert "Assets: 2 of 3 read (left out: 1 schemaMismatch)" in result.output
+            assert "Warning: excluded:schemaMismatch" in result.output
+
+    def test_wait_keeps_the_counts_of_the_start_answer(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            api = mocks["api_client"]
+            api.query_database_data_catalog.return_value = dict(self.STARTED)
+            api.get_data_catalog_query.return_value = {"queryId": "q1", "status": "SUCCEEDED"}
+            with patch(f"{MODULE_NAME}._poll_delays", return_value=iter([0])), \
+                    patch(f"{MODULE_NAME}.time.sleep", return_value=None, create=True):
+                result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "--table", "imu", "--wait",
+                                                 "--json-output"])
+            assert result.exit_code == 0, result.output
+            body = json.loads(result.output[result.output.index("{"):])
+            assert body["assetsIncluded"] == 2 and body["assetsExcluded"] == {"schemaMismatch": 1,
+                                                                               "outOfTimeRange": 0}
+
+    def test_an_asset_query_shows_no_asset_line(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].query_asset_data_catalog.return_value = {"queryId": "q1", "status": "QUEUED"}
+            result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "-a", "a1", "--table", "imu"])
+            assert result.exit_code == 0, result.output
+            assert "Assets:" not in result.output
+
+    def test_help_says_a_table_reads_across_assets(self, cli_runner):
+        out = " ".join(cli_runner.invoke(cli, [GROUP, "query", "start", "--help"]).output.split())
+        assert "across every readable asset that holds it" in out
