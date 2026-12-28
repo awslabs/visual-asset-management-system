@@ -1,0 +1,111 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import {
+    cancelRos2Job,
+    getRos2Job,
+    listRos2Jobs,
+    promoteRos2Job,
+    startRos2Job,
+} from "./assetDataCatalogAPIService";
+import { DATA_CATALOG_API_ROUTES } from "../constants";
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+const mockDel = jest.fn();
+
+jest.mock("../../../services/apiClient", () => {
+    class ApiError extends Error {
+        status: number;
+        body: any;
+        constructor(message: string, status: number, body?: any) {
+            super(message);
+            this.status = status;
+            this.body = body;
+        }
+    }
+    return {
+        ApiError,
+        isRequestBlocked: () => false,
+        apiClient: {
+            get: (...a: any[]) => mockGet(...a),
+            post: (...a: any[]) => mockPost(...a),
+            del: (...a: any[]) => mockDel(...a),
+        },
+    };
+});
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { ApiError } = require("../../../services/apiClient");
+
+/** The route template a call's path fills, as the API lists it (leading slash, {param} names). */
+const template = (path: string) =>
+    `/${path}`
+        .replace(/\/database\/[^/]+/, "/database/{databaseId}")
+        .replace(/\/assets\/[^/]+/, "/assets/{assetId}")
+        .replace(/\/ros2-jobs\/(?!promote)[^/]+/, "/ros2-jobs/{jobId}");
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(console, "log").mockImplementation(() => undefined);
+    mockGet.mockResolvedValue({ jobs: [] });
+    mockPost.mockResolvedValue({ jobId: "j" });
+    mockDel.mockResolvedValue({ jobId: "j" });
+});
+
+test("each call fills the route the allowed-routes gate names", async () => {
+    await listRos2Jobs("d", "a");
+    expect(template(mockGet.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Jobs);
+    await getRos2Job("d", "a", "j");
+    expect(template(mockGet.mock.calls[1][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Job);
+    await cancelRos2Job("d", "a", "j");
+    expect(template(mockDel.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Job);
+    await startRos2Job("d", "a", { kind: "camera", relativeFileKey: "b.mcap" });
+    expect(template(mockPost.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Jobs);
+    await promoteRos2Job("d", "a", "j", {});
+    expect(template(mockPost.mock.calls[1][0])).toBe(DATA_CATALOG_API_ROUTES.ros2JobPromote);
+});
+
+test("ids are passed raw for apiClient to encode", async () => {
+    await getRos2Job("db/1", "a 1", "../j");
+    expect(mockGet.mock.calls[0][0]).toBe(
+        "addon/data-catalog/database/db/1/assets/a 1/ros2-jobs/../j"
+    );
+});
+
+test("the job read sends the outputs page as strings", async () => {
+    await getRos2Job("d", "a", "j", { outputsStart: 100, outputsPageSize: 50 });
+    expect(mockGet.mock.calls[0][1].queryStringParameters).toEqual({
+        outputsStart: "100",
+        outputsPageSize: "50",
+    });
+});
+
+test("a start and a promote do not retry on a 429", async () => {
+    const body = { kind: "conversion", relativeFileKey: "b.db3", params: { operation: "convert" } };
+    await startRos2Job("d", "a", body);
+    expect(mockPost.mock.calls[0][1]).toEqual({ body, retryOnThrottle: false });
+    await promoteRos2Job("d", "a", "j", { destinationFolder: "out" }, 200);
+    expect(mockPost.mock.calls[1][1]).toEqual({
+        body: { destinationFolder: "out" },
+        queryStringParameters: { start: "200" },
+        retryOnThrottle: false,
+    });
+});
+
+test("a refusal keeps the API's sentence and code", async () => {
+    mockPost.mockRejectedValueOnce(
+        new ApiError("This asset has the most ROS 2 jobs", 429, {
+            message: "This asset has the most ROS 2 jobs",
+            code: "ROS2_ACTIVE_JOB_LIMIT",
+        })
+    );
+    const [ok, failure] = await startRos2Job("d", "a", {
+        kind: "camera",
+        relativeFileKey: "b.mcap",
+    });
+    expect(ok).toBe(false);
+    expect(failure).toMatchObject({ status: 429, code: "ROS2_ACTIVE_JOB_LIMIT" });
+});

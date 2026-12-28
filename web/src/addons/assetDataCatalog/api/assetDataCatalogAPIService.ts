@@ -241,3 +241,126 @@ export const resolveDataCatalogQueryFiles = (
             signal: options?.signal,
         })
     );
+
+// ROS 2 jobs ---------------------------------------------------------------------------------------
+
+export type Ros2JobState =
+    | "submitted"
+    | "running"
+    | "succeeded"
+    | "capped"
+    | "failed"
+    | "cancelled";
+export interface Ros2JobOutput {
+    key: string;
+    bytes: number;
+}
+export interface Ros2Job {
+    jobId: string;
+    databaseId: string;
+    assetId: string;
+    kind: string;
+    state: Ros2JobState | string;
+    relativeFileKey: string;
+    versionId: string;
+    createdBy: string;
+    createdAt: string;
+    updatedAt: string;
+    reason?: string;
+    detail?: unknown;
+    stats?: Record<string, unknown>;
+    outputs?: Ros2JobOutput[];
+    outputsNextStart?: number;
+    outputCount?: number;
+    outputBytes?: number;
+    outputsTruncated?: boolean;
+    params?: Record<string, unknown>;
+    caps?: Record<string, number>;
+    promotions?: Record<string, unknown>[];
+}
+export interface Ros2JobStartBody {
+    kind: string;
+    relativeFileKey: string;
+    versionId?: string;
+    params?: Record<string, unknown>;
+    caps?: Record<string, number>;
+}
+export interface Ros2PromoteSkip {
+    key: string;
+    reason: string;
+}
+export interface Ros2PromoteBatch {
+    jobId: string;
+    destinationFolder: string;
+    copied: number;
+    skipped: Ros2PromoteSkip[];
+    nextStart?: number;
+}
+
+const jobPath = (databaseId: string, assetId: string, jobId?: string, tail?: string) =>
+    assetPath(
+        databaseId,
+        assetId,
+        `ros2-jobs${jobId !== undefined ? `/${jobId}` : ""}${tail ? `/${tail}` : ""}`
+    );
+
+/** The ROS 2 job list route (newest first; `truncated` when older jobs were left out). */
+export const listRos2Jobs = (
+    databaseId: string,
+    assetId: string,
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<{ jobs: Ros2Job[]; truncated?: boolean }>> =>
+    call(() => apiClient.get(jobPath(databaseId, assetId), { signal: options?.signal }));
+
+/** The ROS 2 job read route, with one page of outputs. */
+export const getRos2Job = (
+    databaseId: string,
+    assetId: string,
+    jobId: string,
+    page?: { outputsStart?: number; outputsPageSize?: number },
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<Ros2Job>> => {
+    const parameters: Record<string, string> = {};
+    if (page?.outputsStart !== undefined) parameters.outputsStart = String(page.outputsStart);
+    if (page?.outputsPageSize !== undefined) {
+        parameters.outputsPageSize = String(page.outputsPageSize);
+    }
+    return call(() =>
+        apiClient.get(jobPath(databaseId, assetId, jobId), {
+            queryStringParameters: parameters,
+            signal: options?.signal,
+        })
+    );
+};
+
+/** The ROS 2 job start route: no retry on a 429 (the active-job limit), the user decides. */
+export const startRos2Job = (
+    databaseId: string,
+    assetId: string,
+    body: Ros2JobStartBody
+): Promise<DataCatalogResult<Ros2Job>> =>
+    call(() => apiClient.post(jobPath(databaseId, assetId), { body, retryOnThrottle: false }));
+
+/** The ROS 2 job cancel route (DELETE). */
+export const cancelRos2Job = (
+    databaseId: string,
+    assetId: string,
+    jobId: string
+): Promise<DataCatalogResult<Ros2Job>> =>
+    call(() => apiClient.del(jobPath(databaseId, assetId, jobId)));
+
+/** One batch of the ROS 2 job promote route; `start` continues a promotion into the same folder. */
+export const promoteRos2Job = (
+    databaseId: string,
+    assetId: string,
+    jobId: string,
+    body: { destinationFolder?: string; keys?: string[] },
+    start?: number
+): Promise<DataCatalogResult<Ros2PromoteBatch>> =>
+    call(() =>
+        apiClient.post(jobPath(databaseId, assetId, jobId, "promote"), {
+            body,
+            queryStringParameters: start !== undefined ? { start: String(start) } : {},
+            retryOnThrottle: false,
+        })
+    );

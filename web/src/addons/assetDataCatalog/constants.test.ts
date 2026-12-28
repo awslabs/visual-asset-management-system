@@ -66,7 +66,7 @@ const PYTHON = fs.readFileSync(
 
 describe("constants", () => {
     test("the route templates", () => {
-        expect(Object.values(DATA_CATALOG_API_ROUTES)).toHaveLength(7);
+        expect(Object.values(DATA_CATALOG_API_ROUTES)).toHaveLength(10);
         for (const route of Object.values(DATA_CATALOG_API_ROUTES)) {
             expect(route.startsWith("/addon/data-catalog/")).toBe(true);
         }

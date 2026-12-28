@@ -38,6 +38,12 @@ jest.mock("./TopicHealthPanel", () => ({
     __esModule: true,
     default: () => <div data-testid="topic-health-panel" />,
 }));
+jest.mock("./Ros2JobsPanel", () => ({
+    __esModule: true,
+    default: (props: { isActive: boolean }) => (
+        <div data-testid="ros2-jobs-panel" data-active={String(props.isActive)} />
+    ),
+}));
 jest.mock("../../hooks/useWebRouteAllowed", () => ({ useWebRouteAllowed: jest.fn() }));
 const mockNotify = jest.fn();
 jest.mock("../../features/orchestration/components/ToastProvider", () => ({
@@ -683,5 +689,54 @@ describe("Topics view", () => {
         seed();
         renderTabOnDefaultView();
         expect(screen.queryByText("Topics")).toBeNull();
+    });
+});
+
+describe("ROS 2 jobs view", () => {
+    const withSwitch = (on: boolean) =>
+        jest
+            .spyOn(appCache, "getItem")
+            .mockImplementation((key: string) =>
+                key === "config"
+                    ? { featuresEnabled: on ? ["ASSET_DATA_CATALOG_ROS2_JOBS"] : [] }
+                    : undefined
+            );
+    afterEach(() => jest.restoreAllMocks());
+
+    test("is offered while the switch is published, and mounts the panel only once opened", () => {
+        withSwitch(true);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByTestId("ros2-jobs-panel")).toBeNull();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        const panel = screen.getByTestId("ros2-jobs-panel");
+        expect(panel.getAttribute("data-active")).toBe("true");
+        // Leaving the view keeps the panel mounted, hidden and not polling.
+        openOverview();
+        expect(screen.getByTestId("ros2-jobs-panel").getAttribute("data-active")).toBe("false");
+    });
+
+    test("opens while the catalog builds or failed: jobs read the bags, not the tables", () => {
+        withSwitch(true);
+        seed({ catalogStatus: "failed", failureReason: "DataCatalogFolderConflict" });
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        expect(screen.getByTestId("ros2-jobs-panel")).toBeTruthy();
+    });
+
+    test("stays closed while the asset is not set for Data Catalog", () => {
+        withSwitch(true);
+        seed({ catalogStatus: "notEnabled", capabilityEnabled: false, tables: [] });
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        expect(screen.queryByTestId("ros2-jobs-panel")).toBeNull();
+        expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
+    });
+
+    test("is not offered while the switch is not published", () => {
+        withSwitch(false);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByText("ROS 2 jobs")).toBeNull();
     });
 });

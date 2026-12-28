@@ -1,0 +1,267 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The ROS 2 jobs view of the asset page's Data Catalog tab, against the deployed API: no request is
+ * mocked.
+ *
+ * Each case makes its own data, a scratch database and asset (`support/scratchData.ts`), and the
+ * fixture removes them afterwards. The cases skip with the reason when the deployment does not
+ * publish `ASSET_DATA_CATALOG_ROS2_JOBS` (no ROS 2 compute sub-switch is on) or offers no available
+ * Data Catalog capability. The default cases start no compute: a start on a bag that does not exist
+ * is refused by the API before any job is submitted.
+ *
+ * Opt-in variables:
+ * - `E2E_ROS2_BAG_FILE`: the local path of a small MCAP or ROS 2 bag (.mcap, .db3). With
+ *   `E2E_ROS2_RUN=1` the full case uploads it to the scratch asset, starts a job of the first enabled
+ *   kind (billed batch compute), waits up to 20 minutes for it to end, opens the report and copies
+ *   the outputs into a folder of the scratch asset, then reads the copied files back from the
+ *   asset's file list. Without both, that case skips with the reason.
+ * - `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`: the role-gating case (the view follows the
+ *   role's allowed routes, and a start the role is refused answers 401 or 403).
+ */
+
+import { readFileSync } from "fs";
+import { basename } from "path";
+import { collectPageErrors, featuresEnabled, gotoFresh } from "./support/fixtures";
+import {
+    expect,
+    itemsOf,
+    test,
+    uniqueSuffix,
+    type Api,
+    type Scratch,
+    LIMITED_ROLE_SKIP,
+} from "./support/scratchData";
+
+const ROS2_JOBS = "ASSET_DATA_CATALOG_ROS2_JOBS";
+const KIND_SWITCHES: Record<string, string> = {
+    camera: "ASSET_DATA_CATALOG_ROS2_CAMERA",
+    pointCloud: "ASSET_DATA_CATALOG_ROS2_POINT_CLOUD",
+    conversion: "ASSET_DATA_CATALOG_ROS2_CONVERSION",
+};
+const KIND_LABELS: Record<string, string> = {
+    camera: "Camera images",
+    pointCloud: "Point clouds",
+    conversion: "Convert, split or merge",
+};
+const NO_SWITCH_SKIP = `This deployment does not publish ${ROS2_JOBS} (no ROS 2 compute sub-switch is on)`;
+const NO_CAPABILITY_SKIP =
+    "This deployment offers no available Data Catalog capability (the add-on is off or not registered)";
+
+interface RegistryEntry {
+    id: string;
+    label: string;
+    available: boolean;
+}
+
+async function dataCatalogCapability(api: Api): Promise<RegistryEntry | null> {
+    const res = await api.get("/secure-config");
+    const body = res.body?.message ?? res.body ?? {};
+    const entries: RegistryEntry[] = Array.isArray(body.assetCapabilities)
+        ? body.assetCapabilities
+        : [];
+    return entries.find((e) => e.available && /data catalog/i.test(e.label)) ?? null;
+}
+
+/** A scratch asset that carries the Data Catalog capability; skips the case when it cannot. */
+async function catalogAsset(scratch: Scratch): Promise<string> {
+    const cap = await dataCatalogCapability(scratch.api);
+    test.skip(!cap, NO_CAPABILITY_SKIP);
+    const allow = await scratch.api.put(`/database/${scratch.databaseId}`, {
+        allowedAssetCapabilities: [cap!.id],
+        defaultAssetCapabilities: [],
+    });
+    test.skip(allow.status >= 400, `The database would not allow the capability: ${allow.status}`);
+    const assetId = await scratch.createAsset(`e2e-ros2-${uniqueSuffix()}`);
+    const put = await scratch.api.put(`/database/${scratch.databaseId}/assets/${assetId}`, {
+        assetCapabilities: [cap!.id],
+    });
+    test.skip(put.status >= 400, `The capability could not be stored: ${put.status}`);
+    return assetId;
+}
+
+/** Opens the asset's Data Catalog tab and its ROS 2 jobs view. */
+async function openRos2Jobs(page: any, databaseId: string, assetId: string) {
+    await gotoFresh(page, `/#/databases/${databaseId}/assets/${assetId}`);
+    const tab = page.getByRole("tab", { name: "Data Catalog" });
+    await expect(tab).toBeVisible({ timeout: 60_000 });
+    await tab.click();
+    const view = page.getByText("ROS 2 jobs", { exact: true }).first();
+    await expect(view).toBeVisible({ timeout: 30_000 });
+    await view.click();
+    await expect(page.getByTestId("data-catalog-view-ros2-jobs")).toBeVisible({ timeout: 30_000 });
+}
+
+const jobsPath = (databaseId: string, assetId: string) =>
+    `/addon/data-catalog/database/${databaseId}/assets/${assetId}/ros2-jobs`;
+
+test.describe("Asset Data Catalog ROS 2 jobs", () => {
+    test.beforeEach(async ({ page }) => {
+        await gotoFresh(page, "/");
+        test.skip(!(await featuresEnabled(page)).includes(ROS2_JOBS), NO_SWITCH_SKIP);
+    });
+
+    test("the view lists the asset's jobs from the API (none yet) and the page logs no error", async ({
+        page,
+        scratch,
+    }) => {
+        const assetId = await catalogAsset(scratch);
+        const errors = collectPageErrors(page);
+        await openRos2Jobs(page, scratch.databaseId, assetId);
+        await expect(page.getByText(/No ROS 2 jobs on this/)).toBeVisible({ timeout: 30_000 });
+        const listed = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
+        expect(listed.status).toBe(200);
+        expect(listed.body?.jobs ?? listed.body?.message?.jobs).toEqual([]);
+        expect(errors).toEqual([]);
+    });
+
+    test("a start on a bag that does not exist shows the API's refusal and lists no job", async ({
+        page,
+        scratch,
+    }) => {
+        const features = await featuresEnabled(page);
+        const kind = Object.keys(KIND_SWITCHES).find((k) => features.includes(KIND_SWITCHES[k]));
+        test.skip(!kind, "No ROS 2 job kind is enabled in this deployment");
+        const assetId = await catalogAsset(scratch);
+        await openRos2Jobs(page, scratch.databaseId, assetId);
+        const start = page.getByRole("button", { name: "Start job" });
+        await expect(start).toBeEnabled({ timeout: 30_000 });
+        await start.click();
+        await page.getByLabel("Bag").fill(`e2e-missing-${uniqueSuffix()}/none.mcap`);
+        const reply = page.waitForResponse(
+            (r) => r.request().method() === "POST" && /\/ros2-jobs$/.test(new URL(r.url()).pathname)
+        );
+        await page
+            .getByTestId("data-catalog-view-ros2-jobs")
+            .getByRole("button", { name: "Start job" })
+            .last()
+            .click();
+        const answer = await reply;
+        expect(answer.status()).toBeGreaterThanOrEqual(400);
+        expect(answer.status()).toBeLessThan(500);
+        const message = (await answer.json())?.message;
+        expect(typeof message).toBe("string");
+        await expect(page.getByText(message, { exact: false }).first()).toBeVisible();
+        const listed = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
+        expect(listed.body?.jobs ?? listed.body?.message?.jobs).toEqual([]);
+    });
+
+    test("the view follows the limited role's allowed routes, and the API refuses its start", async ({
+        scratch,
+        limited,
+    }) => {
+        test.skip(!limited, LIMITED_ROLE_SKIP);
+        const assetId = await catalogAsset(scratch);
+        // The role's routes as the API lists them (the list the app's own gate reads).
+        const allowed = (method: string, suffix: RegExp) =>
+            limited!.routes.some(
+                (r) => r.methods.includes(method) && /ros2-jobs/.test(r.path) && suffix.test(r.path)
+            );
+        const mayStart = allowed("POST", /ros2-jobs$/);
+        test.skip(
+            mayStart,
+            "The limited role may start ROS 2 jobs, so there is no refusal to check"
+        );
+        const res = await limited!.api.post(jobsPath(scratch.databaseId, assetId), {
+            kind: "camera",
+            relativeFileKey: "none.mcap",
+        });
+        expect([401, 403]).toContain(res.status);
+
+        await gotoFresh(limited!.page, `/#/databases/${scratch.databaseId}/assets/${assetId}`);
+        const tab = limited!.page.getByRole("tab", { name: "Data Catalog" });
+        const tabShown = await tab.isVisible({ timeout: 30_000 }).catch(() => false);
+        test.skip(!tabShown, "The limited role is not offered the Data Catalog tab on this asset");
+        await tab.click();
+        const view = limited!.page.getByText("ROS 2 jobs", { exact: true }).first();
+        await view.click();
+        if (allowed("GET", /ros2-jobs$/)) {
+            const button = limited!.page.getByRole("button", { name: "Start job" });
+            await expect(button).toHaveAttribute("aria-disabled", "true");
+        } else {
+            await expect(
+                limited!.page.getByText(/You do not have permission to list the ROS 2 jobs/)
+            ).toBeVisible();
+        }
+    });
+
+    test("a real bag: start, follow, report and copy the outputs into the asset", async ({
+        page,
+        scratch,
+    }) => {
+        const bagFile = process.env.E2E_ROS2_BAG_FILE;
+        test.skip(
+            !bagFile || process.env.E2E_ROS2_RUN !== "1",
+            "Set E2E_ROS2_BAG_FILE to a small bag and E2E_ROS2_RUN=1 to start billed batch compute"
+        );
+        test.setTimeout(30 * 60 * 1000);
+        const features = await featuresEnabled(page);
+        const kind = Object.keys(KIND_SWITCHES).find((k) => features.includes(KIND_SWITCHES[k]));
+        test.skip(!kind, "No ROS 2 job kind is enabled in this deployment");
+        const assetId = await catalogAsset(scratch);
+        const bagKey = `bags/${basename(bagFile!)}`;
+        await scratch.uploadFile(assetId, {
+            key: bagKey,
+            content: "",
+            bytes: readFileSync(bagFile!),
+        });
+
+        await openRos2Jobs(page, scratch.databaseId, assetId);
+        await page.getByRole("button", { name: "Start job" }).click();
+        await page.getByLabel("Kind").click();
+        await page.getByText(KIND_LABELS[kind!], { exact: true }).click();
+        await page.getByLabel("Bag").fill(bagKey);
+        await page
+            .getByTestId("data-catalog-view-ros2-jobs")
+            .getByRole("button", { name: "Start job" })
+            .last()
+            .click();
+        const list = page.getByTestId("ros2-job-list");
+        await expect(list.getByText(bagKey)).toBeVisible({ timeout: 60_000 });
+
+        // Follow the job through the API until it ends; the view polls the same route.
+        let state = "";
+        await expect
+            .poll(
+                async () => {
+                    const res = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
+                    state = (res.body?.jobs ?? res.body?.message?.jobs ?? [])[0]?.state ?? "";
+                    return ["succeeded", "capped", "failed", "cancelled"].includes(state);
+                },
+                { timeout: 20 * 60 * 1000, intervals: [15_000] }
+            )
+            .toBe(true);
+        expect(["succeeded", "capped"]).toContain(state);
+
+        await page.getByRole("button", { name: "Refresh the ROS 2 jobs" }).click();
+        await list
+            .getByRole("button", { name: /Open job/ })
+            .first()
+            .click();
+        const report = page.getByTestId("ros2-job-report");
+        await expect(report).toBeVisible();
+        await expect(report.getByText(/Succeeded|Capped/)).toBeVisible();
+
+        const folder = `e2e-ros2-out-${uniqueSuffix()}`;
+        await list
+            .getByRole("button", { name: /Copy the outputs/ })
+            .first()
+            .click();
+        await page.getByLabel("Folder").fill(folder);
+        await page.getByRole("dialog").getByRole("button", { name: "Copy", exact: true }).click();
+        await expect(page.getByText(new RegExp(`Copied \\d+ files? to ${folder}`))).toBeVisible({
+            timeout: 5 * 60 * 1000,
+        });
+
+        const files = await scratch.api.get(
+            `/database/${scratch.databaseId}/assets/${assetId}/listFiles?basic=true`
+        );
+        const keys = itemsOf(files.body).map((f: any) => String(f.relativePath ?? f.key ?? ""));
+        expect(keys.some((k: string) => k.includes(`${folder}/`))).toBe(true);
+        // Nothing was copied under catalog/: the job folder stays the job's own.
+        expect(keys.filter((k: string) => k.includes(`${folder}/catalog/`))).toEqual([]);
+    });
+});

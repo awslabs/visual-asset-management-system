@@ -35,6 +35,7 @@ import {
 } from "./api/assetDataCatalogAPIService";
 import DataCatalogPanel from "./DataCatalogPanel";
 import TopicHealthPanel from "./TopicHealthPanel";
+import Ros2JobsPanel from "./Ros2JobsPanel";
 import RefreshFailedLine from "./RefreshFailedLine";
 import { getCachedAssetStatus, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import {
@@ -47,13 +48,14 @@ import {
     UNKNOWN_FAILURE_REASON_TEXT,
     databasePageHref,
     isRos2HealthStatsFeatureEnabled,
+    isRos2JobsFeatureEnabled,
     nextPollDelayMs,
     noTableRootFilesText,
 } from "./constants";
 
 const FILE_INDEX = "file_index";
 
-type CatalogView = "overview" | "tables" | "query" | "topics";
+type CatalogView = "overview" | "tables" | "query" | "topics" | "ros2Jobs";
 
 const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synonyms.asset}.`;
 
@@ -115,6 +117,9 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     // Set once Topics was shown: its one read starts then, not with the tab.
     const topicsOpened = useRef(false);
     const topicsOffered = isRos2HealthStatsFeatureEnabled();
+    // Set once ROS 2 jobs was shown: its list read starts then, not with the tab.
+    const ros2JobsOpened = useRef(false);
+    const ros2JobsOffered = isRos2JobsFeatureEnabled();
 
     useEffect(() => {
         mounted.current = true;
@@ -316,8 +321,17 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const defaultView: CatalogView =
         status.catalogStatus === "ready" && dataTables.length > 0 ? "query" : "overview";
     const requested = pickedView ?? defaultView;
-    const view: CatalogView = !queryable ? "overview" : requested;
+    // ROS 2 jobs read the asset's bags, not the catalog tables, so they open once the asset is set.
+    const view: CatalogView =
+        requested === "ros2Jobs"
+            ? isSet
+                ? "ros2Jobs"
+                : "overview"
+            : !queryable
+            ? "overview"
+            : requested;
     if (view === "topics") topicsOpened.current = true;
+    else if (view === "ros2Jobs") ros2JobsOpened.current = true;
     else if (view !== "overview") panelOpened.current = true;
 
     const statusLine = (
@@ -465,6 +479,9 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                                 ...(topicsOffered
                                     ? [{ id: "topics", text: "Topics", disabled: !queryable }]
                                     : []),
+                                ...(ros2JobsOffered
+                                    ? [{ id: "ros2Jobs", text: "ROS 2 jobs", disabled: !isSet }]
+                                    : []),
                             ]}
                         />
                         {view !== "overview" && statusLine}
@@ -481,8 +498,19 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                             <TopicHealthPanel databaseId={databaseId} assetId={assetId} />
                         </div>
                     )}
+                    {ros2JobsOpened.current && (
+                        <div hidden={view !== "ros2Jobs"}>
+                            <Ros2JobsPanel
+                                databaseId={databaseId}
+                                assetId={assetId}
+                                isActive={isActive && view === "ros2Jobs"}
+                            />
+                        </div>
+                    )}
                     {panelOpened.current && (
-                        <div hidden={view === "overview" || view === "topics"}>
+                        <div
+                            hidden={view === "overview" || view === "topics" || view === "ros2Jobs"}
+                        >
                             <DataCatalogPanel
                                 scope={{
                                     kind: "asset",
