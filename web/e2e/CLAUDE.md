@@ -322,6 +322,8 @@ const hit = await dialog.evaluate((el) => {
 expect(hit).toBe(true);
 ```
 
+**Shared values** — a spec reads a page size, a width threshold or a fixed text from the page's own constants module instead of repeating the number. `buckets.spec.ts` imports its page size and band thresholds from `src/features/buckets/constants.ts`, so a change there moves the spec with it.
+
 ---
 
 ## Compliance specs

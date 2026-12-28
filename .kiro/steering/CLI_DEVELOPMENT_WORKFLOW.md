@@ -72,15 +72,27 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
 
 `bucket` (`list`, `get`, `register`, `update`, `enable`, `disable`, `validate`, `delete`, `access-policy`) drives the asset bucket
-registration routes. `list` reads `GET /buckets` (every deployment; `--show-inactive` sends `showInactive`, the
-paging and text view shared with `database list-buckets` in `vamscli/utils/bucket_registrations.py`); every
-other command is gated on `FEATURE_RUNTIMEBUCKETS` (`RUNTIME_BUCKETS_DISABLED_MESSAGE`). The API's 400, 404
-and 409 are `InvalidBucketRegistrationError`, `BucketRegistrationNotFoundError` and
-`BucketRegistrationConflictError` with the API's reason; `validate --wait` reads the registration until the run
-ends (`wait_for_bucket_validation`) and exits 1 on `failed`, a replaced run or the timeout; `access-policy`
-prints the generated bucket policy, key-policy statements, EventBridge entry and CORS rule
-(`GET /buckets/{bucketId}/accessPolicy`). MCP mirrors it as `get_bucket` and `get_bucket_access_policy` (read) and `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket` (destructive
-tier). Command file `vamscli/commands/bucket.py`.
+registration routes. `list` reads `GET /buckets` (every deployment; `--show-inactive` sends `showInactive` and
+`showDisconnected`, so a deployment before 2.8.0 still lists the disconnected rows; the paging and text view
+shared with `database list-buckets` in `vamscli/utils/bucket_registrations.py`); every other command is gated on
+`FEATURE_RUNTIMEBUCKETS` with `runtime_buckets_off_message` (`requires_feature` takes a message function): the
+setting is off, the VAMS version is before 2.8.0 (the sign-in recorded no `runtimeBucketRegions` in
+`/secure-config`), or either one (`RUNTIME_BUCKETS_DISABLED_MESSAGE`, `_UNSUPPORTED_MESSAGE`,
+`_DISABLED_OR_UNSUPPORTED_MESSAGE`). The API's 400, 404 and 409 are `InvalidBucketRegistrationError`,
+`BucketRegistrationNotFoundError` and `BucketRegistrationConflictError` with the API's reason, and a route the
+deployment no longer has is `BucketRegistrationUnavailableError` (`RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE`: sign in
+again). `enable` and `delete` add a next step to the 409s matched by the `BUCKET_*_FRAGMENT` constants, which
+`backend/tests/handlers/buckets/test_cli_refusal_fragments.py` holds to the backend messages (`tests/bucket_refusals.py`
+is the test fake's only copy of the API texts). The text views use the Bucket Management labels and history line,
+print a `notRun` check as not run with a `Summary:` line, and `register` prints its next steps as CLI commands;
+`--json-output` is the answer unchanged. `validate --wait` prints a progress line per read until the run ends
+(`wait_for_bucket_validation`) and exits 1 on `failed`, a replaced run or the timeout; `access-policy` prints the
+generated bucket policy, key-policy statements, EventBridge entry and CORS rule (`GET /buckets/{bucketId}/accessPolicy`).
+MCP mirrors it as `get_bucket` and `get_bucket_access_policy` (read) and `register_bucket`, `update_bucket`,
+`validate_bucket` and `delete_bucket` (destructive tier); `list_buckets(show_inactive=True)` sends both parameters,
+the tools answer the CLI's `runtime_buckets_off_message` sentence without the switch, and the bucket registration
+tools' descriptions have all but used up their 700-character budget (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), so a new
+word needs a cut. Command file `vamscli/commands/bucket.py`.
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).
 
