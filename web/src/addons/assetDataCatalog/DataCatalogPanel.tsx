@@ -28,6 +28,7 @@ import QueryResultsTable from "./QueryResultsTable";
 import RefreshFailedLine from "./RefreshFailedLine";
 import SchemaExplorer from "./SchemaExplorer";
 import { canPlotTimeSeries } from "./timeSeriesColumns";
+import { stateFromHash } from "./timeSeriesState";
 import {
     CANCEL_DENIED_MESSAGE,
     readQueryHistory,
@@ -112,6 +113,9 @@ export default function DataCatalogPanel({
         { key: number; request: DataCatalogQueryRequest } | undefined
     >();
     const [timeSeriesOpen, setTimeSeriesOpen] = useState(false);
+    // A link to a time-series view carries its state in the page address; it is read once.
+    const linkState = useMemo(() => stateFromHash(window.location.hash), []);
+    const linkApplied = useRef(false);
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { state, start, cancel, retry, refresh } = useDataCatalogQuery(queryScope);
     const { loading, failed, can, userId } = useAllowedRoutes({
@@ -158,6 +162,19 @@ export default function DataCatalogPanel({
         // prop of an asset scope only names the tables and is a new array on every host render.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [scope.kind, scope.kind === "database" ? tables : schemaVersion, loadSchema]);
+
+    // The link names a table: open that table's time-series view, filled in, once the tables are in.
+    useEffect(() => {
+        if (!linkState || linkApplied.current || !schemaTables) return;
+        const named = schemaTables.find((t) => t.table === linkState.table);
+        if (!named) return;
+        linkApplied.current = true;
+        if (!canPlotTimeSeries(named)) return;
+        setTable(named.table);
+        setTimeSeriesOpen(true);
+        if (view) onViewChange?.("query");
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [schemaTables]);
 
     if (schemaError) {
         return (
@@ -246,6 +263,9 @@ export default function DataCatalogPanel({
                                 scope={scope}
                                 table={timeSeriesTable}
                                 transformRequest={transformRequest}
+                                initial={linkState?.table === table ? linkState : undefined}
+                                assetNames={assetNames}
+                                requestAssetNames={requestAssetNames}
                             />
                         </Suspense>
                     )}

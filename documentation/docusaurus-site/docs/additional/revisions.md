@@ -56,6 +56,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
+-   **Links, saved views and asset overlay for the Time series view.** Copy link puts the settings in the page address, saved views stay in the browser, and a database's page can draw one line per asset. (issue #3182)
 -   **Time series view in the Data Catalog query form.** Server-side time buckets (average, minimum and maximum), one line per group up to 12, zoom that asks for finer buckets, a legend, tooltip, CSV, PNG and SVG export, keyboard operation and a data table. (issue #3182)
 -   **Logical tables on the database Data Catalog page.** The page lists the logical tables its assets share with the number of readable assets that hold each, offers Query this table on them, and a query on one says "N of M assets queried" with counts of the assets left out. (issue #3181)
 -   **Root data files are named in the catalog status.** The Data Catalog tab, the status route, the CLI status command and the MCP status tool now say when data files sit directly at the asset root and so form no table, and tell you to move them into a sub-folder. (issue #2530)
