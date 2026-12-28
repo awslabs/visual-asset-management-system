@@ -58,13 +58,6 @@ export interface DataCatalogQueryStatus {
     scope: { databaseId: string; assetId: string | null; assetCount: number };
     mode?: string;
     dataScannedInBytes?: number | null;
-    /** Logical-table queries: the assets the statement read, and the counts left out by reason. */
-    assetsIncluded?: number | null;
-    assetsExcluded?: {
-        schemaMismatch?: number;
-        noSuchTable?: number;
-        outOfTimeRange?: number;
-    } | null;
     code?: string | null;
     message?: string | null;
     createdAt: string;
@@ -210,7 +203,21 @@ export const getDatabaseDataCatalogSchema = (
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
-): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+): Promise<
+    DataCatalogResult<{
+        queryId: string;
+        status: string;
+        warnings: string[];
+        /**
+         * A logical-table query only: the assets the statement reads and the assets it leaves out by
+         * reason (counts, never ids). `assetsReadable` is the optional total of assets the caller may
+         * read that hold the table.
+         */
+        assetsIncluded?: number | null;
+        assetsExcluded?: Record<string, number> | null;
+        assetsReadable?: number | null;
+    }>
+> =>
     call(() =>
         apiClient.post(databasePath(databaseId, "queries"), { body, retryOnThrottle: false })
     );

@@ -62,6 +62,11 @@ describe("sanitizeState", () => {
         expect(out.bucket).toBe("auto");
     });
 
+    test("keeps a known time unit and drops any other", () => {
+        expect(sanitizeState({ ...state, timeUnit: "ms" })!.timeUnit).toBe("ms");
+        expect(sanitizeState({ ...state, timeUnit: "fortnights" })!.timeUnit).toBeUndefined();
+    });
+
     test("drops a window that is reversed, too wide, too small or not a number", () => {
         for (const window of [
             { from: 2_000_000_000_000, to: 1_900_000_000_000 },

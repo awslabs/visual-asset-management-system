@@ -83,13 +83,13 @@ beforeEach(() => {
         true,
         {
             columns: [
-                { name: BUCKET_ALIAS, type: "timestamp" },
+                { name: BUCKET_ALIAS, type: "bigint" },
                 { name: "series_group", type: "string" },
                 { name: "v0_avg", type: "double" },
             ],
             rows: [
-                [new Date(0).toISOString(), "asset-1", 1],
-                [new Date(0).toISOString(), "asset-2", 2],
+                ["0", "asset-1", 1],
+                ["0", "asset-2", 2],
             ],
             truncated: false,
             warnings: [],
@@ -105,8 +105,9 @@ describe("a link", () => {
         fireEvent.click(screen.getByRole("button", { name: "Plot" }));
         await flush();
         const request = mockStart.mock.calls[0][0];
-        expect(Date.parse(request.where.from.value)).toBe(WINDOW.from);
-        expect(Date.parse(request.where.to.value)).toBe(WINDOW.to);
+        // log_time_ns counts nanoseconds: the window goes out as integers in that unit.
+        expect(request.where.from).toBe(BigInt(WINDOW.from) * BigInt(1_000_000));
+        expect(request.where.to).toBe(BigInt(WINDOW.to) * BigInt(1_000_000));
         expect(
             request.select.some((p: any) => p.kind === "column" && p.ref.column === "topic")
         ).toBe(true);
@@ -131,8 +132,26 @@ describe("a link", () => {
         fireEvent.click(screen.getByRole("button", { name: "Plot" }));
         await flush();
         const request = mockStart.mock.calls[0][0];
-        expect(request.select[0].ref.column).toBe("log_time_ns");
-        expect(JSON.stringify(request)).not.toContain("ghost");
+        const bucket = request.select.find((p: any) => p.kind === "bucket");
+        expect(bucket.ref.column).toBe("log_time_ns");
+        const text = JSON.stringify(request, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+        expect(text).not.toContain("ghost");
+    });
+
+    test("a link keeps the time unit of an integer column", async () => {
+        const writeText = jest.fn().mockResolvedValue(undefined);
+        Object.assign(navigator, { clipboard: { writeText } });
+        render(
+            <TimeSeriesView scope={scope} table={table} initial={{ ...linked, timeUnit: "us" }} />
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Plot" }));
+        await flush();
+        expect(mockStart.mock.calls[0][0].where.from).toBe(BigInt(WINDOW.from) * BigInt(1000));
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+        });
+        const link = writeText.mock.calls[0][0] as string;
+        expect(stateFromHash(link.slice(link.indexOf("#")))!.timeUnit).toBe("us");
     });
 
     test("a link made here carries the settings and no data", async () => {
@@ -241,7 +260,7 @@ describe("overlay across assets", () => {
         fireEvent.click(screen.getByRole("button", { name: "Plot" }));
         await flush();
         const request = mockStart.mock.calls[0][0];
-        expect(request.groupBy).toEqual([{ column: BUCKET_ALIAS }, { column: "asset_id" }]);
+        expect(request.groupBy).toEqual([{ column: "asset_id" }]);
         succeed(view, { assetNames: names, requestAssetNames: requestNames });
         await flush();
         expect(requestNames).toHaveBeenCalledWith(["asset-1", "asset-2"]);

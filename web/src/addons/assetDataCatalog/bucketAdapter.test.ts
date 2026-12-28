@@ -7,113 +7,174 @@ import {
     BUCKET_ALIAS,
     BUCKET_LADDER_MS,
     BUCKET_ROW_CEILING,
-    bucketFromMs,
     bucketLabel,
-    bucketMs,
+    bucketStartSeconds,
     bucketTooFine,
     buildTimeSeriesRequest,
     chooseBucketMs,
+    guessIntegerUnit,
     locateColumns,
+    msToColumnInteger,
+    requestedWidthMs,
+    widthChoicesMs,
+    type TimeAxis,
 } from "./bucketAdapter";
 
 const DAY = 86_400_000;
+const NS: TimeAxis = { kind: "integer", unit: "ns" };
+const STAMP: TimeAxis = { kind: "timestamp" };
 
 describe("bucket width", () => {
     test("a day of one series gets at most 1,000 buckets", () => {
-        const step = chooseBucketMs(DAY, 1);
+        const step = chooseBucketMs(DAY, 1, NS);
         expect(Math.ceil(DAY / step)).toBeLessThanOrEqual(1000);
-        expect(Math.ceil(DAY / step) * 1).toBeLessThanOrEqual(BUCKET_ROW_CEILING);
     });
 
     test("twelve series share the 10,000-row ceiling", () => {
-        const step = chooseBucketMs(DAY, 12);
+        const step = chooseBucketMs(DAY, 12, NS);
         expect(Math.ceil(DAY / step) * 12).toBeLessThanOrEqual(BUCKET_ROW_CEILING);
     });
 
     test("a short range gets the finest width that fits, a huge one the widest step", () => {
-        expect(chooseBucketMs(500, 1)).toBe(1);
-        expect(chooseBucketMs(1000 * DAY * 1000, 1)).toBe(
+        expect(chooseBucketMs(500, 1, NS)).toBe(1);
+        expect(chooseBucketMs(1000 * DAY * 1000, 1, NS)).toBe(
             BUCKET_LADDER_MS[BUCKET_LADDER_MS.length - 1]
         );
     });
 
-    test("bucketFromMs picks the largest unit that divides the width", () => {
-        expect(bucketFromMs(3_600_000)).toEqual({ width: 1, unit: "hour" });
-        expect(bucketFromMs(900_000)).toEqual({ width: 15, unit: "minute" });
-        expect(bucketFromMs(2000)).toEqual({ width: 2, unit: "second" });
-        expect(bucketFromMs(50)).toEqual({ width: 50, unit: "millisecond" });
-        expect(bucketMs(bucketFromMs(21_600_000))).toBe(21_600_000);
-        expect(bucketLabel({ width: 15, unit: "minute" })).toBe("15 min");
+    test("a timestamp column chooses from second, minute, hour and day only", () => {
+        expect(widthChoicesMs(STAMP)).toEqual([1000, 60_000, 3_600_000, DAY]);
+        expect(chooseBucketMs(DAY, 1, STAMP)).toBe(3_600_000);
+        expect(requestedWidthMs({ axis: STAMP, widthMs: 5000 })).toBe(60_000);
     });
 
-    test("bucketTooFine flags a width that overruns the row ceiling", () => {
-        expect(bucketTooFine(DAY, { width: 1, unit: "millisecond" }, 1)).toBe(true);
-        expect(bucketTooFine(DAY, { width: 1, unit: "hour" }, 12)).toBe(false);
+    test("a column in seconds offers no width under one second", () => {
+        expect(widthChoicesMs({ kind: "integer", unit: "s" }).every((ms) => ms % 1000 === 0)).toBe(
+            true
+        );
+    });
+
+    test("labels and the too-fine check", () => {
+        expect(bucketLabel(900_000)).toBe("15 min");
+        expect(bucketLabel(50)).toBe("50 ms");
+        expect(bucketLabel(DAY)).toBe("1 d");
+        expect(bucketTooFine(DAY, 1, 1)).toBe(true);
+        expect(bucketTooFine(DAY, 3_600_000, 12)).toBe(false);
     });
 });
 
-describe("buildTimeSeriesRequest", () => {
-    const build = (over: Record<string, unknown> = {}) =>
-        buildTimeSeriesRequest({
-            table: "imu",
-            timeRef: { column: "log_time_ns" },
-            values: [
-                { ref: { column: "ax" }, path: "ax" },
-                { ref: { column: "ay" }, path: "ay" },
-            ],
-            aggregates: ["avg", "min", "max"],
-            groupRef: { column: "topic" },
-            fromMs: Date.UTC(2026, 11, 1),
-            toMs: Date.UTC(2026, 11, 2),
-            bucket: { width: 5, unit: "minute" },
-            ...over,
-        });
+describe("time units", () => {
+    test("the unit of an integer column is guessed from its name", () => {
+        expect(guessIntegerUnit("log_time_ns")).toBe("ns");
+        expect(guessIntegerUnit("stamp_us")).toBe("us");
+        expect(guessIntegerUnit("t_ms")).toBe("ms");
+        expect(guessIntegerUnit("epoch")).toBe("s");
+        expect(guessIntegerUnit("ts")).toBe("ns");
+    });
 
-    test("an aggregate query grouped by the bucket and the group column, ordered by the bucket", () => {
-        const { request } = build();
+    test("a millisecond instant as an exact integer in the column's unit", () => {
+        expect(msToColumnInteger(1_700_000_000_123, "ns")).toBe(BigInt("1700000000123000000"));
+        expect(msToColumnInteger(1_700_000_000_123, "us")).toBe(BigInt("1700000000123000"));
+        expect(msToColumnInteger(1_700_000_000_123, "s")).toBe(BigInt("1700000000"));
+    });
+
+    test("bucket starts read back as seconds, numbers or digit strings, and junk is null", () => {
+        expect(bucketStartSeconds(1_700_000_000_000_000_000, NS)).toBeCloseTo(1_700_000_000, 0);
+        expect(bucketStartSeconds("1700000000123456789", NS)).toBeCloseTo(1_700_000_000.123456, 5);
+        expect(bucketStartSeconds(1_700_000_000_000, { kind: "integer", unit: "ms" })).toBe(
+            1_700_000_000
+        );
+        expect(bucketStartSeconds("2026-12-01 00:00:00.000", STAMP)).toBe(
+            Date.UTC(2026, 11, 1) / 1000
+        );
+        expect(bucketStartSeconds("2026-12-01T00:00:00Z", STAMP)).toBe(
+            Date.UTC(2026, 11, 1) / 1000
+        );
+        expect(bucketStartSeconds("nope", NS)).toBeNull();
+        expect(bucketStartSeconds(null, STAMP)).toBeNull();
+    });
+});
+
+describe("buildTimeSeriesRequest (the B1 contract)", () => {
+    const base = {
+        table: "imu",
+        timeRef: { column: "log_time_ns" },
+        axis: NS,
+        values: [
+            { ref: { column: "ax" }, path: "ax" },
+            { ref: { column: "ay" }, path: "ay" },
+        ],
+        aggregates: ["avg", "min", "max"] as ("avg" | "min" | "max")[],
+        groupRef: { column: "asset_id" },
+        fromMs: Date.UTC(2026, 11, 1),
+        toMs: Date.UTC(2026, 11, 2),
+        widthMs: 1000,
+    };
+
+    test("integer column: width in the column's unit, bucket not in groupBy, range in integers", () => {
+        const { request } = buildTimeSeriesRequest(base);
         expect(request.mode).toBe("aggregate");
         expect(request.limit).toBe(10000);
         expect(request.select?.[0]).toEqual({
+            kind: "column",
+            ref: { column: "asset_id" },
+            as: "series_group",
+        });
+        expect(request.select?.[1]).toEqual({
             kind: "bucket",
             ref: { column: "log_time_ns" },
-            width: 5,
-            unit: "minute",
+            width: 1_000_000_000,
             as: BUCKET_ALIAS,
         });
-        expect(request.groupBy).toEqual([{ column: BUCKET_ALIAS }, { column: "topic" }]);
+        expect(request.groupBy).toEqual([{ column: "asset_id" }]);
         expect(request.orderBy).toEqual([{ alias: BUCKET_ALIAS, direction: "asc" }]);
-        const aggregates = request.select?.filter((p) => p.kind === "aggregate") ?? [];
-        expect(aggregates).toHaveLength(6);
-    });
-
-    test("the range is a timeRange predicate with timestamp literals, or dates for a date column", () => {
-        expect(build().request.where).toEqual({
+        expect(request.where).toEqual({
             kind: "timeRange",
             ref: { column: "log_time_ns" },
+            from: BigInt(Date.UTC(2026, 11, 1)) * BigInt(1_000_000),
+            to: BigInt(Date.UTC(2026, 11, 2)) * BigInt(1_000_000),
+        });
+        expect(request.select?.filter((p) => p.kind === "aggregate")).toHaveLength(6);
+    });
+
+    test("timestamp column: a calendar unit and timestamp literals", () => {
+        const { request } = buildTimeSeriesRequest({
+            ...base,
+            timeRef: { column: "ts" },
+            axis: STAMP,
+            widthMs: 3_600_000,
+        });
+        expect(request.select?.[1]).toEqual({
+            kind: "bucket",
+            ref: { column: "ts" },
+            unit: "hour",
+            as: BUCKET_ALIAS,
+        });
+        expect(request.where).toMatchObject({
             from: { kind: "timestamp", value: "2026-12-01T00:00:00.000Z" },
-            to: { kind: "timestamp", value: "2026-12-02T00:00:00.000Z" },
         });
-        expect(build({ timeIsDate: true }).request.where).toMatchObject({
-            from: { kind: "date", value: "2026-12-01" },
-        });
+    });
+
+    test("no group column means no groupBy at all", () => {
+        const { request, layout } = buildTimeSeriesRequest({ ...base, groupRef: undefined });
+        expect(request.groupBy).toBeUndefined();
+        expect(request.select?.[0].kind).toBe("bucket");
+        expect(layout.groupAlias).toBeUndefined();
     });
 
     test("an extra condition is ANDed after the range", () => {
         const extra = { kind: "null", ref: { column: "ax" }, negate: true } as const;
-        const where = build({ extraWhere: extra }).request.where;
+        const where = buildTimeSeriesRequest({ ...base, extraWhere: extra }).request.where;
         expect(where).toMatchObject({ kind: "and" });
         expect((where as { args: unknown[] }).args[1]).toEqual(extra);
     });
 
-    test("no group column adds no group projection", () => {
-        const { request, layout } = build({ groupRef: undefined });
-        expect(request.groupBy).toEqual([{ column: BUCKET_ALIAS }]);
-        expect(layout.groupAlias).toBeUndefined();
-    });
-
     test("aliases stay short whatever the column names are", () => {
         const long = "c".repeat(120);
-        const { layout } = build({ values: [{ ref: { column: long }, path: long }] });
+        const { layout } = buildTimeSeriesRequest({
+            ...base,
+            values: [{ ref: { column: long }, path: long }],
+        });
         expect(layout.values[0].aliases.avg).toBe("v0_avg");
     });
 });
@@ -122,12 +183,13 @@ describe("locateColumns", () => {
     const { layout } = buildTimeSeriesRequest({
         table: "imu",
         timeRef: { column: "t" },
+        axis: NS,
         values: [{ ref: { column: "ax" }, path: "ax" }],
         aggregates: ["avg"],
         groupRef: { column: "topic" },
         fromMs: 0,
         toMs: 1000,
-        bucket: { width: 1, unit: "second" },
+        widthMs: 1000,
     });
 
     test("finds each column by alias", () => {

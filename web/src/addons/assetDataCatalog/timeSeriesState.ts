@@ -36,6 +36,8 @@ export interface TimeSeriesViewState {
     range: (typeof RANGE_IDS)[number];
     /** "auto" or a ladder width in milliseconds as text. */
     bucket: string;
+    /** How an integer time column counts time; absent for a timestamp column. */
+    timeUnit?: "ns" | "us" | "ms" | "s";
     /** The absolute time window in milliseconds; a link carries it, a saved view does not. */
     window?: { from: number; to: number };
 }
@@ -72,6 +74,14 @@ export function sanitizeState(input: unknown): TimeSeriesViewState | undefined {
         range,
         bucket,
     };
+    if (
+        raw.timeUnit === "ns" ||
+        raw.timeUnit === "us" ||
+        raw.timeUnit === "ms" ||
+        raw.timeUnit === "s"
+    ) {
+        state.timeUnit = raw.timeUnit;
+    }
     const w = raw.window as { from?: unknown; to?: unknown } | undefined;
     if (w && typeof w === "object") {
         const { from, to } = w;

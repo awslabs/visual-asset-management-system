@@ -119,21 +119,29 @@ describe("useDataCatalogQuery", () => {
         expect(getQuery).toHaveBeenCalledTimes(calls);
     });
 
-    test("keeps the asset counts of a logical-table query, counts only", async () => {
-        const { result } = await begin();
-        getQuery.mockResolvedValue(
-            status("SUCCEEDED", {
+    test("keeps the asset counts of a logical-table query from the start answer, counts only", async () => {
+        startDatabase.mockResolvedValue(
+            started({
                 assetsIncluded: 2,
-                assetsExcluded: { schemaMismatch: 1, ids: ["a9"] },
+                assetsExcluded: { schemaMismatch: 1, truncated: 3, ids: ["a9"] },
+                assetsReadable: 7,
             })
         );
-        await flush(1000);
+        const { result } = await begin(dbScope);
         expect(result.current.state.assetsIncluded).toBe(2);
+        expect(result.current.state.assetsReadable).toBe(7);
         expect(result.current.state.assetsExcluded).toEqual({
             schemaMismatch: 1,
             noSuchTable: 0,
             outOfTimeRange: 0,
+            unsupportedSource: 0,
+            truncated: 3,
         });
+        // The status route does not repeat them; they stay.
+        getQuery.mockResolvedValue(status("SUCCEEDED", {}));
+        await flush(1000);
+        expect(result.current.state.phase).toBe("succeeded");
+        expect(result.current.state.assetsIncluded).toBe(2);
     });
 
     test("unmounting aborts the poll in flight", async () => {

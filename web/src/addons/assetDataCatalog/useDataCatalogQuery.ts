@@ -42,6 +42,8 @@ export interface DataCatalogQueryState {
     dataScannedInBytes?: number;
     assetsIncluded?: number;
     assetsExcluded?: AssetsExcluded;
+    /** The assets the caller may read that hold the table, when the API says. */
+    assetsReadable?: number;
     error?: string;
     refreshError?: string;
     retryAt?: number;
@@ -255,9 +257,6 @@ export function useDataCatalogQuery(
                 refreshError: undefined,
                 mode: result.mode,
                 dataScannedInBytes: result.dataScannedInBytes ?? undefined,
-                assetsIncluded:
-                    typeof result.assetsIncluded === "number" ? result.assetsIncluded : undefined,
-                assetsExcluded: readAssetsExcluded(result.assetsExcluded),
             };
             if (result.status === "SUCCEEDED") {
                 update({ ...patch, phase: "succeeded" });
@@ -361,11 +360,23 @@ export function useDataCatalogQuery(
                     startedAt: new Date().toISOString(),
                 });
             }
+            // A logical-table query's asset counts come with the start answer only; the status
+            // route does not repeat them.
+            const counts = result as {
+                assetsIncluded?: unknown;
+                assetsExcluded?: unknown;
+                assetsReadable?: unknown;
+            };
             update({
                 phase: "running",
                 queryId: result.queryId,
                 warnings: result.warnings ?? [],
                 error: undefined,
+                assetsIncluded:
+                    typeof counts.assetsIncluded === "number" ? counts.assetsIncluded : undefined,
+                assetsExcluded: readAssetsExcluded(counts.assetsExcluded),
+                assetsReadable:
+                    typeof counts.assetsReadable === "number" ? counts.assetsReadable : undefined,
             });
             poll(id, result.queryId, 0);
         })();

@@ -38,9 +38,8 @@ function projectionText(item: Projection): string {
         return `${fn}(${target}) as ${item.as}`;
     }
     if (item.kind === "bucket") {
-        return `time bucket of ${refText(item.ref)}, ${item.width} ${item.unit} wide, as ${
-            item.as
-        }`;
+        const size = item.unit ? `one ${item.unit}` : `${item.width ?? 1} units`;
+        return `time bucket of ${refText(item.ref)}, ${size} wide, as ${item.as}`;
     }
     return item.as ? `${refText(item.ref)} as ${item.as}` : refText(item.ref);
 }

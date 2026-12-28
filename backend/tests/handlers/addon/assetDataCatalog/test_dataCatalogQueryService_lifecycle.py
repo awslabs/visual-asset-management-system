@@ -438,7 +438,8 @@ def test_a6_partial_class_names_only_the_readable_assets(world):
     assert keys.asset_key(D, A) in world.athena.started[0]["QueryString"]
 
 
-def test_a6_rejects_per_asset_tables(world):
+def test_a6_table_no_readable_asset_holds_is_unknown(world):
+    # A table name other than file_index is a logical-table union; with no asset holding it, it is unknown.
     body = {"table": "sensor", "select": [{"kind": "column", "ref": {"column": "i"}}]}
     response = world.run(a6(body))
     assert response["statusCode"] == 400 and body_of(response) == UNKNOWN_TABLE

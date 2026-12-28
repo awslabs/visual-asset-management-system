@@ -10,7 +10,12 @@
  */
 
 import { toChartNumber } from "../../visualizerPlugin/viewers/TimeseriesChartViewerPlugin/downsample";
-import { locateColumns, type BucketAggregate, type SeriesLayout } from "./bucketAdapter";
+import {
+    bucketStartSeconds,
+    locateColumns,
+    type BucketAggregate,
+    type SeriesLayout,
+} from "./bucketAdapter";
 import { toCsv } from "./csvExport";
 
 /** The most lines drawn at once; further series are listed and can be switched on. */
@@ -57,14 +62,13 @@ export function buildSeriesModel(
 ): SeriesModel | undefined {
     const where = locateColumns(result.columns, layout);
     if (!where) return undefined;
-    const bucketType = result.columns[where.bucket].type;
     const times = new Set<number>();
     type Cell = { t: number; group: string; valuePath: string; fn: BucketAggregate; y: number };
     const cells: Cell[] = [];
     const seriesOrder: string[] = [];
     const meta = new Map<string, { group: string | undefined; valuePath: string }>();
     for (const row of result.rows) {
-        const t = toChartNumber(row[where.bucket], bucketType);
+        const t = bucketStartSeconds(row[where.bucket], layout.axis);
         if (t === null) continue;
         times.add(t);
         const group = where.group === undefined ? undefined : String(row[where.group] ?? NO_GROUP);

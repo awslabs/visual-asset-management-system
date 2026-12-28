@@ -12140,7 +12140,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                   $ref: "#/components/schemas/id_regex"
         post:
             summary: "Start a query over the readable assets of a database."
-            description: "Compiles the JSON query for the unified `file_index` table (any other table answers 400 `DATA_CATALOG_QUERY_INVALID`, `Unknown table`) over the catalogued assets the caller may read, and starts it in the background. Needs `GET` on the database; the caller's asset `GET` permissions are then classified (`FULL`, `PARTIAL` or `NONE`, which is a 403) and each candidate asset is checked. A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows: no slot is taken and no Athena query runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`; a `rows` or `files` query is truncated with the warning `truncated:assets` for a partial caller. While the compliance quarantine block is on, quarantined assets are left out with the warning `excluded:quarantined`. The slot and budget answers (429) and the 503 are those of the asset query route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            description: "Compiles the JSON query over the catalogued assets the caller may read, and starts it in the background. The table is either the unified `file_index` table or a logical table name (for example `imu`): a logical table runs as one query across every readable asset that holds an `extract` table of that name, and each row carries `asset_id` (and, in the results, `asset_name`). For a logical table, columns are merged by name (a column an asset lacks is null), integer types widen to `bigint` and `float` to `double`; an asset whose type of a named column cannot widen to the most common one is left out (`excluded:schemaMismatch`), `inPlace` and `catalog` tables are left out (`excluded:unsupportedSource`), and with a `timeRange` on `log_time_ns` or `publish_time_ns` an asset whose recorded time span does not overlap is left out before the statement is built (`excluded:outOfTimeRange`). `assetsIncluded`, `assetsReadable` and `assetsExcluded` give counts only. A logical table that no readable asset holds answers 400 `DATA_CATALOG_QUERY_INVALID`, `Unknown table`; the output names `asset_id` and `asset_name` are reserved for it. Needs `GET` on the database; the caller's asset `GET` permissions are then classified (`FULL`, `PARTIAL` or `NONE`, which is a 403) and each candidate asset is checked. A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows: no slot is taken and no Athena query runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`; a `rows` or `files` query is truncated with the warning `truncated:assets` for a partial caller. While the compliance quarantine block is on, quarantined assets are left out with the warning `excluded:quarantined`. The slot and budget answers (429) and the 503 are those of the asset query route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
             requestBody:
                 required: true
                 content:
@@ -17074,11 +17074,11 @@ components:
             properties:
                 table:
                     type: string
-                    description: "`file_index`, or (asset queries) a table of the asset's catalog."
+                    description: "`file_index`, a table of the asset's catalog (asset queries), or a logical table name read across the readable assets that hold it (database queries)."
                 select:
                     type: array
                     maxItems: 64
-                    description: "Column and aggregate projections (`kind`: `column` or `aggregate`). Ignored in `files` mode."
+                    description: "Column, aggregate and time-bucket projections (`kind`: `column`, `aggregate` or `bucket`). A `bucket` (`aggregate` mode, at most one) takes `ref`, `as` and either `width` (an integer column, 1 to 2^53 in the column's unit; buckets start at multiples of it) or `unit` (`second`, `minute`, `hour` or `day`, a timestamp column); it is grouped by itself. Ignored in `files` mode."
                     items:
                         type: object
                 where:
@@ -17127,6 +17127,17 @@ components:
                     maxItems: 20
                     items:
                         type: string
+                assetsIncluded:
+                    type: integer
+                    description: "A database query over a logical table only: the number of readable assets the query reads."
+                assetsReadable:
+                    type: integer
+                    description: "A database query over a logical table only: the number of assets the caller may read that hold a table of that name (the query reads `assetsIncluded` of them). Assets the caller may not read are never counted."
+                assetsExcluded:
+                    type: object
+                    description: "A database query over a logical table only: readable assets left out, counted by reason (`schemaMismatch`, `noSuchTable`, `unsupportedSource`, `outOfTimeRange`, `truncated`). Counts only, never asset ids."
+                    additionalProperties:
+                        type: integer
             required:
                 - queryId
                 - status

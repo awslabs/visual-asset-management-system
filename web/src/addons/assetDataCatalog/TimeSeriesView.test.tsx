@@ -68,12 +68,12 @@ const allow = (denied = false) =>
         can: () => !denied,
     });
 const bucketRows = (groups: number) =>
-    Array.from({ length: groups }, (_, g) => [new Date(0).toISOString(), `g${g}`, 1, 0, 2]);
+    Array.from({ length: groups }, (_, g) => ["0", `g${g}`, 1, 0, 2]);
 const page = (rows: unknown[][], extra: Record<string, unknown> = {}) => [
     true,
     {
         columns: [
-            { name: BUCKET_ALIAS, type: "timestamp" },
+            { name: BUCKET_ALIAS, type: "bigint" },
             { name: "series_group", type: "string" },
             { name: "v0_avg", type: "double" },
             { name: "v0_min", type: "double" },
@@ -85,6 +85,11 @@ const page = (rows: unknown[][], extra: Record<string, unknown> = {}) => [
         ...extra,
     },
 ];
+
+/** The range of a request in milliseconds (the time column counts nanoseconds). */
+const spanMs = (request: any): number =>
+    Number((BigInt(request.where.to) - BigInt(request.where.from)) / BigInt(1_000_000));
+const bucketOf = (request: any) => request.select.find((p: any) => p.kind === "bucket");
 
 const flush = async () => {
     await act(async () => {
@@ -99,7 +104,8 @@ const renderView = (props: Record<string, unknown> = {}) =>
 const plot = async (groupBy = true) => {
     if (groupBy) {
         const wrapper = createWrapper(document.body);
-        const select = wrapper.findAllSelects()[1];
+        // Time column, Time unit (an integer time column), then Group by.
+        const select = wrapper.findAllSelects()[2];
         select.openDropdown();
         select.selectOption(2);
     }
@@ -124,12 +130,13 @@ describe("TimeSeriesView", () => {
         const request = mockStart.mock.calls[0][0];
         expect(request.mode).toBe("aggregate");
         expect(request.table).toBe("imu");
-        expect(request.select[0]).toMatchObject({ kind: "bucket", ref: { column: "log_time_ns" } });
+        expect(bucketOf(request)).toMatchObject({ kind: "bucket", ref: { column: "log_time_ns" } });
+        expect(bucketOf(request).unit).toBeUndefined();
+        expect(request.groupBy).toBeUndefined();
         expect(request.limit).toBe(10000);
         expect(request.where.kind).toBe("timeRange");
-        const from = Date.parse(request.where.from.value);
-        const to = Date.parse(request.where.to.value);
-        expect(to - from).toBe(86_400_000);
+        expect(typeof request.where.from).toBe("bigint");
+        expect(spanMs(request)).toBe(86_400_000);
     });
 
     test("the host's request transform (the asset filter) is applied", async () => {
@@ -191,7 +198,7 @@ describe("TimeSeriesView", () => {
         mockState = { phase: "succeeded", queryId: "q1", warnings: [], canRetry: false };
         view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
         await flush();
-        const first = mockStart.mock.calls[0][0].select[0];
+        const first = bucketOf(mockStart.mock.calls[0][0]);
         mockStart.mockClear();
         fireEvent.click(screen.getByText("mock zoom"));
         expect(mockStart).not.toHaveBeenCalled();
@@ -200,18 +207,8 @@ describe("TimeSeriesView", () => {
         });
         expect(mockStart).toHaveBeenCalledTimes(1);
         const zoomed = mockStart.mock.calls[0][0];
-        const span = Date.parse(zoomed.where.to.value) - Date.parse(zoomed.where.from.value);
-        expect(span).toBe(60_000);
-        const unitMs: Record<string, number> = {
-            millisecond: 1,
-            second: 1000,
-            minute: 60_000,
-            hour: 3_600_000,
-            day: 86_400_000,
-        };
-        expect(zoomed.select[0].width * unitMs[zoomed.select[0].unit]).toBeLessThan(
-            first.width * unitMs[first.unit]
-        );
+        expect(spanMs(zoomed)).toBe(60_000);
+        expect(bucketOf(zoomed).width).toBeLessThan(first.width);
         mockStart.mockClear();
         fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
         // The first view is in the cache, so nothing is asked again.
@@ -233,9 +230,7 @@ describe("TimeSeriesView", () => {
             jest.advanceTimersByTime(500);
         });
         const zoomed = mockStart.mock.calls[0][0];
-        expect(Date.parse(zoomed.where.to.value) - Date.parse(zoomed.where.from.value)).toBe(
-            43_200_000
-        );
+        expect(spanMs(zoomed)).toBe(43_200_000);
         mockStart.mockClear();
         fireEvent.keyDown(group, { key: "0" });
         const [from, to] = screen.getByTestId("plot-view").textContent!.split("-").map(Number);
@@ -293,6 +288,61 @@ describe("TimeSeriesView", () => {
         expect(create).toHaveBeenCalledTimes(1);
         const blob = (create.mock.calls[0] as unknown[])[0] as Blob;
         expect(blob.type).toContain("text/csv");
+    });
+
+    test("the time unit of an integer column changes the range and width it sends", async () => {
+        const ms = {
+            table: "telemetry",
+            columns: [
+                { name: "t_ms", type: "bigint" },
+                { name: "v", type: "double" },
+            ],
+        };
+        render(<TimeSeriesView scope={databaseScope} table={ms} />);
+        const unit = createWrapper(document.body).findAllSelects()[1];
+        expect(unit.findTrigger().getElement().textContent).toContain("Milliseconds");
+        fireEvent.click(screen.getByRole("button", { name: "Plot" }));
+        await flush();
+        const request = mockStart.mock.calls[0][0];
+        expect(BigInt(request.where.to) - BigInt(request.where.from)).toBe(BigInt(86_400_000));
+        // One day, 1,000 buckets at most: the next ladder step is 5 min, written in milliseconds.
+        expect(bucketOf(request).width).toBe(300_000);
+    });
+
+    test("a timestamp column sends a calendar unit and timestamp literals, and shows no unit picker", async () => {
+        const stamped = {
+            table: "events",
+            columns: [
+                { name: "ts", type: "timestamp" },
+                { name: "v", type: "double" },
+            ],
+        };
+        render(<TimeSeriesView scope={databaseScope} table={stamped} />);
+        expect(screen.queryByText("Time unit")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Plot" }));
+        await flush();
+        const request = mockStart.mock.calls[0][0];
+        expect(bucketOf(request)).toEqual({
+            kind: "bucket",
+            ref: { column: "ts" },
+            unit: "hour",
+            as: "bucket_start",
+        });
+        expect(request.where.from.kind).toBe("timestamp");
+    });
+
+    test("the API's buckets:overLimit warning is shown as a cut result", async () => {
+        const view = renderView();
+        await plot(false);
+        mockState = {
+            phase: "succeeded",
+            queryId: "q1",
+            warnings: ["buckets:overLimit"],
+            canRetry: false,
+        };
+        view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
+        await flush();
+        expect(screen.getByText(/Some buckets were left out/)).toBeTruthy();
     });
 
     test("a truncated result is flagged", async () => {
