@@ -350,6 +350,8 @@ const DatabaseDataCatalogPage: React.FC = () => {
                                                 scope={{ kind: "database", databaseId }}
                                                 tables={tables}
                                                 view={view === "tables" ? "tables" : "query"}
+                                                // "Query this table" in the Tables view opens Query.
+                                                onViewChange={(next) => setPicked(next)}
                                                 queryHeader={assetFilter}
                                                 transformRequest={(request) =>
                                                     withAssetFilter(request, selectedAssets)
