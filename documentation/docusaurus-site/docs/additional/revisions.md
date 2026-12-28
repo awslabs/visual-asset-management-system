@@ -89,6 +89,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build (issue #3171)
 -   **Three.js viewer binary USD** — Binary USD (`.usdc`) files that store a small double-precision vector inline, such as a `xformOp:translate` of `(0, 0, 5)`, open in the Three.js Viewer instead of failing with "Cannot read properties of undefined (reading 'isVector3')" (issue #2901).
 -   **Folder filters** — The pipeline, workflow and upload trigger forms now show the wildcard needed to include or exclude files in a folder (#2851)
 -   **Potree annotation titles** — Clicking the title of an annotation without a saved view no longer raises an error or moves the camera (issue #2699).
@@ -173,6 +174,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Potree sidebar and annotation titles reachable with the mouse** — In the Potree viewer the menu toggle, the sidebar it opens (the annotation tool and the scene tree) and the title of an annotation added after the point cloud loads take mouse clicks: the notice that the viewer shows the latest file sits in its own row above the viewer, and annotation labels in Potree's annotation layer take the mouse, so a title click moves the camera to the annotation's saved view. (issue #3093)
 -   **Cosmos Transfer starts on its multi-GPU instances** — The NVIDIA Cosmos Transfer job definition no longer sets `NCCL_SOCKET_IFNAME=eth0`, which matched no network interface on the `ECS_AL2023_NVIDIA` hosts, so every Transfer job failed about 45 seconds after start with "Bootstrap : no socket interface found"; NCCL picks the host interface itself, as in the other NVIDIA Cosmos job definitions (issue #3159).
 -   **CLI tests keep profiles in a temporary folder** — The CLI test suite points the VAMS CLI configuration folder at each test's temporary directory, so a test run no longer writes a `test` profile into the runner's own configuration folder or overwrites a real profile of that name (issue #3174).
+-   **GR00T configuration values checked before use** — The NVIDIA GR00T fine-tuning pipeline checks each evaluation and fine-tune configuration value against its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names) before it passes the value to the training and evaluation scripts, and fails the run with a message that names the field. The `dataConfig` list in the pipeline documentation now names the data configurations the pipeline supports. (PR #3205)
 
 **Other changes:**
 
@@ -209,6 +211,10 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **grype ignores the accepted orjson advisories under their GitHub ids too** — The grype configuration also ignores the `orjson` advisories in the Image to 3D Blender agent and SAM 3D locks under their GitHub advisory ids (GHSA-8w9h-qcf8-jg86, GHSA-gxwc-9pfr-x84p and GHSA-x24x-6cph-g679), which the vulnerability database now reports beside the CVE ids it already ignores there, on the same terms and review date (2027-01-15). (PR #3039)
 -   **CI dependency audit accepts two unreached advisories** — Every project that locks Pillow (every release up to and including 13.0.0) has an advisory about `PIL.ImageMath` integer division and modulo crashing the process (GHSA-rr9w-vmjp-9cg9), which no Pillow release fixes yet; no VAMS code uses `PIL.ImageMath`, so the worst case is a failed pipeline job, and the projects move to a fixed Pillow release when one is published. The Image to 3D and GR00T images, off by default, install `transformers` 4.x, which has an advisory about the `transformers serve` command (GHSA-p9cj-vqc4-6qf6, fixed in 5.25.0); VAMS does not run that command, and each image moves with its transformers 5 update. (issues #1816, #1863, #1864, #1873, #1874, #1892, #1909)
 -   **grype ignores the transformers serve advisory where the audit accepts it** — The grype configuration ignores the `transformers` advisory about the `transformers serve` command (GHSA-p9cj-vqc4-6qf6), which VAMS does not run, in the seven Image to 3D and GR00T locks where the CI dependency audit already accepts it, on the same terms and review date (2027-02-28). (PR #3038)
+-   **Cosmos 2.x pipeline ids on their pages** — The NVIDIA Cosmos Predict, Reason and Transfer pages give the registered pipeline ids, with the `nvidia-` prefix. (issue #3196)
+-   **Cosmos 3 preview thumbnail is opt-in** — The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3198)
+-   **Cosmos Predict v2.5 Video2World output name** — The NVIDIA Cosmos Predict page gives the name the v2.5 container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. (issue #3203)
+-   **Cosmos Predict preview thumbnail is opt-in** — The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3232)
 
 **Known issues:**
 

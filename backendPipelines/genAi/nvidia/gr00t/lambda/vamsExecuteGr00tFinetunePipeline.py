@@ -15,6 +15,7 @@ import boto3
 import json
 from typing import Optional
 from customLogging.logger import safeLogger
+import configChecks
 import manifestHelper
 from botocore.config import Config
 
@@ -443,6 +444,12 @@ def lambda_handler(event, context):
                 logger.info(f"Gr00t base model: {base_model_path}")
             else:
                 groot_config.pop("baseModelPath")
+
+        # Every MERGED value the training or evaluation script reads is held to its accepted form
+        # (configChecks) before the job is queued, inside the guarded region so a refusal reaches
+        # send_task_failure below. The values are forwarded as they are: the container parses them, and
+        # checks them again once the asset's own gr00t_config.json is merged over them.
+        configChecks.check_run_config(groot_config, mode)
 
         executing_userName = data.get('executingUserName', '')
         executing_requestContext = data.get('executingRequestContext', '')
