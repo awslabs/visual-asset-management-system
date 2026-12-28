@@ -40,6 +40,7 @@
 import json
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from common.assetLocations import normalize_base_prefix
@@ -222,8 +223,14 @@ def probe_update(row: Dict[str, Any], sort_key_name: str, run_id: str, field: st
     }
 
 
+# The field of a rebuild request that carries when it was requested (epoch milliseconds, taken after the
+# caller's table write): the rules function skips a request older than the start of a rebuild it completed.
+RULES_REQUESTED_AT_FIELD = "requestedAt"
+
+
 def request_rules_reconcile(lambda_client, function_name: str, reason: str, logger=None) -> bool:
-    """Ask the rules reconcile function to rebuild the event patterns (an asynchronous invoke). Returns
+    """Ask the rules reconcile function to rebuild the event patterns (an asynchronous invoke), stamped with
+    the request time (`RULES_REQUESTED_AT_FIELD`). Call it after the change it reports is written. Returns
     whether Lambda accepted the request. A missing function name or a failed invoke is logged and
     answered False; the hourly run catches up."""
     if not function_name:
@@ -231,8 +238,9 @@ def request_rules_reconcile(lambda_client, function_name: str, reason: str, logg
             logger.warning("No rules reconcile function name; the hourly run updates the event patterns")
         return False
     try:
+        payload = {"reason": str(reason)[:64], RULES_REQUESTED_AT_FIELD: int(time.time() * 1000)}
         lambda_client.invoke(FunctionName=function_name, InvocationType="Event",
-                             Payload=json.dumps({"reason": str(reason)[:64]}).encode("utf-8"))
+                             Payload=json.dumps(payload).encode("utf-8"))
         return True
     except Exception as error:
         if logger:

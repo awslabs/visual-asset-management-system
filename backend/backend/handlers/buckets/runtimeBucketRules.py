@@ -16,7 +16,10 @@ from its environment.
 
 Invoked asynchronously after every status change of a run-time registration (the bucket routes), at the end
 of a deploy that adopted one (the table populator), and hourly. Runs are serialized (reserved concurrency 1
-on the function), so two rebuilds never interleave; each reads the table again, so the last one wins. The
+on the function), so two rebuilds never interleave; each reads the table again, so the last one wins. A
+request carries its request time (`requestedAt`, `common.runtimeBucketEvents.request_rules_reconcile`); one
+made before the start of the last rebuild the warm function completed is skipped (`_served_already`), so a
+burst of status changes costs a few rebuilds, not one per change. The
 hourly run (an EventBridge `Scheduled Event`, or `{"checkNotifications": true}`) also reports each active
 run-time row whose bucket no longer sends events to EventBridge (`GetBucketNotificationConfiguration` with
 `ExpectedBucketOwner`): a log line and a count, no write. This function reaches a run-time bucket only
@@ -39,7 +42,8 @@ import hashlib
 import json
 import os
 import re
-from typing import Any, Dict, List, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -57,6 +61,7 @@ from common.bucketRegistrations import (
     registration_state,
 )
 from common.resourceNames import ResourceKeys, get_table_name
+from common.runtimeBucketEvents import RULES_REQUESTED_AT_FIELD
 from common.s3EventBridge import DETAIL_TYPE_OBJECT_CREATED, DETAIL_TYPE_OBJECT_DELETED, EVENTBRIDGE_S3_SOURCE
 from common.vamsObjectTags import emit_bucket_sync_count
 from customLogging.auditLogging import audited_handler
@@ -87,6 +92,13 @@ REASON_EVENTS_OFF = "eventBridgeOff"
 REASON_NOTIFICATION_UNREADABLE = "notificationUnreadable"
 # Error codes of a request the bucket policy refused.
 ACCESS_DENIED_CODES = ("AccessDenied", "AccessDeniedException", "403")
+
+# Rebuild requests are coalesced: the start time (epoch milliseconds) of the last rebuild this function
+# completed with every rule written, kept for the warm function (runs are serialized by reserved concurrency
+# 1, so a burst of requests reaches one warm instance one after the other). A request made before that start,
+# less the clock margin, is skipped. A new instance has none and rebuilds once; the hourly run always rebuilds.
+REBUILD_CLOCK_MARGIN_MS = 2000
+_last_completed_rebuild: Dict[str, Optional[int]] = {"startedAt": None}
 
 # An AWS Region name, the shape models/buckets.py REGION_PATTERN accepts.
 _REGION = re.compile(r"^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$")
@@ -188,10 +200,10 @@ def _s3_client(region: str):
 
 
 def runtime_rows() -> List[Dict[str, Any]]:
-    """Every run-time row of the S3 asset buckets table (a paged scan; the table holds one row per
-    registration)."""
+    """Every run-time row of the S3 asset buckets table (a paged, strongly consistent scan, so a rebuild sees
+    every change written before it started; the table holds one row per registration)."""
     table = dynamodb.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE))
-    kwargs = {"FilterExpression": Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME)}
+    kwargs = {"FilterExpression": Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME), "ConsistentRead": True}
     rows: List[Dict[str, Any]] = []
     while True:
         response = table.scan(**kwargs)
@@ -303,6 +315,26 @@ def buckets_without_events(rows: List[Dict[str, Any]], account_id: str) -> Tuple
     return off, unreadable
 
 
+def _requested_at(event: Any) -> Optional[int]:
+    """The request time a rebuild request carries (`RULES_REQUESTED_AT_FIELD`, epoch milliseconds), or None
+    (the hourly run, a manual run, or a request from an earlier version)."""
+    value = event.get(RULES_REQUESTED_AT_FIELD) if isinstance(event, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _served_already(event: Any) -> bool:
+    """Whether a rebuild request is older than the start of the last rebuild this function completed (with
+    REBUILD_CLOCK_MARGIN_MS for the clocks of two hosts): that rebuild read the table after the request's change
+    was written, so a rebuild for it would change nothing. A request without a time, and the hourly run, are
+    never skipped."""
+    requested = _requested_at(event)
+    if requested is None or _last_completed_rebuild["startedAt"] is None or _wants_notification_check(event):
+        return False
+    return requested < _last_completed_rebuild["startedAt"] - REBUILD_CLOCK_MARGIN_MS
+
+
 def _wants_notification_check(event: Any) -> bool:
     if not isinstance(event, dict):
         return False
@@ -314,7 +346,14 @@ def _wants_notification_check(event: Any) -> bool:
 @audited_handler
 def lambda_handler(event, context):
     """Rebuild the run-time ingest rules from the table; on the hourly run also report buckets whose events
-    are off. The event says only which run this is; nothing else in it is read."""
+    are off. The event says which run this is and, for a rebuild request, when it was requested; nothing else
+    in it is read. A request older than the start of the last rebuild this function completed is skipped,
+    with a log line and no table read or EventBridge call."""
+    if _served_already(event):
+        logger.info(f"Run-time bucket rules: request of {_requested_at(event)} skipped, the rebuild started at "
+                    f"{_last_completed_rebuild['startedAt']} already read the table after it")
+        return {"skipped": True}
+    started_at = int(time.time() * 1000)
     groups = rule_groups()
     rows = runtime_rows()
     wanted, problems = wanted_patterns(groups, listed_buckets(rows))
@@ -342,5 +381,9 @@ def lambda_handler(event, context):
             if unreadable:
                 emit_bucket_sync_count(METRIC, REASON_NOTIFICATION_UNREADABLE, count=unreadable)
             summary.update({"eventsOff": off, "notificationUnreadable": unreadable})
+    # Only a rebuild that wrote every rule serves the requests made before it started; after a missing rule or
+    # a failed write the next request rebuilds again.
+    if not outcomes.get(REASON_RULE_MISSING) and not outcomes.get(REASON_RULE_FAILED):
+        _last_completed_rebuild["startedAt"] = max(started_at, _last_completed_rebuild["startedAt"] or 0)
     logger.info(f"Run-time bucket rules: {json.dumps(summary, sort_keys=True)}")
     return summary

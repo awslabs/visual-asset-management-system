@@ -400,7 +400,8 @@ class TestTheReconcileRequest:
         client.invoke.assert_called_once()
         kwargs = client.invoke.call_args.kwargs
         assert (kwargs["FunctionName"], kwargs["InvocationType"]) == ("vams-rules", "Event")
-        assert json.loads(kwargs["Payload"]) == {"reason": "register"}
+        payload = json.loads(kwargs["Payload"])
+        assert payload["reason"] == "register" and set(payload) == {"reason", rbe.RULES_REQUESTED_AT_FIELD}
 
     def test_a_failed_invoke_or_no_name_is_not_fatal(self):
         client = MagicMock()
