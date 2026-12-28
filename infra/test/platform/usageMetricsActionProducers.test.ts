@@ -76,15 +76,18 @@ describe("upload and workflow-run producers", () => {
         }
     });
 
-    test.each(ALL_TEMPLATES)("%s: the deleted-file bucket sync function records nothing", (name) => {
-        const s = synthTemplate(name);
-        const found = byHandler(s, NON_PRODUCER);
-        expect(found.length).toBeGreaterThan(0);
-        for (const fn of found) {
-            expect(fn.properties.Environment.Variables.USAGE_METRICS_ENABLED).toBeUndefined();
-            expect(sendsToQueue(statementsOf(s, fn))).toEqual([]);
+    test.each(ALL_TEMPLATES)(
+        "%s: the deleted-file bucket sync function records nothing",
+        (name) => {
+            const s = synthTemplate(name);
+            const found = byHandler(s, NON_PRODUCER);
+            expect(found.length).toBeGreaterThan(0);
+            for (const fn of found) {
+                expect(fn.properties.Environment.Variables.USAGE_METRICS_ENABLED).toBeUndefined();
+                expect(sendsToQueue(statementsOf(s, fn))).toEqual([]);
+            }
         }
-    });
+    );
 
     test.each(ALL_TEMPLATES)("%s: a send grant names the queue, not a wildcard", (name) => {
         const s = synthTemplate(name);
