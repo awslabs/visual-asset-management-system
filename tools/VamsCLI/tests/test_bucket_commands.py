@@ -303,6 +303,28 @@ class TestLifecycleAgainstTheFakeApi:
         assert "History: Registered on 2026-12-23, enabled on 2026-12-23, deleted on 2026-12-23" in result.output
         assert "Run ID:" in result.output
 
+    def test_a_passed_run_says_to_enable_only_a_pending_or_disabled_registration(self, cli_runner, deployment):
+        """The enable hint after `validate --wait` follows the registration's status as the wait read it:
+        pending and disabled registrations are turned on next, an active one already is."""
+        bucket_id = _json(_invoke(cli_runner, *REGISTER, "--json-output"))["bucket"]["bucketId"]
+        hint = f"Turn it on with 'vamscli bucket enable -b {bucket_id}'."
+        seen = {}
+        for status, change in (("pending", None), ("active", "enable"), ("disabled", "disable")):
+            if change:
+                _json(_invoke(cli_runner, change, "-b", bucket_id, "--json-output"))
+            assert deployment.rows[bucket_id]["status"] == status
+            result = _invoke(cli_runner, "validate", "-b", bucket_id, "--wait")
+            assert result.exit_code == 0, result.output
+            # [control] Each run passed and printed its checks.
+            assert f"of bucket registration '{bucket_id}' passed." in result.output
+            assert "✓ Owner and Region (ownerAndRegion): Passed" in result.output
+            seen[status] = hint in result.output
+        assert seen == {"pending": True, "active": False, "disabled": True}
+
+        # The JSON answer is the same with every status (the hint is text only).
+        validated = _json(_invoke(cli_runner, "validate", "-b", bucket_id, "--wait", "--json-output"))
+        assert set(validated) == {"message", "bucketId", "runId", "validation"}
+
     def test_a_registration_never_enabled_is_removed(self, cli_runner, deployment):
         bucket_id = _json(_invoke(cli_runner, *REGISTER, "--json-output"))["bucket"]["bucketId"]
         deleted = _json(_invoke(cli_runner, "delete", "-b", bucket_id, "--confirm", "--json-output"))

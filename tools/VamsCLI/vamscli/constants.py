@@ -86,6 +86,9 @@ API_BUCKET_VALIDATE = "/buckets/{bucketId}/validate"
 API_BUCKET_ACCESS_POLICY = "/buckets/{bucketId}/accessPolicy"
 # The status values PUT /buckets/{bucketId} accepts (`bucket enable` / `bucket disable`).
 BUCKET_STATUS_DISABLED = "disabled"
+# The status of a run-time registration that was never enabled (a new or revived one, or one whose settings
+# changed); with "disabled", the statuses `bucket enable` turns on.
+BUCKET_STATUS_PENDING = "pending"
 # The `state` of a registration's latest validation run (GET /buckets/{bucketId} `validation`).
 BUCKET_VALIDATION_RUNNING = "running"
 BUCKET_VALIDATION_PASSED = "passed"

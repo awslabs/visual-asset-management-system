@@ -19,6 +19,7 @@ from ..constants import (
     BUCKET_NOT_VALIDATED_FRAGMENT,
     BUCKET_STATUS_ACTIVE,
     BUCKET_STATUS_DISABLED,
+    BUCKET_STATUS_PENDING,
     DEFAULT_BUCKET_VALIDATION_WAIT_TIMEOUT,
     FEATURE_RUNTIMEBUCKETS,
     MAX_BUCKET_VALIDATION_WAIT_TIMEOUT,
@@ -501,11 +502,15 @@ def validate(ctx: click.Context, bucket_id: str, wait: bool, timeout: Optional[i
         _fail(e, json_output)
 
     result = {**started, 'validation': registration.get('validation')}
+    # The registration the wait read last says whether there is anything to turn on: only a pending or
+    # disabled one is enabled after a passed run (an active one already is).
+    status = registration.get('status')
 
     def format_finished(data: Dict[str, Any]) -> str:
         lines = [f"Validation run '{run_id}' of bucket registration '{bucket_id}' passed."]
         lines.extend(validation_lines(data.get('validation'), indent="  "))
-        lines.append(f"Turn it on with 'vamscli bucket enable -b {bucket_id}'.")
+        if status in (BUCKET_STATUS_PENDING, BUCKET_STATUS_DISABLED):
+            lines.append(f"Turn it on with 'vamscli bucket enable -b {bucket_id}'.")
         return '\n'.join(lines)
 
     output_result(result, json_output, cli_formatter=format_finished)
