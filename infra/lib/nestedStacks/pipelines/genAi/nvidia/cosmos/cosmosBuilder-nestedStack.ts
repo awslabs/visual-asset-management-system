@@ -83,11 +83,15 @@ export class CosmosBuilderNestedStack extends NestedStack {
         // opts in independently: `useNvidiaCosmos.useCodeBuild` covers Predict/Transfer/Reason and
         // `useNvidiaCosmos3.useCodeBuild` covers Cosmos3 (omni). The construct is created when
         // EITHER opts in and builds only the repos of the families that did, so a family left on
-        // the local Docker build never receives a CodeBuild-built image.
+        // the local Docker build never receives a CodeBuild-built image. The nested stack is created
+        // when either family is enabled, so each family's `enabled` switch gates its own resources here:
+        // a disabled family builds no image and deploys no pipeline, whatever its model flags say.
         const cosmosConfig = props.config.app.pipelines.useNvidiaCosmos;
         const cosmos3ConfigEarly = props.config.app.pipelines.useNvidiaCosmos3;
-        const cosmosUseCodeBuild = cosmosConfig.useCodeBuild === true;
-        const cosmos3UseCodeBuild = cosmos3ConfigEarly?.useCodeBuild === true;
+        const cosmosEnabled = cosmosConfig.enabled === true;
+        const cosmosUseCodeBuild = cosmosEnabled && cosmosConfig.useCodeBuild === true;
+        const cosmos3UseCodeBuild =
+            cosmos3ConfigEarly?.enabled === true && cosmos3ConfigEarly?.useCodeBuild === true;
         let codeBuildConstruct: CosmosCodeBuildConstruct | undefined;
         if (cosmosUseCodeBuild || cosmos3UseCodeBuild) {
             codeBuildConstruct = new CosmosCodeBuildConstruct(this, "CosmosCodeBuild", {
@@ -115,7 +119,7 @@ export class CosmosBuilderNestedStack extends NestedStack {
         }
 
         // Create Predict pipeline (conditional on useNvidiaCosmos.enabled)
-        if (props.config.app.pipelines.useNvidiaCosmos.enabled) {
+        if (cosmosEnabled) {
             const cosmosPredictConstruct = new CosmosPredictConstruct(
                 this,
                 "CosmosPredictPipeline",
@@ -151,9 +155,9 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmosPredictConstruct.pipelineVideo2World14Bv2VamsLambdaFunctionName;
         }
 
-        // Create Transfer pipeline (conditional on modelsTransfer being configured)
+        // Create Transfer pipeline (conditional on useNvidiaCosmos.enabled and modelsTransfer.transfer2B)
         const transferConfig = props.config.app.pipelines.useNvidiaCosmos.modelsTransfer;
-        if (transferConfig?.transfer2B?.enabled) {
+        if (cosmosEnabled && transferConfig?.transfer2B?.enabled) {
             const cosmosTransferConstruct = new CosmosTransferConstruct(
                 this,
                 "CosmosTransferPipeline",
@@ -183,9 +187,10 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmosTransferConstruct.pipelineTransfer2BVamsLambdaFunctionName;
         }
 
-        // Create Reason pipeline (conditional on modelsReason being configured)
+        // Create Reason pipeline (conditional on useNvidiaCosmos.enabled and a modelsReason model)
         const reasonConfig = props.config.app.pipelines.useNvidiaCosmos.modelsReason;
-        const anyReasonEnabled = reasonConfig?.reason2B?.enabled || reasonConfig?.reason8B?.enabled;
+        const anyReasonEnabled =
+            cosmosEnabled && (reasonConfig?.reason2B?.enabled || reasonConfig?.reason8B?.enabled);
 
         if (anyReasonEnabled) {
             const cosmosReasonConstruct = new CosmosReasonConstruct(this, "CosmosReasonPipeline", {
