@@ -632,7 +632,7 @@ def _count_upload(job):
         return
     record_upload(job.get("databaseId"), job.get("assetId"), job.get("changeUserId"),
                   workflow_execution_id=job.get("workflowExecutionId"), workflow_id=job.get("workflowId"),
-                  upload_type=job.get("uploadType") or "assetFile")
+                  upload_type=job.get("uploadType") or "assetFile", relative_key=job.get("relativeKey"))
 
 
 def _after_landing(job):

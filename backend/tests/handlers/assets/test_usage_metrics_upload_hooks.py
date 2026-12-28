@@ -104,6 +104,111 @@ class TestCompletionHook:
         assert _uploads(spy) == [("ul", "db-1", "asset-1", "alice@corp")]
 
 
+def _conditional_failure():
+    from botocore.exceptions import ClientError
+    return ClientError({"Error": {"Code": "ConditionalCheckFailedException", "Message": "x"}}, "UpdateItem")
+
+
+class _ClaimTable:
+    """An upload record that accepts the usage-count claim once, like the conditional write does."""
+
+    def __init__(self):
+        self.claims = 0
+
+    def update_item(self, **kwargs):
+        if "usageCountedAt" not in kwargs.get("UpdateExpression", ""):
+            return {}
+        if self.claims:
+            raise _conditional_failure()
+        self.claims += 1
+        return {}
+
+    def __getattr__(self, name):
+        return MagicMock()
+
+
+@pytest.mark.unit
+class TestRepeatedCompletionCountsOnce:
+    def _complete(self, uf2, table):
+        with patch.object(uf2, "asset_upload_table", table):
+            uf2.complete_upload(lf.UPLOAD_ID, lf._user_request("/small.glb"), {})
+
+    def test_completing_the_same_upload_again_counts_one_action(self):
+        from backend.backend.handlers.assets import uploadFile as uf
+        table = _ClaimTable()
+        with _spy_events(uf) as spy:
+            with lf._env(lf._user_record(["/small.glb"])) as (uf2, _m):
+                self._complete(uf2, table)
+                self._complete(uf2, table)
+        assert len(_uploads(spy)) == 1
+
+    def test_a_claim_that_was_refused_counts_nothing(self):
+        from backend.backend.handlers.assets import uploadFile as uf
+        table = MagicMock()
+        table.update_item.side_effect = _conditional_failure()
+        with _spy_events(uf) as spy:
+            with lf._env(lf._user_record(["/small.glb"])) as (uf2, _m):
+                self._complete(uf2, table)
+        assert _uploads(spy) == []
+
+    def test_an_unreadable_claim_still_counts_the_upload(self):
+        from backend.backend.handlers.assets import uploadFile as uf
+        table = MagicMock()
+        table.update_item.side_effect = RuntimeError("table down")
+        with _spy_events(uf) as spy:
+            with lf._env(lf._user_record(["/small.glb"])) as (uf2, _m):
+                self._complete(uf2, table)
+        assert len(_uploads(spy)) == 1
+
+
+@pytest.mark.unit
+class TestPreviewCompanionFiles:
+    KEY = "/model.glb.previewFile.png"
+
+    def test_the_completion_key_chooser_skips_previews_and_queued_files(self):
+        from backend.backend.handlers.assets import uploadFile as uf
+        from types import SimpleNamespace as R
+        results = [R(success=True, largeFileAsynchronousHandling=False, relativeKey=self.KEY),
+                   R(success=True, largeFileAsynchronousHandling=True, relativeKey="/big.e57"),
+                   R(success=False, largeFileAsynchronousHandling=False, relativeKey="/bad.glb")]
+        assert uf.counted_upload_key(results) is None
+        results.append(R(success=True, largeFileAsynchronousHandling=False, relativeKey="/ok.glb"))
+        assert uf.counted_upload_key(results) == "/ok.glb"
+
+    def test_a_preview_pattern_file_sent_as_an_asset_file_counts_nothing_on_completion(self):
+        from backend.backend.handlers.assets import uploadFile as uf
+        with _spy_events(uf) as spy:
+            with patch.dict(lf.SIZES, {self.KEY: 1024}):
+                with lf._env(lf._user_record([self.KEY])) as (uf2, _m):
+                    with patch.object(uf2, "validate_preview_files_with_base_files", return_value=(True, "", [])), \
+                            patch.object(uf2, "check_preview_file_size", return_value=(True, "")):
+                        uf2.complete_upload(lf.UPLOAD_ID, lf._user_request(self.KEY), {})
+        assert _uploads(spy) == []
+
+    def test_the_large_file_consumer_skips_a_preview_pattern_file(self):
+        with base._Env() as env:
+            with _spy_events(env.sq) as spy:
+                env.sq.lambda_handler(base._event(base._user_upload_file_info(relativeKey=self.KEY)),
+                                      base._context())
+        assert _uploads(spy) == []
+
+    def test_the_copy_engine_skips_a_preview_pattern_file(self):
+        with _spy_events(largeObjectCopy) as spy:
+            largeObjectCopy._count_upload({"kind": "upload", "databaseId": "db-1", "assetId": "asset-1",
+                                           "changeUserId": "user-1", "uploadType": "assetFile",
+                                           "relativeKey": self.KEY})
+        assert _uploads(spy) == []
+
+    def test_record_upload_skips_a_preview_key_and_counts_a_plain_one(self):
+        from backend.backend.common import usageMetrics
+        import sys
+        producer = sys.modules[usageMetrics.record_upload.__module__]
+        with patch.object(producer, "record_event", return_value=True) as events:
+            assert producer.record_upload("db", "a1", "alice", relative_key=self.KEY) is False
+            events.assert_not_called()
+            assert producer.record_upload("db", "a1", "alice", relative_key="/model.glb") is True
+
+
 @pytest.mark.unit
 class TestRecordUploadRules:
     @pytest.fixture

@@ -18,6 +18,7 @@ from common.addonApiRoutes import ADDON_ROUTES
 from common.addonConstants import ADDON_CONSTRAINT_OBJECT_TYPE_FEATURES, ADDON_CONSTRAINT_OBJECT_TYPE_FIELDS
 from common.addonFeatures import (
     CORE_FEATURE_AUDIT_LOG_SEARCH,
+    CORE_FEATURE_USAGE_METRICS,
     CORE_FEATURE_VECTOR_SEARCH,
     ADDON_FEATURES,
     ADDON_FEATURES_ENABLED_ENV,
@@ -50,7 +51,7 @@ def test_no_core_or_fork_route_is_tagged_except_the_switchable_core_features():
     tagged = [
         route.path for route in ALL_API_ROUTES
         if id(route) not in addon and route.addon_feature
-        and route.category != "audit" and route is not API_SEARCH_NLP
+        and route.category not in ("audit", "favorites") and route is not API_SEARCH_NLP
     ]
     assert tagged == []
 
@@ -147,3 +148,27 @@ def test_an_untagged_entry_is_always_listed_and_a_tagged_one_only_with_its_switc
     monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, "EDH_WORKSTATIONS")
     assert constraint_object_type_deployed("edhWorkstation") is True
     assert constraint_object_type_deployed("edhContainer") is False
+
+
+def test_only_the_favorites_routes_carry_the_usage_metrics_switch():
+    favorites = [route for route in ALL_API_ROUTES if route.category == "favorites"]
+    assert len(favorites) == 2
+    assert {route.addon_feature for route in favorites} == {CORE_FEATURE_USAGE_METRICS}
+    assert CORE_FEATURE_USAGE_METRICS not in ADDON_FEATURES
+    assert [route.path for route in ALL_API_ROUTES
+            if route.addon_feature == CORE_FEATURE_USAGE_METRICS and route not in favorites] == []
+
+
+def test_the_usage_metrics_switch_mirrors_the_cdk_feature_enum():
+    with open(_VAMS_APP_FEATURES_TS, encoding="utf-8") as handle:
+        assert f'USAGEMETRICS = "{CORE_FEATURE_USAGE_METRICS}"' in handle.read()
+
+
+def test_the_favorites_routes_are_left_out_of_the_listing_with_the_switch_off(monkeypatch):
+    from common import apiRoutes
+    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, "")
+    off = set(apiRoutes.get_public_api_routes())
+    assert apiRoutes.API_FAVORITES not in off and apiRoutes.API_ASSET_FAVORITE not in off
+    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, CORE_FEATURE_USAGE_METRICS)
+    on = set(apiRoutes.get_public_api_routes())
+    assert apiRoutes.API_FAVORITES in on and apiRoutes.API_ASSET_FAVORITE in on

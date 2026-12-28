@@ -66,3 +66,12 @@ class TestBucketSyncUploadCount:
         events.side_effect = RuntimeError("queue down")
         _handle(m, "a1/model.glb")
         assert m.sns_client.publish.called
+
+
+    def test_an_unreadable_object_is_not_counted(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # Unknown origin: a VAMS-written file would count twice (its own action and bucket sync).
+        m, events = _wired(monkeypatch, {})
+        m.s3_client.head_object.side_effect = RuntimeError("head failed")
+        _handle(m, "a1/model.glb")
+        events.assert_not_called()
+        assert m.sns_client.publish.called

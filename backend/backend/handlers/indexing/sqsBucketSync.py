@@ -3301,8 +3301,12 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                       file_path=relative_path,
                       bytes=(record.get('s3', {}).get('object') or {}).get('size'))
             # Usage metrics: a file written straight into the bucket is an upload by whoever wrote it.
-            # Objects VAMS stamped are counted by the action that wrote them.
-            record_upload(database_id_to_use, owner_asset_id, EXTERNAL_WRITE_ACTOR)
+            # Objects VAMS stamped are counted by the action that wrote them. When the object's metadata
+            # could not be read its origin is unknown, so it is not counted (a VAMS write would count twice).
+            if object_metadata is not None:
+                record_upload(database_id_to_use, owner_asset_id, EXTERNAL_WRITE_ACTOR)
+            else:
+                logger.warning("Usage metric upload not counted: the object's metadata could not be read")
         return True, True, f"Successfully processed {object_key}"
     except RecordRedrive:
         raise

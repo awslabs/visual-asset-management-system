@@ -118,6 +118,10 @@ from common.apiRoutes import (
     API_ROLES,
     API_ROLE_BY_ID,
     API_SEARCH,
+    API_FAVORITES,
+    API_ASSET_FAVORITE,
+    API_ASSET_METRICS,
+    API_ASSET_METRICS_FILES,
     API_SEARCH_NLP,
     API_SEARCH_SIMPLE,
     API_SECURE_CONFIG,
@@ -259,6 +263,11 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
         POST: spec("zipDownloadUrl", "export", KIND_DOWNLOAD, GROUP_FILE_DOWNLOAD),
     }),
     **route_entries(API_GET_ASSET_HISTORY, {GET: read("assetHistoryGet", "asset")}),
+    **route_entries(API_ASSET_METRICS, {GET: read("metricsRead", "asset")}),
+    **route_entries(API_ASSET_METRICS_FILES, {GET: read("metricsRead", "asset")}),
+    # Favorites (#3103): the caller's own list and the add and remove of one asset
+    **route_entries(API_FAVORITES, {GET: read("favoriteList", "asset")}),
+    **route_entries(API_ASSET_FAVORITE, {PUT: spec("favoriteAdd", "asset"), DELETE: spec("favoriteRemove", "asset")}),
     # Asset files
     **route_entries(API_LIST_FILES, {GET: read("fileList", "file")}),
     **route_entries(API_FILE_INFO, {GET: read("fileInfoGet", "file")}),
@@ -534,6 +543,9 @@ _HEAD_REASON = "returns object headers only, no content; the GET of the same fil
 _PROBE_REASON = ("permission probe: answers which routes the caller may use; each denial is recorded "
                  "as an authorization record with the probe marker")
 
+_PENDING_ROUTE_REASON = ("pending: the route constant exists for permissions and listings, no handler serves it "
+                         "yet; the slice that adds the handler registers its audit action and removes this entry")
+
 CORE_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
     (API_SECURE_CONFIG.path, GET): "deployment configuration read, the same for every caller",
     (API_AMPLIFY_CONFIG.path, GET): "unauthenticated sign-in configuration, served before sign-in",
@@ -620,6 +632,7 @@ AUDIT_SYSTEM_EXEMPT: Dict[str, str] = {
     "handlers.indexing.snsQueuing": "fans a recorded change out to the indexers",
     "handlers.sendEmail.sendEmail": "delivers the notification of a recorded subscription",
     "handlers.usageMetrics.usageMetricsAggregator": "usage counters derived from recorded downloads, uploads and workflow launches",
+    "handlers.usageMetrics.favoritesCleanup": "favorites and counters of an asset removed after its recorded permanent delete",
 }
 
 # Lambda entrypoints that do not open the request audit context, with the reason. Every other

@@ -1670,6 +1670,144 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                     S: "api",
                 },
             },
+            // Appended after the unsubscribe item for the same index-based reason. The caller's own favorites list; each asset is still checked for GET.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: `initial_${roleNameIDClean}_allow_favorites_api`,
+                },
+                constraintId: {
+                    S: `initial_${roleNameIDClean}_allow_favorites_api`,
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "route__path",
+                                },
+                                id: {
+                                    S: `0_${roleNameIDClean}_api_paths_favorites`,
+                                },
+                                operator: {
+                                    S: "equals",
+                                },
+                                value: {
+                                    S: "/favorites",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET on /favorites for basic read only - the list of the assets the user has marked as favorite",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleName,
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}-allow-favorites-get`,
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: `${roleNameIDClean}-allow-favorites`,
+                },
+                objectType: {
+                    S: "api",
+                },
+            },
+            // Marking an asset as favorite is a personal preference, not an asset write. The one route, whatever its path parameters are.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: `initial_${roleNameIDClean}_allow_favorite_api`,
+                },
+                constraintId: {
+                    S: `initial_${roleNameIDClean}_allow_favorite_api`,
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "route__path",
+                                },
+                                id: {
+                                    S: `0_${roleNameIDClean}_api_paths_favorite`,
+                                },
+                                operator: {
+                                    S: "equals",
+                                },
+                                value: {
+                                    S: "/database/[^/]+/assets/[^/]+/favorite",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow PUT and DELETE on the asset favorite route for basic read only - marking an asset as favorite is a personal preference of the caller and changes no asset data; the route also needs GET on the asset",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleName,
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}-allow-favorite-put`,
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleName,
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}-allow-favorite-delete`,
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: `${roleNameIDClean}-allow-favorite`,
+                },
+                objectType: {
+                    S: "api",
+                },
+            },
             ...addonReadOnlyDefaultConstraints(props.config, roleName, roleNameIDClean),
         ];
 

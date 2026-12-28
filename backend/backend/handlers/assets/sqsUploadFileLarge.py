@@ -998,7 +998,8 @@ def validate_and_move_large_file(file_info: Dict[str, Any], correlation_ids: Dic
         # output (workflow or execution id) and a SYSTEM_USER write are never counted.
         record_upload(database_id, asset_id, file_info.get('changeUserId'),
                       workflow_execution_id=file_info.get('workflowExecutionId'),
-                      workflow_id=file_info.get('workflowId'), upload_type=upload_type)
+                      workflow_id=file_info.get('workflowId'), upload_type=upload_type,
+                      relative_key=relative_key)
 
         logger.info(f"Successfully validated and moved file {relative_key}")
         return True

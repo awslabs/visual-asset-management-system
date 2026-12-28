@@ -37,7 +37,6 @@ import { IAMArn } from "../../lib/helper/service-helper";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 import { recordLateCoreResourceName } from "../nestedStacks/resourceNames/lateCoreResourceNames";
 import * as Config from "../../config/config";
-import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import {
     ASSET_LOCATION_INDEX,
@@ -55,6 +54,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import { stateMachineLogs } from "../helper/stateMachineLogging";
+import { grantUsageMetricsProducer, grantUsageMetricsRead } from "./usageMetricsFunctions";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -316,6 +316,7 @@ export function buildAssetFiles(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsRead(fun, storageResources);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -477,6 +478,7 @@ export function buildDownloadAssetFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -583,6 +585,7 @@ export function buildStreamAssetFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -774,6 +777,7 @@ export function buildAssetExportService(
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
@@ -2050,6 +2054,7 @@ export function buildZipDownloadServiceFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
     // Scoped to this function (not the stack): applied to the stack, it would restamp the suppression
     // metadata on every construct the stack already holds, changing their templates.

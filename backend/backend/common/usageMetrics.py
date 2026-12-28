@@ -30,9 +30,10 @@ from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 from common.constants import SYSTEM_USER_ID
 from common.resourceNames import ResourceKeys, get_resource_name
 from common.s3MetadataKeys import normalize_history_file_path
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN
 from common.usageMetricsRegistry import PRODUCER_QUEUE, get_metric
 from customLogging.logger import safeLogger
-from models.usageMetrics import MAX_EVENTS_PER_MESSAGE, MESSAGE_VERSION, format_event_time
+from models.usageMetrics import MAX_EVENTS_PER_MESSAGE, MESSAGE_VERSION, ROLLUP_VARIANT, format_event_time
 
 logger = safeLogger()
 
@@ -209,6 +210,25 @@ def _send_bodies(bodies: List[str]) -> bool:
     return sent_all
 
 
+def record_favorite_rollup(database_id: str, asset_id: str, user_id: str, delta: int) -> bool:
+    """Send the database roll-up of a favorite added (+1) or removed (-1), or of `abs(delta)` favorites
+    removed by a cleanup (negative). The aggregator adds it to the database row in its batch, one write per
+    key per batch, so the favorites transaction never touches that hot row. Best effort like every event:
+    returns False when nothing was sent and never raises; a lost event leaves the database count off by
+    that much until the reconcile tool recomputes it."""
+    try:
+        if not usage_metrics_enabled() or not delta or not database_id or not asset_id or not user_id:
+            return False
+        bodies = build_messages("fav", database_id, asset_id, user_id, delta=delta, variant=ROLLUP_VARIANT)
+        client, queue_url = _get_client_and_queue()
+        for body in bodies:
+            client.send_message(QueueUrl=queue_url, MessageBody=body)
+        return True
+    except Exception as error:
+        logger.warning(f"Favorite roll-up event not sent ({type(error).__name__})")
+        return False
+
+
 def record_event(metric_id: str, database_id: str, asset_id: str, user_id: str,
                  file_paths: Optional[List[str]] = None, file_count: Optional[int] = None,
                  delta: int = 1, variant: Optional[str] = None,
@@ -253,17 +273,21 @@ def _is_live_database(database_id) -> bool:
 
 
 def record_upload(database_id: str, asset_id: str, user_id: str, workflow_execution_id: Optional[str] = None,
-                  workflow_id: Optional[str] = None, upload_type: str = "assetFile") -> bool:
+                  workflow_id: Optional[str] = None, upload_type: str = "assetFile",
+                  relative_key: Optional[str] = None) -> bool:
     """Count one completed user upload action on an asset (and its database). Call it once, at the
     point a stored file succeeded. One call is one action, however many files the request carried.
 
     Never counted: a workflow output (a workflow or execution id is present), a write made as
-    `SYSTEM_USER`, a preview upload (`upload_type` other than `assetFile`), or an id in the archived
+    `SYSTEM_USER`, a preview upload (`upload_type` other than `assetFile`, or a `relative_key` that
+    carries the preview marker `.previewFile.`, the rule the download side uses), or an id in the archived
     `<databaseId>#deleted` partition. Best effort: never raises (see `record_event`)."""
     try:
         if workflow_execution_id or workflow_id:
             return False
         if upload_type != "assetFile":
+            return False
+        if isinstance(relative_key, str) and PREVIEW_FILE_PATTERN in relative_key:
             return False
         if not user_id or user_id == SYSTEM_USER_ID:
             return False

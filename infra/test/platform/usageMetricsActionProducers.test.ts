@@ -21,22 +21,11 @@ import {
     statementsOf,
     synthTemplate,
 } from "../support/templateSynth";
+import { ALL_QUEUE_SENDERS, UPLOAD_WORKFLOW_PRODUCERS } from "../support/usageMetricsProducers";
 
 jest.setTimeout(900_000);
 
-const ACTION_PRODUCERS = [
-    "handlers.assets.uploadFile.lambda_handler",
-    "handlers.assets.sqsUploadFileLarge.lambda_handler",
-    "handlers.assets.largeObjectCopy.lambda_handler",
-    "handlers.indexing.sqsBucketSync.lambda_handler_created",
-    "handlers.workflows.executeWorkflow.lambda_handler",
-];
-const DOWNLOAD_PRODUCERS = [
-    "handlers.assets.downloadAsset.lambda_handler",
-    "handlers.assets.streamAsset.lambda_handler",
-    "handlers.assets.zipDownloadService.lambda_handler",
-    "handlers.assets.assetExportService.lambda_handler",
-];
+const ACTION_PRODUCERS = UPLOAD_WORKFLOW_PRODUCERS;
 const NON_PRODUCER = "handlers.indexing.sqsBucketSync.lambda_handler_deleted";
 
 const lambdas = (s: SynthResult) => s.ofType("AWS::Lambda::Function");
@@ -65,7 +54,7 @@ describe("upload and workflow-run producers", () => {
 
     test.each(ALL_TEMPLATES)("%s: no other function can send to the queue", (name) => {
         const s = synthTemplate(name);
-        const allowed = [...ACTION_PRODUCERS, ...DOWNLOAD_PRODUCERS];
+        const allowed = ALL_QUEUE_SENDERS;
         for (const fn of lambdas(s)) {
             if (allowed.includes(fn.properties.Handler)) continue;
             if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
