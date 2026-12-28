@@ -68,6 +68,8 @@ claims_and_roles: Dict[str, Any] = {}
 
 ASSET_NOT_FOUND_MESSAGE = "Asset not found"
 FILE_ROW_PREFIX = "F#"
+# Most reads one metrics/files page makes to refill itself after leaving out archived files.
+MAX_REFILL_READS = 5
 HASHED_PATH_PREFIX = "sha256:"
 
 try:
@@ -147,10 +149,27 @@ def get_file_metrics(event, enforcer, database_id, asset_id, query):
                 or not str(start_key.get("sk", "")).startswith(FILE_ROW_PREFIX):
             raise InvalidPagingTokenError()
         query_kwargs["ExclusiveStartKey"] = {"pk": start_key["pk"], "sk": start_key["sk"]}
-    response = metrics_table().query(**query_kwargs)
+    # Rows of archived files are left out (the flag is set by the file archive and removed by the
+    # unarchive). The filter runs after the read, so a page is refilled from the next rows, a few
+    # reads at most; a page that is still short carries a token for the rest.
+    wanted = query_kwargs["Limit"]
+    rows = []
+    response = {}
+    for _ in range(MAX_REFILL_READS):
+        response = metrics_table().query(**query_kwargs)
+        left_out = 0
+        for row in response.get("Items", []):
+            if row.get("archived"):
+                left_out += 1
+            else:
+                rows.append(row)
+        if not left_out or len(rows) >= wanted or "LastEvaluatedKey" not in response:
+            break
+        query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+        query_kwargs["Limit"] = wanted - len(rows)
     actors = _may_see_actors(enforcer, asset, database_id, asset_id)
     items = []
-    for row in response.get("Items", []):
+    for row in rows:
         file_path, path_hash = _path_of(str(row.get("sk", "")))
         items.append(AssetFileMetricsItemModel(
             filePath=file_path, pathHash=path_hash,

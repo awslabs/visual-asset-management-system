@@ -23,6 +23,7 @@ _MODULES = (
     ("common.usageMetrics", "common/usageMetrics.py"),
     ("common.usageMetricsDownloads", "common/usageMetricsDownloads.py"),
     ("common.usageMetricsRead", "common/usageMetricsRead.py"),
+    ("common.usageMetricsLifecycle", "common/usageMetricsLifecycle.py"),
     ("handlers.usageMetrics.usageMetricsAggregator", "handlers/usageMetrics/usageMetricsAggregator.py"),
 )
 
