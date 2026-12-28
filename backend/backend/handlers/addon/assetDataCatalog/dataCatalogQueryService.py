@@ -92,6 +92,8 @@ from models.addon.assetDataCatalog import (
     FILE_INDEX_TABLE,
     MAX_WARNINGS,
     NESTED_ASSET_LOCATION_MESSAGE,
+    TABLE_NOT_JOINABLE_MESSAGE,
+    TABLE_NOT_JOINABLE_REASON,
     DataCatalogQueryBodyError,
     DataCatalogQueryCancelResponseModel,
     DataCatalogQueryRequestModel,
@@ -169,7 +171,7 @@ from .dataCatalogState import (
     partition_key,
     table_record_key,
 )
-from .dataCatalogUnionPlanner import UnionAsset, plan_union, time_range_bounds
+from .dataCatalogUnionPlanner import REASON_SOURCE, UnionAsset, plan_union, time_range_bounds
 
 logger = safeLogger(service_name="DataCatalogQueryService")
 
@@ -428,6 +430,14 @@ class _TablesNotRegistered(Exception):
     """The asset keeps a record of the table the request names, but AWS Glue holds no such table: the catalog was
     deregistered for the asset (an unarchive without files re-enables it with nothing to register). Answered as
     400 ``DATA_CATALOG_TABLES_NOT_REGISTERED``, after Tier 2."""
+
+
+class _TableNotJoinable(Exception):
+    """A database query over one table across assets where every readable asset that holds the table holds it as a
+    table that reads files in place (``inPlace`` or ``catalog``): only extract tables join. 400
+    ``DATA_CATALOG_QUERY_INVALID`` with ``reason: tableNotJoinable``, so the answer says why instead of "Unknown
+    table". The holders are among the caller's readable assets, so the answer reveals nothing the caller cannot
+    read."""
 
 
 class _NestedAssetLocation(Exception):
@@ -1434,6 +1444,9 @@ def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     counts = {"assetsIncluded": plan.included, "assetsReadable": plan.readable, "assetsExcluded": {key: int(value) for key, value in
                                                                   plan.excluded.items() if value}}
     if plan.table is None:
+        if plan.readable and plan.excluded.get(REASON_SOURCE, 0) == plan.readable:
+            # Readable assets hold the table, and every one of them reads its files in place: say so.
+            raise _TableNotJoinable()
         # No readable asset holds a table of this name that the union can read: indistinguishable from an unknown
         # table, the same answer a per-asset query gives.
         raise _unknown_table()
@@ -1853,6 +1866,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
         return validation_error(
             body={"message": NESTED_ASSET_LOCATION_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
             event=event)
+    except _TableNotJoinable:
+        return validation_error(
+            body={"message": TABLE_NOT_JOINABLE_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID,
+                  "reason": TABLE_NOT_JOINABLE_REASON}, event=event)
     except _TablesNotRegistered:
         return validation_error(
             body={"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED],
