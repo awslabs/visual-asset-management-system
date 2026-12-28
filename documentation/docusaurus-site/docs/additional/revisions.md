@@ -42,11 +42,16 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`: a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds, are removed on upgrade, and VAMS archives the removed pipelines and their workflows and deletes those workflows' triggers. Set `useNvidiaCosmos.enabled` to `true` before upgrading to keep them. (issue #3171)
+
 **Breaking changes:**
 
 **Added:**
 
 **Key fixes:**
+
+-   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build. (issue #3171)
 
 **Other changes:**
 
