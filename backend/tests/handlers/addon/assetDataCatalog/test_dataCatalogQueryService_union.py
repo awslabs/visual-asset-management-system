@@ -122,6 +122,47 @@ def test_a_table_no_readable_asset_holds_is_unknown(world):
     assert world.athena.started == [] and world.rows("SLOT#") == []
 
 
+NOT_JOINABLE = {"message": "This table reads files in place and cannot be queried across assets. Query it from its "
+                           "asset.", "code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+
+
+@pytest.mark.parametrize("source", ["inPlace", "catalog"])
+def test_a_table_every_readable_holder_reads_in_place_says_why(world, source):
+    # Only extract tables join: the answer says so instead of "Unknown table", and nothing starts.
+    recording(world, "r1", source=source)
+    recording(world, "r2", source=source)
+    response = world.run(a6(ROWS))
+    assert response["statusCode"] == 400 and body_of(response) == NOT_JOINABLE
+    assert world.athena.started == [] and world.rows("SLOT#") == []
+
+
+def test_an_in_place_table_only_a_denied_asset_holds_stays_unknown(world):
+    # The reason is given only for the caller's own readable holders: an unreadable holder reveals nothing.
+    world.asset("a1")
+    recording(world, "r1", source="inPlace")
+    world.enforcer.classes[D] = "PARTIAL"
+    world.enforcer.denied = {"r1"}
+    response = world.run(a6(ROWS))
+    assert response["statusCode"] == 400 and body_of(response) == UNKNOWN_TABLE
+
+
+def test_in_place_holders_beside_extract_holders_left_out_for_another_reason_stay_unknown(world):
+    # Not every readable holder reads in place, so "query it from its asset" would not be the whole reason.
+    recording(world, "r1", source="inPlace")
+    recording(world, "r2", span=(0, 99))
+    body = {**ROWS, "where": {"kind": "timeRange", "ref": {"column": "log_time_ns"}, "from": 100, "to": 150}}
+    response = world.run(a6(body))
+    assert response["statusCode"] == 400 and body_of(response) == UNKNOWN_TABLE
+
+
+def test_in_place_holders_beside_a_joinable_one_are_counted_and_the_union_runs(world):
+    recording(world, "r1", source="inPlace")
+    recording(world, "r2")
+    answer = body_of(world.run(a6(ROWS)))
+    assert answer["assetsIncluded"] == 1 and answer["assetsReadable"] == 2
+    assert answer["assetsExcluded"] == {"unsupportedSource": 1}
+
+
 def test_no_readable_asset_at_all_is_a_finished_empty_query(world):
     world.asset("a1")
     world.enforcer.classes[D] = "PARTIAL"
