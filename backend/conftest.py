@@ -208,6 +208,7 @@ def _usage_metrics_lifecycle_has_no_table(monkeypatch):
     if lifecycle is not None and getattr(lifecycle, "__vams_usage_metrics_real__", False):
         table = MagicMock()
         table.get_item.return_value = {}
+        table.query.return_value = {"Items": []}
         monkeypatch.setattr(lifecycle, "metrics_table", lambda: table)
     yield
 

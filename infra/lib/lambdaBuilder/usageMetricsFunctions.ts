@@ -183,10 +183,19 @@ export function buildUsageMetricsAggregatorFunction(
             ),
         },
     });
-    storageResources.dynamo.usageMetricsStorageTable.grant(fun, "dynamodb:UpdateItem");
+    // Counters (UpdateItem) and, for the folder-wide file operations a file handler hands over
+    // (flag or remove the file rows under a folder, page by page): Query and BatchWriteItem on the same
+    // table, and SendMessage to queue the next page.
+    storageResources.dynamo.usageMetricsStorageTable.grant(
+        fun,
+        "dynamodb:UpdateItem",
+        "dynamodb:Query",
+        "dynamodb:BatchWriteItem"
+    );
 
     const queue = storageResources.sqs.usageMetricsQueue;
     queue.grantConsumeMessages(fun);
+    queue.grantSendMessages(fun);
 
     if (config.app.usageMetrics.enabled) {
         // Built directly in every branch, with a fixed construct id, so the mapping's logical id does

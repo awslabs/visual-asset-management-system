@@ -9,8 +9,18 @@ A file's usage row (`pk = A#<db>#<asset>`, `sk = F#<path>`) follows the file:
     download, viewer fields); the old row is removed. Asset and database totals do not change.
   * copy: nothing here. The copy is a new file and starts at zero; the source keeps its counters.
   * archive: the row is kept and flagged `archived`, so `GET .../metrics/files` leaves it out;
-    unarchive removes the flag and the counters are back unchanged.
+    unarchive sets the flag false and the counters are back unchanged.
   * permanent delete: the row is removed. Asset and database totals are history and do not change.
+
+One file operation is done in the request. A folder-wide operation (archive, unarchive or permanent
+delete of a prefix) does the first rows in the request (`INLINE_ROWS`, `INLINE_SECONDS`) and hands the
+rest to the usage metrics queue as a cursor message the aggregator applies page by page
+(`apply_prefix_page`), so any number of rows completes. A pass is idempotent: a delete finds nothing
+the second time, and archive and unarchive write the time of the file operation (`archAt`) and only
+overwrite an older one, so a late message never undoes a newer archive or unarchive. A delete message
+has no such guard: a file recreated at a deleted path before the message runs would lose its first
+counts (the queue delay is seconds). A row stored under a hashed sort key (a path over 1,000 bytes) has
+no path to match a prefix and is handled only by exact path.
 
 Every function is called by a file handler AFTER the storage operation succeeded and never raises: a
 failed metrics step is logged without content (counts and the exception type only) and leaves a row
@@ -18,25 +28,44 @@ the reconcile tool (`tools/usageMetricsMigration`) reports and repairs. A file o
 because of a usage row.
 """
 
+import json
 import time
-from typing import Iterable, List, Tuple
+from datetime import datetime, timezone
+from typing import Iterable, List, Optional, Tuple
 
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common.usageMetrics import file_key
+from common.usageMetrics import _get_client_and_queue, file_key, usage_metrics_enabled
 from common.usageMetricsRead import metrics_table
 from customLogging.logger import safeLogger
+from models.usageMetrics import (
+    FILE_OP_ARCHIVE,
+    FILE_OP_DELETE,
+    FILE_OP_UNARCHIVE,
+    MESSAGE_VERSION,
+    format_event_time,
+)
 
 logger = safeLogger()
 
-# The row attribute that hides a file from the per-file metrics list while the file is archived.
+# The row attributes of the archive state: the flag the per-file metrics list reads, and the time of
+# the newest archive or unarchive applied to the row.
 ARCHIVED_ATTRIBUTE = "archived"
+ARCHIVED_AT_ATTRIBUTE = "archAt"
 
-# Most rows one request flags on archive, and the time it may spend on them. A prefix archive over more
-# files than this leaves the rest unflagged (they still show in the per-file metrics list until the
-# reconcile tool flags them); the file operation itself is complete.
-MAX_ARCHIVE_FLAGS_PER_REQUEST = 2000
-ARCHIVE_FLAG_BUDGET_SECONDS = 8.0
+# What one request does of a folder-wide operation before it hands the rest to the queue.
+INLINE_ROWS = 500
+INLINE_SECONDS = 3.0
+# Rows one query page reads (and one batch of deletes or flags writes).
+PAGE_ROWS = 100
+# Most rows one request flags for the exact paths of a single operation.
+MAX_PATH_FLAGS_PER_REQUEST = 2000
+PATH_FLAG_BUDGET_SECONDS = 8.0
+
+RESULT_DONE = "done"
+RESULT_QUEUED = "queued"
+RESULT_LEFT = "left"
 
 
 def _unique_paths(paths: Iterable[str]) -> List[str]:
@@ -47,6 +76,27 @@ def _unique_paths(paths: Iterable[str]) -> List[str]:
             seen.add(path)
             result.append(path)
     return result
+
+
+def _now() -> str:
+    return format_event_time(datetime.now(timezone.utc))
+
+
+def _flag_row(table, pk: str, sk: str, archived: bool, at: str) -> bool:
+    """Set the archive flag and its time on an existing row, unless a newer archive or unarchive already
+    wrote its time. Returns True when the row changed."""
+    try:
+        table.update_item(
+            Key={"pk": pk, "sk": sk},
+            UpdateExpression=f"SET {ARCHIVED_ATTRIBUTE} = :a, {ARCHIVED_AT_ATTRIBUTE} = :t",
+            ConditionExpression=(f"attribute_exists(pk) AND (attribute_not_exists({ARCHIVED_AT_ATTRIBUTE}) "
+                                 f"OR {ARCHIVED_AT_ATTRIBUTE} <= :t)"),
+            ExpressionAttributeValues={":a": archived, ":t": at})
+        return True
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        return False
 
 
 def rekey_file_rows(database_id: str, asset_id: str, moves: Iterable[Tuple[str, str]]) -> int:
@@ -79,8 +129,8 @@ def rekey_file_rows(database_id: str, asset_id: str, moves: Iterable[Tuple[str, 
 
 
 def delete_file_rows(database_id: str, asset_id: str, file_paths: Iterable[str]) -> int:
-    """Remove the usage rows of permanently deleted files. Returns the number of paths submitted;
-    never raises."""
+    """Remove the usage rows of permanently deleted files, by exact path. Returns the number of paths
+    submitted; never raises."""
     paths = _unique_paths(file_paths)
     if not paths:
         return 0
@@ -98,10 +148,10 @@ def delete_file_rows(database_id: str, asset_id: str, file_paths: Iterable[str])
 
 
 def set_archived(database_id: str, asset_id: str, file_paths: Iterable[str], archived: bool) -> int:
-    """Flag (or unflag) the usage rows of archived (or unarchived) files. A file with no row gets none.
-    Bounded by `MAX_ARCHIVE_FLAGS_PER_REQUEST` and `ARCHIVE_FLAG_BUDGET_SECONDS`. Returns the number of
-    rows changed; never raises."""
-    paths = _unique_paths(file_paths)[:MAX_ARCHIVE_FLAGS_PER_REQUEST]
+    """Flag (or unflag) the usage rows of archived (or unarchived) files, by exact path. A file with no
+    row gets none. Bounded by `MAX_PATH_FLAGS_PER_REQUEST` and `PATH_FLAG_BUDGET_SECONDS`; a folder
+    operation uses `sweep_prefix` instead. Returns the number of rows changed; never raises."""
+    paths = _unique_paths(file_paths)[:MAX_PATH_FLAGS_PER_REQUEST]
     if not paths:
         return 0
     try:
@@ -109,7 +159,8 @@ def set_archived(database_id: str, asset_id: str, file_paths: Iterable[str], arc
     except Exception as error:
         logger.warning(f"Usage metrics rows not flagged ({type(error).__name__})")
         return 0
-    deadline = time.monotonic() + ARCHIVE_FLAG_BUDGET_SECONDS
+    at = _now()
+    deadline = time.monotonic() + PATH_FLAG_BUDGET_SECONDS
     changed = 0
     for path in paths:
         if time.monotonic() > deadline:
@@ -117,14 +168,95 @@ def set_archived(database_id: str, asset_id: str, file_paths: Iterable[str], arc
             break
         try:
             pk, sk = file_key(database_id, asset_id, path)
-            expression = f"SET {ARCHIVED_ATTRIBUTE} = :t" if archived else f"REMOVE {ARCHIVED_ATTRIBUTE}"
-            kwargs = {"ExpressionAttributeValues": {":t": True}} if archived else {}
-            table.update_item(Key={"pk": pk, "sk": sk}, UpdateExpression=expression,
-                              ConditionExpression="attribute_exists(pk)", **kwargs)
-            changed += 1
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-                logger.warning(f"A usage metrics row was not flagged ({type(error).__name__})")
+            changed += 1 if _flag_row(table, pk, sk, archived, at) else 0
         except Exception as error:
             logger.warning(f"A usage metrics row was not flagged ({type(error).__name__})")
     return changed
+
+
+# ---------------------------------------------------------------------------
+# Folder-wide operations
+# ---------------------------------------------------------------------------
+
+def folder_prefix(path: str) -> str:
+    """A folder path in the form the rows are keyed by: one leading `/`, a trailing `/`."""
+    path = path or ""
+    if not path.startswith("/"):
+        path = "/" + path
+    return path if path.endswith("/") else path + "/"
+
+
+def apply_prefix_page(op: str, database_id: str, asset_id: str, prefix: str, at: str,
+                      cursor: Optional[str] = None, max_rows: Optional[int] = None,
+                      deadline: Optional[float] = None) -> Optional[str]:
+    """Apply `op` (archive, unarchive or delete) to the file rows under `prefix`, after `cursor` (the sort
+    key of the last row done), page by page, until the rows end or `max_rows` rows are done or the
+    monotonic `deadline` passes. Returns the cursor to resume after, or None when no row is left.
+    Raises on a failed read or write (the caller decides: the aggregator redelivers the message)."""
+    table = metrics_table()
+    pk = f"A#{database_id}#{asset_id}"
+    query = {
+        "KeyConditionExpression": Key("pk").eq(pk) & Key("sk").begins_with("F#" + prefix),
+        "ProjectionExpression": "pk, sk",
+        "Limit": PAGE_ROWS,
+    }
+    if cursor:
+        query["ExclusiveStartKey"] = {"pk": pk, "sk": cursor}
+    done = 0
+    while True:
+        response = table.query(**query)
+        rows = response.get("Items", [])
+        if op == FILE_OP_DELETE:
+            if rows:
+                with table.batch_writer() as batch:
+                    for row in rows:
+                        batch.delete_item(Key={"pk": row["pk"], "sk": row["sk"]})
+        else:
+            for row in rows:
+                _flag_row(table, row["pk"], row["sk"], op == FILE_OP_ARCHIVE, at)
+        done += len(rows)
+        last = response.get("LastEvaluatedKey")
+        if not last:
+            return None
+        query["ExclusiveStartKey"] = {"pk": last["pk"], "sk": last["sk"]}
+        if (max_rows is not None and done >= max_rows) or (deadline is not None and time.monotonic() > deadline):
+            return last["sk"]
+
+
+def file_op_body(op: str, database_id: str, asset_id: str, prefix: str, at: str, cursor: Optional[str]) -> str:
+    body = {"version": MESSAGE_VERSION,
+            "fileOp": {"op": op, "databaseId": database_id, "assetId": asset_id, "prefix": prefix, "at": at}}
+    if cursor:
+        body["fileOp"]["cursor"] = cursor
+    return json.dumps(body, separators=(",", ":"), ensure_ascii=False)
+
+
+def send_file_op(op: str, database_id: str, asset_id: str, prefix: str, at: str, cursor: Optional[str]) -> bool:
+    """Queue the rest of a folder-wide operation. True when the queue took the message."""
+    try:
+        client, queue_url = _get_client_and_queue()
+        client.send_message(QueueUrl=queue_url, MessageBody=file_op_body(op, database_id, asset_id, prefix, at, cursor))
+        return True
+    except Exception as error:
+        logger.warning(f"A usage metrics folder operation was not queued ({type(error).__name__})")
+        return False
+
+
+def sweep_prefix(op: str, database_id: str, asset_id: str, folder: str) -> str:
+    """The usage rows of every file under `folder` follow a folder-wide archive, unarchive or permanent
+    delete: the first rows now, the rest through the queue. Returns `done`, `queued`, or `left` (rows
+    remain and could not be queued: the switch is off, the send failed or the step failed). Never raises."""
+    try:
+        prefix = folder_prefix(folder)
+        at = _now()
+        cursor = apply_prefix_page(op, database_id, asset_id, prefix, at, None, INLINE_ROWS,
+                                   time.monotonic() + INLINE_SECONDS)
+        if cursor is None:
+            return RESULT_DONE
+        if usage_metrics_enabled() and send_file_op(op, database_id, asset_id, prefix, at, cursor):
+            return RESULT_QUEUED
+        logger.warning("Usage metrics rows of a folder were left for the reconcile tool")
+        return RESULT_LEFT
+    except Exception as error:
+        logger.warning(f"Usage metrics rows of a folder were not updated ({type(error).__name__})")
+        return RESULT_LEFT
