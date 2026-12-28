@@ -10,6 +10,10 @@
  */
 
 import { read } from "./support/docsText";
+import { buildCrossRegionBucketNotificationStacks } from "../../lib/crossRegionBucketNotifications-stack";
+import * as Service from "../../lib/helper/service-helper";
+import { buildTemplateConfig } from "../support/templateSynth";
+import { newTestApp } from "../support/testApp";
 
 describe("the agent skill's read-only mode", () => {
     test("lists the bucket registration actions as mutating, validation's test object included", () => {
@@ -25,11 +29,19 @@ describe("the MCP bucket registration description budget", () => {
         "tools/VamsMCP/CLAUDE.md",
         ".kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md",
         "tools/VamsMCP/tests/test_agent_surface.py",
-    ])("%s states the rule, not the change that prompted it", (rel) => {
+    ])("%s states the rule", (rel) => {
         const text = read(rel);
         expect(text).toMatch(/MAX_BUCKET_REGISTRATION_TOTAL_CHARS|asset bucket registration tools/);
-        expect(text).not.toMatch(/no room left when they were added/);
         expect(text).toMatch(/take no room from the other core tools/);
+    });
+
+    // TEMPORARY-TEST: pins the removal of the sentence that described the change instead of the rule
+    test.each([
+        "tools/VamsMCP/CLAUDE.md",
+        ".kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md",
+        "tools/VamsMCP/tests/test_agent_surface.py",
+    ])("%s no longer says why the budget was added", (rel) => {
+        expect(read(rel)).not.toMatch(/no room left when they were added/);
     });
 });
 
@@ -62,11 +74,35 @@ describe("the per-Region stacks the app stops defining", () => {
     );
 
     test("are named as the app names them", () => {
-        const source = read("infra/lib/crossRegionBucketNotifications-stack.ts");
-        // baseStackName carries the deployment Region (as the core stack name does).
-        expect(source).toContain(
-            "const stackName = `${config.name}-xregion-${config.app.baseStackName}-${bucketRegion}`;"
+        // A regions cell: run-time registration on with two other Regions. getConfig() appends the
+        // deployment Region to baseStackName, so the documented `<baseStackName>-<region>` is the
+        // configured base name, a hyphen and the deployment Region.
+        const others = ["us-west-2", "eu-west-1"];
+        const base = "prod";
+        const config = buildTemplateConfig("commercial", (c) => {
+            c.app.assetBuckets.runtimeRegistration = {
+                enabled: true,
+                regions: others,
+                maxBuckets: 30,
+            };
+        });
+        config.app.baseStackName = `${base}-${config.env.region}`;
+        Service.SetConfig(config);
+        const app = newTestApp();
+        const { stacks } = buildCrossRegionBucketNotificationStacks(app, config);
+        const assembly = app.synth();
+        const synthesized = stacks.map(
+            (stack) => assembly.getStackArtifact(stack.artifactId).stackName
         );
+        const documented = others.map((listed) =>
+            name
+                .replace("<name>", config.name)
+                .replace("<baseStackName>", base)
+                .replace("<region>", config.env.region)
+                .replace("<listed Region>", listed)
+        );
+        expect(synthesized.sort()).toEqual(documented.sort());
+        expect(stacks.map((stack) => stack.region).sort()).toEqual([...others].sort());
     });
 
     test("the external bucket guide says how to delete them after turning the switch off or removing a Region", () => {
