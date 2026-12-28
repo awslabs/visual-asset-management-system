@@ -47,6 +47,8 @@ const mentionsMetricsTable = (st: any) =>
 const sendsToQueue = (statements: any[]) =>
     statements.filter((st) => actionsOf([st]).includes("sqs:SendMessage") && mentionsQueue(st));
 
+const FILE_ROW_WRITER = "handlers.assets.assetFiles.lambda_handler";
+
 describe("producers", () => {
     test.each(ALL_TEMPLATES)("%s: each recording function holds the env and may send", (name) => {
         const s = synthTemplate(name);
@@ -138,11 +140,18 @@ describe("readers", () => {
                 const onTable = actionsOf(
                     statementsOf(s, found[0]).filter(mentionsMetricsTable)
                 ).filter((a) => a.startsWith("dynamodb:"));
-                expect(Array.from(new Set(onTable)).sort()).toEqual([
-                    "dynamodb:BatchGetItem",
-                    "dynamodb:GetItem",
-                    "dynamodb:Query",
-                ]);
+                // The asset files function also keeps a file's row with the file (move, archive,
+                // permanent delete); the other readers never write.
+                const expected = ["dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:Query"];
+                if (handler === FILE_ROW_WRITER) {
+                    expected.push(
+                        "dynamodb:BatchWriteItem",
+                        "dynamodb:DeleteItem",
+                        "dynamodb:PutItem",
+                        "dynamodb:UpdateItem"
+                    );
+                }
+                expect(Array.from(new Set(onTable)).sort()).toEqual(expected.sort());
             }
         }
     );
@@ -152,24 +161,31 @@ describe("readers", () => {
         expect(fn.properties.Environment.Variables.PAGING_TOKEN_SECRET_ARN).toBeDefined();
     });
 
-    test.each(ALL_TEMPLATES)("%s: nothing but the aggregator writes the metrics table", (name) => {
-        const s = synthTemplate(name);
-        for (const fn of lambdas(s)) {
-            if (fn.properties.Handler === AGGREGATOR) continue;
-            if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
-            // The favorites service (UpdateItem, for the favorite count in its transaction) and the
-            // favorites cleanup consumer are the two other writers; test/platform/favoritesInfra.test.ts
-            // pins what each may do.
-            if (FAVORITES_WRITERS.includes(fn.properties.Handler)) continue;
-            const writes = actionsOf(statementsOf(s, fn).filter(mentionsMetricsTable)).filter((a) =>
-                /Put|Update|Delete|BatchWrite/.test(a)
-            );
-            expect({ handler: fn.properties.Handler, writes }).toEqual({
-                handler: fn.properties.Handler,
-                writes: [],
-            });
+    test.each(ALL_TEMPLATES)(
+        "%s: only the aggregator, the file operations and the favorites writers write the metrics table",
+        (name) => {
+            const s = synthTemplate(name);
+            for (const fn of lambdas(s)) {
+                if (
+                    fn.properties.Handler === AGGREGATOR ||
+                    fn.properties.Handler === FILE_ROW_WRITER
+                )
+                    continue;
+                if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
+                // The favorites service (UpdateItem, for the favorite count in its transaction) and the
+                // favorites cleanup consumer are the two other writers; test/platform/favoritesInfra.test.ts
+                // pins what each may do.
+                if (FAVORITES_WRITERS.includes(fn.properties.Handler)) continue;
+                const writes = actionsOf(statementsOf(s, fn).filter(mentionsMetricsTable)).filter(
+                    (a) => /Put|Update|Delete|BatchWrite/.test(a)
+                );
+                expect({ handler: fn.properties.Handler, writes }).toEqual({
+                    handler: fn.properties.Handler,
+                    writes: [],
+                });
+            }
         }
-    });
+    );
 });
 
 const FAVORITES_WRITERS = FAVORITES_PRODUCERS;
