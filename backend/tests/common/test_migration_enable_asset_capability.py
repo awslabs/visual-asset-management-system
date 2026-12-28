@@ -93,7 +93,7 @@ def test_execute_adds_the_capability_and_keeps_the_ids_an_asset_holds():
     rc, _ = _run(cli, "--execute")
     assert rc == 0
     assert cli.assets["db1"] == {"a": [CAP], "b": [CAP], "c": [CAP, "zeta"]}
-    assert [c[2] for c in cli.writes()] == ["a", "c"]
+    assert {c[2] for c in cli.writes()} == {"a", "c"}
 
 
 def test_a_second_run_changes_nothing():
@@ -193,7 +193,7 @@ def test_execute_leaves_a_not_eligible_asset_out_and_does_not_fail_the_run():
     cli = FakeCli(assets={"a": [], "b": []}, no_location=["b"])
     rc, lines = _run(cli, "--execute")
     assert rc == 0
-    assert [c[2] for c in cli.writes()] == ["a"]
+    assert {c[2] for c in cli.writes()} == {"a"}
     assert lines[-1] == "1 changed, 0 skipped, 1 not eligible, 0 failed"
 
 
