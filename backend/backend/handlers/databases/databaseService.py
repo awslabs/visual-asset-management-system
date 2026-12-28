@@ -75,8 +75,9 @@ UPDATABLE_DATABASE_FIELDS = (
 # seeds an absent pageSize from its max-items default, so the listing's own page size is supplied to it.
 BUCKETS_DEFAULT_PAGE_SIZE = 3000
 # When the caller's Tier 2 filter (and the state filter) leaves a page short, the listing scans on within the
-# same request, each further scan asking only for the rows still missing, so a page never holds more than its
-# size and NextToken is still the last scanned key. It stops at the page size, at the end of the table, after
+# same request, each further scan reading a full page of rows. The page keeps every row of each scan the caller
+# may see, so it can hold more rows than its size (fewer than twice as many) and NextToken, the last scanned key,
+# never skips a row. It stops once the page holds its size, at the end of the table, after
 # BUCKETS_FILL_MAX_SCANS scans, or when less than BUCKETS_FILL_MIN_REMAINING_MS of the function's time is left.
 BUCKETS_FILL_MAX_SCANS = 10
 BUCKETS_FILL_MIN_REMAINING_MS = 10000
@@ -699,9 +700,10 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
     registration (Tier 2). A row is returned only when the caller may read it, so a role without a
     `bucket` constraint gets an empty list. The filter applies to each scanned row, so a scan page can
     yield fewer rows than the page size; the listing then scans on within the request (BUCKETS_FILL_*),
-    asking each further scan only for the rows still missing, and NextToken continues after the last
-    scanned row. `time_left` is the function's remaining-time clock (milliseconds). Each refused row writes
-    the authorization audit record.
+    each further scan reading a full page of rows, and keeps every row of a scanned page the caller may
+    see (so a page holds fewer than twice the page size), and NextToken continues after the last scanned
+    row. `time_left` is the function's remaining-time clock (milliseconds). Each refused row writes the
+    authorization audit record.
     """
     try:
         casbin_enforcer = None
@@ -744,13 +746,15 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
             with deferred_authorization_audit():
                 for scan_index in range(BUCKETS_FILL_MAX_SCANS):
                     if scan_index > 0:
-                        # A short page scans on, for the missing rows only, while the table, the scan count
-                        # and the function's time last.
+                        # A short page scans on while the table, the scan count and the function's time
+                        # last. Each scan reads a full page of rows (`Limit` counts the rows read before the
+                        # Tier 2 filter, so asking for the missing count would read one or two rows with a
+                        # selective role), and the page keeps every row it read that the caller may see, so
+                        # NextToken never skips one: a page holds fewer than twice its size.
                         if 'LastEvaluatedKey' not in response or len(items) >= request_model.pageSize \
                                 or not _fill_time_left(time_left):
                             break
                         scan_params['ExclusiveStartKey'] = response['LastEvaluatedKey']
-                        scan_params['Limit'] = request_model.pageSize - len(items)
                     response = dbClient.scan(**scan_params)
                     for item in response.get('Items', []):
                         bucket_model = _listed_row(item, request_model, casbin_enforcer, claims_and_roles,
