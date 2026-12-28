@@ -92,7 +92,11 @@ test.describe("Data Catalog logical tables (database page)", () => {
         test.skip(!found, "This database lists no logical table, only file_index");
 
         // Open every collapsed table section; file_index has no button, a logical table has one.
-        const collapsed = page.locator('[aria-expanded="false"]');
+        // Only the table sections of the Tables view: the Query view stays mounted (hidden) beside it,
+        // and its select triggers also carry aria-expanded="false" but are never visible.
+        const collapsed = page
+            .getByTestId("data-catalog-view-tables")
+            .locator('[aria-expanded="false"]');
         for (let i = (await collapsed.count()) - 1; i >= 0; i--) {
             await collapsed.nth(i).click();
         }
