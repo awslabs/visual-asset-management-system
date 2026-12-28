@@ -149,6 +149,13 @@ export function bucketStartSeconds(value: unknown, axis: TimeAxis): number | nul
     return Number(micros) / 1e6;
 }
 
+/**
+ * Integer columns the API takes a `timeRange` on in every catalogue: the extractor's time columns
+ * (the declared `timeColumn` of a container topic table, and the union's pruning columns). On any
+ * other integer column the API refuses `timeRange`, so the view sends `between` there.
+ */
+export const RANGE_PREDICATE_COLUMNS = ["log_time_ns", "publish_time_ns"];
+
 export interface ValueSpec {
     ref: ColumnRef;
     /** The column path, for labels. */
@@ -210,20 +217,7 @@ export function buildTimeSeriesRequest(params: TimeSeriesParams): {
         }
         layout.values.push({ path: value.path, aliases });
     });
-    const range: Predicate =
-        params.axis.kind === "integer"
-            ? {
-                  kind: "timeRange",
-                  ref: params.timeRef,
-                  from: msToColumnInteger(params.fromMs, params.axis.unit),
-                  to: msToColumnInteger(params.toMs, params.axis.unit),
-              }
-            : {
-                  kind: "timeRange",
-                  ref: params.timeRef,
-                  from: { kind: "timestamp", value: new Date(params.fromMs).toISOString() },
-                  to: { kind: "timestamp", value: new Date(params.toMs).toISOString() },
-              };
+    const range: Predicate = rangePredicate(params);
     const request: DataCatalogQueryRequest = {
         table: params.table,
         mode: "aggregate",
@@ -234,6 +228,32 @@ export function buildTimeSeriesRequest(params: TimeSeriesParams): {
         limit: BUCKET_ROW_CEILING,
     };
     return { request, layout };
+}
+
+/**
+ * The window as a predicate the API takes on the column: `timeRange` on a timestamp or on an
+ * extractor time column (`RANGE_PREDICATE_COLUMNS`, so a query across assets can leave out
+ * recordings outside it), else `between` with the end one unit earlier (`timeRange`'s end is
+ * excluded, `between`'s is included). Never a predicate the column type refuses.
+ */
+export function rangePredicate(
+    params: Pick<TimeSeriesParams, "timeRef" | "axis" | "fromMs" | "toMs">
+): Predicate {
+    if (params.axis.kind === "integer") {
+        const from = msToColumnInteger(params.fromMs, params.axis.unit);
+        const to = msToColumnInteger(params.toMs, params.axis.unit);
+        if (RANGE_PREDICATE_COLUMNS.includes(params.timeRef.column) && !params.timeRef.field) {
+            return { kind: "timeRange", ref: params.timeRef, from, to };
+        }
+        const last = to > from ? to - BigInt(1) : from;
+        return { kind: "between", ref: params.timeRef, literals: [from, last] };
+    }
+    return {
+        kind: "timeRange",
+        ref: params.timeRef,
+        from: { kind: "timestamp", value: new Date(params.fromMs).toISOString() },
+        to: { kind: "timestamp", value: new Date(params.toMs).toISOString() },
+    };
 }
 
 /** The aliases of the extent request. */

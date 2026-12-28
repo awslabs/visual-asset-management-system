@@ -23,6 +23,12 @@ export interface PlottableTable {
 }
 
 const INTEGER = /^(tinyint|smallint|int|integer|bigint)$/;
+// The view's rule (timeSeriesColumns.ts looksLikeEpochColumn): an integer is a time axis only when
+// its name says it holds epoch time. A text column of dates, a date and a plain counter are not.
+const EPOCH_NAME =
+    /(^|_)(ns|nanos|nanoseconds|us|micros|microseconds|ms|millis|milliseconds|s|sec|secs|seconds|epoch|time|timestamp|ts|stamp)$/;
+const isTimeAxis = (c: { name: string; type: string }): boolean =>
+    c.type === "timestamp" || (INTEGER.test(c.type) && EPOCH_NAME.test(c.name.toLowerCase()));
 const NUMERIC = /^(tinyint|smallint|int|integer|bigint|float|real|double|decimal.*)$/;
 const PREFERRED_TIME = [
     "log_time_ns",
@@ -38,6 +44,22 @@ const MAX_ASSETS = 40;
 
 /** The first asset whose ready catalog holds a plottable table, in a bounded scan. */
 export async function findPlottableTable(page: Page): Promise<PlottableTable | null> {
+    return findTable(page, (columns) => {
+        const times = columns.filter(isTimeAxis);
+        const time =
+            PREFERRED_TIME.map((n) => times.find((c) => c.name === n)).find(Boolean) ??
+            times.find((c) => c.type === "timestamp") ??
+            times[0];
+        const value = columns.find((c) => c.name !== time?.name && NUMERIC.test(c.type));
+        return time && value ? { timeColumn: time.name, valueColumn: value.name } : null;
+    });
+}
+
+type ColumnPick = (
+    columns: { name: string; type: string }[]
+) => { timeColumn: string; valueColumn: string } | null;
+
+async function findTable(page: Page, pick: ColumnPick): Promise<PlottableTable | null> {
     const ctx = await apiContext(page);
     if (!ctx) return null;
     const headers = { Authorization: `Bearer ${ctx.token}` };
@@ -85,24 +107,23 @@ export async function findPlottableTable(page: Page): Promise<PlottableTable | n
         for (const table of schema?.tables ?? []) {
             if (table?.table === "file_index") continue;
             const columns: { name: string; type: string }[] = table?.columns ?? [];
-            const times = columns.filter((c) => c.type === "timestamp" || INTEGER.test(c.type));
-            const time =
-                PREFERRED_TIME.map((n) => times.find((c) => c.name === n)).find(Boolean) ??
-                times.find((c) => c.type === "timestamp") ??
-                times[0];
-            const value = columns.find((c) => c.name !== time?.name && NUMERIC.test(c.type));
-            if (time && value) {
-                return {
-                    databaseId,
-                    assetId,
-                    table: table.table,
-                    timeColumn: time.name,
-                    valueColumn: value.name,
-                };
-            }
+            const picked = pick(columns);
+            if (picked) return { databaseId, assetId, table: table.table, ...picked };
         }
     }
     return null;
+}
+
+/**
+ * The first ready catalogued table with a numeric column and no time axis column (for example a
+ * CSV whose time column is text), in the same bounded scan; null when there is none.
+ */
+export async function findTableWithoutTimeAxis(page: Page): Promise<PlottableTable | null> {
+    return findTable(page, (columns) => {
+        if (columns.some(isTimeAxis)) return null;
+        const value = columns.find((c) => NUMERIC.test(c.type));
+        return value ? { timeColumn: "", valueColumn: value.name } : null;
+    });
 }
 
 /** Opens the asset's Data Catalog tab on the table's Time series view (the range picker is shown). */

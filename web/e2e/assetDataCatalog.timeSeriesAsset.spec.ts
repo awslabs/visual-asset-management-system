@@ -19,6 +19,7 @@ import { expect, test } from "@playwright/test";
 import {
     chooseRange,
     findPlottableTable,
+    findTableWithoutTimeAxis,
     openTimeSeries,
     plotAndWait,
 } from "./support/dataCatalogFixtures";
@@ -103,6 +104,19 @@ test.describe("Data Catalog time series on real data (asset tab)", () => {
         await expect(legend).toHaveAttribute("aria-pressed", "false");
         await legend.click();
         await expect(legend).toHaveAttribute("aria-pressed", "true");
+    });
+
+    test("a table whose time column is text says so and sends no query", async ({ page }) => {
+        const subject = await findTableWithoutTimeAxis(page);
+        test.skip(!subject, "No catalogued table with numbers but no time axis column was found");
+        const queries: string[] = [];
+        page.on("request", (r) => {
+            if (r.method() === "POST" && /\/queries$/.test(r.url())) queries.push(r.url());
+        });
+        await openTimeSeries(page, subject!);
+        await expect(page.getByTestId("timeseries-no-time-column")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Plot" })).toBeDisabled();
+        expect(queries).toHaveLength(0);
     });
 
     test("a recent range on old data says there are no buckets instead of failing", async ({

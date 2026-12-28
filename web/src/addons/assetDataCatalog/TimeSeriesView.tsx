@@ -50,6 +50,7 @@ import {
     defaultTimeAxisColumn,
     groupColumns,
     isTimestampColumn,
+    NO_TIME_COLUMN_TEXT,
     timeAxisColumns,
     valueColumns,
 } from "./timeSeriesColumns";
@@ -608,8 +609,11 @@ export default function TimeSeriesView({
         else setReadError("The plot image could not be made in this browser.");
     };
 
-    const disabled = permissionReason !== undefined || active || valuePaths.length === 0;
+    const noTimeAxis = timeChoices.length === 0;
+    const disabled =
+        noTimeAxis || permissionReason !== undefined || active || valuePaths.length === 0;
     const reason =
+        (noTimeAxis ? NO_TIME_COLUMN_TEXT : undefined) ??
         permissionReason ??
         (active ? "A query is already running." : undefined) ??
         (valuePaths.length === 0 ? "Choose at least one value column." : undefined);
@@ -619,6 +623,11 @@ export default function TimeSeriesView({
     return (
         <SpaceBetween size="s">
             <Box variant="h3">Time series</Box>
+            {noTimeAxis && (
+                <Alert type="info" statusIconAriaLabel="Info">
+                    <span data-testid="timeseries-no-time-column">{NO_TIME_COLUMN_TEXT}</span>
+                </Alert>
+            )}
             <SpaceBetween size="s" direction="horizontal">
                 <FormField label="Time column">
                     <Select

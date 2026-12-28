@@ -17,6 +17,7 @@ import {
     guessIntegerUnit,
     locateColumns,
     msToColumnInteger,
+    rangePredicate,
     requestedWidthMs,
     widthChoicesMs,
     type TimeAxis,
@@ -245,5 +246,39 @@ describe("locateColumns", () => {
     test("a result without the bucket or the group column is refused", () => {
         expect(locateColumns([{ name: "v0_avg" }], layout)).toBeUndefined();
         expect(locateColumns([{ name: BUCKET_ALIAS }, { name: "v0_avg" }], layout)).toBeUndefined();
+    });
+});
+
+describe("rangePredicate never sends a predicate the API refuses", () => {
+    const window = { fromMs: Date.UTC(2026, 0, 1), toMs: Date.UTC(2026, 0, 2) };
+
+    test("timeRange on the extractor time columns", () => {
+        for (const column of ["log_time_ns", "publish_time_ns"]) {
+            expect(rangePredicate({ timeRef: { column }, axis: NS, ...window }).kind).toBe(
+                "timeRange"
+            );
+        }
+    });
+
+    test("between on any other integer column, the end one unit earlier", () => {
+        const p = rangePredicate({
+            timeRef: { column: "stamp_ms" },
+            axis: { kind: "integer", unit: "ms" },
+            ...window,
+        }) as { kind: string; literals: bigint[] };
+        expect(p.kind).toBe("between");
+        expect(p.literals).toEqual([
+            BigInt(Date.UTC(2026, 0, 1)),
+            BigInt(Date.UTC(2026, 0, 2) - 1),
+        ]);
+    });
+
+    test("timeRange with timestamp literals on a timestamp column", () => {
+        expect(rangePredicate({ timeRef: { column: "ts" }, axis: STAMP, ...window })).toMatchObject(
+            {
+                kind: "timeRange",
+                from: { kind: "timestamp" },
+            }
+        );
     });
 });
