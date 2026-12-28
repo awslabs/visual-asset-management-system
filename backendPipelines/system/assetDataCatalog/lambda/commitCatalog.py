@@ -58,6 +58,7 @@ import guardedCommit
 import itemValidation
 import manifestHelper
 import mapResults
+import tableTimeSpan
 from catalogConstants import (CAUSE_NESTED_IN_CATALOG, ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
                               ERROR_CATALOG_RUN_FAILED, ERROR_GLUE_CATALOG_ACCESS_DENIED, ERROR_SCHEMA_INCOMPATIBLE, ITEM_STATUS_FAILED,
                               ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
@@ -111,6 +112,8 @@ CAUSE_STEP = "The commit failed at the {step} step."
 # this many replays are allowed before the run is taken back. The CDK retrier's ``maxAttempts``
 # equals it, so the last replay is the one that undoes instead of raising.
 REPLAY_MAX_RETRIES = 2
+
+
 
 
 class CommitReplayPending(Exception):
@@ -592,6 +595,7 @@ class _Commit:
         column_changes = (self.state.get("schema") or {}).get("columnChanges") or {}
         deregistered = {entry["table"] for entry in tables_to_deregister}
         by_table_rows = self._rows_by_table(kept)
+        spans = tableTimeSpan.spans_by_table(kept)
         planned = {entry["table"] for entry in plan.tables}
         for entry in plan.tables:
             name, decl = entry["table"], decls.get(entry["table"])
@@ -606,7 +610,8 @@ class _Commit:
                 table_updates[name] = {"location": relative, "input": (committed or {}).get("glueTableInput"),
                                        "partCount": int(entry.get("existingParts") or 0) + len(entry["writes"]),
                                        "columnsHash": (committed or {}).get("columnsHash") or
-                                       _columns_hash(decl), "append": True, "rows": row_count}
+                                       _columns_hash(decl), "append": True, "rows": row_count,
+                                       "timeSpan": tableTimeSpan.appended_span(committed, spans, name)}
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_UPDATED, row_count))
                 continue
             try:
@@ -625,7 +630,9 @@ class _Commit:
             table_updates[name] = {"location": relative, "input": table_input, "append": entry["path"] == "append",
                                    "partCount": (int(entry.get("existingParts") or 0) + len(entry["writes"])
                                                  if entry["path"] == "append" else len(entry["writes"])),
-                                   "columnsHash": _columns_hash(decl), "rows": row_count}
+                                   "columnsHash": _columns_hash(decl), "rows": row_count,
+                                   "timeSpan": (tableTimeSpan.appended_span(committed, spans, name)
+                                                if entry["path"] == "append" else spans.get(name))}
             entries.append(self._entry(name, decl, guardedCommit.ACTION_UPDATED, row_count))
         # inPlace and catalog tables hold no part of this run: they are registered when new or changed.
         for name, decl in decls.items():
@@ -822,6 +829,9 @@ class _Commit:
                 row = {"recordKey": f"TABLE#{name}", "glueTableName": glueRegistration.glue_table_name(
                     self.asset_key, name), "source": decl_source, "location": update["location"],
                     "columnsHash": update["columnsHash"], "partCount": update["partCount"]}
+                span = update.get("timeSpan")
+                if span is not None:
+                    row.update({"timeColumn": span[0], "timeFirstNs": span[1], "timeLastNs": span[2]})
                 if update.get("input"):
                     row["glueTableInput"] = update["input"]
                 if superseded:
