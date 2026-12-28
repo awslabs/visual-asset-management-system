@@ -1395,7 +1395,7 @@ def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     if scope_result.scope is None:
         compiled = _empty_union_compiled(request)
         extra = {"assetNameColumn": True, "union": True} if request.mode == "rows" else {"union": True}
-        response = {"assetsIncluded": 0, "assetsExcluded": {}}
+        response = {"assetsIncluded": 0, "assetsReadable": 0, "assetsExcluded": {}}
         return _empty_query(claims_and_roles, database_id, request, compiled, scope_result,
                             _dedupe(warnings + list(scope_result.warnings)), audit, record_extra=extra,
                             response_extra=response)
@@ -1417,7 +1417,7 @@ def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
                       logical_name=request.table, schema_of=_union_schema_of(request.table))
     deadline.check()
     extra = {"assetNameColumn": True, "union": True} if request.mode == "rows" else {"union": True}
-    counts = {"assetsIncluded": plan.included, "assetsExcluded": {key: int(value) for key, value in
+    counts = {"assetsIncluded": plan.included, "assetsReadable": plan.readable, "assetsExcluded": {key: int(value) for key, value in
                                                                   plan.excluded.items() if value}}
     if plan.table is None:
         # No readable asset holds a table of this name that the union can read: indistinguishable from an unknown

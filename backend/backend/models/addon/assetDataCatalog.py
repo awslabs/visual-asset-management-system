@@ -1229,6 +1229,8 @@ class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):
     # A database query over a logical table only: how many readable assets the statement includes and how many it
     # leaves out by reason (counts, never identities). Absent for every other query.
     assetsIncluded: Optional[StrictInt] = None
+    # The readable assets that hold a table of the name; assetsIncluded of assetsReadable are read.
+    assetsReadable: Optional[StrictInt] = None
     assetsExcluded: Optional[Dict[StrictStr, StrictInt]] = None
 
 
