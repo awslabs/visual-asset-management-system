@@ -65,7 +65,7 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 kiwisolver==1.5.1
 lazy-loader==0.6
-litellm==1.100.0
+litellm==1.101.3
 litellm-proxy-extras==0.4.91
 llvmlite==0.50.0
 manifold3d==3.5.5
