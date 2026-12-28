@@ -25,10 +25,8 @@ VAMS supports the **Cosmos 3** omnimodal Mixture-of-Transformers architecture wi
 A run writes back every artifact it produced, so more than one object can appear under the execution's
 output file path. The **primary** artifact -- the most recently written, then the largest, then the
 first by path -- carries the asset-facing name (`cosmos3-{variant}-{timestamp}` for the text modes,
-`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one a
-`.previewFile.gif` thumbnail is generated from and keyed to. The thumbnail is opt-in: the container
-writes it only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true` (see
-[Template Configuration Keys](#template-configuration-keys)), so a default run writes none. Additional artifacts are written flat
+`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one the
+`.previewFile.gif` thumbnail is generated from and keyed to. Additional artifacts are written flat
 beside the primary, with their path inside the container's output directory folded into the file name
 rather than reproduced as a folder, because the workflow's own output path extension is what separates
 one run's files from another's. Control-signal transfer is where this is most visible: when the
@@ -177,9 +175,9 @@ graph LR
 
 2. **Media Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and, in the input-file modes, the input image or video, and generates an image or video using NVIDIA's Cosmos 3 omnimodal model. Every artifact the run leaves in the container's output directory is written to the auxiliary Amazon S3 bucket, the primary one under the asset-facing name and the rest flat beside it.
 
-3. **Thumbnail Generation (opt-in)** -- When the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`, the container extracts frames from a video primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name. `GENERATE_PREVIEW_GIF` is unset by default, so a default run writes no thumbnail.
+3. **Thumbnail Generation** -- For video outputs, the container extracts frames from the primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name.
 
-4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact, and the thumbnail when one was written, to the asset bucket at the correct file path.
+4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact and the thumbnail to the asset bucket at the correct file path.
 
 ## Prerequisites
 

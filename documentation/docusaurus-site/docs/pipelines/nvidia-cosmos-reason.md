@@ -19,8 +19,8 @@ VAMS supports the **Cosmos-Reason2** model family with 2B and 8B parameter varia
 | Property                    | Value                                                                      |
 | --------------------------- | -------------------------------------------------------------------------- |
 | **Model Family**            | Cosmos-Reason2 (Vision Language Model)                                     |
-| **Pipeline ID (2B)**        | `nvidia-cosmos-reason2-2b`                                                 |
-| **Pipeline ID (8B)**        | `nvidia-cosmos-reason2-8b`                                                 |
+| **Pipeline ID (2B)**        | `cosmos-reason2-2b`                                                        |
+| **Pipeline ID (8B)**        | `cosmos-reason2-8b`                                                        |
 | **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsReason.reason2B.enabled`              |
 | **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsReason.reason8B.enabled`              |
 | **Execution type**          | Lambda (asynchronous with callback)                                        |
