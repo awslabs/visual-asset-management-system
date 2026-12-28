@@ -7,7 +7,7 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
-import { DATA_CATALOG_API_ROUTES } from "./constants";
+import { ASSET_QUERY_DENIED_MESSAGE, DATA_CATALOG_API_ROUTES } from "./constants";
 import { toRequestBody } from "./dslTypes";
 import QueryBuilder, { issueLocation } from "./QueryBuilder";
 import type { DataCatalogQueryRequest } from "./dslTypes";
@@ -110,6 +110,32 @@ beforeEach(() => {
     allow();
 });
 
+describe("table select and Run reason (accessibility)", () => {
+    test("the table select filters its options and is labelled", () => {
+        const many = Array.from({ length: 30 }, (_, n) => ({
+            ...tables[0],
+            table: `topic_${String(n).padStart(2, "0")}`,
+        }));
+        const { wrapper } = setup({ tables: many, table: "topic_00" });
+        const select = wrapper.findAllSelects()[0];
+        select.openDropdown();
+        expect(select.findFilteringInput()).toBeTruthy();
+        const ids =
+            select.findTrigger().getElement().getAttribute("aria-labelledby")?.split(" ") ?? [];
+        expect(ids.map((id) => document.getElementById(id)?.textContent)).toContain("Table");
+    });
+
+    test("a greyed Run names its reason through aria-describedby", () => {
+        allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.assetQueries });
+        const { wrapper } = setup();
+        pickColumns(wrapper, "ts");
+        const describedBy = run().getAttribute("aria-describedby") ?? "";
+        expect(describedBy).not.toBe("");
+        const reason = document.getElementById(describedBy.split(" ")[0]);
+        expect(reason?.textContent).toBe(ASSET_QUERY_DENIED_MESSAGE);
+    });
+});
+
 describe("logical tables at database scope", () => {
     test("the table field says how many readable assets hold the table", () => {
         const { container } = setup({
@@ -117,6 +143,21 @@ describe("logical tables at database scope", () => {
             tables: [{ ...tables[0], assetCount: 4 }],
         });
         expect(container.textContent).toContain("4 assets you may read hold this table.");
+    });
+
+    test("the database table select names each logical table with its holder count", () => {
+        const { wrapper } = setup({
+            scope: databaseScope,
+            tables: [{ ...tables[0], assetCount: 42, assetCountTruncated: true }],
+        });
+        const select = wrapper.findAllSelects()[0];
+        select.openDropdown();
+        const labels = select
+            .findDropdown()
+            .findOptions()
+            .map((o) => o.getElement().textContent);
+        expect(labels).toContain("telemetry (at least 42 assets)");
+        expect(labels).toContain("file_index");
     });
 
     test("an asset scope shows no holding sentence", () => {

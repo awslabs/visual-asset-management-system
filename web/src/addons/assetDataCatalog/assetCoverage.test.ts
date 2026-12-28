@@ -9,6 +9,7 @@ import {
     holdingSentence,
     holdingTotal,
     readAssetsExcluded,
+    tableOptionLabel,
 } from "./assetCoverage";
 
 describe("assetCoverage", () => {
@@ -37,6 +38,7 @@ describe("assetCoverage", () => {
             outOfTimeRange: 0,
             unsupportedSource: 0,
             truncated: 0,
+            tableNotRegistered: 0,
         });
     });
 
@@ -46,7 +48,8 @@ describe("assetCoverage", () => {
             []
         );
         const text = excludedSentences({ schemaMismatch: 1, outOfTimeRange: 12, noSuchTable: 2 });
-        expect(text).toHaveLength(3);
+        // noSuchTable (an older API's count of assets that never held the table) is never said.
+        expect(text).toHaveLength(2);
         expect(text[0]).toMatch(/^1 asset left out because a column type differs/);
         expect(text[1]).toMatch(/^12 assets left out because no file overlaps/);
     });
@@ -70,5 +73,40 @@ describe("assetCoverage", () => {
         expect(holdingSentence(undefined)).toBeUndefined();
         expect(holdingSentence(1)).toBe("1 asset you may read holds this table.");
         expect(holdingSentence(7)).toBe("7 assets you may read hold this table.");
+    });
+});
+
+describe("noSuchTable is the normal case, not a loss", () => {
+    test("3 of 10,000 assets hold the table: nothing is said about the other 9,997", () => {
+        expect(excludedSentences({ noSuchTable: 9997 })).toEqual([]);
+        expect(excludedSentences({ noSuchTable: 9997, schemaMismatch: 1 }).join(" ")).not.toMatch(
+            /not there any more|9,997/
+        );
+    });
+
+    test("M leaves noSuchTable out", () => {
+        expect(holdingTotal(3, { noSuchTable: 9997 }, undefined, undefined)).toBe(3);
+        expect(
+            holdingTotal(3, { noSuchTable: 9997, outOfTimeRange: 2 }, undefined, undefined)
+        ).toBe(5);
+    });
+});
+
+describe("the Q1 contract of the database schema route", () => {
+    test("tableNotRegistered is said and counted; it replaces noSuchTable", () => {
+        expect(excludedSentences({ tableNotRegistered: 2 })).toEqual([
+            "2 assets left out because the table is not there any more.",
+        ]);
+        expect(readAssetsExcluded({ tableNotRegistered: 2 })!.tableNotRegistered).toBe(2);
+        expect(holdingTotal(5, { tableNotRegistered: 2 }, undefined, undefined)).toBe(7);
+    });
+
+    test("the select label and the field hint say the count, at least when the API cut it", () => {
+        expect(tableOptionLabel("imu", 42)).toBe("imu (42 assets)");
+        expect(tableOptionLabel("imu", 1)).toBe("imu (1 asset)");
+        expect(tableOptionLabel("imu", 42, true)).toBe("imu (at least 42 assets)");
+        expect(tableOptionLabel("file_index", undefined)).toBe("file_index");
+        expect(holdingSentence(1, true)).toBe("At least 1 asset you may read hold this table.");
+        expect(holdingSentence(3, true)).toBe("At least 3 assets you may read hold this table.");
     });
 });

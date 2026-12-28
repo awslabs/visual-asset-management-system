@@ -39,11 +39,12 @@ import { useIncludedAssets } from "../useIncludedAssets";
 import {
     DATABASE_PAGE_TITLE,
     DATABASE_NOT_ALLOWED_MESSAGE,
-    DATABASE_QUERY_SCOPE_TEXT,
+    databaseQueryScopeText,
     DATABASE_QUERY_DENIED_MESSAGE,
     DATA_CATALOG_API_ROUTES,
     DATA_CATALOG_CAPABILITY_ID,
 } from "../constants";
+import { LOGICAL_TABLES_TRUNCATED_TEXT } from "../assetCoverage";
 import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
 import { fetchDatabase } from "../../../services/APIService";
 
@@ -58,6 +59,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
     const [tables, setTables] = useState<DataCatalogSchemaTable[] | null>(null);
     const [catalogedAssetCount, setCatalogedAssetCount] = useState<number | null>(null);
     const [catalogedAssetCountTruncated, setTruncated] = useState(false);
+    const [tablesTruncated, setTablesTruncated] = useState(false);
     const [picked, setPicked] = useState<DatabaseView | null>(null);
     const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
     const panelOpened = useRef(false);
@@ -95,6 +97,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
             setTables(body.tables);
             setCatalogedAssetCount(body.catalogedAssetCount);
             setTruncated(body.catalogedAssetCountTruncated === true);
+            setTablesTruncated(body.logicalTablesTruncated === true);
         } else {
             setFailure(body);
         }
@@ -330,7 +333,17 @@ const DatabaseDataCatalogPage: React.FC = () => {
                                                     color="text-body-secondary"
                                                     data-testid="data-catalog-query-scope"
                                                 >
-                                                    {DATABASE_QUERY_SCOPE_TEXT}
+                                                    {databaseQueryScopeText(
+                                                        tables.some((t) => t.table !== "file_index")
+                                                    )}
+                                                </Box>
+                                            )}
+                                            {tablesTruncated && view !== "overview" && (
+                                                <Box
+                                                    color="text-body-secondary"
+                                                    data-testid="data-catalog-tables-truncated"
+                                                >
+                                                    {LOGICAL_TABLES_TRUNCATED_TEXT}
                                                 </Box>
                                             )}
                                             <DataCatalogPanel
