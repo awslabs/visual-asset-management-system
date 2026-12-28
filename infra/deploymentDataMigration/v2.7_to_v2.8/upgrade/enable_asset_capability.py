@@ -20,7 +20,13 @@ It works through the VAMS API with ``vamscli`` and never writes DynamoDB directl
 
 Safe by default:
 
-- dry run unless ``--execute`` is given; the dry run lists every change and writes nothing;
+- dry run unless ``--execute`` is given; the dry run lists every change and writes nothing. It also checks what
+  the asset read shows about eligibility (an asset with no stored folder location is listed as not eligible and
+  left out, in a dry run and in a real run). The bucket Region, bucket versioning and the capability's own
+  location checks are decided by the API when the update is made, so a dry run cannot prove them: an asset it
+  lists can still be refused (and counted as failed) on ``--execute``;
+- reads are paced as well as writes: ``--max-reads-per-minute`` (default 120) spaces the asset list pages and
+  asset reads, so a dry run over a large database does not flood the API;
 - idempotent: an asset that already holds the capability is skipped, and each asset's current list is
   read just before its update, so the capabilities it already holds are kept;
 - archived assets are skipped (the asset list leaves them out);
@@ -47,6 +53,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 VAMSCLI = ["vamscli"]
 PAGE_SIZE = 100
 DEFAULT_MAX_PER_MINUTE = 30
+DEFAULT_MAX_READS_PER_MINUTE = 120
 
 
 class ListingError(RuntimeError):
@@ -83,10 +90,13 @@ def get_database(cli: Callable, database_id: str, profile: Optional[str]) -> dic
     return _message(body)
 
 
-def list_asset_ids(cli: Callable, database_id: str, profile: Optional[str]) -> List[str]:
+def list_asset_ids(cli: Callable, database_id: str, profile: Optional[str],
+                   read_pacer: Optional["Pacer"] = None) -> List[str]:
     """Every live (not archived) asset id of the database, in API order."""
     ids, token = [], None
     while True:
+        if read_pacer:
+            read_pacer.wait()
         args = ["assets", "list", "-d", database_id, "--page-size", str(PAGE_SIZE)]
         if token:
             args += ["--starting-token", token]
@@ -101,13 +111,22 @@ def list_asset_ids(cli: Callable, database_id: str, profile: Optional[str]) -> L
             return ids
 
 
-def get_asset_capabilities(cli: Callable, database_id: str, asset_id: str,
-                           profile: Optional[str]) -> Optional[List[str]]:
-    """The asset's current capability list, or None when it cannot be read."""
+def get_asset(cli: Callable, database_id: str, asset_id: str, profile: Optional[str]) -> Optional[dict]:
+    """The asset record, or None when it cannot be read."""
     rc, body = cli(["assets", "get", asset_id, "-d", database_id], profile)
     if rc != 0:
         return None
-    return list(_message(body).get("assetCapabilities") or [])
+    return _message(body)
+
+
+def not_eligible_reason(asset: dict) -> Optional[str]:
+    """Why the asset can be told from its own record to fail the API's eligibility check, or None. Only a
+    missing stored folder location is visible here; the bucket Region, bucket versioning and a capability's
+    own location check are decided by the API on the update."""
+    location = asset.get("assetLocation")
+    if not isinstance(location, dict) or not location.get("Key"):
+        return "the asset has no stored folder location"
+    return None
 
 
 def plan_asset(current: List[str], capability: str) -> Optional[List[str]]:
@@ -133,8 +152,9 @@ class Pacer:
         self.last = now
 
 
-def process_database(cli: Callable, database_id: str, args, pacer: Pacer, out=print) -> Dict[str, int]:
-    counts = {"changed": 0, "skipped": 0, "failed": 0}
+def process_database(cli: Callable, database_id: str, args, pacer: Pacer, out=print,
+                     read_pacer: Optional[Pacer] = None) -> Dict[str, int]:
+    counts = {"changed": 0, "skipped": 0, "not_eligible": 0, "failed": 0}
     database = get_database(cli, database_id, args.profile)
     allowed = list(database.get("allowedAssetCapabilities") or [])
     if args.capability not in allowed:
@@ -157,15 +177,23 @@ def process_database(cli: Callable, database_id: str, args, pacer: Pacer, out=pr
                 return counts
             out(f"{database_id}: allowed '{args.capability}'")
 
-    for asset_id in list_asset_ids(cli, database_id, args.profile):
-        current = get_asset_capabilities(cli, database_id, asset_id, args.profile)
-        if current is None:
+    for asset_id in list_asset_ids(cli, database_id, args.profile, read_pacer):
+        if read_pacer:
+            read_pacer.wait()
+        asset = get_asset(cli, database_id, asset_id, args.profile)
+        if asset is None:
             out(f"  FAILED {database_id}/{asset_id}: the asset could not be read")
             counts["failed"] += 1
             continue
+        current = list(asset.get("assetCapabilities") or [])
         target = plan_asset(current, args.capability)
         if target is None:
             counts["skipped"] += 1
+            continue
+        reason = not_eligible_reason(asset)
+        if reason:
+            out(f"  not eligible {database_id}/{asset_id}: {reason}; left out")
+            counts["not_eligible"] += 1
             continue
         if not args.execute:
             out(f"  would set {database_id}/{asset_id}: {target}")
@@ -194,28 +222,35 @@ def parse_args(argv=None):
                         help="add the capability to a database's allowed list when it is missing (off by default)")
     parser.add_argument("--max-per-minute", type=int, default=DEFAULT_MAX_PER_MINUTE,
                         help=f"asset updates per minute (default {DEFAULT_MAX_PER_MINUTE})")
+    parser.add_argument("--max-reads-per-minute", type=int, default=DEFAULT_MAX_READS_PER_MINUTE,
+                        help=f"asset list and asset reads per minute (default {DEFAULT_MAX_READS_PER_MINUTE})")
     parser.add_argument("--profile", default=None, help="vamscli profile")
     parser.add_argument("--execute", action="store_true", help="write; without it nothing is changed")
     args = parser.parse_args(argv)
     if args.max_per_minute < 1:
         parser.error("--max-per-minute must be at least 1")
+    if args.max_reads_per_minute < 1:
+        parser.error("--max-reads-per-minute must be at least 1")
     return args
 
 
-def main(argv=None, cli: Callable = run_cli, pacer: Optional[Pacer] = None, out=print) -> int:
+def main(argv=None, cli: Callable = run_cli, pacer: Optional[Pacer] = None, out=print,
+         read_pacer: Optional[Pacer] = None) -> int:
     args = parse_args(argv)
     pacer = pacer or Pacer(args.max_per_minute)
+    read_pacer = read_pacer or Pacer(args.max_reads_per_minute)
     out(f"Capability '{args.capability}'" + ("" if args.execute else " (dry run: nothing is written)"))
-    totals = {"changed": 0, "skipped": 0, "failed": 0}
+    totals = {"changed": 0, "skipped": 0, "not_eligible": 0, "failed": 0}
     try:
         for database_id in args.database_ids:
-            for key, value in process_database(cli, database_id, args, pacer, out).items():
+            for key, value in process_database(cli, database_id, args, pacer, out, read_pacer).items():
                 totals[key] += value
     except ListingError as err:
         out(f"Stopped: {err}")
         return 2
     verb = "changed" if args.execute else "to change"
-    out(f"{totals['changed']} {verb}, {totals['skipped']} skipped, {totals['failed']} failed")
+    out(f"{totals['changed']} {verb}, {totals['skipped']} skipped, "
+        f"{totals['not_eligible']} not eligible, {totals['failed']} failed")
     return 1 if totals["failed"] else 0
 
 
