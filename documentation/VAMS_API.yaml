@@ -8591,7 +8591,9 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         still sent a stop request to a sub-process of a pipeline that did not finish on
                         its own (the remedy for a sub-process registered after an earlier abort), the
                         message continues "The sub-processes of its pipelines that did not finish on
-                        their own were sent a stop request." A single abort carries a warnings array when a registered
+                        their own were sent a stop request." A single abort also carries aborted (true when this call stopped
+                        the execution or removed it from the queue, false when it was not running) and, when false, status
+                        (the status it kept). A single abort carries a warnings array when a registered
                         sub-process could not be stopped; the sub-process is then left running and the
                         warning names it by its registered id or the final segment of its registered ARN, never the
                         ARN. It additionally carries a notAbortable array when a registered sub-process is
@@ -8603,8 +8605,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         Functions still reports it running, or could not be asked); the execution then
                         keeps its concurrency locks until it ends, and repeating the abort retries the
                         stop. A group abort carries the group id, a result for each member this call
-                        aborted (or failed to), abortedThisCall, alreadyTerminalCount (members already
-                        finished, counted but not listed, so a repeated call answers in bounded size),
+                        aborted (or failed to, with status error and the member's reason in message), abortedThisCall (only members this call stopped), alreadyTerminalCount (members already
+                        finished, or found not running when the call reached them, counted but not listed, so a repeated call answers in bounded size),
                         skippedInaccessibleCount when active members were withheld for access, and
                         moreRemaining with remainingCount when active members remain beyond the request's
                         cap of 200 or its time budget of about 18 seconds — re-invoke to continue. If a member's sub-process abort is

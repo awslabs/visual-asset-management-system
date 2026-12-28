@@ -2251,7 +2251,7 @@ def abort_execution(event, execution_id):
         outcome = _remove_queued_run(execution_id, main_item)
         if outcome == QUEUED_ABORT_REQUESTED:
             logger.info(f"Abort of execution {execution_id} recorded while it was being started")
-            return success(body={'message': EXECUTION_ABORTED_MESSAGE})
+            return success(body={'message': EXECUTION_ABORTED_MESSAGE, 'aborted': True})
         if outcome == QUEUED_ABORT_STARTED:
             # It started before the abort could take it out of the queue: abort the running execution.
             main_item = get_execution_main_row(execution_id) or main_item
@@ -2438,6 +2438,9 @@ def abort_execution(event, execution_id):
             completed_at=main_item['executionStopDate'],
             execution_group_id=main_item.get('executionGroupId', ''))
 
+    # `stopped` says whether this call ended the run (or removed it from the queue); a group abort reads it
+    # instead of the message text, so a run that finished on its own is never reported as aborted.
+    stopped = True
     if aborted_here:
         message = EXECUTION_ABORTED_MESSAGE
         logger.info(f"Aborted execution {execution_id}")
@@ -2457,6 +2460,8 @@ def abort_execution(event, execution_id):
             message = EXECUTION_ABORTED_MESSAGE
             logger.info(f"Aborted execution {execution_id}; another writer recorded ABORTED first")
         else:
+            stopped = False
+            not_running_status = final_status
             message = EXECUTION_NOT_RUNNING_ABORT_MESSAGE.format(status=final_status)
             if stop_requests:
                 message += EXECUTION_NOT_RUNNING_RESWEPT_SUFFIX
@@ -2470,7 +2475,9 @@ def abort_execution(event, execution_id):
     })
     # Include a "warnings" list only when a best-effort sub-process abort failed, and a "notAbortable"
     # list only when a registered sub-process is of a type VAMS cannot stop.
-    body = {'message': message}
+    body = {'message': message, 'aborted': stopped}
+    if not stopped:
+        body['status'] = not_running_status
     if warnings:
         body['warnings'] = warnings
     if not_abortable_subs:
@@ -7068,6 +7075,7 @@ def abort_group(event, group_id):
     not_abortable = []
     skipped_inaccessible = 0
     aborted_this_pass = 0
+    attempted = 0  # members an abort was tried on; the per-request cap counts these, not only the aborted
     more_remaining = False
     for index, main_item in enumerate(executions):
         execution_id = main_item.get("workflowExecutionId", "")
@@ -7087,7 +7095,7 @@ def abort_group(event, group_id):
         # Bound the number of (expensive, multi-round-trip) aborts per request. Once the cap is hit,
         # stop and signal moreRemaining so the caller re-invokes to continue — rather than risk a
         # 15-min Lambda timeout mid-group with no way to resume.
-        if (aborted_this_pass >= MAX_GROUP_ABORT_PER_REQUEST
+        if (attempted >= MAX_GROUP_ABORT_PER_REQUEST
                 or time.monotonic() - started_at >= GROUP_ABORT_TIME_BUDGET_SECONDS):
             more_remaining = True
             # Active members this call did not reach, counted as the query returned them (access not
@@ -7095,14 +7103,31 @@ def abort_group(event, group_id):
             remaining = len(executions) - index
             break
         resp = abort_execution(event, execution_id)
+        attempted += 1
+        member_body = {}
+        if resp.get("body"):
+            try:
+                member_body = json.loads(resp["body"])
+            except (TypeError, ValueError):
+                member_body = {}
+        if resp.get("statusCode") != 200:
+            # The member's abort failed: say so, with the reason it gave.
+            entry = {"executionId": execution_id, "status": "error"}
+            reason = member_body.get("message") if isinstance(member_body, dict) else None
+            if isinstance(reason, str) and reason:
+                entry["message"] = reason
+            results.append(entry)
+            continue
+        warnings.extend(f"{execution_id}: {warning}" for warning in member_body.get("warnings", []))
+        not_abortable.extend({"executionId": execution_id, **entry}
+                             for entry in member_body.get("notAbortable", []) if isinstance(entry, dict))
+        if member_body.get("aborted") is False:
+            # Not running when the abort reached it (finished on its own, or promoted and finished): nothing
+            # was aborted, so it is counted with the finished members and not listed.
+            already_terminal += 1
+            continue
         aborted_this_pass += 1
-        if resp.get("statusCode") == 200 and resp.get("body"):
-            member_body = json.loads(resp["body"])
-            warnings.extend(f"{execution_id}: {warning}" for warning in member_body.get("warnings", []))
-            not_abortable.extend({"executionId": execution_id, **entry}
-                                 for entry in member_body.get("notAbortable", []) if isinstance(entry, dict))
-        results.append({"executionId": execution_id,
-                        "status": "aborted" if resp.get("statusCode") == 200 else "error"})
+        results.append({"executionId": execution_id, "status": "aborted"})
     # `results` lists only the members this call acted on (aborted or error), so a repeated call answers
     # in bounded size; the counts say how the rest of the group stands.
     message = {"groupId": group_id, "results": results, "abortedThisCall": aborted_this_pass,
