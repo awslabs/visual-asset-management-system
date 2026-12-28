@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """What a GR00T N1.7 run may name: its embodiment tags and its built-in modality configurations.
 
-Twin of ``N1_7_EMBODIMENT_TAGS`` and ``N1_7_MODALITY_CONFIGS`` in ../lambda/vamsExecuteGr00tFinetunePipeline.py, which
-refuses a run that names anything else before an AWS Batch job is queued. The lambda cannot import this file (the
-image carries only what its Dockerfile COPYs, and the lambda bundle is another directory), so the two copies are kept
-equal by ``backendPipelines/tests/test_gr00t_n1_7_profile_twins.py``, and the image build holds this copy to the
-pinned Isaac-GR00T clone with ``check_against_clone``.
+The launch lambda refuses a run that names anything else before an AWS Batch job is queued. It cannot import this
+file (the image carries only what its Dockerfile COPYs, and the lambda bundle is another directory), so it carries a
+byte-identical copy, ../lambda/n1_7_profile.py, held so by ``backendPipelines/tests/test_gr00t_n1_7_profile_twins.py``.
+The image build holds this copy to the pinned Isaac-GR00T clone with ``check_against_clone``.
 """
 
 import sys

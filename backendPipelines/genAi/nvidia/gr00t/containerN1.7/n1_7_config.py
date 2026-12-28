@@ -5,9 +5,10 @@
 The merged configuration (the asset's gr00t_config.json over the template's configuration body over GROOT_* asset
 metadata over DEFAULTS, see __main__.resolve_config) is untrusted: anyone who can edit the asset sets it. Every
 value that becomes an argument of upstream's launch_finetune.py or open_loop_eval.py is parsed and bounded here,
-and the arguments are passed as a list, never through a shell. The launch lambda applies the same refusals
-(embodiment tag, modality configuration, LoRA, GPU count) before an AWS Batch job is queued; this module is the
-check at the point of use, because the asset's gr00t_config.json is read only here.
+and the arguments are passed as a list, never through a shell. The launch lambda carries a byte-identical copy of
+this file (../lambda/n1_7_config.py, held so by backendPipelines/tests/test_gr00t_n1_7_profile_twins.py) and holds
+the values it can see to the same forms with check_values before an AWS Batch job is queued; normalize is the check
+at the point of use, because the asset's gr00t_config.json is read only here.
 
 The values that reach an argument, and where each is held to the contract:
 
@@ -271,6 +272,30 @@ def resolve_modality_config(name, embodiment_tag, required=True):
             f"modalityConfig '{text.lower()}' describes a new_embodiment robot; leave modalityConfig empty to "
             f"fine-tune embodimentTag {embodiment_tag}, whose configuration upstream registers.")
     return f"{GROOT_REPO_DIR}/{relative}"
+
+
+def check_values(config, mode):
+    """Hold each value present in ``config`` to its accepted form; raises ConfigurationError naming the field.
+
+    The whole-number, decimal and true/false fields, ``evalModalityKeys`` and, for a fine-tune, the GR00T release a
+    ``baseModelPath`` repository names. No default is applied and no rule that joins two fields (a tag and its
+    modality configuration), because the asset's gr00t_config.json can still set or change either. The launch
+    lambda calls it on the template configuration and the GROOT_* asset metadata before an AWS Batch job is queued;
+    normalize applies every rule to the merged configuration in the container. A local ``baseModelPath`` is read by
+    the container only, so it is not checked here."""
+    for name in INT_FIELDS:
+        if not _blank(config.get(name)):
+            _parse_int(name, config[name])
+    for name in FLOAT_FIELDS:
+        if not _blank(config.get(name)):
+            _parse_float(name, config[name])
+    for name in BOOL_FIELDS:
+        if not _blank(config.get(name)):
+            _parse_bool(name, config[name])
+    parse_eval_modality_keys(config.get("evalModalityKeys"))
+    base_model = config.get("baseModelPath")
+    if mode == "finetune" and not _blank(base_model) and not str(base_model).strip().startswith("/"):
+        check_n1_7_base_model(base_model)
 
 
 def normalize(config, logger, require_modality=True):

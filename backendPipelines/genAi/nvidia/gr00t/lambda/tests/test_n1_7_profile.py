@@ -1,12 +1,12 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The vamsExecute function launched for GR00T N1.7 (``GR00T_MODEL_VERSION=N1.7``).
+"""The vamsExecute function of the GR00T N1.7 pipeline, the only GR00T pipeline since v2.8.0.
 
-The CDK construct sets the variable on the function of the GR00T N1.7 pipeline, the only GR00T pipeline since
-v2.8.0. With it set, the N1.7 fields are read from asset metadata and the input configuration, and what the N1.7
-image cannot run (an N1.5 or unknown embodiment tag, a modality configuration VAMS does not ship, LoRA) is refused
-through the task token before the GPU job is queued. Without it the function keeps the N1.5 rules it had before.
+The N1.7 fields are read from asset metadata and the input configuration, and what the N1.7 image cannot run (an
+embodiment tag N1.7 does not register, a modality configuration VAMS does not ship, LoRA) is refused through the task
+token before the GPU job is queued. A field N1.7 has no counterpart for still reaches the container, which drops it
+with a log line.
 """
 
 import pytest
@@ -17,22 +17,8 @@ import vamsExecuteGr00tFinetunePipeline as lam
 
 @pytest.fixture
 def n1_7(monkeypatch):
-    monkeypatch.setenv(lam.MODEL_VERSION_ENV, lam.MODEL_VERSION_N1_7)
-
-
-@pytest.mark.unit
-class TestModelVersion:
-    def test_unset_is_n1_5(self, monkeypatch):
-        monkeypatch.delenv(lam.MODEL_VERSION_ENV, raising=False)
-        assert lam.model_version() == lam.MODEL_VERSION_N1_5
-
-    @pytest.mark.parametrize("value", ["", "n1.7", "N1.6", "junk"])
-    def test_anything_but_the_exact_value_is_n1_5(self, monkeypatch, value):
-        monkeypatch.setenv(lam.MODEL_VERSION_ENV, value)
-        assert lam.model_version() == lam.MODEL_VERSION_N1_5
-
-    def test_n1_7(self, n1_7):
-        assert lam.model_version() == lam.MODEL_VERSION_N1_7
+    # As the construct deploys the function (gr00tFinetuneFunctions.ts); the function itself does not read it.
+    monkeypatch.setenv("GR00T_MODEL_VERSION", "N1.7")
 
 
 @pytest.mark.unit
@@ -113,16 +99,3 @@ class TestTheN17RunIsRefusedBeforeLaunch(_Harness):
         assert merged["embodimentTag"] == "new_embodiment"
         # An N1.5 field still reaches the container, which drops it with a log line.
         assert merged["dataConfig"] == "so100_dualcam"
-
-
-@pytest.mark.unit
-class TestTheN15RunIsUnchanged(_Harness):
-    def test_n1_7_fields_are_not_read_without_the_variable(self, monkeypatch):
-        monkeypatch.delenv(lam.MODEL_VERSION_ENV, raising=False)
-        response, invoke, sfn = self.run(
-            asset_metadata={"GROOT_MODALITY_CONFIG": "so100"},
-            config={"mode": "finetune", "executionHorizon": 8, "embodimentTag": "gr1", "loraRank": "16"})
-        self.assert_launched(response, invoke, sfn)
-        merged = self.merged_config(invoke)
-        assert "modalityConfig" not in merged and "executionHorizon" not in merged
-        assert (merged["embodimentTag"], merged["loraRank"]) == ("gr1", "16")

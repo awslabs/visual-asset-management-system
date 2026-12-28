@@ -16,6 +16,8 @@ import json
 from typing import Optional
 from customLogging.logger import safeLogger
 import manifestHelper
+import n1_7_config
+import n1_7_profile
 from botocore.config import Config
 
 # Adaptive retry with client-side rate limiting, per backendPipelines/CLAUDE.md. A pipeline lambda
@@ -57,42 +59,9 @@ def allowed_base_model_owners():
     return tuple(owners)
 
 
-# Which GR00T model this deployment of the function launches: the job definition and image it hands the run to.
-# Set to N1.7 by the CDK construct (gr00tFinetuneFunctions.ts): GR00T N1.7 is the only model VAMS deploys since v2.8.0,
-# which removed the GR00T N1.5 pipeline. Unset selects the N1.5 rules the function had before; no deployed function
-# runs with it unset.
-MODEL_VERSION_ENV = "GR00T_MODEL_VERSION"
-MODEL_VERSION_N1_5 = "N1.5"
-MODEL_VERSION_N1_7 = "N1.7"
-
-# GR00T N1.7's embodiment tags (Isaac-GR00T gr00t.data.embodiment_tags.EmbodimentTag at the image's commit): member
-# name and value, either accepted case-insensitively as upstream's EmbodimentTag.resolve does. Twin of
-# ../containerN1.7/n1_7_profile.py (the image build checks that copy against the clone, and
-# backendPipelines/tests/test_gr00t_n1_7_profile_twins.py holds this one equal to it).
-N1_7_EMBODIMENT_TAGS = (
-    ("OXE_DROID_RELATIVE_EEF_RELATIVE_JOINT", "oxe_droid_relative_eef_relative_joint"),
-    ("XDOF", "xdof_relative_eef_relative_joint"),
-    ("XDOF_SUBTASK", "xdof_relative_eef_relative_joint_subtask"),
-    ("REAL_G1", "real_g1_relative_eef_relative_joints"),
-    ("REAL_R1_PRO_SHARPA", "real_r1_pro_sharpa_relative_eef"),
-    ("REAL_R1_PRO_SHARPA_HUMAN", "real_r1_pro_sharpa_relative_eef_human"),
-    ("REAL_R1_PRO_SHARPA_MAXINSIGHTS", "real_r1_pro_sharpa_relative_eef_maxinsights"),
-    ("REAL_R1_PRO_SHARPA_MECKA", "real_r1_pro_sharpa_relative_eef_mecka"),
-    ("UNITREE_G1", "unitree_g1_full_body_with_waist_height_nav_cmd"),
-    ("UNITREE_G1_SONIC", "unitree_g1_sonic"),
-    ("SIMPLER_ENV_GOOGLE", "simpler_env_google"),
-    ("SIMPLER_ENV_WIDOWX", "simpler_env_widowx"),
-    ("LIBERO_PANDA", "libero_sim"),
-    ("NEW_EMBODIMENT", "new_embodiment"),
-    ("ROBOCASA_GR1_TABLETOP", "robocasa_gr1_tabletop"),
-    ("ROBOCASA_PANDA_OMRON", "robocasa_panda_omron"),
-)
-# The built-in modality configurations an N1.7 run may name (modalityConfig); the image maps each to a file of its
-# own Isaac-GR00T clone. Twin of N1_7_MODALITY_CONFIGS' keys in ../containerN1.7/n1_7_profile.py.
-N1_7_MODALITY_CONFIG_NAMES = ("rebot_b601_dm", "so100", "so101_mask")
-
-# Asset metadata and input-configuration fields only the N1.7 run reads, added to the N1.5 sets below when the
-# function launches N1.7.
+# Asset metadata and input-configuration fields GR00T N1.7 reads besides the ones the sets below share with earlier
+# GR00T pipelines. A field N1.7 has no counterpart for (dataConfig, videoBackend, loraAlpha, loraDropout) is still
+# forwarded, and the container drops it with a log line, so an asset set up for the earlier pipeline runs.
 N1_7_METADATA_MAPPINGS = {
     "GROOT_MODALITY_CONFIG": "modalityConfig",
     "GROOT_STATE_DROPOUT_PROB": "stateDropoutProb",
@@ -110,49 +79,44 @@ N1_7_PARAM_FIELDS = (
 )
 
 
-def model_version():
-    """The GR00T model this function launches: N1.7 when the construct says so, otherwise N1.5."""
-    value = os.environ.get(MODEL_VERSION_ENV, "").strip()
-    return MODEL_VERSION_N1_7 if value == MODEL_VERSION_N1_7 else MODEL_VERSION_N1_5
-
-
-# The longest part of a refused value a refusal message repeats. The failure cause sent to Step Functions is cut at
-# 256 characters (the handler's except block), so the value must not push the guidance out of it.
-_SHOWN_VALUE_CHARS = 40
-
-
-def _shown(value):
-    text = str(value)
-    return text if len(text) <= _SHOWN_VALUE_CHARS else text[:_SHOWN_VALUE_CHARS] + "..."
-
-
 def validate_n1_7_config(groot_config):
     """Refuse, before an AWS Batch job is queued, the merged values an N1.7 run cannot use; normalize the embodiment
     tag to its value. The container repeats every check after it merges the asset's own gr00t_config.json.
 
-    Each message fits the 256-character failure cause the execution record shows. The accepted embodiment tags do
-    not, so that message names new_embodiment, the tag for a robot of one's own, and the full list goes to the log."""
+    Each message names the field, not the value, and fits the 256-character failure cause the execution record
+    shows. The accepted embodiment tags do not, so that message names new_embodiment, the tag for a robot of one's
+    own, and the full list goes to the log."""
     lora_rank = groot_config.get("loraRank")
     if lora_rank is not None and str(lora_rank).strip() not in ("", "0", "0.0"):
         raise Exception(
-            f"Gr00t loraRank '{_shown(lora_rank)}' is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set "
-            "loraRank to 0 or leave it empty.")
+            "Gr00t loraRank above 0 is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank to 0 or "
+            "leave it empty.")
     if "embodimentTag" in groot_config and str(groot_config["embodimentTag"] or "").strip():
         text = str(groot_config["embodimentTag"]).strip().lower()
-        tag = next((value for name, value in N1_7_EMBODIMENT_TAGS if text in (name.lower(), value)), None)
+        tag = n1_7_profile.resolve_embodiment_tag(text)
         if tag is None:
             logger.warning("Accepted GR00T N1.7 embodiment tags: "
-                           + ", ".join(value for _, value in N1_7_EMBODIMENT_TAGS))
+                           + ", ".join(n1_7_profile.accepted_embodiment_tags()))
             raise Exception(
-                f"Gr00t embodimentTag '{_shown(groot_config['embodimentTag'])}' is not a GR00T N1.7 embodiment "
-                "tag. Use new_embodiment with a modalityConfig for your own robot, or a tag GR00T N1.7 registers "
+                "Gr00t embodimentTag is not a GR00T N1.7 embodiment tag. Use new_embodiment with a modalityConfig for your own robot, or a tag GR00T N1.7 registers "
                 "(the GR00T fine-tuning pipeline documentation lists them).")
         groot_config["embodimentTag"] = tag
     modality = str(groot_config.get("modalityConfig") or "").strip()
-    if modality and modality.lower() != "none" and modality.lower() not in N1_7_MODALITY_CONFIG_NAMES:
-        raise Exception(
-            f"Gr00t modalityConfig '{_shown(modality)}' is not one of: {', '.join(N1_7_MODALITY_CONFIG_NAMES)}.")
+    names = sorted(n1_7_profile.N1_7_MODALITY_CONFIGS)
+    if modality and modality.lower() != "none" and modality.lower() not in names:
+        raise Exception(f"Gr00t modalityConfig is not one of: {', '.join(names)}.")
     return groot_config
+
+
+def check_n1_7_values(groot_config, mode):
+    """Refuse, before an AWS Batch job is queued, a merged value without the form GR00T N1.7 accepts: the whole-number,
+    decimal and true/false fields, evalModalityKeys and a fine-tune's base model release (n1_7_config.check_values, the
+    image's own rules). The values are forwarded as they are; the container checks the merged configuration again
+    once the asset's own gr00t_config.json is merged over them. The message names the field, not the value."""
+    try:
+        n1_7_config.check_values(groot_config, mode)
+    except n1_7_config.ConfigurationError as error:
+        raise Exception(f"Gr00t {error}") from None
 
 
 # The GPUs one job reserves: the Batch job definition's GPU resource requirement
@@ -433,7 +397,6 @@ def lambda_handler(event, context):
         # execute-time input configuration. The asset's own gr00t_config.json is applied last of
         # all by the container after download, so it stays the highest priority.
         groot_config = {}
-        version = model_version()
 
         # Extract from ASSET metadata -- applied FIRST so it is the fallback layer the input
         # configuration below can override.
@@ -464,8 +427,7 @@ def lambda_handler(event, context):
                     "GROOT_EMBODIMENT_TAG": "embodimentTag",
                     "GROOT_VIDEO_BACKEND": "videoBackend",
                 }
-                if version == MODEL_VERSION_N1_7:
-                    metadata_mappings.update(N1_7_METADATA_MAPPINGS)
+                metadata_mappings.update(N1_7_METADATA_MAPPINGS)
                 for metadata_key, config_key in metadata_mappings.items():
                     val = asset_metadata.get(metadata_key, "")
                     if val:
@@ -512,8 +474,7 @@ def lambda_handler(event, context):
                     # can host a training template and an evaluation template.
                     "mode": "mode",
                 }
-                if version == MODEL_VERSION_N1_7:
-                    param_mappings.update({field: field for field in N1_7_PARAM_FIELDS})
+                param_mappings.update({field: field for field in N1_7_PARAM_FIELDS})
                 for param_key, config_key in param_mappings.items():
                     if param_key in params_obj:
                         groot_config[config_key] = params_obj[param_key]
@@ -536,9 +497,7 @@ def lambda_handler(event, context):
                 groot_config.pop("numGpus")
 
         # What the N1.7 image cannot run is refused here, before its GPU job is queued.
-        if version == MODEL_VERSION_N1_7:
-            validate_n1_7_config(groot_config)
-            logger.info("Gr00t model: N1.7")
+        validate_n1_7_config(groot_config)
 
         # The MERGED baseModelPath is what the container loads, whichever source supplied it, so the
         # allowlist check runs here — inside the guarded region, so a rejection reaches
@@ -551,6 +510,10 @@ def lambda_handler(event, context):
                 logger.info(f"Gr00t base model: {base_model_path}")
             else:
                 groot_config.pop("baseModelPath")
+
+        # Every merged value the fine-tune or evaluation script reads is held to its accepted form before the job
+        # is queued, inside the guarded region so a refusal reaches send_task_failure below.
+        check_n1_7_values(groot_config, mode)
 
         executing_userName = data.get('executingUserName', '')
         executing_requestContext = data.get('executingRequestContext', '')
