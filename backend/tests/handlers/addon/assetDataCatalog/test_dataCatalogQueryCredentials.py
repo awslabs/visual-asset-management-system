@@ -277,3 +277,58 @@ def test_mode_off_starts_with_the_function_client_and_no_session(world, monkeypa
                                       ("off", False), (" off ", False)])
 def test_only_off_turns_scoped_sessions_off(value, on):
     assert creds.mode_enforces(value) is on
+
+
+# ---- review Q3, Q7 ----------------------------------------------------------------------------------------------
+
+def test_get_bucket_location_is_granted_without_the_prefix_condition():
+    """A GetBucketLocation request carries no s3:prefix, so under the listing's condition it would be denied."""
+    grants = [creds.S3Grant("bkt", "a1/catalog/"), creds.S3Grant("bkt2", "a2/catalog/")]
+    text = creds.build_session_policy(glue_tables=["t"], s3=grants, **FIXED)
+    st = statements(text)
+    location = [s for s in st if "s3:GetBucketLocation" in s["Action"] and "Condition" not in s]
+    data_location = [s for s in location if "arn:aws:s3:::results-bkt" not in json.dumps(s)]
+    assert data_location and data_location[0]["Resource"] == ["arn:aws:s3:::bkt", "arn:aws:s3:::bkt2"]
+    conditioned = [s for s in st if s.get("Condition")]
+    assert all("s3:GetBucketLocation" not in s["Action"] for s in conditioned)
+    assert all(s["Action"] == ["s3:ListBucket"] for s in conditioned)
+
+
+@pytest.mark.parametrize("prefix", ["a?/catalog/", "a$/catalog/", "${aws:username}/catalog/", "a*/catalog/"])
+def test_a_wildcard_or_variable_in_a_prefix_is_refused(prefix):
+    with pytest.raises(creds.ScopedCredentialsUnavailable):
+        creds.S3Grant("bkt", prefix)
+
+
+@pytest.mark.parametrize("bucket", ["b?", "b$x", "b*"])
+def test_a_wildcard_in_a_bucket_is_refused(bucket):
+    with pytest.raises(creds.ScopedCredentialsUnavailable):
+        creds.S3Grant(bucket, "a/")
+
+
+def test_only_the_coarse_rung_writes_a_star():
+    assert creds.coarse_catalog_grants(["b"])[0].prefix == "*/catalog/"
+
+
+@pytest.mark.parametrize("name", ["t?", "t$", "${aws:userid}"])
+def test_a_table_name_with_a_wildcard_or_variable_is_refused(name):
+    with pytest.raises(creds.ScopedCredentialsUnavailable):
+        creds.build_session_policy(glue_tables=[name], s3=[creds.S3Grant("b", "a1/catalog/")], **FIXED)
+
+
+def test_the_coarse_table_pattern_is_still_accepted():
+    creds.build_session_policy(glue_tables=["a_*_imu"], s3=creds.coarse_catalog_grants(["b"], "imu"), **FIXED)
+
+
+@pytest.mark.parametrize("uri", ["s3://b/a$/", "s3://b/${x}/"])
+def test_a_location_with_a_variable_is_not_a_grant(uri):
+    assert creds.s3_location(uri) is None
+
+
+@pytest.mark.parametrize("root", ["a?b/", "a$b/", "a*b/"])
+def test_an_asset_root_with_a_wildcard_fails_closed(world, root):
+    world.asset(A, assetLocation={"Key": root})
+    world.table(A, "imu", columns=SENSOR)
+    response = world.run(a4({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
+    assert response["statusCode"] == UNAVAILABLE_STATUS
+    assert world.sts.calls == [] and world.athena.started == []

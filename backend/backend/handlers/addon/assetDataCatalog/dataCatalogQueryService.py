@@ -1157,8 +1157,8 @@ def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedT
     if not SCOPED_CREDENTIALS_ON:
         return None
     root = asset_root_key(row, details)
-    if not isinstance(root, str) or not root or "*" in root:
-        return None
+    if not isinstance(root, str) or not root or any(c in root for c in creds.POLICY_SPECIAL_CHARACTERS):
+        return None  # a root that would act as an IAM wildcard or variable is never granted
     root = root if root.endswith("/") else root + "/"
     grants = [creds.S3Grant(details["bucketName"], root + "catalog/")]
     if table.source not in (ABSENT_SOURCE, "catalog") and table.logical_name != FILE_INDEX_TABLE:

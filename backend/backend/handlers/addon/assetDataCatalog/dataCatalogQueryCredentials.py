@@ -20,10 +20,16 @@ The S3 ladder (``S3Grant``), the ceiling of each rung being the role's static gr
   * asset scope: the asset's ``<root>catalog/`` folder (extract and catalog tables, ``file_index``), plus the table's
     own Glue Location for an ``inPlace`` table (CSV, Parquet or JSON Lines read in place from the asset's data folder);
   * database scope over ``file_index``: ``<bucket>/*/catalog/*`` for each bucket that holds an asset of the scope;
-  * logical-table union: each branch table's exact Location when the policy fits, else
-    ``<bucket>/*/catalog/tables/<table>/*`` for each bucket of the scope.
-A policy whose packed text is above ``MAX_SESSION_POLICY_CHARS`` with exact prefixes is rebuilt with the coarser rung;
-one still above it raises (never a wider grant than the rung).
+  * logical-table union: ``<bucket>/*/catalog/tables/<table>/*`` for each bucket of the scope. This S3 grant is
+    per bucket, not per branch: it covers that table's folder of every asset in those buckets. What narrows a union
+    to its branches is the Glue part of the policy (the branch tables by name, or ``a_*_<table>`` when they do not
+    fit), so Athena can resolve only the branch tables, plus the compiler's own branch checks.
+A policy whose text is above ``MAX_SESSION_POLICY_CHARS`` with the exact rung is rebuilt with the coarse one; one still
+above it raises (never a wider grant than the rung).
+
+Grant text never holds an IAM wildcard or variable it did not put there: a root, a Location or a table name with
+``*``, ``?`` or ``$`` is refused (``S3Grant``, ``s3_location``, ``check_policy_name``), and only the coarse rungs add
+``*`` themselves.
 """
 
 import json
@@ -50,7 +56,9 @@ EXACT_PREFIX_LIMIT = 16
 SESSION_ATHENA_ACTIONS = ("athena:StartQueryExecution", "athena:GetQueryExecution")
 SESSION_GLUE_ACTIONS = ("glue:GetDatabase", "glue:GetTable", "glue:GetPartition", "glue:GetPartitions")
 SESSION_DATA_OBJECT_ACTIONS = ("s3:GetObject", "s3:GetObjectVersion")
-SESSION_DATA_BUCKET_ACTIONS = ("s3:ListBucket", "s3:GetBucketLocation")
+SESSION_DATA_BUCKET_ACTIONS = ("s3:ListBucket",)
+# Not under the s3:prefix condition: a GetBucketLocation request carries no prefix, so a condition would deny it.
+SESSION_DATA_BUCKET_LOCATION_ACTIONS = ("s3:GetBucketLocation",)
 SESSION_RESULTS_OBJECT_ACTIONS = ("s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload",
                                   "s3:ListMultipartUploadParts")
 SESSION_RESULTS_BUCKET_ACTIONS = ("s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads")
@@ -70,10 +78,26 @@ class ScopedCredentialsUnavailable(Exception):
 class S3Grant:
     bucket: str
     prefix: str  # the object key prefix, no leading slash; may hold '*' only in the coarse rungs
+    coarse: bool = False  # set only by ``coarse_catalog_grants``, the one place a '*' is written
 
     def __post_init__(self):
-        if not self.bucket or "/" in self.bucket or "*" in self.bucket or self.prefix.startswith("/"):
+        if not self.bucket or any(c in self.bucket for c in "/*?$") or self.prefix.startswith("/"):
             raise ScopedCredentialsUnavailable("bad S3 grant")
+        if any(c in self.prefix for c in "?$") or ("*" in self.prefix and not self.coarse):
+            raise ScopedCredentialsUnavailable("bad S3 grant")
+
+
+# Characters that act as a wildcard or a policy variable in an IAM Resource ARN.
+POLICY_SPECIAL_CHARACTERS = "*?$"
+
+
+def check_policy_name(text: str, *, allow_star: bool = False) -> str:
+    """``text`` unchanged, or ``ScopedCredentialsUnavailable`` when it holds a wildcard or policy variable character
+    (``*`` only where ``allow_star``)."""
+    special = "?$" if allow_star else POLICY_SPECIAL_CHARACTERS
+    if not isinstance(text, str) or not text or any(c in text for c in special):
+        raise ScopedCredentialsUnavailable("a name in the policy holds a wildcard")
+    return text
 
 
 def session_seconds(max_query_runtime_seconds: int) -> int:
@@ -87,7 +111,7 @@ def s3_location(uri: str) -> Optional[S3Grant]:
     if not isinstance(uri, str) or not uri.startswith("s3://"):
         return None
     bucket, _, key = uri[len("s3://"):].partition("/")
-    if not bucket or "*" in uri or "?" in uri:
+    if not bucket or any(c in uri for c in POLICY_SPECIAL_CHARACTERS):
         return None
     if key and not key.endswith("/"):
         key += "/"
@@ -107,7 +131,9 @@ def build_session_policy(*, partition: str, region: str, account: str, workgroup
         raise ScopedCredentialsUnavailable("nothing to grant")
     glue = [_arn(partition, "glue", region, account, "catalog"),
             _arn(partition, "glue", region, account, f"database/{glue_database}")]
-    glue += [_arn(partition, "glue", region, account, f"table/{glue_database}/{name}")
+    check_policy_name(glue_database)
+    glue += [_arn(partition, "glue", region, account,
+                  f"table/{glue_database}/{check_policy_name(name, allow_star=True)}")
              for name in dict.fromkeys(glue_tables)]
     objects = [f"arn:{partition}:s3:::{g.bucket}/{g.prefix}*" for g in dict.fromkeys(s3)]
     buckets: Dict[str, List[str]] = {}
@@ -123,6 +149,8 @@ def build_session_policy(*, partition: str, region: str, account: str, workgroup
         statements.append({"Effect": "Allow", "Action": list(SESSION_DATA_BUCKET_ACTIONS),
                            "Resource": f"arn:{partition}:s3:::{bucket}",
                            "Condition": {"StringLike": {"s3:prefix": prefixes}}})
+    statements.append({"Effect": "Allow", "Action": list(SESSION_DATA_BUCKET_LOCATION_ACTIONS),
+                       "Resource": [f"arn:{partition}:s3:::{bucket}" for bucket in buckets]})
     statements.append({"Effect": "Allow", "Action": list(SESSION_RESULTS_OBJECT_ACTIONS),
                        "Resource": f"arn:{partition}:s3:::{results.bucket}/{results.prefix}*"})
     statements.append({"Effect": "Allow", "Action": list(SESSION_RESULTS_BUCKET_ACTIONS),
@@ -170,4 +198,4 @@ def assume_scoped(sts_client: Any, *, role_arn: str, policy: str, query_id: str,
 def coarse_catalog_grants(buckets: Iterable[str], table: Optional[str] = None) -> List[S3Grant]:
     """``<bucket>/*/catalog/*`` (``file_index``) or ``<bucket>/*/catalog/tables/<table>/*`` (a union), per bucket."""
     suffix = "*/catalog/" if table is None else f"*/catalog/tables/{table}/"
-    return [S3Grant(bucket, suffix) for bucket in sorted(set(buckets))]
+    return [S3Grant(bucket, suffix, coarse=True) for bucket in sorted(set(buckets))]
