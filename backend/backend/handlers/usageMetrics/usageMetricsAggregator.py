@@ -63,7 +63,7 @@ from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
 from common.usageMetrics import asset_key, database_key, file_key
-from common.usageMetricsLifecycle import apply_prefix_page, send_file_op
+from common.usageMetricsLifecycle import apply_prefix_page, apply_revive, send_file_op
 from common.usageMetricsRegistry import (
     ENTITY_ASSET,
     ENTITY_DATABASE,
@@ -74,7 +74,7 @@ from common.usageMetricsRegistry import (
 from models.usageMetrics import FAVORITE_METRIC_ID, ROLLUP_VARIANT
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
-from models.usageMetrics import UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
+from models.usageMetrics import FILE_OP_REVIVE, UsageMetricFileOpMessage, UsageMetricMessage, format_event_time
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.client("dynamodb", config=retry_config)
@@ -152,6 +152,9 @@ def process_file_ops(records, deadline: float) -> Set[str]:
             failed.add(record_id)
             continue
         try:
+            if op.op == FILE_OP_REVIVE:
+                apply_revive(op.databaseId, op.assetId, op.prefix, op.at)
+                continue
             cursor = apply_prefix_page(op.op, op.databaseId, op.assetId, op.prefix, op.at, op.cursor,
                                        None, deadline)
             if cursor is not None and not send_file_op(op.op, op.databaseId, op.assetId, op.prefix, op.at, cursor):
