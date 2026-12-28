@@ -447,3 +447,24 @@ class TestDatabaseRollupEvent:
         assert _fav_count(tables) == len(rows)
         assert _db_count(tables) == len(rows)
         assert sum(delta for _db, _asset, delta in ROLLUPS) == len(rows)
+
+
+@pytest.mark.unit
+class TestArchivedAssetsAndTheCap:
+    """rev 3 section 7: a favorite of an archived asset is hidden from the list but its row exists, so it keeps
+    its slot under the per-user cap until the user removes it or the asset is permanently deleted."""
+
+    def test_a_hidden_favorite_still_counts_toward_the_cap_and_removing_it_frees_the_slot(self, tables):
+        assert favorites.add_favorite("alice", "db1", "archived-asset", 2) is True
+        assert favorites.add_favorite("alice", "db1", "a2", 2) is True
+        # The asset is archived now: nothing in the favorites table changes, so the cap is reached.
+        with pytest.raises(favorites.FavoriteCapReached):
+            favorites.add_favorite("alice", "db1", "a3", 2)
+        assert favorites.remove_favorite("alice", "db1", "archived-asset") is True
+        assert favorites.add_favorite("alice", "db1", "a3", 2) is True
+
+    def test_a_permanent_delete_frees_the_slot(self, tables, monkeypatch):
+        monkeypatch.setattr(cleanup, "record_favorite_rollup", lambda *args: True)
+        favorites.add_favorite("alice", "db1", "gone", 1)
+        cleanup.cleanup_asset("db1", "gone")
+        assert favorites.add_favorite("alice", "db1", "a2", 1) is True

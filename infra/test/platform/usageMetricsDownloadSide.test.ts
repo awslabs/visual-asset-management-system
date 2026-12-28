@@ -50,6 +50,8 @@ const sendsToQueue = (statements: any[]) =>
     statements.filter((st) => actionsOf([st]).includes("sqs:SendMessage") && mentionsQueue(st));
 
 const FILE_ROW_WRITER = "handlers.assets.assetFiles.lambda_handler";
+// Deletes the database row (only) when a database is created with the id of a soft-deleted one.
+const DATABASE_ROW_RESETTER = "handlers.databases.createDatabase.lambda_handler";
 
 describe("producers", () => {
     test.each(ALL_TEMPLATES)("%s: each recording function holds the env and may send", (name) => {
@@ -181,6 +183,14 @@ describe("readers", () => {
                 // favorites cleanup consumer are the two other writers; test/platform/favoritesInfra.test.ts
                 // pins what each may do.
                 if (FAVORITES_WRITERS.includes(fn.properties.Handler)) continue;
+                if (fn.properties.Handler === DATABASE_ROW_RESETTER) {
+                    // DeleteItem only: the database row is removed when its id is created again.
+                    const onTable = actionsOf(
+                        statementsOf(s, fn).filter(mentionsMetricsTable)
+                    ).filter((a) => a.startsWith("dynamodb:"));
+                    expect(Array.from(new Set(onTable))).toEqual(["dynamodb:DeleteItem"]);
+                    continue;
+                }
                 const writes = actionsOf(statementsOf(s, fn).filter(mentionsMetricsTable)).filter(
                     (a) => /Put|Update|Delete|BatchWrite/.test(a)
                 );
