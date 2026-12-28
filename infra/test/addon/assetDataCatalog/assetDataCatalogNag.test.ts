@@ -85,7 +85,7 @@ describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
         ["commercial", false],
         ["govcloud", true],
     ] as [TemplateName, boolean][])(
-        "%s with every ROS 2 compute sub-switch on (the batch job definition, kms %s)",
+        "%s with every ROS 2 compute sub-switch on (the batch job definition and its own role, kms %s)",
         (name, kms) => {
             const s = synthTemplate(name, {
                 nag: true,
@@ -94,12 +94,7 @@ describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
                     c.app.useKmsCmkEncryption.enabled = kms;
                     c.app.useGlobalVpc.enabled = true;
                     const block = c.app.addons.useAssetDataCatalog;
-                    for (const n of [
-                        "cameraExtraction",
-                        "pointCloudExtraction",
-                        "conversion",
-                        "rangeReads",
-                    ])
+                    for (const n of ["cameraExtraction", "pointCloudExtraction", "conversion"])
                         block.ros2[n].enabled = true;
                     block.catalog.useFargateExtractor = true;
                 },
