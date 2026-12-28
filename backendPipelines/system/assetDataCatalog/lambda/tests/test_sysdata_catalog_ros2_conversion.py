@@ -270,3 +270,52 @@ class TestConversion:
         client, request, _ = self.world(monkeypatch, [mcap_of()], ["base/a1/bags/my bag (1)  ü.MCAP"])
         result = self.run(job, client, request, {"operation": "convert"})
         assert result["status"] == "succeeded" and "converted/my-bag-1.mcap" in self.keys(client)
+
+
+# ------------------------------------------------------------------------------------------------ fix round 2
+
+
+@mock_aws
+class TestFixRound2:
+    def test_a_merge_conflict_is_found_in_the_scan_before_anything_is_written(self, job, monkeypatch):
+        a = [("/t", "std_msgs/msg/String", [(1, string_cdr("a"))])]
+        b = [("/t", "sensor_msgs/msg/Imu", [(2, imu_cdr(1))]), ("/u", "std_msgs/msg/String", [(3, string_cdr("b"))])]
+        client, request, keys = TestConversion().world(monkeypatch, [mcap_of(a), mcap_of(b)])
+        import ros2BagIO
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("a sink was opened for a merge that has a conflict")
+
+        monkeypatch.setattr(ros2BagIO, "McapSink", refuse)
+        result = job.run_request(client, {**request, "params": {"operation": "merge", "mergeWith": [
+            {"key": keys[1][0], "versionId": keys[1][1]}]}}, CAP_ENV)
+        assert (result["status"], result["reason"]) == ("failed", "schemaConflict")
+        assert result["detail"] == {"topics": ["/t"]}
+
+    def test_a_merge_with_no_conflict_still_merges(self, job, monkeypatch):
+        a = [("/t", "std_msgs/msg/String", [(1, string_cdr("a"))])]
+        b = [("/t", "std_msgs/msg/String", [(2, string_cdr("b"))])]
+        client, request, keys = TestConversion().world(monkeypatch, [mcap_of(a), mcap_of(b)])
+        result = job.run_request(client, {**request, "params": {"operation": "merge", "mergeWith": [
+            {"key": keys[1][0], "versionId": keys[1][1]}]}}, CAP_ENV)
+        assert result["status"] == "succeeded" and result["stats"]["messages"] == 2
+
+
+class TestDiskBudget:
+    GIB = 1024 ** 3
+
+    def test_the_config_maximum_of_the_byte_cap_fits_the_200_gib_task(self, job):
+        import re
+        import ros2Conversion
+        source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "..", "infra",
+                                   "config", "addon", "assetDataCatalogRos2Config.ts")).read()
+        assert "max: ROS2_MAX_BYTES_PER_RUN" in source
+        assert re.search(r"ROS2_MAX_BYTES_PER_RUN = 100 \* GIB", source)
+        # The most a job holds on disk: the downloaded source, and for conversion the output beside it.
+        assert job.SOURCE_DOWNLOAD_LIMIT == 100 * self.GIB
+        assert job.SOURCE_DOWNLOAD_LIMIT + ros2Conversion.OUTPUT_DISK_LIMIT <= 190 * self.GIB
+
+    def test_a_file_compressed_bag_is_not_a_conversion_source(self, job, monkeypatch):
+        client, request, _ = TestConversion().world(monkeypatch, [b"x"], ["base/a1/bags/one.db3.zstd"])
+        result = job.run_request(client, {**request, "params": {"operation": "convert"}}, CAP_ENV)
+        assert result["reason"] == "unsupportedSource"

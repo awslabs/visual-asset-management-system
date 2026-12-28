@@ -246,7 +246,7 @@ The `conversion` kind of the ROS 2 batch job (`ros2.conversion.enabled`, off by 
 
 -   **Messages are copied, not read.** The job copies each message's bytes with its log and publish time, and the schema text as bytes. It never parses or rewrites a message.
 -   **Counts are verified.** Before an output is uploaded the job reads it back and compares it with the selection by message count per topic and a hash of topic, time and data. A mismatch ends the run with `verificationFailed` and uploads nothing.
--   **Conflicts are reported, not merged.** When two bags describe one topic differently (type, schema or message encoding), the run ends with `schemaConflict` and lists the topics.
+-   **Conflicts are reported, not merged.** When two bags describe one topic differently (type, schema or message encoding), the run ends with `schemaConflict` and lists the topics. The first pass over the inputs finds them, so the run ends before anything is written.
 -   **Bounds.** `maxBytesPerRun` caps the input (checked against the object sizes before anything is downloaded, and against the message bytes read) and the output, `maxSecondsPerRun` the run. The reader's record, chunk, schema, channel and topic bounds are the catalog's. Message-compressed `.db3` bags convert; a file-compressed `.db3.zstd` is not an accepted source.
 -   **Output format.** MCAP only. A `.db3` writer needs the native SQLite engine on bytes taken from an untrusted bag, which the job does not run, so there is no conversion back to `.db3`.
 -   **Order.** A merge interleaves the bags by log time, assuming each bag is in time order; a bag whose messages are out of order keeps that disorder inside the merged file, which stays valid.
