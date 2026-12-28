@@ -120,7 +120,8 @@ const TransferRow: React.FC<TransferRowProps> = ({
                     {stateDetail}
                 </p>
             )}
-            {children && (
+            {/* Only real content gets the line: a row passing several empty slots stays three lines tall. */}
+            {React.Children.toArray(children).length > 0 && (
                 <div className={wide ? "lg:col-span-full lg:row-start-3" : ""}>{children}</div>
             )}
             <div className={`flex items-center justify-between gap-2 ${wide ? "lg:contents" : ""}`}>
