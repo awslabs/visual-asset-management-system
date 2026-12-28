@@ -164,7 +164,9 @@ export default function TimeSeriesView({
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { loading, failed, can, userId } = useAllowedRoutes(queryScope);
-    const { state, start, cancel } = useDataCatalogQuery(queryScope, { recordHistory: false });
+    const { state, start, cancel, retry } = useDataCatalogQuery(queryScope, {
+        recordHistory: false,
+    });
     // The first and last time of the table, for the "All the data" range.
     const extent = useDataCatalogQuery(queryScope, { recordHistory: false });
     const extentFor = useRef<string | undefined>(undefined);
@@ -823,9 +825,17 @@ export default function TimeSeriesView({
                 </Alert>
             )}
             {state.error && !plotErrorHidden && (
-                <Box color="text-status-error" data-testid="timeseries-query-error">
-                    {state.error}
-                </Box>
+                <SpaceBetween size="xs" direction="horizontal" alignItems="center">
+                    <Box color="text-status-error" data-testid="timeseries-query-error">
+                        {state.error}
+                    </Box>
+                    {state.phase === "throttled" && (
+                        // As in the query panel: Retry opens once the wait the API named is over.
+                        <Button onClick={retry} disabled={!state.canRetry}>
+                            Retry
+                        </Button>
+                    )}
+                </SpaceBetween>
             )}
             {readError && (
                 <div data-testid="timeseries-read-error">

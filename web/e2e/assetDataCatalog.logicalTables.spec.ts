@@ -100,8 +100,24 @@ test.describe("Data Catalog logical tables (database page)", () => {
         for (let i = (await collapsed.count()) - 1; i >= 0; i--) {
             await collapsed.nth(i).click();
         }
-        await page.getByRole("button", { name: "Query this table" }).first().click();
+        // file_index has no button here, so the first button belongs to a logical table.
+        const tablesView = page.getByTestId("data-catalog-view-tables");
+        const headers = await tablesView.locator('[aria-expanded="true"]').allTextContents();
+        await tablesView.getByRole("button", { name: "Query this table" }).first().click();
+        // The page switches to Query with that logical table chosen.
         await expectView(page, "Query");
+        const queryView = page.getByTestId("data-catalog-view-query");
+        await expect(queryView).toBeVisible();
+        await expect(tablesView).toBeHidden();
+        const chosen =
+            (await queryView
+                .getByRole("button", { name: /^Table/ })
+                .first()
+                .textContent()) ?? "";
+        const name = chosen.trim().split(/\s+/)[0];
+        expect(name, "a table is chosen").toBeTruthy();
+        expect(name, `the Table field after Query this table: "${chosen}"`).not.toBe("file_index");
+        expect(headers.some((header) => header.includes(name))).toBe(true);
         await expect(holding.first()).toBeVisible();
         // The scope line names the tables the API offers.
         await expect(page.getByTestId("data-catalog-query-scope")).toContainText(

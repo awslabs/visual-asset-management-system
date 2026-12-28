@@ -4,7 +4,8 @@
  */
 
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { BucketDisconnectedContext } from "../../context/BucketDisconnectedContext";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { PERMISSIONS_FAILED_REASON } from "../../features/orchestration/permissions/routeDisabledReason";
@@ -630,6 +631,37 @@ describe("views", () => {
 
 describe("schema reads", () => {
     const { getAssetDataCatalogSchema } = jest.requireMock("./api/assetDataCatalogAPIService");
+
+    test("Query this table in the Tables view opens the Query view with that table chosen", async () => {
+        getAssetDataCatalogSchema.mockResolvedValueOnce([
+            true,
+            {
+                databaseId: "db1",
+                assetId: "a1",
+                schemaHash: null,
+                tables: [
+                    { table: "file_index", columns: [{ name: "a", type: "string" }] },
+                    { table: "readings", columns: [{ name: "v", type: "double" }] },
+                ],
+            },
+        ]);
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        fireEvent.click(screen.getAllByText("Tables")[0]);
+        await flush();
+        const tablesView = screen.getByTestId("data-catalog-view-tables");
+        fireEvent.click(within(tablesView).getByRole("button", { name: /^readings\b/ }));
+        // An asset offers the button on file_index too; the explorer lists file_index first.
+        const buttons = within(tablesView).getAllByRole("button", { name: "Query this table" });
+        fireEvent.click(buttons[buttons.length - 1]);
+        await flush();
+        const queryView = screen.getByTestId("data-catalog-view-query");
+        expect(queryView).toBeVisible();
+        expect(tablesView).not.toBeVisible();
+        const table = createWrapper(queryView).findAllSelects()[0];
+        expect(table.findTrigger().getElement().textContent).toContain("readings");
+    });
 
     test("the schema is read once, however often the tab re-renders or the view changes", async () => {
         seed();
