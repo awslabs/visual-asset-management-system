@@ -272,7 +272,7 @@ def _recheck(item: dict, env: MoveEnv, source_head: dict) -> None:
         content_type = source_head.get("ContentType") or item.get("contentType", "")
     label = f"upload session file {item['clientFileId']}" if item.get("clientFileId") else "an upload session file"
     reason, final_key = check_file(item["relativeKey"], content_type, env.database, env.asset_base_key, env.nested,
-                                   env.max_key_bytes, label)
+                                   env.max_key_bytes, label, base_prefix=env.bucket.get("basePrefix", ""))
     if reason:
         raise Refused(reason)
     if final_key != item.get("finalKey") or item["stagedBucket"] != env.bucket["bucketName"]:

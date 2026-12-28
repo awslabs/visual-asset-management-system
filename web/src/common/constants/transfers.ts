@@ -57,3 +57,19 @@ export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
 
 /** The session list is read again at most this often when a page or the panel asks for it (#1528). */
 export const REMOTE_SESSIONS_MIN_REFRESH_MS = 30_000;
+
+/**
+ * Folder names the search indexers, bucket sync and workflow triggers skip (backend
+ * `RESERVED_S3_PREFIX_FOLDERS`). A file below the asset in such a folder is stored, with a notice (#1528).
+ * Used only to describe the selection before an upload; the server decides and returns the notices.
+ */
+export const RESERVED_FOLDER_NAMES: readonly string[] = [
+    "pipeline",
+    "pipelines",
+    "preview",
+    "previews",
+    "temp-upload",
+    "temp-uploads",
+    "workspace",
+    "workspaces",
+];
