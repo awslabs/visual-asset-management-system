@@ -328,7 +328,7 @@ describe("TransferEngine stored entries", () => {
         await second.engine.init();
         await until(() => itemOf(second.store).canResume, "canResume");
         const item = itemOf(second.store);
-        item.files.forEach((file) => (file.state = "failed"));
+        item.files.forEach((file: { state: string }) => (file.state = "failed"));
         item.state = "failed";
         await second.engine.finishWithoutFailed(item.id);
         await until(() => server.calls.includes("completeSession"), "completeSession");
