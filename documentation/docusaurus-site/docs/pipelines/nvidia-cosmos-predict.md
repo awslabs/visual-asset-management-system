@@ -8,15 +8,15 @@ VAMS supports the **Cosmos-Predict2.5** (v2, flow-matching) model family with 2B
 
 ## Overview
 
-| Property                    | Value                                                                                                                                  |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Model Family**            | Cosmos-Predict2.5 (v2, flow-matching)                                                                                                  |
-| **Pipeline ID (v2.5)**      | `cosmos-predict2-text2world-2b`, `cosmos-predict2-text2world-14b`, `cosmos-predict2-video2world-2b`, `cosmos-predict2-video2world-14b` |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos.modelsPredict.*`                         |
-| **Execution type**          | Lambda (asynchronous with callback)                                                                                                    |
-| **Supported input formats** | Text2World: None (uses text prompt only), Video2World: `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`                                |
-| **Output (v2.5)**           | MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)                                                                                    |
-| **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                |
+| Property                    | Value                                                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Model Family**            | Cosmos-Predict2.5 (v2, flow-matching)                                                                                                                              |
+| **Pipeline ID (v2.5)**      | `nvidia-cosmos-predict2-text2world-2b`, `nvidia-cosmos-predict2-text2world-14b`, `nvidia-cosmos-predict2-video2world-2b`, `nvidia-cosmos-predict2-video2world-14b` |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos.modelsPredict.*`                                                     |
+| **Execution type**          | Lambda (asynchronous with callback)                                                                                                                                |
+| **Supported input formats** | Text2World: None (uses text prompt only), Video2World: `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`                                                            |
+| **Output (v2.5)**           | MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)                                                                                                                |
+| **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                                            |
 
 ### Approximate Run Times
 
@@ -235,10 +235,10 @@ The VAMS pipeline always uses the **post-trained** variant for best quality. To 
 
 The v2.5 Text2World models generate videos from text prompts only.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-text2world-2b` (2B parameter model)
--   `cosmos-predict2-text2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-text2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-text2world-14b` (14B parameter model)
 
 **Text Prompt:** Set the prompt as the selected template's `PROMPT` tag on the execute screen, or as the `COSMOS_PREDICT_PROMPT` asset metadata key.
 
@@ -252,10 +252,10 @@ The v2.5 Text2World models generate videos from text prompts only.
 
 The v2.5 Video2World models generate videos from input images or videos with optional text guidance. The v2.5 architecture uses a unified model that handles both image and video conditioning.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-video2world-2b` (2B parameter model)
--   `cosmos-predict2-video2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-video2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-video2world-14b` (14B parameter model)
 
 **Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
 
@@ -280,7 +280,7 @@ The Cosmos Video2World framework requires a text prompt internally. When no user
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` file metadata > `COSMOS_PREDICT_PROMPT` asset metadata > default prompt ("Continue the scene from the input video").
 
-**Output:** MP4 video file named `{input_filename}_CosmosPredictVideo2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
+**Output:** MP4 video file named `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
 
 **Example prompt:** "Transform this image into a cinematic pan with dynamic lighting"
 
@@ -329,10 +329,10 @@ The 14B model requires 8-GPU instances with context parallelism via torchrun. Th
 
 The v2.5 Text2World models generate videos from text prompts only.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-text2world-2b` (2B parameter model)
--   `cosmos-predict2-text2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-text2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-text2world-14b` (14B parameter model)
 
 **Text Prompt:** Set as the selected template's `PROMPT` tag on the execute screen, or as the `COSMOS_PREDICT_PROMPT` asset metadata key.
 
@@ -346,10 +346,10 @@ The v2.5 Text2World models generate videos from text prompts only.
 
 The v2.5 Video2World models generate videos from input images or videos with optional text guidance. The v2.5 architecture uses a unified model that handles both image and video conditioning.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-video2world-2b` (2B parameter model)
--   `cosmos-predict2-video2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-video2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-video2world-14b` (14B parameter model)
 
 **Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
 
@@ -370,7 +370,7 @@ The v2.5 model uses **2 frames** for video conditioning, providing a short tempo
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` file metadata > `COSMOS_PREDICT_PROMPT` asset metadata > default prompt.
 
-**Output:** MP4 video file named `{input_filename}_CosmosPredictVideo2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
+**Output:** MP4 video file named `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
 
 **Example prompt:** "Transform this image into a cinematic pan with dynamic lighting"
 
