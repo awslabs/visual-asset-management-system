@@ -216,7 +216,7 @@ vamscli bucket enable [OPTIONS]
 | `-b`, `--bucket-id` | TEXT | Yes      | The registration's `bucketId` |
 | `--json-output`     | Flag | No       | Output raw JSON response      |
 
-Needs a validation run that passed for the registration's current settings in the last 24 hours; otherwise the API answers `409` and the command shows the API's reason and the `bucket validate --wait` command to run.
+Needs a validation run that passed for the registration's current settings in the last 24 hours; otherwise the API answers `409` and the command shows the API's reason and the `bucket validate --wait` command to run. While a requested validation has not finished, the API answers `409` `A validation of this registration is running; wait for it to finish, then enable it if every check passed`, and the command adds the `bucket get` command that follows the run and the `bucket enable` command to run again once every check passed.
 
 ```bash
 vamscli bucket enable -b a1b2c3d4-e5f6-7890-abcd-ef1234567890

@@ -668,8 +668,9 @@ and `current`, false once the settings changed after the run). A check's `result
 `warn` (advisory) or `notRun` (it did not run because an earlier check failed; a deployment of an
 earlier version answers it as `fail` with the reason `Not run because an earlier check failed`):
 only `fail` is a failure. It needs run-time bucket
-registration on the deployment (the `RUNTIMEBUCKETS` feature switch; without it the tool answers
-that the feature is off and sends nothing; when the switch was turned off after the sign-in, it
+registration on the deployment (the `RUNTIMEBUCKETS` feature switch; without it the tool sends nothing and answers the CLI's
+sentence for the case: the setting is off, the deployment's VAMS version is earlier than 2.8.0, or
+either one when the profile's sign-in did not record which; when the switch was turned off after the sign-in, it
 answers `Run-time bucket registration is not available on this deployment. Sign in again to refresh
 the feature list.`). `Bucket not found` also means the role may not read it.
 
