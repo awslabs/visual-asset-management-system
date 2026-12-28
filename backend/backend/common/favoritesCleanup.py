@@ -26,14 +26,20 @@ repeated run never removes or counts a row twice.
 
 An asset created again with the same id after the cleanup starts at zero. The consumer
 (`handlers/usageMetrics/favoritesCleanup.py`) cleans only an asset that has no row, live or archived, when it
-reads the asset table; an id created again before that read keeps the old rows (a window of seconds).
+reads the asset table, asks again before every page (`still_gone`), and passes the removal time of the
+stream record: a favorite added after it, and a counter row with a last-time after it, belong to the new
+asset and stay. What stays open is a window of one page: rows the new asset wrote between a page's read and
+its delete (milliseconds), a new asset row holding only a favorite count, and old rows written in the same
+second as the removal (the stream time is rounded down); `database-favorite-counts` and `orphan-metrics`
+repair the difference.
 """
 
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from common.favorites import (
     dynamodb_resource,
@@ -43,6 +49,7 @@ from common.favorites import (
     scope_key,
 )
 from common.usageMetrics import asset_key, record_favorite_rollup
+from common.usageMetricsRegistry import USAGE_METRICS
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -61,6 +68,16 @@ class OutOfTime(Exception):
     """The run reached its deadline before the asset was cleaned."""
 
 
+class AssetCameBack(Exception):
+    """The asset exists again (created with the same id while the cleanup ran): the cleanup stops and
+    leaves every remaining row to the new asset."""
+
+
+# The last-time attributes of the counter rows: a row with any of them after the removal belongs to an
+# asset created again, not to the deleted one.
+LAST_AT_ATTRIBUTES = [m.last_at_attr for m in USAGE_METRICS if m.last_at_attr]
+
+
 def _check(deadline: Optional[float]) -> None:
     if deadline is not None and time.monotonic() > deadline:
         raise OutOfTime()
@@ -70,8 +87,16 @@ def _metrics_table():
     return dynamodb_resource().Table(metrics_table_name())
 
 
-def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[float] = None) -> int:
-    """Remove every user's favorite of the asset. Returns the number of rows this run removed."""
+def _check_gone(still_gone: Optional[Callable[[], bool]]) -> None:
+    if still_gone is not None and not still_gone():
+        raise AssetCameBack()
+
+
+def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[float] = None,
+                         removed_at: Optional[str] = None,
+                         still_gone: Optional[Callable[[], bool]] = None) -> int:
+    """Remove every user's favorite of the asset (only those added at or before `removed_at`, when given).
+    Returns the number of rows this run removed."""
     removed = 0
     query_kwargs: Dict[str, Any] = {
         "IndexName": INDEX_NAME,
@@ -88,11 +113,13 @@ def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[flo
             # that writes it; nothing writes one today.
             return False
         _check(deadline)
-        return bool(remove_favorite(user_id, database_id, asset_id, rollup=False, count_asset=False))
+        extra = {"added_on_or_before": removed_at} if removed_at else {}
+        return bool(remove_favorite(user_id, database_id, asset_id, rollup=False, count_asset=False, **extra))
 
     with ThreadPoolExecutor(max_workers=CLEANUP_WORKERS) as pool:
         while True:
             _check(deadline)
+            _check_gone(still_gone)
             response = table.query(**query_kwargs)
             page_removed = 0
             failure: Optional[BaseException] = None
@@ -116,20 +143,30 @@ def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[flo
             query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
-def remove_asset_counters(database_id: str, asset_id: str, deadline: Optional[float] = None) -> int:
+def _is_newer(row: Dict[str, Any], removed_at: Optional[str]) -> bool:
+    """A counter row written after the removal: it belongs to an asset created again."""
+    return bool(removed_at) and any(str(row.get(a) or "") > removed_at for a in LAST_AT_ATTRIBUTES)
+
+
+def remove_asset_counters(database_id: str, asset_id: str, deadline: Optional[float] = None,
+                          removed_at: Optional[str] = None,
+                          still_gone: Optional[Callable[[], bool]] = None) -> int:
     """Delete the asset's file rows and asset row from the usage metrics table. The database row keeps the
-    asset's download, upload and workflow counts as history. Returns the number of rows this run deleted."""
+    asset's download, upload and workflow counts as history. With `removed_at` (the time of the removal)
+    a row whose last-time attribute is later is kept: it belongs to an asset created again with the same
+    id. Returns the number of rows this run deleted."""
     pk, asset_sk = asset_key(database_id, asset_id)
     table = _metrics_table()
     deleted = 0
     query_kwargs: Dict[str, Any] = {
         "KeyConditionExpression": Key("pk").eq(pk) & Key("sk").begins_with(FILE_ROW_PREFIX),
-        "ProjectionExpression": "pk, sk",
+        "ProjectionExpression": ", ".join(["pk", "sk"] + LAST_AT_ATTRIBUTES),
     }
     while True:
         _check(deadline)
+        _check_gone(still_gone)
         response = table.query(**query_kwargs)
-        rows = response.get("Items", [])
+        rows = [r for r in response.get("Items", []) if not _is_newer(r, removed_at)]
         if rows:
             with table.batch_writer() as batch:
                 for row in rows:
@@ -139,15 +176,37 @@ def remove_asset_counters(database_id: str, asset_id: str, deadline: Optional[fl
             break
         query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
     _check(deadline)
-    old = table.delete_item(Key={"pk": pk, "sk": asset_sk}, ReturnValues="ALL_OLD").get("Attributes")
+    _check_gone(still_gone)
+    delete = {"Key": {"pk": pk, "sk": asset_sk}, "ReturnValues": "ALL_OLD"}
+    if removed_at and LAST_AT_ATTRIBUTES:
+        names = {f"#t{i}": a for i, a in enumerate(LAST_AT_ATTRIBUTES)}
+        delete["ConditionExpression"] = " AND ".join(f"(attribute_not_exists(#t{i}) OR #t{i} <= :cut)"
+                                                     for i in range(len(names)))
+        delete["ExpressionAttributeNames"] = names
+        delete["ExpressionAttributeValues"] = {":cut": removed_at}
+    try:
+        old = table.delete_item(**delete).get("Attributes")
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return deleted  # written after the removal: the row of an asset created again
+        raise
     if old:
         deleted += 1
     return deleted
 
 
-def cleanup_asset(database_id: str, asset_id: str, deadline: Optional[float] = None) -> Dict[str, int]:
+def cleanup_asset(database_id: str, asset_id: str, deadline: Optional[float] = None,
+                  removed_at: Optional[str] = None,
+                  still_gone: Optional[Callable[[], bool]] = None) -> Dict[str, int]:
     """Clean up one permanently deleted asset. Raises `OutOfTime` when the deadline ends the run; every
-    other failure propagates for the queue to retry."""
-    favorites = remove_all_favorites(database_id, asset_id, deadline)
-    rows = remove_asset_counters(database_id, asset_id, deadline)
+    other failure propagates for the queue to retry. An asset created again with the same id is never
+    cleaned: `still_gone` is asked before every page and the run ends quietly (`AssetCameBack`, caught here)
+    when the asset exists, and `removed_at` (the removal time) keeps the favorites and counter rows
+    written after it."""
+    try:
+        favorites = remove_all_favorites(database_id, asset_id, deadline, removed_at, still_gone)
+        rows = remove_asset_counters(database_id, asset_id, deadline, removed_at, still_gone)
+    except AssetCameBack:
+        logger.info("Asset cleanup stopped: the asset exists again")
+        return {"favoritesRemoved": 0, "counterRowsDeleted": 0}
     return {"favoritesRemoved": favorites, "counterRowsDeleted": rows}

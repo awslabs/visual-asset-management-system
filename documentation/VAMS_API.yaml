@@ -2840,7 +2840,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/metrics:
         get:
             summary: "Get the usage metrics of an asset."
-            description: "Returns the usage counters of the asset keyed by metric id (dl downloads, dlViewer viewer downloads, ul uploads, wf workflow runs, fav favorites). Each entry has count, an optional second count (fileCount: files delivered), lastAt and, only for a caller who may also edit the asset, lastBy. An asset with no counters reads zero. Requires API access to the route and GET on the asset; an asset the caller cannot read answers the same 404 as a missing asset."
+            description: "Returns the usage counters of the asset keyed by metric id (dl downloads, dlViewer viewer downloads, ul uploads, wf workflow runs, fav favorites). Each entry has count, an optional second count (fileCount: files delivered), lastAt and, only for a caller who may also edit the asset, lastBy. An asset with no counters reads zero. Totals are history: they do not go down when files or the asset are moved, archived or deleted, and an archived asset answers 404 (its counters show again when it is restored). A permanent delete removes the asset counters, and an asset created again with the same ID starts at zero. Requires API access to the route and GET on the asset; an asset the caller cannot read answers the same 404 as a missing asset."
             parameters:
                 - name: databaseId
                   in: path
@@ -2881,7 +2881,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/metrics/files:
         get:
             summary: "List the usage metrics of an asset's files."
-            description: "Returns one row per file that has counters, paginated with a sealed paging token. A row has filePath (null with pathHash set for a very long path) and metrics keyed by metric id (dl, dlViewer). lastBy is returned only to a caller who may also edit the asset."
+            description: "Returns one row per file that has counters, paginated with a sealed paging token. A row has filePath (null with pathHash set for a very long path) and metrics keyed by metric id (dl, dlViewer). lastBy is returned only to a caller who may also edit the asset. A row follows its file: it moves with a moved or renamed file, is left out while the file is archived (it shows again when the file is unarchived or written again at the path), and is removed when the file is permanently deleted. An archived asset answers 404."
             parameters:
                 - name: databaseId
                   in: path
