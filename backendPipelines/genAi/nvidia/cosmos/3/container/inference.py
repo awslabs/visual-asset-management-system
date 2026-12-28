@@ -15,6 +15,7 @@ import logging
 import os
 import collections
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -68,9 +69,9 @@ FRAMEWORK_VIDEO_EXTENSIONS = (".mp4",)
 # probing the file's contents for another format, such as a playlist or a concat list that would make
 # it open other files or URLs.
 CONVERTIBLE_VIDEO_DEMUXERS = {".mov": "mov"}
-# Where a converted input is written: a folder of this job's own, outside the output directory, every
-# video in which is uploaded as a run artifact.
-VISION_WORK_DIR = "/tmp/cosmos3-vision"
+# Where a converted input is written, outside the output directory, every video in which is uploaded as
+# a run artifact. None: a new private folder in the system temporary directory for each conversion.
+VISION_WORK_DIR: Optional[str] = None
 # Time limit for each ffmpeg attempt. A stream copy takes seconds; the re-encode is the long one.
 CONVERT_TIMEOUT_SECONDS = 900
 # The conversion attempts, in order: copy the video stream into an MP4 container, then re-encode it to
@@ -186,15 +187,15 @@ def mp4_vision_path(input_file_path: str, work_dir: Optional[str] = None) -> str
     An image, an .mp4 and any type not in CONVERTIBLE_VIDEO_DEMUXERS are returned unchanged. The
     conversion runs ffmpeg as an argument list on absolute local paths, with the demuxer named and only
     local files readable, under a time limit per attempt, and writes `<input stem>.mp4` in `work_dir`
-    (VISION_WORK_DIR when not given). A conversion that fails raises RuntimeError naming the input's
-    type, not its path; ffmpeg's own error is in the job log.
+    (VISION_WORK_DIR when not given, else a new private temporary folder). A conversion that fails
+    raises RuntimeError naming the input's type, not its path; ffmpeg's own error is in the job log.
     """
     extension = Path(input_file_path).suffix.lower()
     demuxer = CONVERTIBLE_VIDEO_DEMUXERS.get(extension)
     if demuxer is None:
         return input_file_path
     source = os.path.abspath(input_file_path)
-    folder = Path(os.path.abspath(work_dir or VISION_WORK_DIR))
+    folder = Path(os.path.abspath(work_dir or VISION_WORK_DIR or tempfile.mkdtemp(prefix="cosmos3-vision-")))
     folder.mkdir(parents=True, exist_ok=True)
     target = str(folder / f"{Path(source).stem}.mp4")
     failure = (f"The {extension} input video could not be converted to MP4, the only video type the "
