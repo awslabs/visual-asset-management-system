@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Bug Fixes
 
 -   **Backend** A large upload or a large object copy into an asset bucket registration that is no longer connected (removed by a deployment while the upload was in flight) is refused with the same not-connected message as the other upload paths, instead of completing into that registration. ([#3018](https://github.com/awslabs/visual-asset-management-system/issues/3018))
+-   **Pipelines** NVIDIA Cosmos 3 Video-to-Video and Control-Signal Transfer runs on a `.mov` file complete: the container converts the input to `.mp4` (stream copy, or an H.264 re-encode when the stream cannot be copied) before generation, because the Cosmos 3 framework reads only `.mp4` video and failed every such run with "Invalid vision extension: .mov". A file that cannot be converted fails the run with a message naming its type. ([#3197](https://github.com/awslabs/visual-asset-management-system/issues/3197))
 
 ### Chores
 

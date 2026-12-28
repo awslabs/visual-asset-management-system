@@ -49,6 +49,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Key fixes:**
 
 -   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration. (issue #3018)
+-   **Cosmos 3 accepts `.mov` video inputs** — NVIDIA Cosmos 3 Video-to-Video and Control-Signal Transfer runs convert a `.mov` input to `.mp4` (stream copy, or an H.264 re-encode when the stream cannot be copied) before generation, because the Cosmos 3 framework reads only `.mp4` video and failed every such run with "Invalid vision extension: .mov"; a file that cannot be converted fails the run with a message naming its type (issue #3197).
 
 **Other changes:**
 
