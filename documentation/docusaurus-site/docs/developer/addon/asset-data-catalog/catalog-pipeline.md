@@ -234,3 +234,30 @@ Core's process-output step records each manifest entry as a `directWrite` file o
 ## Renames, deletes and versions
 
 A new file is appended to its table; a new version replaces the old version's row and parts; a renamed, moved or copied file whose `vams-change*from` keys name a catalogued file with the same schema and content is reused (its parts copied with the new path), and extracted otherwise (a copy from another asset needs the same database and a SHA-256 or SHA-1 checksum); a file unarchived within the grace window reuses its retained parts, and one unarchived later is extracted. A revert to the version the catalog holds writes nothing; a revert to a version whose row was replaced since is extracted again. A restored `catalog/schema.json` without the catalog's provenance is the user's schema from then on and is never overwritten. Archive, delete and prune are handled by the prune function.
+
+## ROS 2 point clouds
+
+The `pointCloud` kind of the ROS 2 batch job (`ros2.pointCloudExtraction.enabled`, off by default, isolated batch compute only) turns the PointCloud2 topics of an MCAP or `.db3` bag into LAS 1.2 point-cloud files that the existing point-cloud pipeline and the Potree viewer take.
+
+-   **Output.** One file per message, or one per interval of up to 3,600 seconds (`intervalSeconds`), under the asset's `catalog/ros2/<run>/` folder, one sub-folder for each topic, and an `index.json` listing each file with its topic, time, point count and bounds. A topic name is reduced to letters, digits, `_` and `-` and numbered, so no topic name is a path.
+-   **Fields.** `x`, `y` and `z` as float32 or float64 are required. `intensity` (a float cloud whose largest value is 1 or less fills the 16-bit range), a packed `rgb` or `rgba` field, or `r`, `g` and `b` bytes are written when present. Either byte order of the point data is read.
+-   **Bounds.** The layout is checked before a point is read: `point_step`, each field's offset and size, the row step and the data length against the cloud's height and width. Limits come from `ros2.pointCloudExtraction`: `maxPointsPerCloud` (a larger message is skipped and counted), `maxCloudsPerRun`, `maxBytesPerRun` (message bytes read and bytes written) and `maxSecondsPerRun`. A message is read whole, within the catalog's 64 MiB message bound.
+-   **Bad points and messages.** Points with a NaN or infinite coordinate are dropped and counted. A message that does not parse is skipped and counted under a reason code (`messageTruncated`, `messageUnreadable`, `layoutInvalid`, `missingXyz`, `dataLengthMismatch`, `pointsAboveCap`, `noFinitePoints`); the run goes on. A bag the readers cannot open ends the run with the catalog's reason code. No topic name or byte of a message is logged.
+-   **Scope.** No registration or merging of clouds across topics, and no live streams. The files are uncompressed LAS; the pipeline may store them as LAZ.
+
+## ROS 2 bag conversion, split and merge
+
+The `conversion` kind of the ROS 2 batch job (`ros2.conversion.enabled`, off by default, isolated batch compute only) converts a `.db3` or MCAP bag to MCAP, splits a bag, or merges bags of one asset. The original is never replaced: each result is a new MCAP file under the asset's `catalog/ros2/<run>/` folder (`converted/`, `split/` or `merged/`) with an `index.json`.
+
+| Operation | What it does                                                                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `convert` | Every message of the bag to one MCAP file, with each topic's type, schema and message encoding.                                                                         |
+| `split`   | The messages of the `topics`, in the `startNs` to `endNs` range, to one file, or with `segmentSeconds` to one file per window (at most 64 files).                       |
+| `merge`   | The bag and 1 to 15 more bags of the same asset (`mergeWith`, each with its version), in log-time order, to one file. A topic the bags describe differently is refused. |
+
+-   **Messages are copied, not read.** The job copies each message's bytes with its log and publish time, and the schema text as bytes. It never parses or rewrites a message.
+-   **Counts are verified.** Before an output is uploaded the job reads it back and compares it with the selection by message count per topic and a hash of topic, time and data. A mismatch ends the run with `verificationFailed` and uploads nothing.
+-   **Conflicts are reported, not merged.** When two bags describe one topic differently (type, schema or message encoding), the run ends with `schemaConflict` and lists the topics.
+-   **Bounds.** `maxBytesPerRun` caps the input (checked against the object sizes before anything is downloaded, and against the message bytes read) and the output, `maxSecondsPerRun` the run. The reader's record, chunk, schema, channel and topic bounds are the catalog's. Message-compressed `.db3` bags convert; a file-compressed `.db3.zstd` is not an accepted source.
+-   **Output format.** MCAP only. A `.db3` writer needs the native SQLite engine on bytes taken from an untrusted bag, which the job does not run, so there is no conversion back to `.db3`.
+-   **Order.** A merge interleaves the bags by log time, assuming each bag is in time order; a bag whose messages are out of order keeps that disorder inside the merged file, which stays valid.
