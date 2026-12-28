@@ -78,7 +78,10 @@ const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARC
 
 // The Asset Data Catalog add-on ships on in the commercial template (and off in the other two), so
 // its switch is part of what the commercial template publishes; the other add-ons stay off.
-const COMMERCIAL_ADDON = [ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON];
+const COMMERCIAL_ADDON = [
+    ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,
+    ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_HEALTH_STATS,
+];
 
 // What each shipped template publishes with no add-on: GovCloud has audit log search but ships
 // vector search off, and EU Sovereign ships both off.

@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { BucketDisconnectedContext } from "../../context/BucketDisconnectedContext";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { PERMISSIONS_FAILED_REASON } from "../../features/orchestration/permissions/routeDisabledReason";
+import { appCache } from "../../services/appCache";
 import { useWebRouteAllowed } from "../../hooks/useWebRouteAllowed";
 import { NETWORK_FAILURE_MESSAGE } from "../../services/networkFailure";
 import {
@@ -32,6 +33,10 @@ jest.mock("./api/assetDataCatalogAPIService", () => ({
 }));
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: jest.fn(),
+}));
+jest.mock("./TopicHealthPanel", () => ({
+    __esModule: true,
+    default: () => <div data-testid="topic-health-panel" />,
 }));
 jest.mock("../../hooks/useWebRouteAllowed", () => ({ useWebRouteAllowed: jest.fn() }));
 const mockNotify = jest.fn();
@@ -650,5 +655,33 @@ describe("schema reads", () => {
         await flush();
         await flush();
         expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("Topics view", () => {
+    const withSwitch = (on: boolean) =>
+        jest
+            .spyOn(appCache, "getItem")
+            .mockImplementation((key: string) =>
+                key === "config"
+                    ? { featuresEnabled: on ? ["ASSET_DATA_CATALOG_ROS2_HEALTH_STATS"] : [] }
+                    : undefined
+            );
+    afterEach(() => jest.restoreAllMocks());
+
+    test("is offered, and mounts the panel only once opened, while the switch is published", () => {
+        withSwitch(true);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByTestId("topic-health-panel")).toBeNull();
+        fireEvent.click(screen.getByText("Topics"));
+        expect(screen.getByTestId("topic-health-panel")).toBeTruthy();
+    });
+
+    test("is not offered while the switch is not published", () => {
+        withSwitch(false);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByText("Topics")).toBeNull();
     });
 });

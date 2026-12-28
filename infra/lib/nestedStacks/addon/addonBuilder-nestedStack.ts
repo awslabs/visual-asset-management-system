@@ -26,6 +26,7 @@ import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
 import { suppressCdkNagLambda } from "../../helper/security";
 import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
+import { assetDataCatalogRos2FeatureSwitches } from "../../../config/addon/assetDataCatalogRos2Config";
 import { VAMS_APP_FEATURES } from "../../../common/vamsAppFeatures";
 
 export interface AddonBuilderNestedStackProps extends cdk.StackProps {
@@ -229,6 +230,8 @@ export class AddonBuilderNestedStack extends NestedStack {
             this.invokesVamsSchemaImportFunction = true;
 
             this.enabledFeatures.push(ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON);
+            // One switch per ROS 2 sub-switch that is on, so the web shows a control only for what runs.
+            this.enabledFeatures.push(...assetDataCatalogRos2FeatureSwitches(props.config));
         }
 
         // Add-on switches are declared in ADDON_APP_FEATURES (common/addonAppFeatures.ts). A core

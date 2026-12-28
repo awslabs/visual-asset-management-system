@@ -30,7 +30,7 @@ FILE_INDEX_COLUMNS: Tuple[Tuple[str, str], ...] = (
     ("last_modified", "timestamp"), ("content_identity", "string"), ("table_names", "array<string>"),
     ("record_count", "bigint"), ("start_time_ns", "bigint"), ("end_time_ns", "bigint"),
     ("topics", "array<string>"), ("message_count", "bigint"), ("schema_hash", "string"),
-    ("cataloged_at", "timestamp"),
+    ("cataloged_at", "timestamp"), ("topic_stats", "string"),
 )
 FILE_INDEX_PART = "part-all-00000.parquet"
 # The most bytes and rows of a previous file_index part the commit reads. The commit merges it as a stream

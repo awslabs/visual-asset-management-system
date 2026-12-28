@@ -564,6 +564,35 @@
                     "resultsRetentionDays": 7,
                     "maxAssetsPerDatabaseQuery": 5000,
                     "maxBytesScannedPerUserPerHour": 107374182400
+                },
+                "ros2": {
+                    "healthStats": {
+                        "enabled": true
+                    },
+                    "cameraExtraction": {
+                        "enabled": false,
+                        "maxFramesPerRun": 10000,
+                        "maxPixelsPerFrame": 33177600,
+                        "maxBytesPerRun": 10737418240,
+                        "maxSecondsPerRun": 3600
+                    },
+                    "pointCloudExtraction": {
+                        "enabled": false,
+                        "maxPointsPerCloud": 20000000,
+                        "maxCloudsPerRun": 1000,
+                        "maxBytesPerRun": 10737418240,
+                        "maxSecondsPerRun": 3600
+                    },
+                    "conversion": {
+                        "enabled": false,
+                        "maxBytesPerRun": 68719476736,
+                        "maxSecondsPerRun": 7200
+                    },
+                    "rangeReads": {
+                        "enabled": false,
+                        "maxBagBytes": 1099511627776,
+                        "maxSecondsPerRun": 7200
+                    }
                 }
             }
         },

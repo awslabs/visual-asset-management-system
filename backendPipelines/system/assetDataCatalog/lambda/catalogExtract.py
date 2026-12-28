@@ -43,7 +43,7 @@ import os
 import re
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import pyarrow as pa
@@ -52,6 +52,7 @@ import pyarrow.parquet as pq
 from botocore.exceptions import ClientError
 
 import catalogLayout
+import catalogTopicStats
 import dataCatalogKeys
 from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED,
                               REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
@@ -923,8 +924,16 @@ class _ContainerStats:
     end: Optional[int] = None
     messages: int = 0
     undecoded: int = 0
+    # Per-topic health trackers (catalogTopicStats); None when the deployment switched the statistics off.
+    trackers: Optional[Dict[str, catalogTopicStats.TopicTracker]] = field(
+        default_factory=lambda: {} if catalogTopicStats.enabled() else None)
 
     def observe(self, topic: str, log_time: int):
+        if self.trackers is not None:
+            tracker = self.trackers.get(topic)
+            if tracker is None:
+                tracker = self.trackers[topic] = catalogTopicStats.TopicTracker()
+            tracker.observe(log_time)
         self.topics[topic] = self.topics.get(topic, 0) + 1
         self.messages += 1
         self.start = log_time if self.start is None else min(self.start, log_time)
@@ -1387,7 +1396,7 @@ def _document_tables(document: Dict[str, Any], names: List[str]) -> List[Dict[st
 def _index_row(run: Dict[str, Any], item: Dict[str, Any], context: Dict[str, Any], head: Dict[str, Any],
                identity: Optional[str], table_names: List[str], record_count: Optional[int],
                times: Tuple[Optional[int], Optional[int]], topics: Optional[List[str]],
-               message_count: Optional[int]) -> Dict[str, Any]:
+               message_count: Optional[int], topic_stats: Optional[str] = None) -> Dict[str, Any]:
     relative_key = item["relativeFileKey"]
     extension, kind = file_format(relative_key)
     return {
@@ -1397,7 +1406,7 @@ def _index_row(run: Dict[str, Any], item: Dict[str, Any], context: Dict[str, Any
         "last_modified": _iso(head.get("LastModified")) or item.get("lastModified"),
         "content_identity": identity, "table_names": list(table_names), "record_count": record_count,
         "start_time_ns": times[0], "end_time_ns": times[1], "topics": topics, "message_count": message_count,
-        "schema_hash": context["schemaHash"], "cataloged_at": _now_iso(),
+        "schema_hash": context["schemaHash"], "cataloged_at": _now_iso(), "topic_stats": topic_stats,
     }
 
 
@@ -1515,11 +1524,11 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
     identity: Optional[str] = None
 
     def finished(status, reason=None, written=None, record_count=None, times=(None, None), topics=None,
-                 message_count=None):
+                 message_count=None, topic_stats=None):
         written = written or []
         file_row = _file_row(item, context, identity, table_names, head, written)
         index_row = _index_row(run, item, context, head, identity, table_names, record_count, times, topics,
-                               message_count)
+                               message_count, topic_stats)
         return _result(status, item, reason, fileRow=file_row, fileIndexRow=index_row, tables=written)
 
     try:
@@ -1603,13 +1612,14 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
             times = (stats.start, stats.end)
             topics = sorted(stats.topics)
             message_count = stats.messages
+            topic_stats = catalogTopicStats.document(stats.trackers) if stats.trackers is not None else None
         else:
             lows = [w.time_min for w in writers.values() if w.time_min is not None]
             highs = [w.time_max for w in writers.values() if w.time_max is not None]
             times = (min(lows) if lows else None, max(highs) if highs else None)
-            topics, message_count = None, None
+            topics, message_count, topic_stats = None, None, None
         return finished(ITEM_STATUS_OK, written=written, record_count=record_count, times=times, topics=topics,
-                        message_count=message_count)
+                        message_count=message_count, topic_stats=topic_stats)
     except _Skip as skip:
         return finished(ITEM_STATUS_SKIPPED, skip.reason)
     except _Timeout:

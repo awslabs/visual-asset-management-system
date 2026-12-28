@@ -32,6 +32,13 @@ import govcloudTemplate from "../../../config/config.template.govcloud.json";
 import eusovereignTemplate from "../../../config/config.template.eusovereign.json";
 import { newTestApp } from "../../support/testApp";
 import { applyAddonRestrictedPartitionDefaults } from "../../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
+import {
+    ROS2_CAP_RANGES,
+    assetDataCatalogRos2FeatureSwitches,
+    assetDataCatalogRos2VpcRequiringFeatures,
+} from "../../../config/addon/assetDataCatalogRos2Config";
+import { dataCatalogConfigEnvironment } from "../../../lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions";
+import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
 import { makeDefaultConfig } from "../../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import {
     RULES,
@@ -110,6 +117,32 @@ const DEFAULTS = {
         maxAssetsPerDatabaseQuery: 5000,
         maxBytesScannedPerUserPerHour: 107374182400,
     },
+    ros2: {
+        healthStats: { enabled: true },
+        cameraExtraction: {
+            enabled: false,
+            maxFramesPerRun: 10000,
+            maxPixelsPerFrame: 33177600,
+            maxBytesPerRun: 10737418240,
+            maxSecondsPerRun: 3600,
+        },
+        pointCloudExtraction: {
+            enabled: false,
+            maxPointsPerCloud: 20000000,
+            maxCloudsPerRun: 1000,
+            maxBytesPerRun: 10737418240,
+            maxSecondsPerRun: 3600,
+        },
+        conversion: { enabled: false, maxBytesPerRun: 68719476736, maxSecondsPerRun: 7200 },
+        rangeReads: { enabled: false, maxBagBytes: 1099511627776, maxSecondsPerRun: 7200 },
+    },
+};
+
+// The restricted templates ship the whole block off, the health statistics included.
+const RESTRICTED = {
+    ...DEFAULTS,
+    enabled: false,
+    ros2: { ...DEFAULTS.ros2, healthStats: { enabled: false } },
 };
 
 const block = (cfg: Config.Config) => cfg.app.addons.useAssetDataCatalog;
@@ -259,6 +292,30 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
         },
     ],
     [
+        "data-catalog-ros2-cameraExtraction-unavailable",
+        (c) => {
+            A(c).ros2.cameraExtraction.enabled = true;
+        },
+    ],
+    [
+        "data-catalog-ros2-pointCloudExtraction-unavailable",
+        (c) => {
+            A(c).ros2.pointCloudExtraction.enabled = true;
+        },
+    ],
+    [
+        "data-catalog-ros2-conversion-unavailable",
+        (c) => {
+            A(c).ros2.conversion.enabled = true;
+        },
+    ],
+    [
+        "data-catalog-ros2-rangeReads-unavailable",
+        (c) => {
+            A(c).ros2.rangeReads.enabled = true;
+        },
+    ],
+    [
         "vpc-required-asset-data-catalog-fargate-extractor",
         (c) => {
             A(c).catalog.useFargateExtractor = true;
@@ -333,8 +390,8 @@ describe("defaults", () => {
     test("each shipped template carries the default block; the commercial one ships it on, the restricted ones off", () => {
         const of = (t: any) => t.app.addons.useAssetDataCatalog;
         expect(of(commercialTemplate)).toEqual(DEFAULTS);
-        expect(of(govcloudTemplate)).toEqual({ ...DEFAULTS, enabled: false });
-        expect(of(eusovereignTemplate)).toEqual({ ...DEFAULTS, enabled: false });
+        expect(of(govcloudTemplate)).toEqual(RESTRICTED);
+        expect(of(eusovereignTemplate)).toEqual(RESTRICTED);
     });
 
     test("the ConfigBuilder presets carry the same blocks as the templates", () => {
@@ -667,7 +724,7 @@ describe("ConfigBuilder mirror", () => {
     test("every data catalog builder rule is registered", () => {
         const registered = RULES.map((r) => r.id);
         for (const id of ids) expect(registered).toContain(id);
-        expect(new Set(ids).size).toBe(19);
+        expect(new Set(ids).size).toBe(23);
     });
 
     test.each(BUILDER_CASES)(
@@ -744,5 +801,143 @@ describe("core configuration files name no data catalog key", () => {
 
     test("the add-on's own ConfigBuilder module names it (control)", () => {
         expect(read(`${builder}/addon/assetDataCatalog.ts`)).toMatch(NAMES);
+    });
+});
+
+describe("ROS 2 sub-switches", () => {
+    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion", "rangeReads"];
+
+    test("health statistics are on and every compute sub-switch is off by default", () => {
+        const ros2 = block(resolve(() => undefined)()).ros2 as any;
+        expect(ros2.healthStats.enabled).toBe(true);
+        for (const name of COMPUTE) expect(ros2[name].enabled).toBe(false);
+    });
+
+    test("a partial ros2 object keeps its values and backfills the rest", () => {
+        const cfg = resolve((c) => {
+            A(c).ros2 = { cameraExtraction: { maxFramesPerRun: 50 } };
+        })();
+        const ros2 = block(cfg).ros2 as any;
+        expect(ros2.cameraExtraction.maxFramesPerRun).toBe(50);
+        expect(ros2.cameraExtraction.maxSecondsPerRun).toBe(3600);
+        expect(ros2.healthStats.enabled).toBe(true);
+    });
+
+    test.each(COMPUTE)("%s cannot be switched on in this release", (name) => {
+        expect(
+            resolve((c) => {
+                c.app.useGlobalVpc.enabled = true;
+                A(c).ros2[name].enabled = true;
+            })
+        ).toThrow(new RegExp(`ros2\\.${name}\\.enabled needs .*useFargateExtractor`));
+    });
+
+    test.each(COMPUTE)("%s on under an add-on that is off is refused", (name) => {
+        expect(
+            resolve((c) => {
+                A(c).enabled = false;
+                A(c).ros2[name].enabled = true;
+            })
+        ).toThrow(new RegExp(`ros2\\.${name}\\.enabled is true while .*enabled is false`));
+    });
+
+    test("health statistics may be switched off, with the add-on on or off", () => {
+        expect(
+            resolve((c) => {
+                A(c).ros2.healthStats.enabled = false;
+            })
+        ).not.toThrow();
+        expect(
+            resolve((c) => {
+                A(c).enabled = false;
+                A(c).ros2.healthStats.enabled = true;
+            })
+        ).not.toThrow();
+    });
+
+    test("each cap is a whole number in its range", () => {
+        for (const [name, caps] of Object.entries(ROS2_CAP_RANGES)) {
+            for (const [key, range] of Object.entries(caps)) {
+                for (const bad of [range.min - 1, range.max + 1, range.min + 0.5]) {
+                    expect(
+                        resolve((c) => {
+                            A(c).ros2[name][key] = bad;
+                        })
+                    ).toThrow(new RegExp(`ros2\\.${name}\\.${key} must be a whole number from`));
+                }
+                expect(
+                    resolve((c) => {
+                        A(c).ros2[name][key] = range.min;
+                    })
+                ).not.toThrow();
+                expect(
+                    resolve((c) => {
+                        A(c).ros2[name][key] = range.max;
+                    })
+                ).not.toThrow();
+            }
+        }
+    });
+
+    test("a non-boolean enabled, a non-object entry and an unknown sub-switch are refused", () => {
+        expect(
+            resolve((c) => {
+                A(c).ros2.healthStats.enabled = "yes";
+            })
+        ).toThrow(/ros2\.healthStats\.enabled must be true or false/);
+        expect(
+            resolve((c) => {
+                A(c).ros2.conversion = 3;
+            })
+        ).toThrow(/ros2\.conversion must be an object/);
+        expect(
+            resolve((c) => {
+                A(c).ros2.teleport = { enabled: false };
+            })
+        ).toThrow(/ros2\.teleport is not a known sub-switch/);
+    });
+
+    test("the default commercial configuration needs no VPC and publishes only the health switch", () => {
+        const cfg = resolve(() => undefined)();
+        expect(assetDataCatalogRos2VpcRequiringFeatures(cfg)).toEqual([]);
+        expect(assetDataCatalogRos2FeatureSwitches(cfg)).toEqual([
+            ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_HEALTH_STATS,
+        ]);
+    });
+
+    test("a sub-switch that is on reports its VPC requirement and its feature switch", () => {
+        const cfg = resolve(() => undefined)();
+        (block(cfg).ros2 as any).cameraExtraction.enabled = true;
+        (block(cfg).ros2 as any).healthStats.enabled = false;
+        expect(assetDataCatalogRos2VpcRequiringFeatures(cfg)).toEqual([
+            "addons.useAssetDataCatalog.ros2.cameraExtraction",
+        ]);
+        expect(assetDataCatalogRos2FeatureSwitches(cfg)).toEqual([
+            ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_CAMERA,
+        ]);
+        block(cfg).enabled = false;
+        expect(assetDataCatalogRos2VpcRequiringFeatures(cfg)).toEqual([]);
+        expect(assetDataCatalogRos2FeatureSwitches(cfg)).toEqual([]);
+    });
+
+    test("a function's environment carries the health switch and no other ros2 key", () => {
+        const on = dataCatalogConfigEnvironment(resolve(() => undefined)());
+        expect(on.DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED).toBe("true");
+        expect(Object.keys(on).filter((k) => k.includes("ROS2"))).toEqual([
+            "DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED",
+        ]);
+        const off = dataCatalogConfigEnvironment(
+            resolve((c) => {
+                A(c).ros2.healthStats.enabled = false;
+            })()
+        );
+        expect(off.DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED).toBe("false");
+    });
+
+    test("the restricted templates ship the whole ros2 block off", () => {
+        for (const template of [govcloudTemplate, eusovereignTemplate]) {
+            const ros2 = (template as any).app.addons.useAssetDataCatalog.ros2;
+            for (const name of ["healthStats", ...COMPUTE]) expect(ros2[name].enabled).toBe(false);
+        }
     });
 });

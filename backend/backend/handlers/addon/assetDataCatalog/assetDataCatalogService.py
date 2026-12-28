@@ -131,6 +131,8 @@ FILE_INDEX_COLUMN_DESCRIPTIONS: Dict[str, str] = {
     "message_count": "MCAP, bag and db3 message count.",
     "schema_hash": "The catalog schema hash at extraction.",
     "cataloged_at": "When the file was catalogued.",
+    "topic_stats": "Per-topic health statistics of a bag (message count, rate, largest gap, out-of-order count, "
+                   "clock jumps, first and last time) as JSON; null until the file is reprocessed.",
 }
 
 _retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
