@@ -14501,6 +14501,22 @@ components:
                     type: integer
                     readOnly: true
                     description: "Number of active (non-archived) assets in the database. Not filtered by permissions, so it can exceed the assets the caller can list or open."
+                bucketName:
+                    type: string
+                    nullable: true
+                    readOnly: true
+                    description: "The Amazon S3 bucket of the database's bucket registration. null when the database has no bucket or the registration could not be read."
+                baseAssetsPrefix:
+                    type: string
+                    nullable: true
+                    readOnly: true
+                    description: "The prefix of the database's bucket registration in the bucket, ending in /; / for the bucket root. null when the database has no bucket or the registration could not be read."
+                bucketLayout:
+                    type: string
+                    enum: ["{assetId}", "{databaseId}/{assetId}"]
+                    nullable: true
+                    readOnly: true
+                    description: "The folder layout of the database's bucket registration under baseAssetsPrefix: {assetId} or {databaseId}/{assetId}, as GET /buckets answers it (assetLayout); a configuration registered before 2.7.0 is {assetId}. null when the database has no bucket or the registration could not be read."
                 bucketStatus:
                     type: string
                     enum: [active, disconnected]
@@ -20129,11 +20145,11 @@ components:
                     default: "{assetId}"
                 autoCreateAssets:
                     type: boolean
-                    description: "Whether a file written directly to the bucket into a folder no asset owns creates an asset."
+                    description: "Create assets for new folders. true: a file written straight to the bucket into a folder no asset owns creates an asset named after the folder (survey/site-17/scan.e57 under the prefix creates site-17). false: such a file is not added to VAMS (bucket sync counts it as not attributed); a file in an existing asset's folder is synced either way."
                     default: true
                 autoCreateDatabases:
                     type: boolean
-                    description: "Whether, with the {databaseId}/{assetId} layout, a direct write under a folder named after a database that does not exist creates that database. Always false on a registration whose layout is {assetId}."
+                    description: "Create a database when a folder names one that does not exist; only with the {databaseId}/{assetId} layout, always false with {assetId}. true: a new asset whose first folder names a database that does not exist creates that database on the registration first (survey/site-17/scan.e57 creates survey, then site-17 in it); the new database has no permission constraint of its own. false: the new asset goes in the fallback database (defaultSyncDatabaseId) and keeps its folder as its location. Either way, a folder that names a database on another bucket, an archived database, or an ID that is not valid or is reserved is rejected."
                     default: false
                 defaultSyncDatabaseId:
                     type: string
@@ -20141,7 +20157,7 @@ components:
                     description: "The fallback database of a direct write whose folder names no database bucket sync can use. Bucket sync puts the file in this database when the database is on this registration (its defaultBucketId), and otherwise in a database it creates on this registration, named <defaultSyncDatabaseId>-<8 hex characters>. Answered only when the caller may GET that database; null otherwise, and when the row does not record it."
                 tagSyncedObjects:
                     type: boolean
-                    description: "Whether bucket sync tags the file versions it syncs with VAMS:databaseId and VAMS:assetId."
+                    description: "Tag each synced file version with its database and asset. true: bucket sync writes the object tags VAMS:databaseId and VAMS:assetId on each file version it adds to an asset, for Amazon S3 Lifecycle and Replication rules; the file's other tags are kept, and a version that already has 10 tags gets none. false: no tags are written, and files are synced the same way. VAMS never reads these tags to decide access."
                     default: true
                 bucketKmsKeyArn:
                     type: string
@@ -20286,13 +20302,15 @@ components:
                 autoCreateAssets:
                     type: boolean
                     default: true
+                    description: "Create assets for new folders: whether a file written straight to the bucket into a folder no asset owns creates an asset named after the folder (see the field of GET /buckets)."
                 autoCreateDatabases:
                     type: boolean
                     default: false
-                    description: "Only with the {databaseId}/{assetId} layout. true needs POST on the `database` object that stands for any new database (autoCreateDatabases needs permission to create databases otherwise)."
+                    description: "Create a database when a folder names one that does not exist. Only with the {databaseId}/{assetId} layout. true needs POST on the `database` object that stands for any new database (autoCreateDatabases needs permission to create databases otherwise)."
                 tagSyncedObjects:
                     type: boolean
                     default: true
+                    description: "Tag each synced file version with its database and asset (the object tags VAMS:databaseId and VAMS:assetId)."
                 description:
                     type: string
                     maxLength: 256

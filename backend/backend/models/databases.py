@@ -116,6 +116,10 @@ class GetDatabaseResponseModel(BaseModel, extra='ignore'):
     # "active", or "disconnected" when the registration of the database's bucket left the configuration.
     # Absent when the database has no bucket or the row could not be read.
     bucketStatus: Optional[str] = None
+    # The folder layout of the database's bucket registration (`{assetId}` or `{databaseId}/{assetId}`; a row
+    # that stores none reads `{assetId}`), as the bucket listing answers it. Absent (null) when the database has
+    # no bucket or the row could not be read.
+    bucketLayout: Optional[str] = None
     restrictMetadataOutsideSchemas: Optional[bool] = False
     restrictFileUploadsToExtensions: Optional[str] = ""
     # The database's compliance schema binding (written by the compliance binding service); both

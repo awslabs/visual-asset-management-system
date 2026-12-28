@@ -202,6 +202,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                 bucket_name = None
                 base_assets_prefix = None
                 bucket_state = None
+                bucket_layout = None
                 if database.get('defaultBucketId'):
                     buckets_table = dynamodb.Table(s3_asset_buckets_table)
                     bucket_response = buckets_table.query(
@@ -213,6 +214,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucket_name = bucket.get('bucketName')
                     base_assets_prefix = bucket.get('baseAssetsPrefix')
                     bucket_state = bucket_status(bucket) if bucket else None
+                    bucket_layout = layout_of(bucket) if bucket else None
                 
                 # Convert to model with bucket information and new config fields
                 return GetDatabaseResponseModel(
@@ -224,6 +226,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucketName=bucket_name,
                     baseAssetsPrefix=base_assets_prefix,
                     bucketStatus=bucket_state,
+                    bucketLayout=bucket_layout,
                     restrictMetadataOutsideSchemas=database.get('restrictMetadataOutsideSchemas', False),
                     restrictFileUploadsToExtensions=database.get('restrictFileUploadsToExtensions', ''),
                     complianceSchemaName=database.get('complianceSchemaName'),
@@ -287,6 +290,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                     bucket_name = None
                     base_assets_prefix = None
                     bucket_state = None
+                    bucket_layout = None
                     if deserialized_document.get('defaultBucketId'):
                         buckets_table = dynamodb.Table(s3_asset_buckets_table)
                         bucket_response = buckets_table.query(
@@ -298,6 +302,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucket_name = bucket.get('bucketName')
                         base_assets_prefix = bucket.get('baseAssetsPrefix')
                         bucket_state = bucket_status(bucket) if bucket else None
+                        bucket_layout = layout_of(bucket) if bucket else None
                     
                     # Convert to model with bucket information and new config fields
                     database_model = GetDatabaseResponseModel(
@@ -309,6 +314,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucketName=bucket_name,
                         baseAssetsPrefix=base_assets_prefix,
                         bucketStatus=bucket_state,
+                        bucketLayout=bucket_layout,
                         restrictMetadataOutsideSchemas=deserialized_document.get('restrictMetadataOutsideSchemas', False),
                         restrictFileUploadsToExtensions=deserialized_document.get('restrictFileUploadsToExtensions', ''),
                         complianceSchemaName=deserialized_document.get('complianceSchemaName'),

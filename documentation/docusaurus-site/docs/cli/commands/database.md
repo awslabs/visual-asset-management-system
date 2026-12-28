@@ -55,7 +55,7 @@ vamscli database get [OPTIONS]
 | `--show-deleted`      | Flag | No       | Include deleted databases in search |
 | `--json-output`       | Flag | No       | Output raw JSON response            |
 
-The output (and the entries of `database list`) prints a `Bucket Status` line when the database's bucket registration is not `active`; `--json-output` carries `bucketStatus`.
+The output (and the entries of `database list`) prints the database's bucket registration: `Bucket Name`, `Base Assets Prefix` and `Bucket Layout` (`{databaseId}/{assetId}` or `{assetId}`, the folder layout of new assets under the prefix; from VAMS 2.8.0, so no layout line is printed against an earlier server), and a `Bucket Status` line when that registration is not `active`. `--json-output` carries `bucketName`, `baseAssetsPrefix`, `bucketLayout` and `bucketStatus` as the API answers them.
 
 Output includes database ID, description, creation date, asset count, default bucket ID, bucket name and base assets prefix, metadata restriction status, and file upload extension restrictions.
 

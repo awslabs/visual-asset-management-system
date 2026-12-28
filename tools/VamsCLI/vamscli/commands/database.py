@@ -73,6 +73,9 @@ def format_database_output(database_data: Dict[str, Any], json_output: bool = Fa
         base_prefix = database_data.get('baseAssetsPrefix')
         if base_prefix:
             output_lines.append(f"  Base Assets Prefix: {base_prefix}")
+        # The folder layout of the bucket registration (`bucketLayout`); a server before 2.8.0 answers none.
+        if database_data.get('bucketLayout'):
+            output_lines.append(f"  Bucket Layout: {database_data['bucketLayout']}")
     
     # New configuration fields
     restrict_metadata = database_data.get('restrictMetadataOutsideSchemas', False)
@@ -308,6 +311,12 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
             if bucket_name:
                 lines.append(f"Bucket Name: {bucket_name}")
                 _append_bucket_status(lines, database, "")
+                # Where the database's files live: the prefix and the folder layout of its bucket registration
+                # (`bucketLayout`; a server before 2.8.0 answers none).
+                if database.get('baseAssetsPrefix'):
+                    lines.append(f"Base Assets Prefix: {database['baseAssetsPrefix']}")
+                if database.get('bucketLayout'):
+                    lines.append(f"Bucket Layout: {database['bucketLayout']}")
             
             # New configuration fields
             restrict_metadata = database.get('restrictMetadataOutsideSchemas', False)

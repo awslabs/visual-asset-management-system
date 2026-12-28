@@ -62,11 +62,17 @@ The **Default Bucket and Prefix** field lists the buckets the API returns for th
 
 Each database record displays the following information:
 
-| Column                | Description                                                                    |
-| --------------------- | ------------------------------------------------------------------------------ |
-| **Database Name**     | The unique identifier for the database.                                        |
-| **Description**       | A human-readable description of the database's purpose.                        |
-| **Total Asset Count** | The number of active assets in the database, including assets you cannot open. |
+| Column                 | Description                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Database Name**      | The unique identifier for the database.                                                                                                                                                    |
+| **Description**        | A human-readable description of the database's purpose.                                                                                                                                    |
+| **Total Asset Count**  | The number of active assets in the database, including assets you cannot open.                                                                                                             |
+| **Metadata**           | Opens the database's metadata, when your role may read it.                                                                                                                                 |
+| **Bucket Name**        | The Amazon S3 bucket of the database's bucket registration, marked **Disconnected** when that registration left the deployment's configuration.                                            |
+| **Base Bucket Prefix** | The prefix in that bucket under which the database's files are stored; `/` is the bucket root.                                                                                             |
+| **Bucket Layout**      | The folder layout of new assets under the prefix: `{databaseId}/{assetId}` (a folder per database, then per asset) or `{assetId}` (a folder per asset), as **Bucket Management** shows it. |
+
+**Restrict Metadata Outside Schemas** and **Restrict File Upload Extensions** start hidden, so the table fits beside the navigation on a laptop screen; the table's preferences (the gear icon) show them, or hide any other column.
 
 ---
 
