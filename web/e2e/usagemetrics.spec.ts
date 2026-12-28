@@ -116,6 +116,10 @@ async function mockUsage(
 }
 
 async function openAsset(page: any, databaseId: string, assetId: string) {
+    // A fresh document, so the setSwitch init script runs: the scratch fixture has already opened
+    // the app (to read its token), and a goto that changes only the hash keeps that document and
+    // the switches it had already loaded.
+    await page.goto("about:blank");
     await page.goto(`/#/databases/${databaseId}/assets/${assetId}`, {
         waitUntil: "domcontentloaded",
     });
