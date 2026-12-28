@@ -17074,7 +17074,7 @@ components:
             properties:
                 table:
                     type: string
-                    description: "`file_index`, or (asset queries) a table of the asset's catalog."
+                    description: "`file_index`, a table of the asset's catalog (asset queries), or a logical table name read across the readable assets that hold it (database queries)."
                 select:
                     type: array
                     maxItems: 64
