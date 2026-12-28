@@ -207,6 +207,8 @@ test.describe("Session started elsewhere works", () => {
         await expect(row.getByRole("button", { name: "Choose files to continue" })).toBeDisabled();
         await row.getByRole("button", { name: /^More actions for / }).click();
         await page.getByRole("menuitem", { name: "Cancel" }).click();
+        // Ending a session asks first (#1528, owner UAT).
+        await page.getByRole("button", { name: "Abort upload" }).click();
         await expect(page.getByTestId("transfer-row").first()).toContainText("Cancelled");
     });
 
