@@ -53,6 +53,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines/CDK** With `useNvidiaCosmos.enabled` set to `false` and NVIDIA Cosmos 3 enabled, the NVIDIA Cosmos Transfer and Reason pipelines, and the CodeBuild image builds of Cosmos Predict, Transfer and Reason, are no longer deployed because a model flag of that family was left on ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
 -   **Web** The Three.js viewer opens binary USD (`.usdc`) files that store a small double-precision vector inline, such as a `xformOp:translate` of `(0, 0, 5)`, which failed with "Cannot read properties of undefined (reading 'isVector3')" (#2901). The viewer bundle patches three.js 0.187.0 at build time and the build fails if three.js is upgraded without reviewing the patch.
 -   **Web** Pipeline, workflow and upload trigger file filter examples now use `/models/*` and `/drafts/*` to match files inside folders (#2851)
 -   **Tools** `vams-iam-roles` refuses `iam:PassRole` and `sts:AssumeRole` on every pattern that matches a role outside the plan (`arn:aws:iam::<account>:*`, `role*`, `r*`, `role/?*`, `arn:aws:*`, or a list holding one), and gates a sensitive action on any scope that names no resource of its own (`key/???`, `domain/*/*`, a Region or account wildcard, `Action *`) and Secrets Manager or Amazon S3 actions on `secret:*` and `arn:aws:s3:::*`: `validate --approve` and `apply` refuse them until `--accept-type-wide` records them.
@@ -160,6 +161,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Documentation** The NVIDIA Cosmos Predict, Reason and Transfer pages give the pipeline ids the deployment registers, with the `nvidia-` prefix (`nvidia-cosmos-predict2-text2world-2b`, `nvidia-cosmos-reason2-2b`, `nvidia-cosmos-transfer2-edge-2b` and the others), so a search for a pipeline, its built-in workflow or a role constraint by the documented id finds it. ([#3196](https://github.com/awslabs/visual-asset-management-system/issues/3196))
 -   **Documentation** The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`; a default run writes none. ([#3198](https://github.com/awslabs/visual-asset-management-system/issues/3198))
 -   **Documentation** The NVIDIA Cosmos Predict page gives the v2.5 Video2World output name the container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. ([#3203](https://github.com/awslabs/visual-asset-management-system/issues/3203))
+-   **Pipelines** NVIDIA GR00T fine-tuning: validate the evaluation and fine-tune configuration values before they are passed to the training and evaluation scripts. A value outside its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names for `evalModalityKeys`) fails the run with a message that names the field ([#3205](https://github.com/awslabs/visual-asset-management-system/pull/3205))
 
 ### Chores
 
