@@ -2,12 +2,27 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.7.2] (TBD)
+
+### Major Change Summary:
+
+### ⚠ BREAKING CHANGES
+
+### Features
+
+### Bug Fixes
+
+### Chores
+
+### Known Outstanding Issues
+
+### Troubleshooting
+
 ## [2.7.1] (2026-12-31)
 
 ### Major Change Summary:
 
 -   Behavior changes to review before upgrading:
-    -   Deployments with NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`: a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds, are removed on upgrade, and VAMS archives the removed pipelines and their workflows. Set `useNvidiaCosmos.enabled` to `true` to keep them ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
     -   Deployments with the Isaac Lab training, NVIDIA Cosmos or GR00T fine-tuning pipeline, all opt-in: building these images needs outbound HTTPS to `snapshot.ubuntu.com`, a new build-time host that serves their glibc and shadow security updates. A build network that allows only named hosts must add it before the deploy, or the image build fails. ([PR #2946](https://github.com/awslabs/visual-asset-management-system/pull/2946), [PR #3083](https://github.com/awslabs/visual-asset-management-system/pull/3083))
     -   Scripts that read the text of the `400` a pipeline, workflow or template request gets for an unknown key: the allowed keys after `allowed:` and in `overrides may only contain` are listed as `allow, exclude` instead of as a Python tuple (`('allow', 'exclude')`). The `... has unknown key '<key>'` part is unchanged. ([#1147](https://github.com/awslabs/visual-asset-management-system/issues/1147))
     -   Scripts that read the text vamscli reports for a download Amazon S3 refuses: it reads `Download of <file> failed: Amazon S3 answered HTTP <status> (<code>)` instead of `Download failed with status <status>: <response body>`, so a script that matched `Download failed with status` matches `Amazon S3 answered HTTP` instead. No option, output field or exit code changes. ([PR #2942](https://github.com/awslabs/visual-asset-management-system/pull/2942))
@@ -29,7 +44,6 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
--   **Pipelines/CDK** With `useNvidiaCosmos.enabled` set to `false` and NVIDIA Cosmos 3 enabled, the NVIDIA Cosmos Transfer and Reason pipelines, and the CodeBuild image builds of Cosmos Predict, Transfer and Reason, are no longer deployed because a model flag of that family was left on ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
 -   **Backend** File keys and paths (`key`, `keys`, relative file paths, asset and auxiliary preview paths, `bucketExistingKey`, execution input `relativeFileKey`) refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms. Two dots inside a name (`a..b.txt`, `..hidden`, `dir..x/file.txt`), which bucket sync registers as they are, can now be downloaded, copied, moved, archived and deleted through the file routes. A workflow launch refuses an output base path extension whose value, once its tags are filled in, has a percent-encoded `..` segment, as it already refused a plain one. ([PR #2685](https://github.com/awslabs/visual-asset-management-system/pull/2685))
 -   **Backend** The `..` path segment check on file keys and paths is tightened, and its refusals name what was refused: a percent-encoded `..` segment and a value percent-encoded more than three levels deep each get their own message. ([PR #2710](https://github.com/awslabs/visual-asset-management-system/pull/2710))
 -   **Backend** Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email: a request with no email keeps the stored one, and a token email or a request email still replaces it. ([#2237](https://github.com/awslabs/visual-asset-management-system/issues/2237))
@@ -107,6 +121,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines/Security** The Isaac Lab training image, off by default, keeps the `transformers` 5.10.4 that its digest-pinned NVIDIA base image ships, which has the same `transformers serve` advisory (GHSA-p9cj-vqc4-6qf6, fixed in `transformers` 5.25.0). VAMS does not run that command, so the copy is accepted for this release. The CI dependency audit does not see it, because it comes with the base image and not from the image's lock. The image moves to a fixed `transformers` release with a later NVIDIA Isaac Lab base image. ([PR #3057](https://github.com/awslabs/visual-asset-management-system/pull/3057))
 -   **Pipelines/Security** The Image to 3D Blender agent and SAM 3D images install `orjson` 3.13.0 and 3.10.0 (SAM 3D: upstream's pin), and the Isaac Lab training image keeps the `orjson` 3.11.9 that its NVIDIA base image ships; `orjson` has advisories with no fixed release, and SAM 3D's 3.10.0 also has one fixed in 3.11.6. No VAMS code imports the package, and these pipelines are off by default. The CI dependency audit and the release security scan accept the advisories in the two Image to 3D locks. Each image moves to a fixed `orjson` release once one is published; the advisories are re-checked by 2027-01-15, and the one fixed in 3.11.6 by 2027-02-28. ([#1893](https://github.com/awslabs/visual-asset-management-system/issues/1893), [#1909](https://github.com/awslabs/visual-asset-management-system/issues/1909))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline, on by default, can end FAILED for a `.zip` archive (seen on two zip archives of photos): when the Amazon Bedrock model's reply for the archive has no JSON object three times in a row, the analysis records `BedrockModelError` ("model returned no parsable JSON") and the run shows as failed in the execution list. The archive's own attributes, such as its entry count and container format, are written before that step and are kept; only the generated description and classification are missing. v2.7.0 ships the same code. ([#3091](https://github.com/awslabs/visual-asset-management-system/issues/3091))
+-   **Pipelines** The NVIDIA Cosmos Transfer 2B pipeline (`app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B`, off by default) fails at start on its multi-GPU instances: about 45 seconds after its AWS Batch job starts, NCCL stops with the bootstrap error "no socket interface found" and the run ends FAILED without output. The job definition sets `NCCL_SOCKET_IFNAME` to `eth0`, an interface name that the compute environment's Amazon Linux 2023 GPU image does not use. v2.7.0 ships the same setting. A fix is planned for v2.7.2. ([#3159](https://github.com/awslabs/visual-asset-management-system/issues/3159))
 -   **Web** The Needle USD viewer's script bundle (`usd-viewer-bundle.js`) is built during the web install (`npm ci` or `npm install` in `web/`) from webpack 5 and three.js 0.160 releases that are not locked to exact versions (`web/customInstalls/needletools-usd-viewer/usdViewerInstall.js`), so two builds of the same release made on different days can produce a different bundle. The 7-day release-age floor still applies to those packages, and the viewer was checked with the bundle built for this release. v2.7.0 builds the bundle the same way.
 
 ### Troubleshooting
