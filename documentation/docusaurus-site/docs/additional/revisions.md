@@ -50,6 +50,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **Dependency security update: domutils in the VNTANA viewer build and parse5 in the web test tooling** — `domutils` 4.1.2 (with `dom-serializer` 3.2.0 and `entities` 9.0.0) and `parse5` 8.1.1, each forced with an npm `overrides` entry, resolve seven security advisories (GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp, GHSA-67qx-9g9r-35qr, GHSA-wp8c-jm64-5g84). The VNTANA viewer bundle is unchanged. (issue #3024, issue #2994)
+
 **Known issues:**
 
 ### 2.7.1

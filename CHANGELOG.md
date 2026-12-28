@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Security** Dependency update to resolve security advisories in build and test tooling: `domutils` 4.1.2, with `dom-serializer` 3.2.0 and `entities` 9.0.0, in the VNTANA viewer bundle build (GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp, GHSA-67qx-9g9r-35qr), and `parse5` 8.1.1 in the `web/` test tooling (GHSA-wp8c-jm64-5g84), each forced with an npm `overrides` entry. The VNTANA viewer bundle is unchanged. ([#3024](https://github.com/awslabs/visual-asset-management-system/issues/3024), [#2994](https://github.com/awslabs/visual-asset-management-system/issues/2994))
+
 ### Known Outstanding Issues
 
 ### Troubleshooting
