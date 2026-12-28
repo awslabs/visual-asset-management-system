@@ -160,16 +160,12 @@ def test_hostile_topic_names_never_leave_the_output_folder_or_collide(tmp_path):
     assert len(directories) == len(topics)
 
 
-def test_topic_directory_and_output_root_are_safe_and_stable():
+def test_topic_directory_is_safe_and_stable():
     assert camera.topic_directory("/a/b") != camera.topic_directory("/a_b") != camera.topic_directory("/a b")
     assert camera.topic_directory("/a/b") == camera.topic_directory("/a/b")
     assert camera.topic_directory("").startswith("topic-")
     assert camera.topic_directory("\ud800bad").startswith("bad-")
-    assert camera.output_root_for("/rec/a_0.db3") == "ros2-camera/rec/a_0"
-    assert camera.output_root_for("/rec/a_0.db3.zstd") == "ros2-camera/rec/a_0"
-    assert camera.output_root_for("/../x/../y.mcap") == "ros2-camera/x/y"
-    assert camera.output_root_for("/") == "ros2-camera/bag"
-    assert len(camera.output_root_for("/" + "/".join(["d" * 200] * 20) + ".mcap")) <= camera.OUTPUT_ROOT_LIMIT
+
 
 
 def test_more_camera_topics_than_the_bound_are_counted_not_written(tmp_path):

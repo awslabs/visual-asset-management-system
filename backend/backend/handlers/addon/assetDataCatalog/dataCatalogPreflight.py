@@ -9,7 +9,8 @@ backend one over the Pydantic model.
 
 A ``catalog/`` folder is a data catalog folder when ``schema.json`` is valid, whoever wrote it. The check passes
 when the folder holds no object, or when ``schema.json`` is valid and every other object is under
-``catalog/tables/``.
+``catalog/tables/``. ``catalog/ros2/`` (the outputs of the ROS 2 batch jobs, which the catalog never reads) is
+allowed beside them either way, so a job run does not stop the next catalog build.
 
 The listing uses the ``/`` delimiter, so it counts the direct children of ``catalog/`` and never walks
 ``catalog/tables/``, which may hold any number of table files. Anything that is not ``schema.json``, the folder
@@ -28,6 +29,8 @@ CATALOG_FOLDER_CONFLICT_REASON = "catalogFolderConflict"
 CATALOG_FOLDER = "catalog/"
 SCHEMA_NAME = "schema.json"
 TABLES_FOLDER = "tables/"
+# The ROS 2 batch jobs' output folder (``catalog/ros2/<run>/``): the add-on's own, never read as a table.
+ROS2_FOLDER = "ros2/"
 # The one file the catalog writes under tables/ besides its schema's own tables: the file index part of a run,
 # ``tables/file_index/{runKey}/part-all-00000.parquet`` (``fileIndex.FILE_INDEX_PART``, a 12 hex digit run key).
 # It is the catalog's own leftover, never a user's content, so it does not make a conflict when schema.json is
@@ -111,9 +114,10 @@ def run_preflight(s3, bucket: str, asset_root: str,
             else:
                 return _CONFLICT
         for item in page.get("CommonPrefixes", []):
-            if item["Prefix"][len(prefix):] == TABLES_FOLDER:
+            child = item["Prefix"][len(prefix):]
+            if child == TABLES_FOLDER:
                 tables_present = True
-            else:
+            elif child != ROS2_FOLDER:
                 return _CONFLICT
     if schema_present:
         return _OK if _schema_is_valid(s3, bucket, prefix + SCHEMA_NAME, schema_is_valid) else _CONFLICT

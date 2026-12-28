@@ -20,7 +20,12 @@
         },
         "inputFileFilters": {
             "allow": ["*"],
-            "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
+            "exclude": [
+                "*.previewFile.*",
+                "/catalog/schema.json",
+                "/catalog/tables/*",
+                "/catalog/ros2/*"
+            ]
         },
         "concurrencyRestriction": "perInputFileVersion",
         "outputTarget": {
@@ -34,7 +39,12 @@
             "triggerType": "fileUpload",
             "inputFileFilters": {
                 "allow": ["*"],
-                "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
+                "exclude": [
+                    "*.previewFile.*",
+                    "/catalog/schema.json",
+                    "/catalog/tables/*",
+                    "/catalog/ros2/*"
+                ]
             },
             "defaultTemplateIds": {
                 "GLOBAL:system-genai-metadata": "system-genai-metadata-default"

@@ -146,7 +146,7 @@ class TestBundle:
         assert "pipelineId" not in pipeline and "workflowId" not in workflow  # the CDK idOverrides supply them
 
     def test_both_gates_exclude_previews_and_catalog_paths(self):
-        expected = {"allow": ["*"], "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]}
+        expected = {"allow": ["*"], "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*", "/catalog/ros2/*"]}
         assert pipeline["systemConfig"]["inputFileFilters"] == expected
         assert workflow["systemConfig"]["inputFileFilters"] == expected
 

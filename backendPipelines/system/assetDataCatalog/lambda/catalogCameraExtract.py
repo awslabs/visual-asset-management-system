@@ -5,11 +5,11 @@
 one thumbnail per camera topic.
 
 This module is the whole extraction and knows nothing of AWS: it reads a bag in the work directory, hands each
-output object to a sink (``put(key, data)``, ``already_present(key, sha256)``), and returns a report. The Batch
-Fargate entry (``catalogCameraEntry.py``) is the thin wrapper that downloads the bag, builds the S3 sink and calls
-``extract_camera_images``.
+output object to a sink (``put(key, data)``, ``already_present(key, sha256)``), and returns a report. The ``camera``
+handler of the ROS 2 batch job (``ros2Camera.py``) is the thin wrapper that downloads the bag, builds the sink over
+the job's confined writer and calls ``extract_camera_images``.
 
-Layout under ``output_root`` (a folder of the asset)::
+Layout under ``output_root`` (a folder of the asset; empty means the sink's own root)::
 
     <topic>-<hash>/frame_<time ns, 19 digits>_<ordinal in the topic, 6 digits>.png|jpg
     <topic>-<hash>/thumbnail.png
@@ -39,7 +39,6 @@ REPORT_NAME = "camera-extraction-report.json"
 REPORT_VERSION = 1
 TOPIC_LIMIT = 256
 TOPIC_NAME_LIMIT = 512
-OUTPUT_ROOT_LIMIT = 512
 
 STATUS_COMPLETE = "complete"
 STATUS_PARTIAL = "partial"
@@ -49,6 +48,7 @@ STOP_BYTE_LIMIT = "byteLimit"
 STOP_TIME_LIMIT = "timeLimit"
 STOP_MEMORY_LIMIT = "memoryLimit"
 REASON_TOPIC_LIMIT = "topicLimit"
+MAX_TOPIC_FILTER = 64
 REASON_BAD_TIMESTAMP = "badTimestamp"
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
@@ -63,6 +63,17 @@ class CameraLimits:
     max_topics: int = TOPIC_LIMIT
     # A ceiling on the process's resident memory, checked between messages; 0 turns it off.
     memory_bytes: int = 0
+    # Only these topics (exact names) are extracted; None means every camera topic.
+    topics: Optional[frozenset] = None
+
+
+class SinkFull(Exception):
+    """Raised by a sink that cannot take another object because its own byte cap is reached. The run ends
+    ``partial`` with ``stopReason`` ``byteLimit`` and keeps what was written."""
+
+
+def _join(*parts: str) -> str:
+    return "/".join(part for part in parts if part)
 
 
 def topic_directory(topic: str) -> str:
@@ -71,17 +82,6 @@ def topic_directory(topic: str) -> str:
     path segment such as ``..``."""
     base = _UNSAFE.sub("_", topic.strip("/")).strip("_")[:48] or "topic"
     return base + "-" + hashlib.sha256(topic.encode("utf-8", "surrogatepass")).hexdigest()[:8]
-
-
-def output_root_for(relative_key: str, folder: str = "ros2-camera") -> str:
-    """The output folder of a bag: ``<folder>/<the bag's path without its extension>``, each segment sanitised."""
-    path = relative_key.strip("/")
-    for suffix in (".db3.zstd", ".db3", ".mcap"):
-        if path.lower().endswith(suffix):
-            path = path[:-len(suffix)]
-            break
-    segments = [_UNSAFE.sub("_", part).strip("_")[:64] or "bag" for part in path.split("/") if part not in ("", ".", "..")]
-    return (folder.strip("/") + "/" + "/".join(segments or ["bag"]))[:OUTPUT_ROOT_LIMIT].rstrip("/")
 
 
 def frame_name(time_ns: int, ordinal: int, extension: str) -> str:
@@ -131,6 +131,8 @@ def extract_camera_images(path: str, size: int, kind: str, sink: Any, output_roo
     try:
         for topic, camera_type, time_ns, data in catalogContainerMessages.iter_camera_messages(
                 path, size, kind, deadline):
+            if limits.topics is not None and topic not in limits.topics:
+                continue
             state = topics.get(topic)
             if state is None:
                 if len(topics) >= limits.max_topics or len(topic) > TOPIC_NAME_LIMIT:
@@ -155,18 +157,20 @@ def extract_camera_images(path: str, size: int, kind: str, sink: Any, output_roo
                 status, stop = STATUS_PARTIAL, STOP_BYTE_LIMIT
                 break
             decoded_bytes += frame.charged_bytes
-            _write(sink, "%s/%s/%s" % (output_root, state.directory, frame_name(time_ns, ordinal, frame.extension)),
+            _write(sink, _join(output_root, state.directory, frame_name(time_ns, ordinal, frame.extension)),
                    images.encode(frame))
             written += 1
             state.frames += 1
             state.first_time_ns = time_ns if state.first_time_ns is None else min(state.first_time_ns, time_ns)
             state.last_time_ns = time_ns if state.last_time_ns is None else max(state.last_time_ns, time_ns)
             if not state.thumbnail:
-                _write(sink, "%s/%s/thumbnail.png" % (output_root, state.directory),
+                _write(sink, _join(output_root, state.directory, "thumbnail.png"),
                        images.thumbnail_png(frame.image))
                 state.thumbnail = True
     except catalogExtract._Timeout:
         status, stop = STATUS_PARTIAL, STOP_TIME_LIMIT
+    except SinkFull:
+        status, stop = STATUS_PARTIAL, STOP_BYTE_LIMIT
     except (catalogExtract._Skip, catalogContainerMessages.ContainerUnreadable) as error:
         # The deadline's memory ceiling raises the catalog's limit reason; every other reason is a bag problem.
         if error.reason == catalogExtract.REASON_EXTRACT_LIMIT_EXCEEDED and limits.memory_bytes:
@@ -174,8 +178,11 @@ def extract_camera_images(path: str, size: int, kind: str, sink: Any, output_roo
         else:
             status, failure = STATUS_FAILED, error.reason
     report = _report(status, stop, failure, topics, skipped, written, decoded_bytes, limits)
-    _write(sink, output_root + "/" + REPORT_NAME,
-           json.dumps(report, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    try:
+        _write(sink, _join(output_root, REPORT_NAME),
+               json.dumps(report, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    except SinkFull:
+        pass  # the caller still has the report this function returns
     return report
 
 
