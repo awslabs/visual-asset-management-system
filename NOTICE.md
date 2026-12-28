@@ -231,17 +231,17 @@ This software includes third party software subject to the following copyrights:
 
 **Other Pipeline Components**
 
-| Name            | Version                                                                                                                                                   | Related Pipeline                                                                                   | License          |
-| :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :--------------- |
-| PDAL            | [2.10.2](https://github.com/PDAL/PDAL/releases/tag/2.10.2)                                                                                                | POTREE VIEWER                                                                                      | BSD              |
-| libE57Format    | [3.3.0](https://github.com/asmaloney/libE57Format/releases/tag/v3.3.0) (vendored in PDAL's E57 plugin)                                                    | POTREE VIEWER                                                                                      | BSL-1.0          |
-| Xerces-C++      | [3.3.0](https://xerces.apache.org/xerces-c/) (PDAL E57 plugin dependency)                                                                                 | POTREE VIEWER                                                                                      | Apache-2.0       |
-| PotreeConverter | [develop-latest](https://github.com/potree/PotreeConverter)                                                                                               | POTREE VIEWER                                                                                      | BSD-2-Clause     |
-| Mambaforge      | [24.9.2-0](https://github.com/conda-forge/miniforge-images) (`condaforge/mambaforge` base image of the PDAL build stage)                                  | POTREE VIEWER                                                                                      | BSD-3-Clause     |
-| Miniforge3      | [26.5.3-0](https://github.com/conda-forge/miniforge-images) (`condaforge/miniforge3` base image of the PDAL runtime stage)                                | POTREE VIEWER                                                                                      | BSD-3-Clause     |
-| SplatToolbox    | [feature/batch-sogs-vggt](https://github.com/aws-solutions-library-samples/guidance-for-open-source-3d-reconstruction-toolbox-for-gaussian-splats-on-aws) | SPLAT TOOLBOX                                                                                      | MIT              |
-| FFmpeg          | Ubuntu `ffmpeg` package (installed at image build time, not version-pinned)                                                                               | NVIDIA COSMOS PREDICT, COSMOS REASON, COSMOS TRANSFER, COSMOS 3, GR00T FINE-TUNING (N1.5 AND N1.7) | GPL-2.0-or-later |
-| FFmpeg          | Debian trixie `ffmpeg` package (7.1.x, installed at build time; 7:7.1.5-0+deb13u1 in the reference build)                                                 | VIDEO SOP/BOM EXTRACTION                                                                           | GPL-2.0-or-later |
+| Name            | Version                                                                                                                                                   | Related Pipeline                                                                   | License          |
+| :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :--------------- |
+| PDAL            | [2.10.2](https://github.com/PDAL/PDAL/releases/tag/2.10.2)                                                                                                | POTREE VIEWER                                                                      | BSD              |
+| libE57Format    | [3.3.0](https://github.com/asmaloney/libE57Format/releases/tag/v3.3.0) (vendored in PDAL's E57 plugin)                                                    | POTREE VIEWER                                                                      | BSL-1.0          |
+| Xerces-C++      | [3.3.0](https://xerces.apache.org/xerces-c/) (PDAL E57 plugin dependency)                                                                                 | POTREE VIEWER                                                                      | Apache-2.0       |
+| PotreeConverter | [develop-latest](https://github.com/potree/PotreeConverter)                                                                                               | POTREE VIEWER                                                                      | BSD-2-Clause     |
+| Mambaforge      | [24.9.2-0](https://github.com/conda-forge/miniforge-images) (`condaforge/mambaforge` base image of the PDAL build stage)                                  | POTREE VIEWER                                                                      | BSD-3-Clause     |
+| Miniforge3      | [26.5.3-0](https://github.com/conda-forge/miniforge-images) (`condaforge/miniforge3` base image of the PDAL runtime stage)                                | POTREE VIEWER                                                                      | BSD-3-Clause     |
+| SplatToolbox    | [feature/batch-sogs-vggt](https://github.com/aws-solutions-library-samples/guidance-for-open-source-3d-reconstruction-toolbox-for-gaussian-splats-on-aws) | SPLAT TOOLBOX                                                                      | MIT              |
+| FFmpeg          | Ubuntu `ffmpeg` package (installed at image build time, not version-pinned)                                                                               | NVIDIA COSMOS PREDICT, COSMOS REASON, COSMOS TRANSFER, COSMOS 3, GR00T FINE-TUNING | GPL-2.0-or-later |
+| FFmpeg          | Debian trixie `ffmpeg` package (7.1.x, installed at build time; 7:7.1.5-0+deb13u1 in the reference build)                                                 | VIDEO SOP/BOM EXTRACTION                                                           | GPL-2.0-or-later |
 
 The Mambaforge and Miniforge3 base images also carry the conda packages their installers add, each under its own license (recorded as SPDX identifiers in `/opt/conda/conda-meta/<package>.json`). Both images are built on Ubuntu, and their Ubuntu base layers carry the OS packages' own licenses.
 
@@ -669,12 +669,6 @@ The Cosmos 3 pipeline container uses the NVIDIA CUDA 12.8.1 base image with cuDN
 
 ### NVIDIA GR00T Fine-tuning Pipeline
 
-| Name              | Version                                                                     | License          | Purpose                                                                         |
-| :---------------- | :-------------------------------------------------------------------------- | :--------------- | :------------------------------------------------------------------------------ |
-| FFmpeg (`ffmpeg`) | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later | System video codec dependency for the fine-tuning code's dataset video decoding |
-
-**GR00T N1.7 (`gr00tN1_7_3B`)**
-
 | Name                       | Version                                                                     | License                   | Purpose                                                                                |
 | :------------------------- | :-------------------------------------------------------------------------- | :------------------------ | :------------------------------------------------------------------------------------- |
 | `nvidia/GR00T-N1.7-3B`     | Hugging Face `main`, downloaded at run time                                 | NVIDIA Open Model License | Base model the pipeline fine-tunes (Built on NVIDIA Cosmos)                            |
@@ -687,10 +681,6 @@ The Cosmos 3 pipeline container uses the NVIDIA CUDA 12.8.1 base image with cuDN
 | FFmpeg (`ffmpeg`)          | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later          | System video codec library torchcodec decodes with                                     |
 
 The GR00T N1.7 container uses the NVIDIA CUDA 12.8.1 base image with cuDNN (`nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04`) and installs the rest of its Python packages from the hashed lock in `backendPipelines/genAi/nvidia/gr00t/containerN1.7/`, each under its own license. The [`nvidia/GR00T-N1.7-3B`](https://huggingface.co/nvidia/GR00T-N1.7-3B) model and the [`nvidia/Cosmos-Reason2-2B`](https://huggingface.co/nvidia/Cosmos-Reason2-2B) backbone are licensed under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/), which allows commercial use. A redistribution of either model or of a derivative of it, including a fine-tuned checkpoint, carries a copy of the license and the notice "Licensed by NVIDIA Corporation under the NVIDIA Open Model License"; a product built on them carries the attribution "Built on NVIDIA Cosmos". Both are downloaded from Hugging Face at run time; `nvidia/Cosmos-Reason2-2B` only after its license has been accepted there.
-
-**GR00T N1.5 (`gr00tN1_5_3B`, deprecated)**
-
-The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE) and is downloaded from HuggingFace at run time after the license has been accepted there. Section 3.3 of the license limits the model and any derivative works of it, including fine-tuned checkpoints, to non-commercial use, meaning research or evaluation purposes only; section 3.1 allows redistribution only under the same license and with a complete copy of it.
 
 **Container Base Image**
 
