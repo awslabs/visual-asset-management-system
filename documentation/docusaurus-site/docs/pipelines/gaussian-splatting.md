@@ -201,6 +201,8 @@ This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stac
 | Retry attempts | 3                         |
 | Job timeout    | 43,200 seconds (12 hours) |
 
+The compute environment launches `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` or `g6.8xlarge`, a fixed list with no configuration setting. AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, and AWS Batch can set a compute environment that names a type its Region does not offer to `INVALID`, so splat jobs in those partitions may never start. This is a known issue.
+
 :::warning[GPU Instance Limits]
 Ensure your AWS account has sufficient GPU instance quotas for the target region. Common GPU instance types used include G4dn, G5, and P3 families. If the compute environment cannot provision instances, jobs will remain in a RUNNABLE state indefinitely.
 :::
