@@ -83,21 +83,33 @@ class TestRegister:
         assert again[0]["status"] == "conflict"
         assert env.head(session)["totalBytesDeclared"] == 100
 
-    @pytest.mark.parametrize("key,reason", [
-        ("/preview/x.txt", "reservedPath"),
-        ("/temp-uploads/x.txt", "reservedPath"),
+    @pytest.mark.parametrize("key,segment", [
+        ("/preview/x.txt", "preview"),
+        ("/temp-uploads/x.txt", "temp-uploads"),
+        ("/3dRecon/src/pipeline/pipeline.py", "pipeline"),
     ])
-    def test_rejected_files_get_a_per_file_reason_and_cost_nothing(self, env, key, reason):
+    def test_a_reserved_folder_name_is_registered_with_a_notice(self, env, key, segment):
+        """Option B (#1528): stored like the one-shot upload stores it, with a notice that it is not indexed."""
         session = _session(env)
         result = env.register(session, [{"relativeKey": key, "sizeBytes": 5}])
-        assert result[0]["status"] == "rejected" and result[0]["reason"] == reason
-        assert env.head(session)["fileCount"] == 0
-        assert env.files.scan()["Items"] == []
+        assert result[0]["status"] == "registered"
+        assert result[0]["notices"] == [{"code": "reservedFolderNotIndexed", "segment": segment}]
+        item = env.file_item(session, result[0]["fileId"])
+        assert item["notices"] == [{"code": "reservedFolderNotIndexed", "segment": segment}]
 
-    def test_a_reserved_folder_refusal_names_the_folder_and_nothing_else(self, env):
+    def test_the_files_route_returns_the_notice_after_a_reload(self, env):
         session = _session(env)
-        result = env.register(session, [{"relativeKey": "/3dRecon/src/pipeline/pipeline.py", "sizeBytes": 5}])
-        assert result[0]["reason"] == "reservedPath" and result[0]["segment"] == "pipeline"
+        env.register(session, [{"relativeKey": "/src/pipeline/run.py", "sizeBytes": 5}, small_file("b.txt")])
+        status, body, _ = env.call("GET", f"/uploads/sessions/{session}/files")
+        assert status == 200
+        by_key = {f["relativeKey"]: f for f in body["files"]}
+        assert by_key["/src/pipeline/run.py"]["notices"] == [{"code": "reservedFolderNotIndexed", "segment": "pipeline"}]
+        assert "notices" not in by_key["/b.txt"]
+
+    def test_a_plain_path_carries_no_notice(self, env):
+        session = _session(env)
+        result = env.register(session, [small_file("a.txt")])
+        assert "notices" not in result[0]
 
     def test_a_blocked_file_type_is_rejected(self, env, monkeypatch):
         checks = sys.modules[svc.check_session_file.__module__]
