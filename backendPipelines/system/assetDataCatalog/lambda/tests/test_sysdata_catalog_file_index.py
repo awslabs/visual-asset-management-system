@@ -89,3 +89,86 @@ def test_file_index_columns_match_the_infra_list():
     pairs = re.findall(r'\{\s*name:\s*"([^"]+)",\s*type:\s*"([^"]+)"\s*\}', body)
     assert pairs and ("relative_key", "string") in pairs and ("version_id", "string") in pairs
     assert tuple(pairs) == load_local("fileIndex").FILE_INDEX_COLUMNS
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Upgrade: a file_index written before the topic_stats column existed (the 18 columns of 2.8.0 before this change).
+# ---------------------------------------------------------------------------------------------------------------
+
+COLUMNS_BEFORE_TOPIC_STATS = (
+    ("database_id", "string"), ("asset_id", "string"), ("relative_key", "string"), ("version_id", "string"),
+    ("file_name", "string"), ("extension", "string"), ("format", "string"), ("size_bytes", "bigint"),
+    ("last_modified", "timestamp"), ("content_identity", "string"), ("table_names", "array<string>"),
+    ("record_count", "bigint"), ("start_time_ns", "bigint"), ("end_time_ns", "bigint"),
+    ("topics", "array<string>"), ("message_count", "bigint"), ("schema_hash", "string"),
+    ("cataloged_at", "timestamp"),
+)
+
+
+def write_old_part(world, module, location, rows):
+    """A part as the previous release wrote it: the old column list only."""
+    table = module.to_table(rows).drop_columns(["topic_stats"])
+    assert table.schema.names == [name for name, _ in COLUMNS_BEFORE_TOPIC_STATS]
+    sink = io.BytesIO()
+    pq.write_table(table, sink)
+    key = location + module.FILE_INDEX_PART
+    world.raw.put_object(Bucket=BUCKET, Key=key, Body=sink.getvalue())
+    return key
+
+
+def test_topic_stats_is_appended_after_every_earlier_column():
+    """Athena reads Parquet by name and a partition with fewer columns than its table reads the extras as null, so
+    the new column must be last: the earlier list stays an exact prefix."""
+    module = load_local("fileIndex")
+    assert module.FILE_INDEX_COLUMNS[:len(COLUMNS_BEFORE_TOPIC_STATS)] == COLUMNS_BEFORE_TOPIC_STATS
+    assert module.FILE_INDEX_COLUMNS[len(COLUMNS_BEFORE_TOPIC_STATS):] == (("topic_stats", "string"),)
+
+
+def test_an_old_part_reads_with_a_null_topic_stats_and_is_not_refused(world):
+    module = load_local("fileIndex")
+    old = world.folder("file_index", OLD)
+    write_old_part(world, module, old, [row("/a.mcap", format="mcap"), row("/b.csv")])
+    table = module.read_file_index_table(world.s3, BUCKET, old)
+    assert table.schema.names == [name for name, _ in module.FILE_INDEX_COLUMNS]
+    assert table.column("topic_stats").to_pylist() == [None, None]
+    assert [r["relative_key"] for r in module.read_file_index_rows(world.s3, BUCKET, old)] == ["/a.mcap", "/b.csv"]
+
+
+def test_the_next_commit_rewrites_the_old_rows_with_the_new_column_and_keeps_them(world):
+    module = load_local("fileIndex")
+    old = world.folder("file_index", OLD)
+    write_old_part(world, module, old, [row("/a.mcap", format="mcap"), row("/b.csv")])
+    previous = module.read_file_index_table(world.s3, BUCKET, old)
+    stats = '{"version":1,"truncated":false,"topics":[]}'
+    merged = module.merge_file_index_table(previous, [], ["/a.mcap"], [row("/a.mcap", topic_stats=stats,
+                                                                          version_id="v2")])
+    assert merged.schema.names == [name for name, _ in module.FILE_INDEX_COLUMNS]
+    by_key = {r["relative_key"]: r for r in merged.to_pylist()}
+    assert by_key["/a.mcap"]["topic_stats"] == stats and by_key["/a.mcap"]["version_id"] == "v2"
+    assert by_key["/b.csv"]["topic_stats"] is None and by_key["/b.csv"]["version_id"] == "v1"
+
+
+def test_a_reader_by_column_name_gets_null_from_an_old_part_under_the_new_table_schema(world, tmp_path):
+    """What Athena does for a partition written before the column: the table schema names it, the file lacks it."""
+    import pyarrow.dataset as ds
+    module = load_local("fileIndex")
+    old = world.folder("file_index", OLD)
+    key = write_old_part(world, module, old, [row("/a.mcap", format="mcap")])
+    body = world.raw.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+    new = module.write_file_index_part(world.s3, BUCKET, world.folder("file_index", NEW),
+                                       [row("/c.mcap", format="mcap", topic_stats="{}")], world.stamp, root="a1/")
+    new_body = world.raw.get_object(Bucket=BUCKET, Key=new["key"])["Body"].read()
+    for name, data, expected in (("old", body, [None]), ("new", new_body, ["{}"])):
+        path = tmp_path / (name + ".parquet")
+        path.write_bytes(data)
+        table = ds.dataset(str(path), format="parquet", schema=module.SCHEMA).to_table()
+        assert table.column("topic_stats").to_pylist() == expected, name
+
+
+def test_the_partition_input_lists_the_new_column_and_names_no_other_change():
+    glue = load_local("glueRegistration")
+    columns = glue._partition_input(["a" * 32, "b" * 32], "s3://bucket/a1/catalog/tables/file_index/x/")[
+        "StorageDescriptor"]["Columns"]
+    assert [c["Name"] for c in columns][-1] == "topic_stats"
+    assert [(c["Name"], c["Type"]) for c in columns][:len(COLUMNS_BEFORE_TOPIC_STATS)] == list(
+        COLUMNS_BEFORE_TOPIC_STATS)
