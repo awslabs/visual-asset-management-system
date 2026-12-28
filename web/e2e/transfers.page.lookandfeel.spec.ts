@@ -326,11 +326,20 @@ test.describe("Transfers page function", () => {
         await expect(
             rowFor(page, "needsFiles").getByRole("button", { name: "Choose files" })
         ).toBeVisible();
-        for (const state of ["succeeded", "failed", "cancelled", "expired"]) {
+        for (const state of ["succeeded", "cancelled", "expired"]) {
             await expect(
                 rowFor(page, state).getByRole("button", { name: "Dismiss" })
             ).toBeVisible();
         }
+        // A failed row keeps its session: Retry and Submit are its buttons, Dismiss is in its menu.
+        await expect(
+            rowFor(page, "failed").getByRole("button", { name: "Retry failed files" })
+        ).toBeVisible();
+        await expect(
+            rowFor(page, "failed").getByRole("button", {
+                name: "Submit with the failed files left out",
+            })
+        ).toBeVisible();
         await expect(page.getByTestId("transfer-notice")).toContainText("Some uploads need you");
     });
 
@@ -356,6 +365,7 @@ test.describe("Transfers page function", () => {
         await expect(row).toHaveAttribute("data-transfer-state", /active|preparing/);
         await row.getByRole("button", { name: /^More actions for / }).click();
         await page.getByRole("menuitem", { name: "Cancel" }).click();
+        await page.getByRole("button", { name: "Abort upload" }).click();
         await expect(row).toHaveAttribute("data-transfer-state", "cancelled");
         await page.evaluate(() => (window as any).__harness.release());
     });

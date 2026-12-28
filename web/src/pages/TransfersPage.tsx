@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import ReloadResumeBanner from "../features/transfers/components/ReloadResumeBanner";
 import React, { useEffect, useState } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import { isZipDownloadsEnabled, ZIP_ROUTES } from "../components/zipDownloads/zipDownloads";
@@ -61,6 +62,7 @@ function UploadsSegment() {
                 {uploadsSummary(snapshot.items, snapshot.needsAttention)}
             </LiveRegion>
             <StorageBlockedNotice className="" />
+            {loadState === "ready" && <ReloadResumeBanner items={snapshot.items} />}
             {snapshot.needsAttention && (
                 <NoticeBanner tone="warning" title="Some uploads need you" announce={false}>
                     Open the rows marked Needs files or Sign in required to continue them.

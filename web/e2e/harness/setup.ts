@@ -12,10 +12,12 @@ import {
     __installTransfersForTests,
     __setHandleStoreForTests,
     __setLoadStateForTests,
+    getHandleStore,
     refreshRemoteSessions,
 } from "../../src/transfers";
 import { __setStorageBlockedForTests } from "../../src/transfers/db";
 import { HandleStore, MemoryHandleBackend } from "../../src/transfers/handleStore";
+import { continueAfterReload } from "../../src/transfers/reloadResume";
 import { buildEngine, fakeServer, fileSource } from "../../src/transfers/testHarness";
 import type { TransferItem, TransferState } from "../../src/transfers/types";
 
@@ -108,11 +110,11 @@ __installTransfersForTests(built.store, built.engine);
 const handleBackend = new MemoryHandleBackend();
 __setHandleStoreForTests(new HandleStore(handleBackend, () => "user-1"));
 const handleCalls = { getFile: 0, requestPermission: 0 };
-function fakeFileHandle(name: string, permission: string, gone: boolean) {
+function fakeFileHandle(name: string, permission: string, gone: boolean, query = permission) {
     return {
         kind: "file" as const,
         name,
-        queryPermission: async () => permission,
+        queryPermission: async () => query,
         requestPermission: async () => {
             handleCalls.requestPermission += 1;
             return permission;
@@ -187,17 +189,34 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
     setOnline: (online: boolean) => built.engine.setOnline(online),
     api: defaultApi,
     /** Save a fake handle for a transfer: `permission` is what the browser answers, `gone` makes it stale. */
-    saveHandle(id: string, relativeKey: string, permission = "granted", gone = false) {
+    /** `query` is what the handle answers without a prompt (`queryPermission`); `permission` the prompt's answer. */
+    saveHandle(
+        id: string,
+        relativeKey: string,
+        permission = "granted",
+        gone = false,
+        query = permission
+    ) {
         const name = relativeKey.split("/").pop() as string;
         return handleBackend.put({
             id,
             userId: "user-1",
             createdAt: Date.now(),
             directories: [],
-            files: [{ relativeKey, handle: fakeFileHandle(name, permission, gone) as any }],
+            files: [{ relativeKey, handle: fakeFileHandle(name, permission, gone, query) as any }],
         });
     },
     handleCalls,
+    /** What the app runs right after the stored uploads load (src/transfers/index.ts). */
+    reloadResume: () => {
+        const handles = getHandleStore();
+        return continueAfterReload({
+            items: () => built.store.all(),
+            getRecord: (id) => handles.get(id),
+            removeRecord: (id) => handles.remove(id),
+            reselect: (id, sources) => built.engine.reselect(id, sources),
+        });
+    },
     handleRecords: () => handleBackend.records.size,
     /** Sessions the server's list route answers with (started in the CLI or another browser), and their files. */
     setRemote(sessions: any[], files?: any[]) {
