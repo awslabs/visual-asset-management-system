@@ -666,6 +666,23 @@ function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
 // out of memory at step 0 on them. A family outside that table (g6f, gr6f) is not checked.
 const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES = ["g4dn", "g5", "g6", "gr6", "p3"];
 
+// The families a GR00T N1.7 fine-tune cannot run on (an NVIDIA GPU older than Ampere, or under 40 GB), mirroring
+// GR00T_N1_7_UNSUITED_GPU_FAMILIES in infra/config/config.ts, which refuses them.
+const GR00T_N1_7_UNSUITED_GPU_FAMILIES = [
+    "g3",
+    "g4ad",
+    "g4dn",
+    "g5",
+    "g5g",
+    "g6",
+    "g6f",
+    "gr6",
+    "gr6f",
+    "p2",
+    "p3",
+    "p3dn",
+];
+
 /** The GR00T fine-tune models, config.ts "Gr00t Fine-Tuning validation". */
 const GR00T_MODEL_KEYS = ["gr00tN1_5_3B", "gr00tN1_7_3B"];
 
@@ -675,11 +692,11 @@ function gr00tUndersizedGpuInstanceTypes(cfg: ConfigShape, key = "gr00tN1_5_3B")
     if (!g(cfg, `${modelPath}.enabled`)) return [];
     const types = g(cfg, `${modelPath}.instanceTypes`);
     if (!Array.isArray(types)) return [];
-    return types.filter(
-        (t) =>
-            typeof t === "string" &&
-            GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.includes(t.split(".")[0])
-    );
+    const families =
+        key === "gr00tN1_7_3B"
+            ? GR00T_N1_7_UNSUITED_GPU_FAMILIES
+            : GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES;
+    return types.filter((t) => typeof t === "string" && families.includes(t.split(".")[0]));
 }
 
 /** The three NVIDIA Cosmos 3 Super variants that share one AWS Batch compute environment. */
@@ -1961,22 +1978,26 @@ const CORE_RULES: Rule[] = [
                 key === "gr00tN1_5_3B"
                     ? "gr00t-instancetypes-gpu-memory"
                     : `gr00t-instancetypes-gpu-memory-${key}`,
-            severity: "warning" as const,
+            severity: key === "gr00tN1_5_3B" ? ("warning" as const) : ("error" as const),
             fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
             appliesWhen: (c: ConfigShape) =>
                 !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
                 gr00tUndersizedGpuInstanceTypes(c, key).length > 0,
             message:
-                `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type whose ` +
-                "GPU has 24 GB of memory or less " +
-                `(${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.join(", ")}). ` +
-                (key === "gr00tN1_5_3B"
-                    ? "Each fine-tune job uses one GPU, and the default fine-tune (loraRank 0, projector and " +
-                      "diffusion model tuned) runs out of GPU memory at step 0 on a 24 GB GPU. "
-                    : "Each fine-tune job uses one GPU, and the default fine-tune (projector, diffusion model " +
-                      "and VL layer norm tuned) needs a GPU with 40 GB or more. ") +
-                "Use GPUs with 48 GB (for example g6e.4xlarge), unless you have checked that your " +
-                "fine-tune settings fit.",
+                key === "gr00tN1_5_3B"
+                    ? `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type whose ` +
+                      "GPU has 24 GB of memory or less " +
+                      `(${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.join(", ")}). ` +
+                      "Each fine-tune job uses one GPU, and the default fine-tune (loraRank 0, projector and " +
+                      "diffusion model tuned) runs out of GPU memory at step 0 on a 24 GB GPU. " +
+                      "Use GPUs with 48 GB (for example g6e.4xlarge), unless you have checked that your " +
+                      "fine-tune settings fit."
+                    : `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type GR00T N1.7 ` +
+                      `cannot run on (${GR00T_N1_7_UNSUITED_GPU_FAMILIES.join(
+                          ", "
+                      )}). GR00T N1.7 fine-tuning ` +
+                      "needs one NVIDIA GPU of the Ampere generation or newer with 40 GB of memory or more. " +
+                      "Use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 (H100) types where the Region offers them.",
         },
     ]),
     {

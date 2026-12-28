@@ -838,8 +838,7 @@ const ISAAC_LAB_UNSUPPORTED_FAMILIES: Record<string, string> = {
 // diffusion model tuned, AdamW) runs out of memory at step 0 on a 24 GB A10G even at batch size 2:
 // PyTorch had 21.29 GiB allocated of the 22.06 GiB usable. It runs on a 48 GB L40S (g6e). VAMS has not
 // measured a GPU between those sizes (V100 32 GB in p3dn, A100 40 GB in p4d), so those families are
-// not listed. GR00T-N1.7-3B uses the same table: Isaac-GR00T's hardware recommendation for its default
-// fine-tune (projector, diffusion model and VL layer norm tuned) is one GPU with 40 GB or more.
+// not listed. GR00T-N1.7-3B has its own, stricter table below (GR00T_N1_7_UNSUITED_GPU_FAMILIES).
 // GR00T N1.5 fine-tuning is deprecated in v2.8.0: upstream Isaac-GR00T supports N1.7 only (N1.5 is a frozen
 // previous-release branch), and the nvidia/GR00T-N1.5-3B weights are licensed for non-commercial research or
 // evaluation use only, while nvidia/GR00T-N1.7-3B is under the NVIDIA Open Model License. getConfig() logs this and
@@ -857,6 +856,28 @@ export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     g6: "NVIDIA L4, 24 GB",
     gr6: "NVIDIA L4, 24 GB",
     p3: "NVIDIA V100, 16 GB",
+};
+
+// The GPU instance families a GR00T-N1.7-3B fine-tune cannot run on, with the reason. N1.7 needs one NVIDIA GPU of
+// the Ampere generation or newer with 40 GB of memory or more: Isaac-GR00T's hardware recommendation for the default
+// fine-tune (projector, diffusion model and VL layer norm tuned) is 40 GB or more, and the image's prebuilt
+// flash-attn 2.8.3 wheel runs on Ampere (sm80) and newer GPUs only. getConfig() refuses an enabled gr00tN1_7_3B list
+// that names one of these: AWS Batch could place a job there, and the job would fail after its instance start. A
+// family outside the table (g6e, p4d, p4de, p5) is not refused. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GR00T_N1_7_UNSUITED_GPU_FAMILIES: Record<string, string> = {
+    g3: "NVIDIA M60, 8 GB",
+    g4ad: "AMD Radeon Pro V520, not an NVIDIA GPU",
+    g4dn: "NVIDIA T4, 16 GB",
+    g5: "NVIDIA A10G, 24 GB",
+    g5g: "NVIDIA T4G, 16 GB",
+    g6: "NVIDIA L4, 24 GB",
+    g6f: "a fraction of an NVIDIA L4",
+    gr6: "NVIDIA L4, 24 GB",
+    gr6f: "a fraction of an NVIDIA L4",
+    p2: "NVIDIA K80, 12 GB",
+    p3: "NVIDIA V100, 16 GB",
+    p3dn: "NVIDIA V100, 32 GB, older than Ampere",
 };
 
 // The GPU instance families (a type name's part before the dot) AWS offers in the Regions of the AWS GovCloud
@@ -4386,6 +4407,27 @@ export function getConfig(app: cdk.App): Config {
                 );
             }
 
+            if (key === "gr00tN1_7_3B") {
+                const unsuited = model.instanceTypes.filter(
+                    (t) =>
+                        typeof t === "string" &&
+                        GR00T_N1_7_UNSUITED_GPU_FAMILIES[t.split(".")[0]] !== undefined
+                );
+                if (unsuited.length > 0) {
+                    const named = unsuited
+                        .map((t) => `${t} (${GR00T_N1_7_UNSUITED_GPU_FAMILIES[t.split(".")[0]]})`)
+                        .join(", ");
+                    throw new Error(
+                        `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes ${named}. ` +
+                            `GR00T N1.7 fine-tuning needs one NVIDIA GPU of the Ampere generation or newer with 40 GB ` +
+                            `of memory or more (Isaac-GR00T's hardware recommendation, and the image's prebuilt ` +
+                            `flash-attn wheel). Remove them, and use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 ` +
+                            `(H100) types where the Region offers them.`
+                    );
+                }
+                continue;
+            }
+
             // A warning, not an error: a run with LoRA (N1.5) or a smaller set of tuned components may fit a
             // 24 GB GPU, and a configuration that names one on purpose must keep deploying.
             const undersized = model.instanceTypes.filter(
@@ -4398,11 +4440,8 @@ export function getConfig(app: cdk.App): Config {
                     .map((t) => `${t} (${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]]})`)
                     .join(", ");
                 const finetuneNote =
-                    key === "gr00tN1_5_3B"
-                        ? `the default fine-tune (loraRank 0, projector and diffusion model tuned) runs out of GPU memory at step 0 ` +
-                          `on a 24 GB GPU, even at batch size 2`
-                        : `the default fine-tune (projector, diffusion model and VL layer norm tuned) needs a GPU with 40 GB ` +
-                          `or more (Isaac-GR00T's hardware recommendation)`;
+                    `the default fine-tune (loraRank 0, projector and diffusion model tuned) runs out of GPU memory at step 0 ` +
+                    `on a 24 GB GPU, even at batch size 2`;
                 console.warn(
                     `Configuration Warning: useNvidiaGr00t.modelsFinetune.${key}.instanceTypes ` +
                         `includes ${named}. Each fine-tune job uses one GPU, and ${finetuneNote}. AWS Batch ` +

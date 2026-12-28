@@ -32,6 +32,8 @@ import { storageResources } from "../../lib/nestedStacks/storage/storageBuilder-
 import { Gr00tBuilderNestedStack } from "../../lib/nestedStacks/pipelines/genAi/nvidia/gr00t/gr00tBuilder-nestedStack";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import { newTestApp } from "../support/testApp";
+import { evaluateRules } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation";
+import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 
 const realReadFileSync = jest.requireActual("fs").readFileSync;
 
@@ -291,20 +293,84 @@ describe("getConfig() and the GR00T N1.7 block", () => {
         }
     );
 
-    test("an undersized GPU in the N1.7 list is a warning naming the N1.7 key", () => {
-        resolve((c) => {
+    // GR00T N1.7 needs an NVIDIA GPU of the Ampere generation or newer with 40 GB or more (Isaac-GR00T's hardware
+    // recommendation, and the prebuilt flash-attn wheel): a list naming an unsuited family is refused.
+    test.each([
+        ["g5.12xlarge", "NVIDIA A10G, 24 GB"],
+        ["g6.12xlarge", "NVIDIA L4, 24 GB"],
+        ["p3dn.24xlarge", "NVIDIA V100, 32 GB, older than Ampere"],
+        ["g4dn.12xlarge", "NVIDIA T4, 16 GB"],
+    ])("an N1.7 list with %s is refused, naming the type and its GPU", (instanceType, gpu) => {
+        const run = resolve((c) => {
             enableGr00t(c);
             const m = c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B;
+            m.enabled = true;
+            m.instanceTypes = ["g6e.4xlarge", instanceType];
+        });
+        expect(run).toThrow(
+            `useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes includes ${instanceType} (${gpu})`
+        );
+    });
+
+    test.each([
+        ["g6e.4xlarge", "g6e.12xlarge"],
+        ["p4d.24xlarge"],
+        ["p4de.24xlarge"],
+        ["p5.4xlarge"],
+    ])(
+        "an N1.7 list of 40 GB or larger Ampere or newer types (%s) deploys without a GPU warning",
+        (...instanceTypes) => {
+            resolve((c) => {
+                enableGr00t(c);
+                const m = c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B;
+                m.enabled = true;
+                m.instanceTypes = instanceTypes;
+            })();
+            expect(warnings().filter((w) => w.includes("gr00tN1_7_3B.instanceTypes"))).toEqual([]);
+        }
+    );
+
+    test("N1.5 keeps its warning for a 24 GB GPU (the N1.7 rule is N1.7-only)", () => {
+        resolve((c) => {
+            enableGr00t(c);
+            const m = c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B;
             m.enabled = true;
             m.instanceTypes = ["g5.12xlarge", "g6e.4xlarge"];
         })();
         expect(
             warnings().filter((w) =>
                 w.startsWith(
-                    "Configuration Warning: useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes includes g5.12xlarge"
+                    "Configuration Warning: useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes includes g5.12xlarge"
                 )
             )
         ).toHaveLength(1);
+    });
+
+    test.each(Object.keys(Config.GR00T_N1_7_UNSUITED_GPU_FAMILIES))(
+        "the ConfigBuilder refuses the N1.7 family %s as getConfig() does",
+        (family) => {
+            const cfg: any = makeDefaultConfig("commercial");
+            const gr00t = cfg.app.pipelines.useNvidiaGr00t;
+            gr00t.enabled = true;
+            gr00t.huggingFaceTokenSecretArn = SECRET_ARN;
+            gr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+            gr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes = ["g6e.4xlarge", `${family}.12xlarge`];
+            const rule = evaluateRules(cfg).find(
+                (r) => r.id === "gr00t-instancetypes-gpu-memory-gr00tN1_7_3B"
+            );
+            expect(rule?.severity).toBe("error");
+        }
+    );
+
+    test("the ConfigBuilder raises nothing for the default N1.7 list", () => {
+        const cfg: any = makeDefaultConfig("commercial");
+        const gr00t = cfg.app.pipelines.useNvidiaGr00t;
+        gr00t.enabled = true;
+        gr00t.huggingFaceTokenSecretArn = SECRET_ARN;
+        gr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+        expect(
+            evaluateRules(cfg).filter((r) => r.id === "gr00t-instancetypes-gpu-memory-gr00tN1_7_3B")
+        ).toEqual([]);
     });
 
     test("the HuggingFace token is required with N1.7 alone", () => {
