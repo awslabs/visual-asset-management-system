@@ -12,6 +12,9 @@ Three things the upstream script does not do, which this wrapper adds:
     config.json is read first and anything that is not an N1.7 model is refused with the pipeline to use instead.
   - it evaluates against whatever dataset it is given. When that is the same dataset the checkpoint trained on, the
     number measures FIT, not generalization, so the emitted metrics are explicitly labelled as a sanity check.
+  - its dataset loader requires meta/stats.json, which the fine-tune computes only in its own job's copy of the
+    dataset. The statistics are computed in this job's copy (upstream's gr00t/data/stats.py) before the checkpoint
+    download, and the relative-action statistics for the checkpoint's tag before the model load.
 
 Its per-trajectory plots are written to /tmp/open_loop_eval/traj_{id}.jpeg (upstream's default when no single plot
 path is given); they are copied into the run's output folder, which becomes asset files.
@@ -26,6 +29,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import n1_7_config
+import n1_7_profile
+
 logger = logging.getLogger(__name__)
 
 GROOT_REPO_DIR = "/workspace"
@@ -34,7 +40,7 @@ EVAL_SCRIPT = "gr00t/eval/open_loop_eval.py"
 UPSTREAM_PLOT_DIR = Path("/tmp/open_loop_eval")
 
 # The model_type of a GR00T N1.7 checkpoint's config.json (nvidia/GR00T-N1.7-3B and every fine-tune of it).
-N1_7_MODEL_TYPE = "Gr00tN1d7"
+N1_7_MODEL_TYPE = n1_7_config.N1_7_MODEL_TYPE
 # The model_type of a GR00T N1.5 checkpoint, named in the refusal.
 N1_5_MODEL_TYPE = "gr00t_n1_5"
 
@@ -148,6 +154,76 @@ def require_n1_7_checkpoint(checkpoint_path: str) -> str:
         f"{N1_7_MODEL_TYPE!r}).")
 
 
+# Upstream's statistics generators, run with the image's environment. The dataset path (and the tag) are arguments,
+# so nothing of the run's configuration is part of the code.
+STATS_DATASET_FILE = "meta/stats.json"
+_GENERATE_STATS = (
+    "import sys\n"
+    "from gr00t.data.stats import generate_stats\n"
+    "generate_stats(sys.argv[1])\n"
+)
+_GENERATE_RELATIVE_STATS = (
+    "import sys\n"
+    "from gr00t.configs.data.embodiment_configs import MODALITY_CONFIGS\n"
+    "from gr00t.data.embodiment_tags import EmbodimentTag\n"
+    "from gr00t.data.stats import generate_rel_stats\n"
+    "from gr00t.data.types import ActionRepresentation\n"
+    "tag = EmbodimentTag(sys.argv[2])\n"
+    "config = MODALITY_CONFIGS.get(tag.value)\n"
+    "if config is None:\n"
+    "    print('Relative statistics: no built-in modality configuration for ' + tag.value + '; not generated')\n"
+    "    sys.exit(0)\n"
+    "reps = [c.rep for c in (config['action'].action_configs or [])]\n"
+    "if ActionRepresentation.RELATIVE not in reps:\n"
+    "    print('Relative statistics: ' + tag.value + ' has no relative action; not needed')\n"
+    "    sys.exit(0)\n"
+    "generate_rel_stats(sys.argv[1], tag)\n"
+)
+
+
+def _groot_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = GROOT_REPO_DIR
+    env["WANDB_MODE"] = "disabled"
+    return env
+
+
+def ensure_dataset_statistics(dataset_path: str) -> None:
+    """Compute meta/stats.json in this job's copy of the dataset; raise when it cannot be computed.
+
+    open_loop_eval.py's loader (LeRobotEpisodeLoader) requires the file and does not compute it. Upstream's
+    generate_stats keeps the features of a valid stats.json and computes the missing or stale ones, as the fine-tune
+    does in its own copy. Called before the checkpoint download, so a dataset it cannot read fails the run before
+    the large download and the model load."""
+    cmd = ["python", "-u", "-c", _GENERATE_STATS, str(dataset_path)]
+    logger.info(f"Computing the dataset statistics ({STATS_DATASET_FILE}) in the job's copy of the dataset")
+    returncode, text = _run_streaming(cmd, _groot_env())
+    if returncode != 0 or not (Path(dataset_path) / STATS_DATASET_FILE).is_file():
+        for line in diagnostic_tail(text):
+            logger.error(f"  out: {line}")
+        raise RuntimeError(
+            f"The dataset statistics ({STATS_DATASET_FILE}) the evaluation needs could not be computed from the "
+            f"dataset (exit code {returncode}). Check that meta/info.json lists the dataset's features and that the "
+            "data/ parquet files are present; the job log has the details.")
+
+
+def ensure_relative_statistics(dataset_path: str, embodiment_tag: str) -> None:
+    """Compute meta/relative_stats.json for ``embodiment_tag`` when upstream registers a modality configuration for
+    the tag with a relative action; raise when that fails. A new_embodiment checkpoint's configuration is not
+    registered in a fresh process, and open_loop_eval.py reads only meta/stats.json, so nothing is generated for
+    it. Called before the model load."""
+    if n1_7_profile.resolve_embodiment_tag(embodiment_tag) != embodiment_tag:
+        raise RuntimeError("The embodiment tag to evaluate with is not a GR00T N1.7 embodiment tag.")
+    cmd = ["python", "-u", "-c", _GENERATE_RELATIVE_STATS, str(dataset_path), embodiment_tag]
+    returncode, text = _run_streaming(cmd, _groot_env())
+    if returncode != 0:
+        for line in diagnostic_tail(text):
+            logger.error(f"  out: {line}")
+        raise RuntimeError(
+            f"The dataset's relative-action statistics for embodimentTag {embodiment_tag} could not be computed "
+            f"(exit code {returncode}); the job log has the details.")
+
+
 def checkpoint_embodiment_tags(checkpoint_path: str):
     """(supported, fine_tuned) embodiment tag values of a checkpoint.
 
@@ -189,16 +265,17 @@ def resolve_eval_embodiment_tag(checkpoint_path: str, requested: str) -> str:
     supported, fine_tuned = checkpoint_embodiment_tags(checkpoint_path)
     if supported is None or requested in supported:
         return requested
-    usable = [tag for tag in fine_tuned if tag in supported]
+    # The checkpoint's files name the tags; only GR00T N1.7 tags may become the evaluation's argument.
+    usable = [tag for tag in fine_tuned if tag in supported and n1_7_profile.resolve_embodiment_tag(tag) == tag]
     if len(usable) == 1:
         logger.info(f"The checkpoint was fine-tuned for embodimentTag {usable[0]} and holds no configuration for "
                     f"{requested}; evaluating with {usable[0]}.")
         return usable[0]
-    choices = usable or supported
+    choices = usable or [tag for tag in supported if n1_7_profile.resolve_embodiment_tag(tag) == tag]
     raise RuntimeError(
         f"The checkpoint holds no configuration for embodimentTag '{requested}'. Set embodimentTag (the "
         f"GROOT_EMBODIMENT_TAG asset metadata key or gr00t_config.json) to the tag it was fine-tuned for: one "
-        f"of {', '.join(choices)}.")
+        f"of {', '.join(choices) or 'none'}.")
 
 
 def log_hardware_context() -> Dict[str, Any]:
@@ -344,12 +421,10 @@ def build_eval_command(config: Dict[str, Any], checkpoint_path: str, dataset_pat
         "--execution-horizon", str(int(config.get("executionHorizon", 16))),
         "--traj-ids", *[str(i) for i in range(start, start + count)],
     ]
-    modality_keys = config.get("evalModalityKeys")
-    if modality_keys:
-        keys = (modality_keys if isinstance(modality_keys, list)
-                else [k.strip() for k in str(modality_keys).split(",") if k.strip()])
-        if keys:
-            cmd += ["--modality-keys", *keys]
+    # Normalized already (n1_7_config.normalize); parsed again here so no key reaches the command line unchecked.
+    keys = n1_7_config.parse_eval_modality_keys(config.get("evalModalityKeys"))
+    if keys:
+        cmd += ["--modality-keys", *keys]
     return cmd
 
 
@@ -383,11 +458,10 @@ def run_evaluation(
     config = dict(config)
     config["embodimentTag"] = resolve_eval_embodiment_tag(
         checkpoint_path, str(config.get("embodimentTag") or "new_embodiment"))
+    ensure_relative_statistics(dataset_path, config["embodimentTag"])
 
-    env = os.environ.copy()
+    env = _groot_env()
     env["HF_HOME"] = hf_home
-    env["PYTHONPATH"] = GROOT_REPO_DIR
-    env["WANDB_MODE"] = "disabled"
     if hf_token:
         env["HF_TOKEN"] = hf_token
 

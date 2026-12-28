@@ -248,3 +248,111 @@ class TestModelCache:
         main = _load_main()
         assert main.MODEL_REPOS == ("nvidia/GR00T-N1.7-3B", "nvidia/Cosmos-Reason2-2B")
         assert main.DEFAULTS["baseModelPath"] == "nvidia/GR00T-N1.7-3B"
+
+
+@pytest.mark.unit
+class TestEvalArgumentsAreChecked:
+    def test_a_checkpoint_tag_that_is_not_an_n1_7_tag_is_not_used(self, tmp_path):
+        path = _tagged_checkpoint(tmp_path, _BASE_TAGS + ["--save-plot-path=/x"], ["--save-plot-path=/x"])
+        with pytest.raises(RuntimeError) as raised:
+            evaluation.resolve_eval_embodiment_tag(path, "new_embodiment")
+        assert "save-plot-path" not in str(raised.value)
+
+    def test_the_command_builder_parses_the_keys_again(self):
+        config = dict(_config(), evalModalityKeys=["single_arm", "--save-plot-path=/x"])
+        with pytest.raises(n1_7_config.ConfigurationError, match="evalModalityKeys"):
+            evaluation.build_eval_command(config, "/c", "/d")
+
+
+class _Streams:
+    """Stands in for evaluation._run_streaming: records each command and returns the given exit code."""
+
+    def __init__(self, returncode=0, writes=None):
+        self.calls = []
+        self.returncode = returncode
+        self.writes = writes
+
+    def __call__(self, cmd, env):
+        self.calls.append((cmd, env))
+        if self.writes is not None:
+            self.writes.parent.mkdir(parents=True, exist_ok=True)
+            self.writes.write_text("{}", encoding="utf-8")
+        return self.returncode, "generate_stats failed: no parquet file"
+
+
+@pytest.mark.unit
+class TestDatasetStatistics:
+    """The evaluation's loader requires meta/stats.json, which the fine-tune computes only in its own job's copy
+    (found on a live run: the default fine-tune then evaluate flow failed after the checkpoint download)."""
+
+    def test_the_statistics_are_computed_in_the_jobs_copy(self, tmp_path, monkeypatch):
+        streams = _Streams(writes=tmp_path / "meta" / "stats.json")
+        monkeypatch.setattr(evaluation, "_run_streaming", streams)
+        evaluation.ensure_dataset_statistics(str(tmp_path))
+        (cmd, env), = streams.calls
+        assert cmd[:3] == ["python", "-u", "-c"] and cmd[-1] == str(tmp_path)
+        assert "generate_stats(sys.argv[1])" in cmd[3] and str(tmp_path) not in cmd[3]
+        assert env["PYTHONPATH"] == "/workspace"
+
+    def test_a_failed_computation_fails_the_run_naming_the_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(evaluation, "_run_streaming", _Streams(returncode=1))
+        with pytest.raises(RuntimeError, match="meta/stats.json"):
+            evaluation.ensure_dataset_statistics(str(tmp_path))
+
+    def test_a_run_that_writes_no_file_fails_too(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(evaluation, "_run_streaming", _Streams(returncode=0))
+        with pytest.raises(RuntimeError, match="meta/stats.json"):
+            evaluation.ensure_dataset_statistics(str(tmp_path))
+
+    def test_relative_statistics_are_computed_for_the_tag_used(self, tmp_path, monkeypatch):
+        streams = _Streams()
+        monkeypatch.setattr(evaluation, "_run_streaming", streams)
+        evaluation.ensure_relative_statistics(str(tmp_path), "oxe_droid_relative_eef_relative_joint")
+        (cmd, _), = streams.calls
+        assert cmd[-2:] == [str(tmp_path), "oxe_droid_relative_eef_relative_joint"]
+        assert "generate_rel_stats(sys.argv[1], tag)" in cmd[3]
+
+    def test_relative_statistics_refuse_a_tag_that_is_not_an_n1_7_tag(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(evaluation, "_run_streaming", _Streams())
+        with pytest.raises(RuntimeError, match="not a GR00T N1.7 embodiment tag"):
+            evaluation.ensure_relative_statistics(str(tmp_path), "gr1")
+
+    def test_a_failed_relative_computation_fails_before_the_model_load(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(evaluation, "_run_streaming", _Streams(returncode=1))
+        with pytest.raises(RuntimeError, match="relative-action statistics"):
+            evaluation.ensure_relative_statistics(str(tmp_path), "libero_sim")
+
+    def test_the_evaluation_computes_relative_statistics_before_the_eval_script(self, tmp_path, monkeypatch):
+        tag = "oxe_droid_relative_eef_relative_joint"
+        path = _tagged_checkpoint(tmp_path / "ckpt", _BASE_TAGS + [tag], [tag])
+        (tmp_path / "ckpt" / "config.json").write_text(json.dumps({"model_type": "Gr00tN1d7"}), encoding="utf-8")
+        calls = []
+
+        def fake_run(cmd, env):
+            calls.append(cmd)
+            return 0, _UPSTREAM_LOG
+
+        monkeypatch.setattr(evaluation, "_run_streaming", fake_run)
+        monkeypatch.setattr(evaluation, "log_hardware_context", lambda: {})
+        monkeypatch.setattr(evaluation, "UPSTREAM_PLOT_DIR", tmp_path / "no-plots")
+        (tmp_path / "out").mkdir()
+        evaluation.run_evaluation(_config(), path, "/tmp/input/dataset", str(tmp_path / "out"), "/hf")
+        assert [c[3] if c[2] == "-c" else c[2] for c in calls] == [
+            evaluation._GENERATE_RELATIVE_STATS, "gr00t/eval/open_loop_eval.py"]
+
+
+def _main_source():
+    import ast
+    with open(os.path.join(_CONTAINER_DIR, "__main__.py"), encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    return ast.get_source_segment(open(os.path.join(_CONTAINER_DIR, "__main__.py"), encoding="utf-8").read(), main)
+
+
+@pytest.mark.unit
+def test_the_evaluation_checks_the_keys_and_computes_the_statistics_before_the_checkpoint_download():
+    source = _main_source()
+    download = source.index("download_checkpoint_from_s3(")
+    assert source.index("n1_7_config.check_eval_modality_keys(dataset_dir") < download
+    assert source.index("ensure_dataset_statistics(dataset_path)") < download
+    assert source.index("n1_7_config.check_dataset_layout(dataset_dir)") < source.index("ensure_dataset_statistics(")

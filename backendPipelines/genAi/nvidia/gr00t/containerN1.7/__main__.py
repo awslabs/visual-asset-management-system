@@ -35,7 +35,7 @@ from urllib.parse import unquote, urlparse
 
 import manifest_io
 import n1_7_config
-from evaluation import run_evaluation
+from evaluation import ensure_dataset_statistics, run_evaluation
 from inference import run_training
 from model_manager import S3_HF_CACHE_PREFIX, ensure_models_cached, backup_cache_to_s3
 
@@ -917,6 +917,11 @@ def main():
             logger.info("=" * 80)
             logger.info("Step 4: Running evaluation")
             logger.info("=" * 80)
+
+            # Checked before the checkpoint download: the action keys the run names are the dataset's own, and
+            # the statistics the evaluation's loader requires are computed in this job's copy of the dataset.
+            n1_7_config.check_eval_modality_keys(dataset_dir, config.get("evalModalityKeys"))
+            ensure_dataset_statistics(dataset_path)
 
             checkpoint_folder = resolve_checkpoint_folder(
                 input_s3_asset_path, str(config.get("checkpointFolder", "") or ""), nested_locations)
