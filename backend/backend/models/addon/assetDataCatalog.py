@@ -1194,6 +1194,10 @@ class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):
     status: StrictStr
     catalogStatus: Optional[StrictStr] = None
     warnings: conlist(StrictStr, max_items=MAX_WARNINGS) = Field(default_factory=list)
+    # A database query over a logical table only: how many readable assets the statement includes and how many it
+    # leaves out by reason (counts, never identities). Absent for every other query.
+    assetsIncluded: Optional[StrictInt] = None
+    assetsExcluded: Optional[Dict[StrictStr, StrictInt]] = None
 
 
 class DataCatalogQueryScopeModel(BaseModel, extra="ignore"):
