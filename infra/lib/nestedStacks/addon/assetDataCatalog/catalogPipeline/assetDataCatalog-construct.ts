@@ -85,6 +85,11 @@ export const CATALOG_EXTRACT_ATTEMPTS = 3;
  * The Batch default is 256.
  */
 export const CATALOG_BATCH_MAX_VCPUS = 64;
+/**
+ * The auxiliary-bucket prefix the ROS 2 job's request and result objects live under. The job role reads and writes
+ * objects under it and nothing else in the auxiliary bucket; the submitter writes the request and reads the result.
+ */
+export const CATALOG_ROS2_AUX_PREFIX = "pipelines/system-asset-data-catalog/ros2/";
 /** Ephemeral storage of one ROS 2 batch job, the Fargate maximum, which bounds what a job can stage under /tmp. */
 export const CATALOG_ROS2_EPHEMERAL_GIB = 200;
 
@@ -762,10 +767,14 @@ export class AssetDataCatalogConstruct extends Construct {
     }
 
     /**
-     * The ROS 2 batch job (camera and point-cloud extraction, conversion, range reads): a second job definition of
-     * the same image (`CATALOG_RUN_MODE=ros2`) on the extractor's own job queue, with the extractor's roles. No
-     * role is added. The job role gets one more write grant, `catalogRos2Stage`: new objects only under an asset's
-     * `catalog/ros2/` folder, on top of its read of asset objects and its two auxiliary-bucket objects.
+     * The ROS 2 batch job (camera and point-cloud extraction, conversion): a second job definition of the same image
+     * (`CATALOG_RUN_MODE=ros2`) on the extractor's own job queue, with the extractor's task execution role (it pulls
+     * the image and writes logs and reaches no data) and its OWN job role, `Ros2JobRole`, created only while a ROS 2
+     * compute sub-switch is on. The process that decodes hostile bags holds nothing the extractor's job role holds:
+     * its grants are the read of asset objects and versions, new objects only under an asset's `catalog/ros2/`
+     * folder (`catalogRos2Stage`: no `catalog/tables/`, no delete), the objects under `CATALOG_ROS2_AUX_PREFIX` of
+     * the auxiliary bucket (read the request, write the result) and the deployment key through Amazon S3. No
+     * DynamoDB, queue, Glue or task-token action. One IAM role more than the extractor alone.
      */
     private buildRos2Job(
         props: AssetDataCatalogConstructProps,
@@ -775,14 +784,37 @@ export class AssetDataCatalogConstruct extends Construct {
         extractor: BatchFargatePipelineConstruct
     ): { jobDefinitionPhysicalName: string; jobQueue: batch.JobQueue } {
         const config = props.config;
-        const jobRole = this.node.findChild("FargateExtractJobRole") as iam.Role;
         const executionRole = this.node.findChild("FargateExtractExecutionRole") as iam.Role;
+        const jobRole = new iam.Role(this, "Ros2JobRole", {
+            assumedBy: Service("ECS_TASKS").Principal,
+        });
         grantCatalogAccessToAllAssetBuckets(
             jobRole,
             "catalogRos2Stage",
             config.env.region,
             DATA_CATALOG_CATALOG_WRITE_NAG_REASON
         );
+        const aux = props.storageResources.s3.assetAuxiliaryBucket;
+        jobRole.addToPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["s3:GetObject", "s3:PutObject"],
+                resources: [aux.arnForObjects(`${CATALOG_ROS2_AUX_PREFIX}*`)],
+            })
+        );
+        grantCatalogKms(jobRole, props.kmsKey, ["s3"]);
+        addIamNagSuppressions(jobRole, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "The ROS 2 job reads its request and writes its result under one auxiliary-bucket prefix (the object names are made per job by the submitter) and uses the deployment key's data-key and re-encrypt actions only through Amazon S3.",
+                appliesTo: [
+                    { regex: "/^Action::kms:(.*)\\*$/g" },
+                    {
+                        regex: "/^Resource::<.*Bucket.*\\.Arn>\\/pipelines\\/system-asset-data-catalog\\/ros2\\/\\*$/g",
+                    },
+                ],
+            },
+        ]);
         const ros2 = new BatchFargatePipelineConstruct(this, "FargateRos2", {
             config,
             vpc: props.vpc,
