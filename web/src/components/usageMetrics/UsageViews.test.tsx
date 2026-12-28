@@ -50,8 +50,8 @@ describe("database list definition", () => {
             ])
         );
         expect(shown).not.toContain("usageViewerDownloads");
-        // Eight default columns keep the table inside a 1280 px page: the two Restrict columns and the
-        // base prefix start hidden when the usage columns show.
+        // Seven default columns keep the table inside a 1280 px page: the two Restrict columns, the
+        // Metadata link column and the base prefix start hidden when the usage columns show.
         expect(shown).toEqual([
             "databaseId",
             "description",
@@ -59,13 +59,13 @@ describe("database list definition", () => {
             "usageDownloads",
             "usageUploads",
             "usageFavorites",
-            "metadata",
             "bucketName",
         ]);
         expect(def.hiddenColumns).toEqual(
             expect.arrayContaining([
                 "restrictMetadataOutsideSchemas",
                 "restrictFileUploadsToExtensions",
+                "metadata",
             ])
         );
         const labels = def.columnDefinitions.map((c: any) => c.header);

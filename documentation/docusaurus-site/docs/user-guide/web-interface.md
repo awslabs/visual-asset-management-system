@@ -72,8 +72,7 @@ Each database record displays the following information:
 | **Favorites**                                                             | With usage metrics on: how many favorites the database's assets hold in total. Shown by default.                                                            |
 | **Viewer downloads**, **Last download**, **Last viewed**, **Last upload** | With usage metrics on: offered in the column preferences, not shown by default. **Last viewed** is the last time a viewer read one of the database's files. |
 
-A database whose usage could not be read shows a dash, with the label "Usage not available", never a zero. Each usage column sorts like the others. With the usage columns on, **Restrict Metadata Outside Schemas** and **Restrict File Upload Extensions** start hidden along with **Base Bucket Prefix**, so the table keeps eight columns and fits a 1280 px page. Choose them in the column preferences to show them again.
-
+A database whose usage could not be read shows a dash, with the label "Usage not available", never a zero. Each usage column sorts like the others. With the usage columns on, **Restrict Metadata Outside Schemas** and **Restrict File Upload Extensions** and the **Metadata** link column start hidden along with **Base Bucket Prefix**, so the table keeps seven columns and fits a 1280 px page. Choose them in the column preferences to show them again.
 
 ---
 

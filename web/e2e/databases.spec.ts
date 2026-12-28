@@ -104,7 +104,7 @@ test.describe("Databases list — width, navigation open", () => {
                 await expect(
                     page.getByRole("columnheader", { name: /Base Bucket Prefix/ })
                 ).toHaveCount(0);
-                // With the usage columns on, the Restrict columns start hidden too.
+                // With the usage columns on, the Restrict columns and the Metadata link column start hidden too.
                 if ((await page.getByRole("columnheader", { name: /^Downloads/ }).count()) > 0) {
                     await expect(
                         page.getByRole("columnheader", { name: /^Restrict / })
@@ -117,7 +117,7 @@ test.describe("Databases list — width, navigation open", () => {
                 const hasMapColumn =
                     (await page.getByRole("columnheader", { name: /^Map\b/ }).count()) > 0;
                 // With Usage metrics on (#3103) the list shows Downloads, Uploads and Favorites and
-                // starts with both Restrict columns hidden, so it is still eight default columns and
+                // starts with both Restrict columns and Metadata hidden, so it is seven default columns and
                 // the table is held to its box.
                 if (!hasMapColumn) {
                     expect(await tableOverflowX(page), "table wider than its container").toBe(0);

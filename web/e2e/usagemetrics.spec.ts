@@ -28,8 +28,27 @@ const METRICS = {
     fav: { count: 4 },
 };
 
-/** Answers /secure-config with USAGEMETRICS added (`on`) or removed from `featuresEnabled`. */
+/**
+ * Sets the USAGEMETRICS switch the app sees, whatever the deployment's own setting. Two places
+ * carry it: the app reads the cached config (`vams_cache_config` in localStorage) before
+ * /secure-config answers, so an init script rewrites the cached copy on every document load, and
+ * /secure-config itself is answered with the switch added or removed.
+ */
 async function setSwitch(page: any, on: boolean) {
+    await page.addInitScript((enable: boolean) => {
+        try {
+            const raw = window.localStorage.getItem("vams_cache_config");
+            if (!raw) return;
+            const config = JSON.parse(raw);
+            const rest = (
+                Array.isArray(config.featuresEnabled) ? config.featuresEnabled : []
+            ).filter((f: string) => f !== "USAGEMETRICS");
+            config.featuresEnabled = enable ? [...rest, "USAGEMETRICS"] : rest;
+            window.localStorage.setItem("vams_cache_config", JSON.stringify(config));
+        } catch {
+            // an unreadable cache is left as it is; /secure-config below still answers
+        }
+    }, on);
     await page.route(/\/secure-config$/, async (route: any) => {
         const response = await route.fetch({ timeout: 45_000 });
         const body = await response.json();
@@ -153,10 +172,41 @@ test.describe("Usage metrics: asset details", () => {
     }) => {
         const assetId = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`);
         const calls = await mockUsage(page);
+        const usageRequests: string[] = [];
+        page.on("request", (r: any) => {
+            if (/\/(metrics|favorite|favorites)(\?|$)|includeMetrics/.test(r.url())) {
+                usageRequests.push(`${r.method()} ${r.url()}`);
+            }
+        });
         await setSwitch(page, false);
         await openAsset(page, scratch.databaseId, assetId);
         await page.waitForLoadState("networkidle").catch(() => undefined);
         expect(calls.metrics).toBe(0);
+        expect(usageRequests, "no usage or favorite request with the switch off").toEqual([]);
+        await expect(star(page)).toHaveCount(0);
+        await expect(page.getByTestId("asset-usage-panel")).toHaveCount(0);
+    });
+
+    // Real switch-off run: no interception of the config, for a deployment deployed with
+    // `app.usageMetrics.enabled: false`. Run with `E2E_USAGEMETRICS_OFF=1 --grep @real-switch-off`.
+    test("@real-switch-off: a deployment with the switch off requests and shows nothing", async ({
+        page,
+        scratch,
+    }) => {
+        test.skip(
+            process.env.E2E_USAGEMETRICS_OFF !== "1",
+            "E2E_USAGEMETRICS_OFF=1 is not set: this case needs a deployment with app.usageMetrics.enabled false"
+        );
+        const assetId = await scratch.createAsset(`e2e-um-off-${uniqueSuffix()}`);
+        const usageRequests: string[] = [];
+        page.on("request", (r: any) => {
+            if (/\/(metrics|favorite|favorites)(\?|$)|includeMetrics/.test(r.url())) {
+                usageRequests.push(`${r.method()} ${r.url()}`);
+            }
+        });
+        await openAsset(page, scratch.databaseId, assetId);
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        expect(usageRequests).toEqual([]);
         await expect(star(page)).toHaveCount(0);
         await expect(page.getByTestId("asset-usage-panel")).toHaveCount(0);
     });

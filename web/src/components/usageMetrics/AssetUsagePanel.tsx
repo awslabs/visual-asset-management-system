@@ -5,7 +5,7 @@
 
 import React from "react";
 import Box from "@cloudscape-design/components/box";
-import SpaceBetween from "@cloudscape-design/components/space-between";
+import ColumnLayout from "@cloudscape-design/components/column-layout";
 import Spinner from "@cloudscape-design/components/spinner";
 import {
     USAGE_LABELS,
@@ -88,7 +88,7 @@ export function usageRows(metrics: AssetUsageState["metrics"]): Row[] {
 
 /**
  * Overall usage of one asset: counts, last dates and, only when the API sent it, who acted last.
- * The block wraps on a narrow container. A failed read says so; it is never shown as zeros.
+ * The nine values sit in a three-column grid, so rows stay even on a narrow container. A failed read says so; it is never shown as zeros.
  */
 export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage }) => {
     if (usage.loading) {
@@ -108,7 +108,7 @@ export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage })
     return (
         <section aria-label={usageSectionLabel()} data-testid="asset-usage-panel">
             <Box margin={{ top: "xs" }}>
-                <SpaceBetween direction="horizontal" size="l">
+                <ColumnLayout columns={3} variant="text-grid">
                     {usageRows(usage.metrics).map((row) => (
                         <div key={row.label}>
                             <Box variant="awsui-key-label">{row.label}</Box>
@@ -134,7 +134,7 @@ export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage })
                             </div>
                         </div>
                     ))}
-                </SpaceBetween>
+                </ColumnLayout>
             </Box>
         </section>
     );
