@@ -12,9 +12,14 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines/Config** The AWS GovCloud (US) and AWS European Sovereign Cloud configuration templates and ConfigBuilder presets list only GPU instance types those Regions offer for the pipelines that can run there: Isaac Lab uses G6 types (and GR6 types in GovCloud), Image to 3D uses `g6.2xlarge`, `g6.4xlarge` and `g6.8xlarge`, and in GovCloud the Cosmos Predict 14B, Cosmos Transfer and Cosmos 3 Super models use `p5.48xlarge` alone, which AWS GovCloud (US-West) offers. An existing configuration keeps its own lists; replace a list that names G5, G6e, P5e or P4de types with the template's. ([PR #3081](https://github.com/awslabs/visual-asset-management-system/pull/3081))
+
 ### Chores
 
 ### Known Outstanding Issues
+
+-   **Pipelines** In AWS GovCloud (US) and the AWS European Sovereign Cloud, these NVIDIA model variants are sized for GPU families the Region does not offer, so with the shipped lists AWS Batch could never start their jobs there; keep them off in those Regions. In both AWS GovCloud (US) Regions and the European Sovereign Cloud: Cosmos Predict `text2world2B_v2` and `video2world2B_v2`, Cosmos Reason `reason2B` and `reason8B`, Cosmos 3 `nano16B` and Gr00t `gr00tN1_5_3B`. In AWS GovCloud (US-East) and the European Sovereign Cloud: Cosmos Predict `text2world14B_v2` and `video2world14B_v2`, Cosmos Transfer `transfer2B` and the Cosmos 3 Super variants (`super64B`, `superText2Image64B`, `superImage2Video64B`). Configuration validation does not check a list against the Region's offerings; the configuration reference's "Availability outside the commercial partition" warning lists them. ([PR #3081](https://github.com/awslabs/visual-asset-management-system/pull/3081))
+-   **Pipelines** The Gaussian splat toolbox's AWS Batch compute environment lists `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge`, with no configuration setting. AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, and AWS Batch can set a compute environment that names a type its Region does not offer to `INVALID`, so splat jobs in those partitions may never start. ([PR #3081](https://github.com/awslabs/visual-asset-management-system/pull/3081))
 
 ### Troubleshooting
 

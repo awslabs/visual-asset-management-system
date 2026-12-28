@@ -48,9 +48,14 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **GPU lists of the GovCloud and EU Sovereign templates** — The AWS GovCloud (US) and AWS European Sovereign Cloud templates and ConfigBuilder presets list only GPU types those Regions offer for the pipelines that can run there: Isaac Lab on G6 types (and GR6 types in GovCloud), Image to 3D on `g6.2xlarge`, `g6.4xlarge` and `g6.8xlarge`, and in GovCloud the Cosmos Predict 14B, Cosmos Transfer and Cosmos 3 Super models on `p5.48xlarge`, which AWS GovCloud (US-West) offers. An existing configuration keeps its own lists; replace a list that names G5, G6e, P5e or P4de types with the template's. (PR #3081)
+
 **Other changes:**
 
 **Known issues:**
+
+-   In AWS GovCloud (US) and the AWS European Sovereign Cloud, these NVIDIA model variants are sized for GPU families the Region does not offer, so with the shipped lists AWS Batch could never start their jobs there; keep them off in those Regions. In both AWS GovCloud (US) Regions and the European Sovereign Cloud: Cosmos Predict `text2world2B_v2` and `video2world2B_v2`, Cosmos Reason `reason2B` and `reason8B`, Cosmos 3 `nano16B` and Gr00t `gr00tN1_5_3B`. In AWS GovCloud (US-East) and the European Sovereign Cloud: Cosmos Predict `text2world14B_v2` and `video2world14B_v2`, Cosmos Transfer `transfer2B` and the Cosmos 3 Super variants. Configuration validation does not check a list against the Region's offerings; the [configuration reference](../deployment/configuration-reference.md#processing-pipelines-apppipelines) lists them. (PR #3081)
+-   The Gaussian splat toolbox's AWS Batch compute environment lists `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge`, with no configuration setting. AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, and AWS Batch can set a compute environment that names a type its Region does not offer to `INVALID`, so splat jobs in those partitions may never start. (PR #3081)
 
 ### 2.7.1
 
