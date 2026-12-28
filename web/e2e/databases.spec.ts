@@ -12,7 +12,8 @@
  *   template) to cover the role that used to get a 403 and a console error on each load.
  * - At 1280 and 1440 px with the navigation open, the list (seven default columns, Base Bucket
  *   Prefix hidden until chosen in the preferences, cell text wrapped) does not scroll sideways;
- *   with map thumbnails on (a Map column), only the page itself is held to that.
+ *   with map thumbnails on (a Map column), only the page itself is held to that. A Bucket Name
+ *   wraps at its separators, never inside a short segment.
  *
  * Data-independent (Rule 1) and non-mutating (Rule 2): the create form is opened, then dismissed.
  */
@@ -76,6 +77,41 @@ async function tableOverflowX(page: Page): Promise<number> {
     });
 }
 
+/**
+ * Bucket Name cells whose column is narrower than the name's longest segment between separators
+ * (`-`, `.`, `_`; segments over 16 characters may break anywhere and are not counted). Such a cell
+ * splits a short segment mid-word, which is how a 60-character name stacked in eight-character lines
+ * (#3103). Each entry names the bucket; an empty list means every name wraps only at separators.
+ */
+async function bucketCellsSplittingSegments(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+        const headers = Array.from(document.querySelectorAll("table thead th"));
+        const column = headers.findIndex((th) => /Bucket Name/.test(th.textContent || ""));
+        if (column < 0) return [];
+        const probe = document.createElement("span");
+        probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap";
+        const split: string[] = [];
+        for (const row of Array.from(document.querySelectorAll("table tbody tr"))) {
+            const cell = row.children[column] as HTMLElement | undefined;
+            const name = cell?.querySelector("span")?.textContent?.trim() || "";
+            if (!cell || !name) continue;
+            const longest = name
+                .split(/(?<=[-._])/)
+                .filter((segment) => segment.length <= 16)
+                .reduce((a, b) => (b.length > a.length ? b : a), "");
+            cell.appendChild(probe);
+            probe.textContent = longest;
+            const needed = probe.getBoundingClientRect().width;
+            probe.remove();
+            const style = getComputedStyle(cell);
+            const inner =
+                cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            if (inner + 1 < needed) split.push(name);
+        }
+        return split;
+    });
+}
+
 /** Opens the side navigation if it is closed, and waits for it to show. */
 async function openNavigation(page: Page): Promise<void> {
     const open = page.getByRole("button", { name: /open .*navigation/i }).first();
@@ -111,6 +147,10 @@ test.describe("Databases list — width, navigation open", () => {
                     ).toHaveCount(0);
                 }
                 await expectNoPageOverflowX(page, "databases list");
+                expect(
+                    await bucketCellsSplittingSegments(page),
+                    "bucket names split inside a short segment"
+                ).toEqual([]);
                 // A deployment with map thumbnails adds a fixed-width Map column the seven-column
                 // budget does not cover; there the table may scroll inside its box, so only the
                 // page overflow above is asserted.

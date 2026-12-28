@@ -43,6 +43,36 @@ const BreakAnywhere = (props: any) => (
     <span style={{ overflowWrap: "anywhere" }}>{props.children}</span>
 );
 
+// Segments up to this length stay whole; a longer one may break anywhere, so no single value can
+// make the column wider than this many characters.
+const MAX_UNBROKEN_SEGMENT = 16;
+
+/**
+ * A bucket name breaks after its separators (`-`, `.`, `_`) instead of at any character. With
+ * `overflowWrap: anywhere` on the whole name the column's narrowest width is one character, so the
+ * table gave it the least room and a 60-character name stacked up in eight-character lines. Here the
+ * narrowest width is the longest segment (bounded by MAX_UNBROKEN_SEGMENT), and the name wraps at
+ * its separators. Anything other than plain text keeps the break-anywhere wrapper.
+ */
+export const BreakAtSeparators = ({ children }: { children?: React.ReactNode }) => {
+    if (typeof children !== "string") return <BreakAnywhere>{children}</BreakAnywhere>;
+    const parts = children.split(/(?<=[-._])/);
+    return (
+        <span style={{ overflowWrap: "break-word" }} data-testid="break-at-separators">
+            {parts.map((part, index) => (
+                <React.Fragment key={index}>
+                    {part.length > MAX_UNBROKEN_SEGMENT ? (
+                        <span style={{ overflowWrap: "anywhere" }}>{part}</span>
+                    ) : (
+                        part
+                    )}
+                    {index < parts.length - 1 && <wbr />}
+                </React.Fragment>
+            ))}
+        </span>
+    );
+};
+
 const USAGE_COLUMN_IDS = [
     "usageDownloads",
     "usageUploads",
@@ -258,15 +288,15 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             header: "Bucket Name",
             // A registration removed from the configuration is marked from the API's bucketStatus
             cellWrapper: (props: any) => (
-                <BreakAnywhere>
-                    {props.children}
+                <>
+                    <BreakAtSeparators>{props.children}</BreakAtSeparators>
                     {props.item?.bucketStatus === "disconnected" && (
                         <>
                             {" "}
                             <StatusIndicator type="warning">Disconnected</StatusIndicator>
                         </>
                     )}
-                </BreakAnywhere>
+                </>
             ),
             sortingField: "bucketName",
         }),
