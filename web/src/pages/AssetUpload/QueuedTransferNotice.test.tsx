@@ -48,4 +48,19 @@ describe("QueuedTransferNotice", () => {
         expect((await screen.findByTestId("failed-files-count")).textContent).toBe("5 files");
         mockFiles = undefined;
     });
+
+    it("says which stored files the server noted, after a successful upload", () => {
+        mockState = "succeeded";
+        mockFiles = [
+            {
+                relativeKey: "/src/pipeline/a.py",
+                state: "done",
+                notices: [{ code: "reservedFolderNotIndexed", segment: "pipeline" }],
+            },
+            { relativeKey: "/src/b.py", state: "done" },
+        ];
+        view();
+        expect(screen.getByText(/1 file is in folders named pipeline/)).toBeInTheDocument();
+        mockFiles = undefined;
+    });
 });

@@ -179,6 +179,7 @@ export const RESERVED_FOLDER_COPY = {
     showAll: (count: number) => `Show the ${count === 1 ? "file" : `${count} files`}`,
     reason: (segment: string) =>
         `In a folder named ${segment}: stored, not indexed or auto-processed`,
+    rename: "To have them indexed, rename the folder before you upload.",
 } as const;
 
 /** The detail line for an item: its own cause when it has one, else the state's copy. */
