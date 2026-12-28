@@ -16,6 +16,7 @@ import re
 import pytest
 
 from test_base_model_allowlist import _Harness
+import configChecks
 import vamsExecuteGr00tFinetunePipeline as lam
 
 CONSTRUCT = os.path.abspath(os.path.join(
@@ -44,6 +45,14 @@ class TestValidateNumGpus:
         source = open(CONSTRUCT, encoding="utf-8").read()
         match = re.search(r"const GPUS_PER_JOB = (\d+);", source)
         assert match and int(match.group(1)) == lam.GPUS_PER_JOB
+
+    def test_the_run_configuration_check_has_the_same_limit(self):
+        # The container checks the asset's gr00t_config.json with the same module (its byte-identical twin),
+        # which this launch function cannot see.
+        assert configChecks.FINETUNE_WHOLE_NUMBERS["numGpus"] == (1, lam.GPUS_PER_JOB)
+        configChecks.check_run_config({"numGpus": lam.GPUS_PER_JOB}, "finetune")
+        with pytest.raises(configChecks.ConfigurationError, match="numGpus"):
+            configChecks.check_run_config({"numGpus": lam.GPUS_PER_JOB + 1}, "finetune")
 
 
 @pytest.mark.unit
