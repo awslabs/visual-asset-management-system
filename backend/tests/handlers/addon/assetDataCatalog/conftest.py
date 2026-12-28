@@ -81,6 +81,9 @@ os.environ.setdefault("DATA_CATALOG_QUERY_RESULT_REUSE_MAX_AGE_MINUTES", "0")
 os.environ.setdefault("DATA_CATALOG_QUERY_RESULTS_RETENTION_DAYS", "7")
 os.environ.setdefault("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY", "5000")
 os.environ.setdefault("DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR", "107374182400")
+# The session-scoped start is tested on its own (test_dataCatalogQueryCredentials*.py); the other suites start with the
+# function's client, as a deployment with ``query.scopedCredentials: off`` does.
+os.environ.setdefault("DATA_CATALOG_QUERY_SCOPED_CREDENTIALS", "off")
 
 
 # The query service holds the current request's deadline in a context variable. A test that leaves one set would
