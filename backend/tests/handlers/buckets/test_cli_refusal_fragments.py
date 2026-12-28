@@ -1,11 +1,12 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CLI's next-step hints key on fragments of two of the bucket routes' fixed refusals: `bucket enable`
-adds "run validate" when the 409 asks for a validation, `bucket delete` adds "disable first" when the 409 asks
-for a disable. Both fragments live in tools/VamsCLI/vamscli/constants.py, and the CLI tests' fake API copies
-the routes' texts in tools/VamsCLI/tests/bucket_refusals.py. A reworded backend message would silently drop the
-hint and leave the fake answering a text the API no longer sends; this test fails first.
+"""The CLI's next-step hints key on fragments of three of the bucket routes' fixed refusals: `bucket enable`
+adds "run validate" when the 409 asks for a validation and "follow the run" when the 409 says a validation is
+still running, `bucket delete` adds "disable first" when the 409 asks for a disable. The fragments live in
+tools/VamsCLI/vamscli/constants.py, and the CLI tests' fake API copies the routes' texts in
+tools/VamsCLI/tests/bucket_refusals.py. A reworded backend message would silently drop the hint and leave the
+fake answering a text the API no longer sends; this test fails first.
 
 The two modules are loaded from their files (neither is on the backend's import path), and nothing else of
 the CLI is imported.
@@ -22,6 +23,16 @@ from backend.backend.handlers.buckets import bucketService as service
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CLI_CONSTANTS = REPO_ROOT / "tools" / "VamsCLI" / "vamscli" / "constants.py"
 CLI_FAKE_TEXTS = REPO_ROOT / "tools" / "VamsCLI" / "tests" / "bucket_refusals.py"
+
+
+# Each hint fragment of the CLI and the backend message it keys on.
+FRAGMENT_MESSAGES = {
+    "BUCKET_NOT_VALIDATED_FRAGMENT": "MSG_NOT_VALIDATED",
+    "BUCKET_ENABLE_VALIDATION_RUNNING_FRAGMENT": "MSG_ENABLE_VALIDATION_RUNNING",
+    "BUCKET_DELETE_ACTIVE_FRAGMENT": "MSG_DELETE_ACTIVE",
+}
+# The 409s one `bucket enable` can answer; each enable hint must match its own message only.
+ENABLE_CONFLICTS = ("MSG_NOT_VALIDATED", "MSG_ENABLE_VALIDATION_RUNNING", "MSG_VALIDATION_RUNNING")
 
 
 def _string_constants(path: Path, names):
@@ -46,14 +57,11 @@ def _load(path: Path):
 def fragments():
     if not CLI_CONSTANTS.is_file():
         pytest.skip(f"CLI constants not found at {CLI_CONSTANTS}")
-    return _string_constants(CLI_CONSTANTS, {"BUCKET_NOT_VALIDATED_FRAGMENT", "BUCKET_DELETE_ACTIVE_FRAGMENT"})
+    return _string_constants(CLI_CONSTANTS, set(FRAGMENT_MESSAGES))
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("fragment_name, message_name", [
-    ("BUCKET_NOT_VALIDATED_FRAGMENT", "MSG_NOT_VALIDATED"),
-    ("BUCKET_DELETE_ACTIVE_FRAGMENT", "MSG_DELETE_ACTIVE"),
-])
+@pytest.mark.parametrize("fragment_name, message_name", sorted(FRAGMENT_MESSAGES.items()))
 def test_each_cli_hint_fragment_is_in_its_backend_message(fragments, fragment_name, message_name):
     assert fragment_name in fragments, f"{fragment_name} is not a string constant of {CLI_CONSTANTS}"
     fragment = fragments[fragment_name]
@@ -73,3 +81,12 @@ def test_the_cli_fake_answers_the_backends_texts():
     for name, text in copies.items():
         assert text == getattr(service, name), (
             f"tools/VamsCLI/tests/bucket_refusals.py {name} differs from the backend's message")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fragment_name", ["BUCKET_NOT_VALIDATED_FRAGMENT", "BUCKET_ENABLE_VALIDATION_RUNNING_FRAGMENT"])
+def test_each_enable_hint_fragment_matches_only_its_own_message(fragments, fragment_name):
+    fragment = fragments[fragment_name]
+    matched = [name for name in ENABLE_CONFLICTS if fragment in getattr(service, name).lower()]
+    assert matched == [FRAGMENT_MESSAGES[fragment_name]], (
+        f"{fragment_name} ({fragment!r}) matches {matched}; an enable refusal would get the wrong hint")

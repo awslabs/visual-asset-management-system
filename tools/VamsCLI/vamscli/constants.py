@@ -122,10 +122,12 @@ RUNTIME_BUCKETS_DISABLED_OR_UNSUPPORTED_MESSAGE = (
 RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE = (
     "Run-time bucket registration is not available on this deployment. Sign in again to refresh the "
     "feature list.")
-# Fragments of the API's fixed 409 reasons (backend handlers/buckets/bucketService.py MSG_NOT_VALIDATED and
-# MSG_DELETE_ACTIVE) that add a next-step hint to `bucket enable` and `bucket delete`, matched in lower case.
+# Fragments of the API's fixed 409 reasons (backend handlers/buckets/bucketService.py MSG_NOT_VALIDATED,
+# MSG_ENABLE_VALIDATION_RUNNING and MSG_DELETE_ACTIVE) that add a next-step hint to `bucket enable` and
+# `bucket delete`, matched in lower case.
 # backend/tests/handlers/buckets/test_cli_refusal_fragments.py holds each to the backend's message.
 BUCKET_NOT_VALIDATED_FRAGMENT = "validate this registration"
+BUCKET_ENABLE_VALIDATION_RUNNING_FRAGMENT = "a validation of this registration is running"
 BUCKET_DELETE_ACTIVE_FRAGMENT = "disable this registration before deleting it"
 # The `result` of a validation check (GET /buckets/{bucketId} `validation.checks`). A check that did not run
 # because an earlier check failed answers `notRun`; a server from before that value answers it as `fail` with

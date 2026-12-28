@@ -34,6 +34,9 @@ ROW = {
     "transitions": [{"at": "2026-12-23T10:00:00+00:00", "from": "none", "to": "runtime:pending", "by": "admin"}],
     "validation": None,
 }
+# A made-up key ARN (not a credential) and the row a duplicate names, for `bucket get`.
+FIXTURE_KMS_KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/0f1e2d3c-4b5a-4968-8776-655443322110"  # public-text: fixture
+DUPLICATE_BUCKET_ID = "11111111-1111-4111-8111-111111111111"
 CHECKS_PASSED = [{"check": "ownerAndRegion", "result": "pass", "reason": None},
                  {"check": "accessLogging", "result": "warn", "reason": "Server access logging is off"}]
 CHECKS_FAILED = [{"check": "ownerAndRegion", "result": "pass", "reason": None},
@@ -43,6 +46,7 @@ CHECKS_FAILED = [{"check": "ownerAndRegion", "result": "pass", "reason": None},
 from tests.bucket_refusals import (  # noqa: E402
     MSG_ALREADY_REGISTERED,
     MSG_DELETE_ACTIVE,
+    MSG_ENABLE_VALIDATION_RUNNING,
     MSG_NOT_FOUND,
     MSG_NOT_VALIDATED,
     MSG_STATIC,
@@ -166,6 +170,9 @@ class _BucketDeployment(requests.adapters.BaseAdapter):
         target = body.get("status")
         if target == "active":
             validation = row.get("validation") or {}
+            # The API refuses an enable while a run is going before it looks at the latest result.
+            if validation.get("state") == "running":
+                return self._answer(request, 409, {"message": MSG_ENABLE_VALIDATION_RUNNING})
             if validation.get("state") != "passed" or not validation.get("current"):
                 return self._answer(request, 409, {"message": MSG_NOT_VALIDATED})
             row["activatedAt"] = row["activatedAt"] or "2026-12-23T10:03:00+00:00"
@@ -332,6 +339,22 @@ class TestLifecycleAgainstTheFakeApi:
         error = json.loads(result.stdout)
         assert error["error"] == f"Bucket registration conflict: {MSG_NOT_VALIDATED}"
         assert error["error_type"] == "APIError"
+
+    def test_enable_while_a_validation_runs_is_the_apis_409_with_the_follow_the_run_hint(self, cli_runner,
+                                                                                          deployment):
+        bucket_id = _json(_invoke(cli_runner, *REGISTER, "--json-output"))["bucket"]["bucketId"]
+        _json(_invoke(cli_runner, "validate", "-b", bucket_id, "--json-output"))
+
+        result = _invoke(cli_runner, "enable", "-b", bucket_id)
+        assert result.exit_code == 1
+        assert MSG_ENABLE_VALIDATION_RUNNING in result.output
+        assert f"vamscli bucket get -b {bucket_id}" in result.output
+        assert "vamscli bucket validate" not in result.output
+        assert deployment.rows[bucket_id]["status"] == "pending"
+
+        result = _invoke(cli_runner, "enable", "-b", bucket_id, "--json-output")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error"] == f"Bucket registration conflict: {MSG_ENABLE_VALIDATION_RUNNING}"
 
     def test_registering_the_same_location_twice_is_the_apis_409(self, cli_runner, deployment):
         _json(_invoke(cli_runner, *REGISTER, "--json-output"))
@@ -541,14 +564,13 @@ class TestRequestsSent:
             assert json.loads(result.stdout)["validation"]["runId"] == "r1"
 
     def test_get_shows_the_kms_key_and_the_row_a_duplicate_names(self, cli_runner, generic_command_mocks):
-        fixture_arn = "arn:aws:kms:us-east-1:123456789012:key/0f1e2d3c-4b5a-4968-8776-655443322110"  # public-text: fixture
         with generic_command_mocks("bucket") as mocks:
             mocks["api_client"].get_bucket.return_value = dict(
-                ROW, bucketKmsKeyArn=fixture_arn, duplicateOfBucketId="11111111-1111-4111-8111-111111111111")
+                ROW, bucketKmsKeyArn=FIXTURE_KMS_KEY_ARN, duplicateOfBucketId=DUPLICATE_BUCKET_ID)
             result = _invoke(cli_runner, "get", "-b", BUCKET_ID)
             assert result.exit_code == 0, result.output
-            assert f"KMS Key: {fixture_arn}" in result.output
-            assert "Duplicate Of: 11111111-1111-4111-8111-111111111111" in result.output
+            assert f"KMS Key: {FIXTURE_KMS_KEY_ARN}" in result.output
+            assert f"Duplicate Of: {DUPLICATE_BUCKET_ID}" in result.output
 
     def test_list_sends_show_inactive_and_paging(self, cli_runner, generic_command_mocks):
         with generic_command_mocks("bucket") as mocks:
@@ -594,12 +616,17 @@ ACCESS_POLICY = {
          "Resource": "arn:aws:s3:::site-scans/projects/*"}]},
     "bucketPolicyStatementIds": ["VamsReadObjects0a1b2c3d"], "bucketPolicySizeBytes": 2944,
     "bucketPolicySizeLimitBytes": 20480, "bucketPolicyFits": True,
-    "bucketPolicySteps": ["Read the bucket policy: aws s3api get-bucket-policy --bucket site-scans"],
+    # The steps as the API words them (backend common/bucketAccessPolicy.py).
+    "bucketPolicySteps": ["Save the bucket policy as policy.json: aws s3api get-bucket-policy --bucket site-scans "
+                          "--expected-bucket-owner 111122223333 --query Policy --output text > policy.json "
+                          "(NoSuchBucketPolicy means there is none)."],
     "keyPolicyStatements": [], "keyPolicySteps": [],
     "eventBridge": {"notificationConfigurationEntry": {"EventBridgeConfiguration": {}},
-                    "steps": ["Read the bucket's current notification configuration"]},
+                    "steps": ["Read the bucket's current notification configuration: aws s3api "
+                              "get-bucket-notification-configuration --bucket site-scans --expected-bucket-owner "
+                              "111122223333 > notification.json"]},
     "cors": {"corsRule": {"ID": "VamsWebApp0a1b2c3d", "AllowedOrigins": ["https://web.example.com"],
-                          "AllowedMethods": ["GET", "PUT", "HEAD"]}, "steps": ["Add the rule below"]},
+                          "AllowedMethods": ["GET", "PUT", "HEAD"]}, "steps": ["Add the rule shown above to the CORSRules list of cors.json and keep the rules it already holds."]},
     "notes": ["Listing in-progress multipart uploads cannot be limited to a prefix"],
 }
 
@@ -627,13 +654,13 @@ class TestAccessPolicy:
     def test_key_policy_statements_and_an_oversized_policy_are_shown(self, cli_runner, generic_command_mocks):
         answer = dict(ACCESS_POLICY, bucketPolicyFits=False, bucketPolicySizeBytes=21000,
                       keyPolicyStatements=[{"Sid": "VamsKeyRead0a1b2c3d", "Action": "kms:Decrypt"}],
-                      keyPolicySteps=["Read the key policy"], cors={"corsRule": None, "steps": ["No web app"]})
+                      keyPolicySteps=["Save the key policy as key-policy.json"], cors={"corsRule": None, "steps": ["No web app"]})
         with generic_command_mocks("bucket") as mocks:
             mocks["api_client"].get_bucket_access_policy.return_value = answer
             result = _invoke(cli_runner, "access-policy", "-b", BUCKET_ID)
             assert result.exit_code == 0, result.output
             assert "does NOT fit" in result.output and '"Sid": "VamsKeyRead0a1b2c3d"' in result.output
-            assert "Read the key policy" in result.output and "No web app" in result.output
+            assert "Save the key policy as key-policy.json" in result.output and "No web app" in result.output
 
     def test_not_found_names_the_listing(self, cli_runner, generic_command_mocks):
         with generic_command_mocks("bucket") as mocks:

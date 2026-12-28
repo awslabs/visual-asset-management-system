@@ -11,6 +11,8 @@ MSG_NOT_VALIDATED = ("Validate this registration and pass every check for its cu
 MSG_DELETE_ACTIVE = "Disable this registration before deleting it"
 MSG_STATIC = "This bucket and prefix are defined in the deployment configuration and cannot be changed here"
 MSG_VALIDATION_RUNNING = "A validation of this registration is already running"
+MSG_ENABLE_VALIDATION_RUNNING = ("A validation of this registration is running; wait for it to finish, then "
+                                 "enable it if every check passed")
 
 BACKEND_MESSAGES = {
     "MSG_NOT_FOUND": MSG_NOT_FOUND,
@@ -19,4 +21,5 @@ BACKEND_MESSAGES = {
     "MSG_DELETE_ACTIVE": MSG_DELETE_ACTIVE,
     "MSG_STATIC": MSG_STATIC,
     "MSG_VALIDATION_RUNNING": MSG_VALIDATION_RUNNING,
+    "MSG_ENABLE_VALIDATION_RUNNING": MSG_ENABLE_VALIDATION_RUNNING,
 }

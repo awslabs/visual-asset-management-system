@@ -15,6 +15,7 @@ from ..constants import (
     BUCKET_DELETE_ACTION_DISCONNECTED,
     BUCKET_DELETE_ACTION_REMOVED,
     BUCKET_DELETE_ACTIVE_FRAGMENT,
+    BUCKET_ENABLE_VALIDATION_RUNNING_FRAGMENT,
     BUCKET_NOT_VALIDATED_FRAGMENT,
     BUCKET_STATUS_ACTIVE,
     BUCKET_STATUS_DISABLED,
@@ -367,11 +368,16 @@ def _set_status(ctx: click.Context, bucket_id: str, status: str, json_output: bo
         result = api_client.update_bucket(bucket_id, {'status': status})
     except BucketRegistrationError as e:
         hint = None
-        # Only the 409 that asks for a validation gets the validation hint; every other refusal keeps
-        # the API's own reason alone.
-        if (status == BUCKET_STATUS_ACTIVE and isinstance(e, BucketRegistrationConflictError)
-                and BUCKET_NOT_VALIDATED_FRAGMENT in str(e).lower()):
-            hint = f"Run 'vamscli bucket validate -b {bucket_id} --wait' and fix every failed check first."
+        # Only the two 409s of an enable that a validation decides get a hint: the one that asks for a
+        # validation, and the one that says a run is still going (a new `validate` would be refused while
+        # it runs). Every other refusal keeps the API's own reason alone.
+        if status == BUCKET_STATUS_ACTIVE and isinstance(e, BucketRegistrationConflictError):
+            reason = str(e).lower()
+            if BUCKET_ENABLE_VALIDATION_RUNNING_FRAGMENT in reason:
+                hint = (f"Follow the run with 'vamscli bucket get -b {bucket_id}' until it ends, then run "
+                        f"'vamscli bucket enable -b {bucket_id}' again if every check passed.")
+            elif BUCKET_NOT_VALIDATED_FRAGMENT in reason:
+                hint = f"Run 'vamscli bucket validate -b {bucket_id} --wait' and fix every failed check first."
         _fail(e, json_output, helpful_message=hint)
     output_result(result, json_output,
                   cli_formatter=_disabled_result if status == BUCKET_STATUS_DISABLED else _change_result)
