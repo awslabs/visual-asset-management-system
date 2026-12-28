@@ -11,14 +11,27 @@ import { BUCKET_ALIAS } from "./bucketAdapter";
 const mockStart = jest.fn();
 const mockCancel = jest.fn();
 let mockState: Record<string, unknown> = { phase: "idle", warnings: [], canRetry: false };
+// The view holds two queries, the plot's and the extent's (for "All the data"), in that order.
+const mockExtentStart = jest.fn();
+let mockExtentState: Record<string, unknown> = { phase: "idle", warnings: [], canRetry: false };
+let mockHookCalls = 0;
 jest.mock("./useDataCatalogQuery", () => ({
-    useDataCatalogQuery: () => ({
-        state: mockState,
-        start: mockStart,
-        cancel: mockCancel,
-        retry: jest.fn(),
-        refresh: jest.fn(),
-    }),
+    useDataCatalogQuery: () =>
+        mockHookCalls++ % 2 === 0
+            ? {
+                  state: mockState,
+                  start: mockStart,
+                  cancel: mockCancel,
+                  retry: jest.fn(),
+                  refresh: jest.fn(),
+              }
+            : {
+                  state: mockExtentState,
+                  start: mockExtentStart,
+                  cancel: mockCancel,
+                  retry: jest.fn(),
+                  refresh: jest.fn(),
+              },
 }));
 const mockRoutes = jest.fn();
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
@@ -117,6 +130,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers();
     mockState = { phase: "idle", warnings: [], canRetry: false };
+    mockExtentState = { phase: "idle", warnings: [], canRetry: false };
+    mockHookCalls = 0;
     allow();
     mockResults.mockResolvedValue(page(bucketRows(2)));
 });
@@ -343,6 +358,50 @@ describe("TimeSeriesView", () => {
         view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
         await flush();
         expect(screen.getByText(/Some buckets were left out/)).toBeTruthy();
+    });
+
+    test("All the data asks the table for its first and last time, then plots that window", async () => {
+        const view = renderView();
+        const range = createWrapper(document.body)
+            .findAllSelects()
+            .find((s) => s.findTrigger().getElement().textContent?.includes("Last 24 hours"))!;
+        range.openDropdown();
+        range.selectOptionByValue("data");
+        fireEvent.click(screen.getByRole("button", { name: "Plot" }));
+        await flush();
+        expect(mockStart).not.toHaveBeenCalled();
+        const extentRequest = mockExtentStart.mock.calls[0][0];
+        expect(extentRequest).toMatchObject({ table: "imu", mode: "aggregate", limit: 1 });
+        expect(extentRequest.where).toBeUndefined();
+        // A recording from 2023, far outside any "last N days" range.
+        mockResults.mockResolvedValueOnce([
+            true,
+            {
+                columns: [
+                    { name: "time_first", type: "bigint" },
+                    { name: "time_last", type: "bigint" },
+                ],
+                rows: [["1700000000000000000", "1700000060000000000"]],
+                truncated: false,
+                warnings: [],
+            },
+        ]);
+        mockExtentState = { phase: "succeeded", queryId: "e1", warnings: [], canRetry: false };
+        mockHookCalls = 0;
+        view.rerender(<TimeSeriesView scope={databaseScope} table={table} />);
+        await flush();
+        expect(mockResults).toHaveBeenCalledWith("e1", { pageSize: 1 }, expect.anything());
+        const plotRequest = mockStart.mock.calls[0][0];
+        expect(plotRequest.where.from).toBe(BigInt("1700000000000000000"));
+        expect(BigInt(plotRequest.where.to)).toBeGreaterThan(BigInt("1700000060000000000"));
+    });
+
+    test("an extent query that finishes without a Plot draws nothing", async () => {
+        mockExtentState = { phase: "succeeded", queryId: "e9", warnings: [], canRetry: false };
+        renderView();
+        await flush();
+        expect(mockResults).not.toHaveBeenCalled();
+        expect(mockStart).not.toHaveBeenCalled();
     });
 
     test("a truncated result is flagged", async () => {

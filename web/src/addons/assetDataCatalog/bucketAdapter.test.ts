@@ -10,7 +10,9 @@ import {
     bucketLabel,
     bucketStartSeconds,
     bucketTooFine,
+    buildExtentRequest,
     buildTimeSeriesRequest,
+    extentWindow,
     chooseBucketMs,
     guessIntegerUnit,
     locateColumns,
@@ -176,6 +178,46 @@ describe("buildTimeSeriesRequest (the B1 contract)", () => {
             values: [{ ref: { column: long }, path: long }],
         });
         expect(layout.values[0].aliases.avg).toBe("v0_avg");
+    });
+});
+
+describe("extent", () => {
+    test("asks for min and max of the time column in one row, with the host's condition", () => {
+        const extra = { kind: "null", ref: { column: "ax" }, negate: true } as const;
+        expect(buildExtentRequest("imu", { column: "log_time_ns" }, extra)).toEqual({
+            table: "imu",
+            mode: "aggregate",
+            select: [
+                { kind: "aggregate", fn: "min", ref: { column: "log_time_ns" }, as: "time_first" },
+                { kind: "aggregate", fn: "max", ref: { column: "log_time_ns" }, as: "time_last" },
+            ],
+            where: extra,
+            limit: 1,
+        });
+    });
+
+    test("the window holds the last row and is at least one second wide", () => {
+        const columns = [{ name: "time_first" }, { name: "time_last" }];
+        expect(
+            extentWindow({ columns, rows: [["1700000000000000000", "1700000060000000000"]] }, NS)
+        ).toEqual({
+            from: 1_700_000_000_000,
+            to: 1_700_000_060_001,
+        });
+        expect(
+            extentWindow({ columns, rows: [["1700000000000000000", "1700000000000000000"]] }, NS)
+        ).toEqual({
+            from: 1_700_000_000_000,
+            to: 1_700_000_001_000,
+        });
+    });
+
+    test("an empty table, unreadable values or a reversed span give no window", () => {
+        const columns = [{ name: "time_first" }, { name: "time_last" }];
+        expect(extentWindow({ columns, rows: [] }, NS)).toBeUndefined();
+        expect(extentWindow({ columns, rows: [[null, null]] }, NS)).toBeUndefined();
+        expect(extentWindow({ columns, rows: [["5000000000", "1000000000"]] }, NS)).toBeUndefined();
+        expect(extentWindow({ columns: [{ name: "x" }], rows: [["1"]] }, NS)).toBeUndefined();
     });
 });
 

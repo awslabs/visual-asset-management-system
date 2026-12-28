@@ -236,6 +236,48 @@ export function buildTimeSeriesRequest(params: TimeSeriesParams): {
     return { request, layout };
 }
 
+/** The aliases of the extent request. */
+export const EXTENT_MIN_ALIAS = "time_first";
+export const EXTENT_MAX_ALIAS = "time_last";
+
+/** The first and last time of the table (or of the rows `extraWhere` keeps): one aggregate row. */
+export function buildExtentRequest(
+    table: string,
+    timeRef: ColumnRef,
+    extraWhere?: Predicate
+): DataCatalogQueryRequest {
+    return {
+        table,
+        mode: "aggregate",
+        select: [
+            { kind: "aggregate", fn: "min", ref: timeRef, as: EXTENT_MIN_ALIAS },
+            { kind: "aggregate", fn: "max", ref: timeRef, as: EXTENT_MAX_ALIAS },
+        ],
+        ...(extraWhere ? { where: extraWhere } : {}),
+        limit: 1,
+    };
+}
+
+/**
+ * The window in milliseconds that holds the extent answer's first and last time, the last one
+ * included; undefined when the table has no time (an empty table, or values that cannot be read).
+ */
+export function extentWindow(
+    result: { columns: { name: string }[]; rows: unknown[][] },
+    axis: TimeAxis
+): { from: number; to: number } | undefined {
+    const first = result.columns.findIndex((c) => c.name === EXTENT_MIN_ALIAS);
+    const last = result.columns.findIndex((c) => c.name === EXTENT_MAX_ALIAS);
+    const row = result.rows[0];
+    if (first < 0 || last < 0 || !row) return undefined;
+    const from = bucketStartSeconds(row[first], axis);
+    const to = bucketStartSeconds(row[last], axis);
+    if (from === null || to === null || to < from) return undefined;
+    const fromMs = Math.floor(from * 1000);
+    // `to` is excluded by the range, so one millisecond more keeps the last row.
+    return { from: fromMs, to: Math.max(Math.ceil(to * 1000) + 1, fromMs + 1000) };
+}
+
 /** The real width in milliseconds the request asks for (a timestamp column rounds up to a unit). */
 export function requestedWidthMs(params: Pick<TimeSeriesParams, "axis" | "widthMs">): number {
     if (params.axis.kind === "timestamp") {
