@@ -127,11 +127,25 @@ const Star = ({ on = true }: { on?: boolean }) => {
 };
 
 describe("FavoriteStarButton", () => {
+    it("starts its accessible name with the visible text, pressed or not (WCAG 2.5.3)", async () => {
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: false }]);
+        const first = render(<Star />);
+        const off = await screen.findByRole("button", { name: /Add Widget to your favorites/ });
+        expect(off.getAttribute("aria-label")).toBe("Favorite (4): Add Widget to your favorites");
+        first.unmount();
+        mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: true }]);
+        render(<Star />);
+        const on = await screen.findByRole("button", { name: /Remove Widget from your favorites/ });
+        expect(on.getAttribute("aria-label")).toBe(
+            "Favorited (4): Remove Widget from your favorites"
+        );
+    });
+
     it("is a pressed-state button named for the asset, with the count in words", async () => {
         mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: true }]);
         render(<Star />);
         const button = await screen.findByRole("button", {
-            name: "Remove Widget from your favorites",
+            name: /Remove Widget from your favorites/,
         });
         expect(button).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByText("4 favorites")).toBeInTheDocument();
@@ -140,7 +154,7 @@ describe("FavoriteStarButton", () => {
     it("is a normal-size toggle button like Delete and Edit beside it, with text and a star", async () => {
         mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: false }]);
         const { container } = render(<Star />);
-        const button = await screen.findByRole("button", { name: "Add Widget to your favorites" });
+        const button = await screen.findByRole("button", { name: /Add Widget to your favorites/ });
         const toggle = createWrapper(container).findToggleButton()!;
         expect(toggle).not.toBeNull();
         // The icon variant has no text region; the normal variant (the header buttons' size, hit
@@ -155,7 +169,7 @@ describe("FavoriteStarButton", () => {
     it("says Favorited when pressed", async () => {
         mockFetch.mockResolvedValue([true, { metrics: METRICS, isFavorite: true }]);
         const { container } = render(<Star />);
-        await screen.findByRole("button", { name: "Remove Widget from your favorites" });
+        await screen.findByRole("button", { name: /Remove Widget from your favorites/ });
         const toggle = createWrapper(container).findToggleButton()!;
         expect(toggle.isPressed()).toBe(true);
         expect(toggle.findTextRegion()!.getElement().textContent).toContain("Favorited");
@@ -164,7 +178,7 @@ describe("FavoriteStarButton", () => {
     it("adds, then shows a dismissible toast when the API refuses", async () => {
         mockSet.mockResolvedValue([false, "You have reached the limit of 5000 favorites.", 409]);
         render(<Star />);
-        const button = await screen.findByRole("button", { name: "Add Widget to your favorites" });
+        const button = await screen.findByRole("button", { name: /Add Widget to your favorites/ });
         expect(button).toHaveAttribute("aria-pressed", "false");
         await userEvent.click(button);
         await waitFor(() =>
@@ -173,14 +187,14 @@ describe("FavoriteStarButton", () => {
             })
         );
         expect(
-            screen.getByRole("button", { name: "Add Widget to your favorites" })
+            screen.getByRole("button", { name: /Add Widget to your favorites/ })
         ).toHaveAttribute("aria-pressed", "false");
     });
 
     it("is disabled while a change is in flight", async () => {
         mockSet.mockReturnValue(new Promise(() => {}));
         render(<Star />);
-        const button = await screen.findByRole("button", { name: "Add Widget to your favorites" });
+        const button = await screen.findByRole("button", { name: /Add Widget to your favorites/ });
         await userEvent.click(button);
         await waitFor(() =>
             expect(screen.getByRole("button", { name: /Widget.*favorites/ })).toBeDisabled()
@@ -288,14 +302,14 @@ describe("an unknown favorite state", () => {
             .mockResolvedValueOnce([true, { metrics: METRICS, isFavorite: true }]);
         render(<Star />);
         const unknown = await screen.findByRole("button", {
-            name: "Your favorite state for Widget is not known",
+            name: /Your favorite state for Widget is not known/,
         });
         expect(unknown).toBeDisabled();
         await userEvent.click(
             screen.getByRole("button", { name: "Retry reading your favorite state for Widget" })
         );
         expect(
-            await screen.findByRole("button", { name: "Remove Widget from your favorites" })
+            await screen.findByRole("button", { name: /Remove Widget from your favorites/ })
         ).toHaveAttribute("aria-pressed", "true");
         expect(mockFetch).toHaveBeenCalledTimes(2);
     });
@@ -305,7 +319,7 @@ describe("an unknown favorite state", () => {
         render(<Star />);
         expect(
             await screen.findByRole("button", {
-                name: "Your favorite state for Widget is not known",
+                name: /Your favorite state for Widget is not known/,
             })
         ).toBeDisabled();
     });
@@ -323,10 +337,10 @@ describe("moving between assets", () => {
         mockSet.mockReturnValueOnce(new Promise((resolve) => (finishA = resolve)));
         const { rerender } = render(<Wrapper asset="a1" />);
         await userEvent.click(
-            await screen.findByRole("button", { name: "Add a1 to your favorites" })
+            await screen.findByRole("button", { name: /Add a1 to your favorites/ })
         );
         rerender(<Wrapper asset="a2" />);
-        const second = await screen.findByRole("button", { name: "Add a2 to your favorites" });
+        const second = await screen.findByRole("button", { name: /Add a2 to your favorites/ });
         // A late answer for a1 must not change a2's star or count.
         mockSet.mockReturnValueOnce(new Promise(() => {}));
         await userEvent.click(second);
@@ -341,11 +355,11 @@ describe("moving between assets", () => {
     it("does not show the first asset's state when the second asset's read fails", async () => {
         mockFetch.mockResolvedValueOnce([true, { metrics: METRICS, isFavorite: true }]);
         const { rerender } = render(<Wrapper asset="a1" />);
-        await screen.findByRole("button", { name: "Remove a1 from your favorites" });
+        await screen.findByRole("button", { name: /Remove a1 from your favorites/ });
         mockFetch.mockResolvedValueOnce([false, "boom", 500]);
         rerender(<Wrapper asset="a2" />);
         const star = await screen.findByRole("button", {
-            name: "Your favorite state for a2 is not known",
+            name: /Your favorite state for a2 is not known/,
         });
         expect(star).toHaveAttribute("aria-pressed", "false");
     });

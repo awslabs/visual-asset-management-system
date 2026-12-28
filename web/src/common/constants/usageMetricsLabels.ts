@@ -69,3 +69,10 @@ export const removeFromFavorites = (name: string): string => `Remove ${name} fro
 export const addToFavorites = (name: string): string => `Add ${name} to your favorites`;
 export const retryFavoriteState = (name: string): string =>
     `Retry reading your favorite state for ${name}`;
+
+/**
+ * The accessible name of the favorite toggle: it starts with the visible text (for example
+ * "Favorite (3)") so the name contains the label (WCAG 2.5.3), then says what the button does.
+ */
+export const favoriteButtonName = (visibleText: string, action: string): string =>
+    `${visibleText}: ${action}`;

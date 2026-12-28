@@ -72,7 +72,7 @@ describe("asset details usage", () => {
         appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
         renderPane();
         expect(
-            await screen.findByRole("button", { name: "Remove Widget from your favorites" })
+            await screen.findByRole("button", { name: /Remove Widget from your favorites/ })
         ).toHaveAttribute("aria-pressed", "true");
         await waitFor(() => expect(screen.getByTestId("asset-usage-panel")).toBeInTheDocument());
         expect(mockFetchMetrics).toHaveBeenCalledTimes(1);
