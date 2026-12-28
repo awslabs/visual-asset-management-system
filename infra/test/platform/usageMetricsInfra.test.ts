@@ -232,14 +232,19 @@ describe("usage metrics aggregator", () => {
                 Array.isArray(st.Action) ? st.Action : [st.Action]
             ) as string[];
             // The shared authorization and logging grants every function gets cover other tables; on
-            // the usage metrics table the function holds UpdateItem and nothing else.
+            // the usage metrics table the function holds UpdateItem (counters) and, for the folder-wide file
+            // operations it applies page by page, Query and BatchWriteItem; nothing else.
             const onMetricsTable = statements
                 .filter((st) =>
                     JSON.stringify(st.Resource ?? "").includes("UsageMetricsStorageTable")
                 )
                 .flatMap((st) => (Array.isArray(st.Action) ? st.Action : [st.Action]))
                 .filter((a: string) => a.startsWith("dynamodb:"));
-            expect(Array.from(new Set(onMetricsTable))).toEqual(["dynamodb:UpdateItem"]);
+            expect(Array.from(new Set(onMetricsTable)).sort()).toEqual([
+                "dynamodb:BatchWriteItem",
+                "dynamodb:Query",
+                "dynamodb:UpdateItem",
+            ]);
             expect(actions).toEqual(
                 expect.arrayContaining([
                     "sqs:ReceiveMessage",
@@ -247,7 +252,8 @@ describe("usage metrics aggregator", () => {
                     "sqs:GetQueueAttributes",
                 ])
             );
-            expect(actions).not.toContain("sqs:SendMessage");
+            // It sends the next page of a folder-wide file operation to the same queue, and only that queue.
+            expect(actions).toContain("sqs:SendMessage");
             expect(actions.filter((a) => a.startsWith("s3:"))).toEqual([]);
         }
     );
