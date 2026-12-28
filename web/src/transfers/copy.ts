@@ -250,6 +250,8 @@ export function endingCopy(action: EndingAction, item: TransferItem): EndingCopy
     const inAsset = held
         ? `Nothing has been added to the ${Synonyms.asset} yet.`
         : `${landed} of ${total} files are already in the ${Synonyms.asset} and stay there.`;
+    const waiting = `${filesWord(staged)} still waiting ${staged === 1 ? "is" : "are"} added`;
+    const closing = staged ? `${waiting}, and the session closes.` : "The session closes.";
     if (action === "submit") {
         return {
             title: FAILED_ACTIONS_COPY.submit,
@@ -259,15 +261,7 @@ export function endingCopy(action: EndingAction, item: TransferItem): EndingCopy
                     ? `The ${filesWord(staged + landed)} that uploaded ${
                           staged + landed === 1 ? "is" : "are"
                       } added to the ${Synonyms.asset} now.`
-                    : `${landed} of ${total} files are already in the ${
-                          Synonyms.asset
-                      } and stay there. ${
-                          staged
-                              ? `${filesWord(staged)} still waiting ${
-                                    staged === 1 ? "is" : "are"
-                                } added, and the session closes.`
-                              : "The session closes."
-                      }`,
+                    : `${inAsset} ${closing}`,
                 `The ${filesWord(failed)} that failed ${
                     failed === 1 ? "is" : "are"
                 } left out, and any parts of ${
