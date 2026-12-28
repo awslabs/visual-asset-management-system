@@ -46,6 +46,19 @@ ASSET_LAYOUT_VALUES = ("{assetId}", "{databaseId}/{assetId}")
 MAX_DESCRIPTION_LENGTH = 256
 
 
+# A description holds no C0 or C1 control character (nor DEL), so no terminal escape reaches a CLI that prints
+# it; one fixed refusal for every such character.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MSG_DESCRIPTION_CONTROL_CHARACTERS = "description cannot contain control characters"
+
+
+def description_without_control_characters(value: Optional[str]) -> Optional[str]:
+    """The description as it is, or a refusal when it holds a control character."""
+    if isinstance(value, str) and _CONTROL_CHARACTERS.search(value):
+        raise ValueError(MSG_DESCRIPTION_CONTROL_CHARACTERS)
+    return value
+
+
 def bucket_name_refusal(name: str) -> Optional[str]:
     """The fixed reason a bucket name cannot be registered, or None."""
     if not re.match(BUCKET_NAME_PATTERN, name or ""):
@@ -118,6 +131,7 @@ class RegisterBucketRequestModel(BaseModel, extra='ignore'):
                           allow_reuse=True)(trim_name)
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
+    _plain_text = validator('description', allow_reuse=True)(description_without_control_characters)
 
     @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
@@ -151,6 +165,7 @@ class UpdateBucketRequestModel(BaseModel, extra='ignore'):
     _trim_ids = validator('defaultSyncDatabaseId', 'bucketName', 'bucketRegion', pre=True,
                           allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
+    _plain_text = validator('description', allow_reuse=True)(description_without_control_characters)
 
     @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):

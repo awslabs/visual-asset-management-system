@@ -91,11 +91,22 @@ DROP_OTHER_PATH = "otherIngestPath"
 DROP_VALIDATION_PROBE = "validationProbe"
 
 VALIDATION_FIELD = "validation"
+# The states of a validation run (`validation.state` of the registration row), written by the bucket routes
+# (a requested run) and the validation function (its outcome).
+VALIDATION_RUNNING = "running"
+VALIDATION_PASSED = "passed"
+VALIDATION_FAILED = "failed"
+# The result of one check of a run (`validation.checks[].result`); only CHECK_FAIL counts as failed.
+CHECK_PASS = "pass"
+CHECK_FAIL = "fail"
+CHECK_WARN = "warn"
+CHECK_NOT_RUN = "notRun"
 VALIDATION_PROBE_FOLDER = ".vams-validation"
 PROBE_CREATED_FIELD = "probeCreated"
 PROBE_DELETED_FIELD = "probeDeleted"
 # The run id is the uuid4 bucketService.validate_bucket gives a run.
-_RUN_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+RUN_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_RUN_ID = re.compile(RUN_ID_PATTERN)
 
 ENV_RULES_FUNCTION_NAME = "RUNTIME_BUCKET_RULES_FUNCTION_NAME"
 RULES_FUNCTION_RESOURCE_KEY = ResourceParamKey("lambdaFunctions/runtimeBucketRules", (ENV_RULES_FUNCTION_NAME,))

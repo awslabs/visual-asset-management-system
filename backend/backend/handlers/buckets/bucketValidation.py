@@ -94,15 +94,24 @@ from common.bucketRegistrations import (
     validation_settings_hash,
 )
 from common.runtimeBucketEvents import (
+    CHECK_FAIL as FAIL,
+    CHECK_NOT_RUN as NOT_RUN_RESULT,
+    CHECK_PASS as PASS,
+    CHECK_WARN as WARN,
     PROBE_CREATED_FIELD,
+    RUN_ID_PATTERN,
+    VALIDATION_FAILED as STATE_FAILED,
     VALIDATION_FIELD,
+    VALIDATION_PASSED as STATE_PASSED,
     VALIDATION_PROBE_FOLDER,
+    VALIDATION_RUNNING as STATE_RUNNING,
     is_vams_owned_bucket,
     validation_probe_key,
     vams_owned_bucket_names,
 )
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
+from models.buckets import BUCKET_ID_PATTERN
 
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb = boto3.resource('dynamodb', config=retry_config)
@@ -130,18 +139,14 @@ EVENT_POLL_SECONDS = 3
 # The canary session (the shortest STS allows).
 CANARY_SESSION_SECONDS = 900
 
-_RUN_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_BUCKET_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+# The run id and the registration id this function accepts: the shapes the bucket routes give them.
+_RUN_ID = re.compile(RUN_ID_PATTERN)
+_BUCKET_ID = re.compile(BUCKET_ID_PATTERN)
 
-PASS = "pass"
-FAIL = "fail"
-WARN = "warn"
-# A check that did not run because an earlier check failed (reason NOT_RUN). Only FAIL fails a run or counts as
-# a failure; a check answers NOT_RUN_RESULT only after a FAIL, so a run's outcome is the same as with FAIL.
-NOT_RUN_RESULT = "notRun"
-STATE_RUNNING = "running"
-STATE_PASSED = "passed"
-STATE_FAILED = "failed"
+# The check results (PASS, FAIL, WARN, NOT_RUN_RESULT) and the run states (STATE_*) are the ones of
+# common/runtimeBucketEvents.py, which the bucket routes read too. A check that did not run because an earlier
+# check failed answers NOT_RUN_RESULT (reason NOT_RUN). Only FAIL fails a run or counts as a failure; a check
+# answers NOT_RUN_RESULT only after a FAIL, so a run's outcome is the same as with FAIL.
 
 CHECK_OWNER = "ownerAndRegion"
 CHECK_VERSIONING = "versioning"

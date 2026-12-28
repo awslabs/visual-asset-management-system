@@ -91,8 +91,12 @@ from common.dynamodb import database_authorization_object, query_all_items
 from common.eventLogSummary import event_log_summary
 from common.pagingToken import bind_request
 from common.runtimeBucketEvents import (
+    CHECK_FAIL,
     RULES_FUNCTION_RESOURCE_KEY,
+    VALIDATION_FAILED,
     VALIDATION_FUNCTION_RESOURCE_KEY,
+    VALIDATION_PASSED,
+    VALIDATION_RUNNING,
     is_vams_owned_bucket,
     request_rules_reconcile,
     request_validation,
@@ -161,11 +165,8 @@ except ValueError:
 # How long a passed validation enables a registration, and how long a requested run blocks another.
 VALIDATION_VALID_FOR = timedelta(hours=24)
 VALIDATION_RUN_WINDOW = timedelta(minutes=15)
-VALIDATION_RUNNING = "running"
-VALIDATION_PASSED = "passed"
-VALIDATION_FAILED = "failed"
 # The one check a run that Lambda did not accept carries (a fixed reason, like every check's).
-VALIDATION_NOT_STARTED_CHECK = {"check": "start", "result": "fail",
+VALIDATION_NOT_STARTED_CHECK = {"check": "start", "result": CHECK_FAIL,
                                 "reason": "The validation could not be started; try again"}
 
 # The fixed answers. None of them names another registration, a policy or bucket content.
