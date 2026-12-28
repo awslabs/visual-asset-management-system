@@ -84,7 +84,7 @@ deployment no longer has is `BucketRegistrationUnavailableError` (`RUNTIME_BUCKE
 again). `enable` and `delete` add a next step to the 409s matched by the `BUCKET_*_FRAGMENT` constants, which
 `backend/tests/handlers/buckets/test_cli_refusal_fragments.py` holds to the backend messages (`tests/bucket_refusals.py`
 is the test fake's only copy of the API texts). The text views use the Bucket Management labels and history line,
-print a `notRun` check as not run with a `Summary:` line, and `register` prints its next steps as CLI commands;
+print a `notRun` check as not run with a `Summary:` line and a `To pass:` line under a failed or warned check from `BUCKET_CHECK_TO_PASS` (`constants.py`, the web report's `CHECK_HELP` `toPass` texts; `backend/tests/handlers/buckets/test_cli_check_texts.py` holds one to every check id the backend defines and each to the web's), and `register` prints its next steps as CLI commands;
 `--json-output` is the answer unchanged. `validate --wait` prints a progress line per read until the run ends
 (`wait_for_bucket_validation`) and exits 1 on `failed`, a replaced run or the timeout; `access-policy` prints the
 generated bucket policy, key-policy statements, EventBridge entry and CORS rule (`GET /buckets/{bucketId}/accessPolicy`).
