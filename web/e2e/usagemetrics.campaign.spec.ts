@@ -395,41 +395,57 @@ test.describe("Usage metrics: archived asset", () => {
     });
 });
 
-test.describe("Usage metrics: accessibility (axe, serious and critical)", () => {
-    test.skip(!axeAvailable(), "@axe-core/playwright is not installed (set E2E_AXE_DIR)");
-    test.beforeEach(async ({ page }) => {
-        await page.goto("/", { waitUntil: "domcontentloaded" });
-        await page.waitForLoadState("networkidle").catch(() => undefined);
-        test.skip(!(await usageOn(page)), "USAGEMETRICS is off on this deployment");
-    });
-
-    test("databases list", async ({ page }) => {
-        await page.goto("/#/databases/", { waitUntil: "domcontentloaded" });
-        await expect(page.getByRole("columnheader", { name: /^Downloads/ })).toBeVisible({
-            timeout: 60_000,
+for (const theme of ["dark", "light"]) {
+    test.describe(`Usage metrics: accessibility (axe, serious and critical, ${theme})`, () => {
+        test.skip(!axeAvailable(), "@axe-core/playwright is not installed (set E2E_AXE_DIR)");
+        test.beforeEach(async ({ page }) => {
+            await page.goto("/", { waitUntil: "domcontentloaded" });
+            await page.evaluate((t) => localStorage.setItem("vams-theme-preference", t), theme);
+            await page.reload({ waitUntil: "domcontentloaded" });
+            await page.waitForLoadState("networkidle").catch(() => undefined);
+            test.skip(!(await usageOn(page)), "USAGEMETRICS is off on this deployment");
         });
-        expect(await seriousAxeViolations(page)).toEqual([]);
-    });
 
-    test("asset details with usage block and star", async ({ page, scratch }) => {
-        const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`);
-        await openAsset(page, scratch.databaseId, id);
-        await expect(star(page)).toBeEnabled({ timeout: 30_000 });
-        expect(await seriousAxeViolations(page)).toEqual([]);
-    });
-
-    test("file manager with the usage popover open", async ({ page, scratch }) => {
-        const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`, {
-            files: [{ key: "/a.txt", content: "a" }],
+        test("databases list", async ({ page }) => {
+            await page.goto("/#/databases/", { waitUntil: "domcontentloaded" });
+            await expect(page.getByRole("columnheader", { name: /^Downloads/ })).toBeVisible({
+                timeout: 60_000,
+            });
+            expect(await seriousAxeViolations(page)).toEqual([]);
         });
-        await injectFileMetrics(page, () => SOME);
-        await openAsset(page, scratch.databaseId, id);
-        const tab = page.getByRole("tab", { name: /file manager/i }).first();
-        if (await tab.count()) await tab.click();
-        const button = page.getByTestId("file-usage-button").first();
-        await expect(button).toBeVisible({ timeout: 60_000 });
-        await button.click();
-        await expect(page.getByRole("dialog")).toBeVisible();
-        expect(await seriousAxeViolations(page)).toEqual([]);
+
+        test("asset details with usage block and star", async ({ page, scratch }) => {
+            const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`);
+            await openAsset(page, scratch.databaseId, id);
+            await expect(star(page)).toBeEnabled({ timeout: 30_000 });
+            expect(await seriousAxeViolations(page)).toEqual([]);
+        });
+
+        test("file manager with the usage popover open", async ({ page, scratch }) => {
+            const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`, {
+                files: [{ key: "/a.txt", content: "a" }],
+            });
+            await injectFileMetrics(page, () => SOME);
+            await openAsset(page, scratch.databaseId, id);
+            const tab = page.getByRole("tab", { name: /file manager/i }).first();
+            if (await tab.count()) await tab.click();
+            const button = page.getByTestId("file-usage-button").first();
+            await expect(button).toBeVisible({ timeout: 60_000 });
+            await button.click();
+            await expect(page.getByRole("dialog")).toBeVisible();
+            expect(await seriousAxeViolations(page)).toEqual([]);
+        });
+
+        test("favorite flag unknown with the Retry control", async ({ page, scratch }) => {
+            const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`);
+            await page.route(/\/assets\/[^/]+\/metrics(\?.*)?$/, async (route: any) => {
+                const response = await route.fetch();
+                const body = await response.json();
+                await route.fulfill({ response, json: { ...body, isFavorite: null } });
+            });
+            await openAsset(page, scratch.databaseId, id);
+            await expect(page.getByTestId("favorite-retry")).toBeVisible({ timeout: 30_000 });
+            expect(await seriousAxeViolations(page)).toEqual([]);
+        });
     });
-});
+}
