@@ -371,7 +371,7 @@ Abort a running execution, or an entire execution group with `--group-id`. When 
 pass any member execution ID (the route is keyed on an execution ID); the group abort is bounded per
 request and reports `moreRemaining` when more members remain. Run the same command again until it no
 longer does: each run lists only the members it aborted, so the output stays the same size however many
-runs it takes. In CLI mode `Already finished` counts the members that were done before this run.
+runs it takes. In CLI mode `Already finished` counts the members that were done before this run, or had finished on their own by the time the run reached them; they are not listed as aborted. A member whose abort failed is listed as `error` with the reason.
 
 A group abort terminates every active execution the caller can reach in the group, so it is confirmed
 interactively unless `--yes` is passed. `--yes` is **required** with `--json-output`, where no prompt
@@ -422,7 +422,7 @@ summarised on one `Left running` line; `--json-output` carries every field the A
 ```
 
 A group abort reports `groupId`, a `results` list of the members this call acted on (`aborted` or
-`error`), `abortedThisCall`, `alreadyTerminalCount` (members already finished, counted but not listed),
+`error`, with the member's `message`), `abortedThisCall` (members this call stopped), `alreadyTerminalCount` (members already finished or not running when reached, counted but not listed),
 `skippedInaccessibleCount`, and `moreRemaining` with `remainingCount`, plus the same two arrays gathered from its
 members: each warning is prefixed with its member's execution ID, and each `notAbortable` entry
 carries the member's `executionId`. In CLI mode the warnings follow a `Warnings:` heading and the

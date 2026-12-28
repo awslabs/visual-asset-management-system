@@ -104,7 +104,8 @@ class TestAnAbortOfAFinishedRunSaysItWasNotRunning:
     def test_the_message_names_the_terminal_status_and_claims_no_abort(self, status):
         response, main_table, _reads, emit, _terminate = _abort([_main_row(status)])
         body = _body(response)
-        assert body == {"message": f"Execution was not running (status {status}), so it was not aborted."}
+        assert body == {"message": f"Execution was not running (status {status}), so it was not aborted.",
+                        "aborted": False, "status": status}
         assert "Execution aborted" not in body["message"]
         main_table.update_item.assert_not_called()
         emit.assert_not_called()
@@ -140,7 +141,8 @@ class TestAnAbortOfAFinishedRunSaysItWasNotRunning:
         response, _table, _reads, _emit, terminate = _abort(
             [_main_row("ABORTED")], [_pipeline_row("ABORTED")])
         assert _body(response) == {
-            "message": "Execution was not running (status ABORTED), so it was not aborted."}
+            "message": "Execution was not running (status ABORTED), so it was not aborted.",
+            "aborted": False, "status": "ABORTED"}
         terminate.assert_not_called()
 
 
@@ -148,7 +150,7 @@ class TestAnAbortOfAFinishedRunSaysItWasNotRunning:
 class TestAnAbortOfARunningRunStillSaysAborted:
     def test_the_running_run_is_aborted_and_says_so(self):
         response, main_table, reads, emit, _terminate = _abort([_main_row("RUNNING")])
-        assert _body(response) == {"message": "Execution aborted"}
+        assert _body(response) == {"message": "Execution aborted", "aborted": True}
         main_table.update_item.assert_called_once()
         assert "ConditionExpression" in main_table.update_item.call_args.kwargs
         assert reads.call_count == 1
@@ -164,7 +166,8 @@ class TestARunFinishedByAnotherWriterDuringTheAbort:
         response, _table, reads, emit, _terminate = _abort(
             [_main_row("RUNNING"), _main_row(status)], update_error=CONDITIONAL_CHECK_FAILED)
         assert _body(response) == {
-            "message": f"Execution was not running (status {status}), so it was not aborted."}
+            "message": f"Execution was not running (status {status}), so it was not aborted.",
+            "aborted": False, "status": status}
         assert reads.call_args_list == [call(EXEC_ID), call(EXEC_ID, consistent_read=True)]
         emit.assert_not_called()
 
@@ -174,7 +177,7 @@ class TestARunFinishedByAnotherWriterDuringTheAbort:
         answer is "Execution aborted"; the writer that recorded it announced the completion."""
         response, _table, reads, emit, _terminate = _abort(
             [_main_row("RUNNING"), _main_row("ABORTED")], update_error=CONDITIONAL_CHECK_FAILED)
-        assert _body(response) == {"message": "Execution aborted"}
+        assert _body(response) == {"message": "Execution aborted", "aborted": True}
         assert reads.call_args_list == [call(EXEC_ID), call(EXEC_ID, consistent_read=True)]
         emit.assert_not_called()
 
