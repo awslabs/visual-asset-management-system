@@ -56,8 +56,10 @@ Checks, in order:
                          function's role. A warning, never a failure.
 
 A test object is written only when ``ownerAndRegion``, ``layout`` and ``location`` passed and the bucket's
-Object Lock configuration sets no default retention (with one, ``probeReadWrite`` fails with
-``PROBE_OBJECT_LOCK`` and nothing is written); the checks that need it otherwise answer ``notRun``. An
+Object Lock configuration was read and sets no default retention, or the bucket has none. With a default
+retention ``probeReadWrite`` fails with ``PROBE_OBJECT_LOCK``, with a refused read with
+``PROBE_OBJECT_LOCK_DENIED`` and with any other error with ``PROBE_OBJECT_LOCK_RETRY``, and nothing is written
+(fail closed); the checks that need the test object otherwise answer ``notRun``. An
 ``encryption`` default that is a customer managed key the registration does not name fails
 (``ENCRYPTION_UNNAMED_KEY``): the access policy would have no key-policy statements. Access: this function holds no Amazon S3 permission of its
 own; it reaches a bucket only through the bucket policy that admits the deployment's access tags (on its
@@ -232,6 +234,13 @@ PROBE_READ = _refused("This deployment could not read the test object back",
 # A default retention would keep the test object (and every later run's) until it ends; nothing is written.
 PROBE_OBJECT_LOCK = ("Object Lock default retention is on; VAMS cannot remove its test object, so this bucket "
                      "cannot be validated")
+# The Object Lock configuration could not be read, so the run cannot tell whether a test object could be removed
+# and writes none (`object_lock_probe_refusal`).
+PROBE_OBJECT_LOCK_DENIED = (f"The bucket policy does not let this deployment read the Object Lock configuration, "
+                            f"so no test object was written; {APPLY_ACCESS_POLICY} again: {INSPECT_STATEMENT}, "
+                            f"which allows s3:GetBucketObjectLockConfiguration")
+PROBE_OBJECT_LOCK_RETRY = ("The bucket's Object Lock configuration could not be read, so no test object was "
+                           "written; run the validation again")
 PROBE_MISMATCH = "The test object read back differs from the one written"
 PROBE_LIST = _refused("This deployment could not list the test object under the prefix",
                       "its VamsList statement in the bucket policy")
@@ -526,19 +535,27 @@ def check_layout(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
     return _entry(CHECK_LAYOUT, PASS, LAYOUT_EMPTY)
 
 
-def object_lock_default_retention(s3, bucket: str) -> bool:
-    """Whether the bucket's Object Lock configuration sets a default retention (governance or compliance): a
-    test object written there could not be removed until the retention ends. No configuration, a refused read
-    or any other error answers False, so the run goes on as without the read."""
+def object_lock_probe_refusal(s3, bucket: str) -> Optional[Dict[str, str]]:
+    """The `probeReadWrite` failure that keeps the run from writing its test object, or None when it may write.
+
+    Only two answers let the write run: a read of the Object Lock configuration that sets no default retention,
+    and Amazon S3's answer that the bucket has no Object Lock configuration. A default retention (governance or
+    compliance) would keep the test object until the retention ends (PROBE_OBJECT_LOCK). A refused read
+    (PROBE_OBJECT_LOCK_DENIED) or any other error (PROBE_OBJECT_LOCK_RETRY) cannot tell whether the test object
+    could be removed, so nothing is written either (fail closed)."""
     try:
         response = s3.get_object_lock_configuration(Bucket=bucket, ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
     except ClientError as error:
-        if _error_code(error) != "ObjectLockConfigurationNotFoundError":
-            logger.info(f"The Object Lock configuration could not be read ({_error_code(error) or 'error'})")
-        return False
+        if _error_code(error) == "ObjectLockConfigurationNotFoundError":
+            return None
+        logger.info(f"The Object Lock configuration could not be read ({_error_code(error) or 'error'}); "
+                    "no test object is written")
+        return _entry(CHECK_PROBE, FAIL, PROBE_OBJECT_LOCK_DENIED if _denied(error) else PROBE_OBJECT_LOCK_RETRY)
     configuration = response.get("ObjectLockConfiguration") or {}
     retention = (configuration.get("Rule") or {}).get("DefaultRetention") or {}
-    return configuration.get("ObjectLockEnabled") == "Enabled" and bool(retention.get("Mode"))
+    if configuration.get("ObjectLockEnabled") == "Enabled" and retention.get("Mode"):
+        return _entry(CHECK_PROBE, FAIL, PROBE_OBJECT_LOCK)
+    return None
 
 
 def write_probe(s3, bucket: str, probe_key: str) -> Tuple[Dict[str, str], bool]:
@@ -838,8 +855,9 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
     probe_written = False
     canary_attempted = False
     try:
-        if may_write and object_lock_default_retention(s3, bucket):
-            results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, PROBE_OBJECT_LOCK)
+        lock_refusal = object_lock_probe_refusal(s3, bucket) if may_write else None
+        if lock_refusal is not None:
+            results[CHECK_PROBE] = lock_refusal
         elif may_write:
             probe_attempted = True
             results[CHECK_PROBE], probe_written = write_probe(s3, bucket, probe_key)

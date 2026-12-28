@@ -1061,6 +1061,8 @@ REFUSED_CALLS = [
     ("encryption", "get_bucket_encryption", "s3:GetEncryptionConfiguration", "fail", "ENCRYPTION_DENIED"),
     ("notPublic", "get_bucket_policy_status", "s3:GetBucketPolicyStatus", "fail", "PUBLIC_DENIED"),
     ("layout", "list_object_versions", "s3:ListBucketVersions", "fail", "LAYOUT_DENIED"),
+    ("probeReadWrite", "get_object_lock_configuration", "s3:GetBucketObjectLockConfiguration", "fail",
+     "PROBE_OBJECT_LOCK_DENIED"),
     ("events", "get_bucket_notification_configuration", "s3:GetBucketNotification", "fail", "EVENTS_DENIED"),
     ("cors", "get_bucket_cors", "s3:GetBucketCORS", "fail", "CORS_DENIED"),
     ("accessLogging", "get_bucket_logging", "s3:GetBucketLogging", "warn", "LOGGING_DENIED"),
@@ -1121,6 +1123,8 @@ class TestARefusedCallNamesTheStatementItNeeds:
         ("LAYOUT_DENIED", "The bucket policy does not let this deployment list object versions under the prefix"),
         ("EVENTS_DENIED", "The bucket policy does not let this deployment read the notification setting"),
         ("CORS_DENIED", "The bucket policy does not let this deployment read the CORS rules"),
+        ("PROBE_OBJECT_LOCK_DENIED", "The bucket policy does not let this deployment read the Object Lock "
+                                     "configuration"),
     ])
     def test_control_each_reason_still_opens_with_what_was_refused(self, reason_name, refusal):
         reason = getattr(validation, reason_name)
@@ -1356,16 +1360,62 @@ class TestObjectLockDefaultRetention:
         [(_op, kwargs)] = [c for c in s3.calls if c[0] == "get_object_lock_configuration"]
         assert kwargs == {"Bucket": BUCKET, "ExpectedBucketOwner": DEPLOYMENT_ACCOUNT}
 
-    @pytest.mark.parametrize("settings", [
-        {"object_lock": {"ObjectLockEnabled": "Enabled"}},
-        {"object_lock": None},
-        {"errors": {"get_object_lock_configuration": DENIED}},
-        {"errors": {"get_object_lock_configuration": _client_error("SlowDown", 503)}},
-    ])
-    def test_without_a_default_retention_or_a_readable_configuration_the_run_is_as_before(self, settings):
-        answer, checks, s3 = self._run(FakeS3(**settings))
+    @pytest.mark.parametrize("object_lock", [
+        {"ObjectLockEnabled": "Enabled"},
+        {"ObjectLockEnabled": "Enabled", "Rule": {}},
+        None,
+    ], ids=["enabled-without-a-rule", "enabled-with-an-empty-rule", "no-configuration"])
+    def test_a_read_without_a_default_retention_or_no_configuration_lets_the_probe_write(self, object_lock):
+        answer, checks, s3 = self._run(FakeS3(object_lock=object_lock))
         assert answer["state"] == "passed"
-        assert checks["probeReadWrite"]["result"] == "pass" and "put_object" in s3.ops()
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "pass", "reason": validation.PROBE_PASS}
+        assert "put_object" in s3.ops()
+        # [control] The read comes before the write.
+        assert s3.ops().index("get_object_lock_configuration") < s3.ops().index("put_object")
+
+    def _assert_nothing_written(self, answer, checks, s3, reason):
+        assert answer["state"] == "failed"
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "fail", "reason": reason}
+        assert not {"put_object", "delete_object"} & set(s3.ops())
+        assert not any(".vams-validation/" in key for key in s3.versions)
+        assert checks["canaryDenied"]["result"] == checks["events"]["result"] == "notRun"
+
+    @pytest.mark.parametrize("object_lock", [None, LOCKED], ids=["no-configuration", "default-retention"])
+    def test_a_refused_read_writes_nothing_and_names_the_inspect_statement(self, object_lock):
+        """A bucket policy that refuses s3:GetBucketObjectLockConfiguration (one applied from an access policy
+        made before the action was added, or merged without it) fails closed: no test object, whatever the
+        bucket's configuration, and the reason says which statement to apply again."""
+        answer, checks, s3 = self._run(FakeS3(object_lock=object_lock,
+                                              errors={"get_object_lock_configuration": DENIED}))
+        self._assert_nothing_written(answer, checks, s3, validation.PROBE_OBJECT_LOCK_DENIED)
+
+    @pytest.mark.parametrize("error", [_client_error("SlowDown", 503), _client_error("InternalError", 500),
+                                       _client_error("ServiceUnavailable", 503)],
+                             ids=["throttled", "service-error", "unavailable"])
+    def test_a_throttled_or_failed_read_writes_nothing_and_says_to_run_again(self, error):
+        answer, checks, s3 = self._run(FakeS3(object_lock=self.LOCKED,
+                                              errors={"get_object_lock_configuration": error}))
+        self._assert_nothing_written(answer, checks, s3, validation.PROBE_OBJECT_LOCK_RETRY)
+
+    def test_a_refused_read_on_a_locked_bucket_leaves_no_test_object(self):
+        """The live case: default retention on, the read refused, and Amazon S3 refusing a versioned delete of a
+        retained version (the validation role has no s3:BypassGovernanceRetention). Before, the run wrote its
+        test object, could not remove it and failed on the list and write statements."""
+        s3 = FakeS3(object_lock=self.LOCKED,
+                    errors={"get_object_lock_configuration": DENIED,
+                            "delete_object": lambda kw: DENIED if kw.get("VersionId") else None})
+        answer, checks, s3 = self._run(s3)
+        self._assert_nothing_written(answer, checks, s3, validation.PROBE_OBJECT_LOCK_DENIED)
+        assert checks["probeReadWrite"]["reason"] not in (validation.PROBE_REMOVE, validation.PROBE_OBJECT_LOCK)
+
+    def test_the_two_reasons_say_what_to_do(self):
+        denied = validation.PROBE_OBJECT_LOCK_DENIED
+        assert denied.startswith("The bucket policy does not let this deployment read the Object Lock "
+                                 "configuration, so no test object was written; ")
+        assert "s3:GetBucketObjectLockConfiguration" in denied and "access policy" in denied and " again" in denied
+        assert _named_statements(denied) == ["VamsValidationInspect"]
+        assert validation.PROBE_OBJECT_LOCK_RETRY == ("The bucket's Object Lock configuration could not be read, "
+                                                      "so no test object was written; run the validation again")
 
     def test_the_read_is_allowed_by_the_inspect_statement(self):
         assert "s3:GetBucketObjectLockConfiguration" in bap.VALIDATION_INSPECT_ACTIONS
