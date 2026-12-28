@@ -422,3 +422,15 @@ def test_the_database_query_tool_describes_a_table_read_across_assets():
     for phrase in ("read across every readable asset that holds it", "`asset_id`", "`asset_name`",
                    "`assetsIncluded`", "`assetsReadable`", "`assetsExcluded`"):
         assert phrase in flat, phrase
+
+
+
+def test_the_database_schema_tool_describes_logical_tables():
+    """Review Q1: the agent learns that the database schema lists the tables read across assets with counts."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    body = source[source.index("def get_database_data_catalog_schema"):source.index("def get_data_catalog_query(")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
+    for phrase in ("`assetCount`", "`assetCountTruncated`", "`logicalTablesTruncated`"):
+        assert phrase in flat, phrase

@@ -74,9 +74,10 @@ def register(
     @tool_result
     def get_database_data_catalog_schema(database_id: str) -> Dict[str, Any]:
         """Use before query_database_data_catalog to read the combined schema of the cataloged assets of one
-        database: the tables and columns a database-wide query may name, and `catalogedAssetCount`, the number of
-        cataloged assets the caller may read. When `catalogedAssetCountTruncated` is true the count stopped at a
-        limit, so it is a lower bound ("at least")."""
+        database: the tables and columns a database-wide query may name (`file_index`, then each table read across
+        assets with `assetCount`, the readable assets that hold it), and `catalogedAssetCount`, the number of
+        cataloged assets the caller may read. A true `catalogedAssetCountTruncated` or `assetCountTruncated` makes
+        that count a lower bound ("at least"); a true `logicalTablesTruncated` means more tables may exist."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_database_data_catalog_schema(database_id)
 
@@ -114,7 +115,7 @@ def register(
         key is ignored): `{table, select, where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`
         with the nodes of query_asset_data_catalog. `table` is `file_index` (columns from
         get_database_data_catalog_schema) or one table name, such as `imu`, read across every readable asset that
-        holds it (columns from get_asset_data_catalog_schema of one such asset): its rows add `asset_id` and
+        holds it (tables and columns from get_database_data_catalog_schema): its rows add `asset_id` and
         `asset_name`, and the answer adds `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Returns
         `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read get_data_catalog_query_results
         (or resolve_data_catalog_query_files for `files` mode). A warning on the answer describes what the scope
