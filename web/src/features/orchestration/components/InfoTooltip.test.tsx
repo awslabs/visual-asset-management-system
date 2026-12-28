@@ -93,3 +93,22 @@ describe("InfoTooltip body height", () => {
         });
     });
 });
+
+describe("InfoTooltip on a touch screen", () => {
+    // Radix opens a tooltip on hover and focus only and closes it on a press, so without the trigger's
+    // own touch handling a tap opened nothing.
+    it("opens on a tap, closes on a second tap, and a mouse press still closes it", async () => {
+        const user = userEvent.setup();
+        render(<InfoTooltip text="explanation text" label="About this field" />);
+        const trigger = screen.getByLabelText("About this field");
+        await user.pointer({ keys: "[TouchA]", target: trigger });
+        expect(await screen.findByRole("tooltip")).toHaveTextContent("explanation text");
+        expect(trigger).toHaveAttribute("aria-describedby");
+        await user.pointer({ keys: "[TouchA]", target: trigger });
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+        await user.hover(trigger);
+        expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+        await user.pointer({ keys: "[MouseLeft]", target: trigger });
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+});

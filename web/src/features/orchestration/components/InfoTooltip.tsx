@@ -63,6 +63,26 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
         describeBody(bodyRef.current);
     }, [text, describeBody]);
 
+    // A tap on a touch screen opens the explanation and a second tap closes it. Radix opens a tooltip on
+    // hover and focus only, and closes it on a press, so a touch press is handled here and kept from
+    // Radix (preventDefault skips its handler); a tap outside closes it as for a mouse.
+    const touchPressRef = React.useRef<{ wasOpen: boolean } | null>(null);
+    const onTriggerPointerDown = (event: React.PointerEvent) => {
+        if (event.pointerType !== "touch") {
+            touchPressRef.current = null;
+            return;
+        }
+        touchPressRef.current = { wasOpen: open };
+        event.preventDefault();
+    };
+    const onTriggerClick = (event: React.MouseEvent) => {
+        const press = touchPressRef.current;
+        if (!press) return;
+        touchPressRef.current = null;
+        event.preventDefault();
+        setOpen(!press.wasOpen);
+    };
+
     // The trigger keeps focus while the tooltip is open (moving focus away closes it), so the keys
     // that scroll a long explanation are handled here, on the trigger.
     const onTriggerKeyDown = (event: React.KeyboardEvent) => {
@@ -105,6 +125,8 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
                         tabIndex={0}
                         aria-label={label}
                         onKeyDown={onTriggerKeyDown}
+                        onPointerDown={onTriggerPointerDown}
+                        onClick={onTriggerClick}
                         className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-text-secondary text-text-secondary text-[10px] leading-none align-middle cursor-default hover:bg-surface-secondary focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                         i

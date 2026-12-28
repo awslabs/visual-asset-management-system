@@ -6,7 +6,8 @@
 import React, { useEffect, useId, useState } from "react";
 import { fetchAllDatabases } from "../../../services/APIService";
 import { BusyInput } from "../../orchestration/components/BusyControls";
-import { SETTINGS_TEXT } from "../constants";
+import InfoTooltip from "../../orchestration/components/InfoTooltip";
+import { SETTINGS_HELP, SETTINGS_TEXT } from "../constants";
 import {
     BucketSettings,
     databaseIdError,
@@ -56,6 +57,40 @@ export const useDatabaseIdOptions = (
     }, [bucketId]);
     return { options, loading };
 };
+
+/** A setting's information control: what bucket sync does with the setting on and with it off. */
+export const OnOffHelp: React.FC<{ name: string; help: { on: string; off: string } }> = ({
+    name,
+    help,
+}) => (
+    <InfoTooltip
+        label={SETTINGS_HELP.label(name)}
+        text={
+            <span className="block space-y-1.5" data-testid="setting-help">
+                <span className="block">
+                    <span className="font-semibold">{SETTINGS_HELP.whenOn}</span> {help.on}
+                </span>
+                <span className="block">
+                    <span className="font-semibold">{SETTINGS_HELP.whenOff}</span> {help.off}
+                </span>
+            </span>
+        }
+    />
+);
+
+/**
+ * A direct-write checkbox with its information control after the label, outside it: a press on the
+ * control inside the label would toggle the checkbox. The control sits on the label's first line.
+ */
+const SettingRow: React.FC<{ help: React.ReactNode; children: React.ReactNode }> = ({
+    help,
+    children,
+}) => (
+    <div className="flex items-start gap-1.5">
+        {children}
+        <span className="mt-0.5 flex shrink-0">{help}</span>
+    </div>
+);
 
 export interface BucketSettingsFieldsProps {
     settings: BucketSettings;
@@ -126,6 +161,12 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
                 label={SETTINGS_TEXT.fallbackDatabase()}
                 description={databaseHelp}
                 error={databaseErr}
+                info={
+                    <InfoTooltip
+                        label={SETTINGS_HELP.label(SETTINGS_TEXT.fallbackDatabase())}
+                        text={SETTINGS_HELP.fallbackDatabase()}
+                    />
+                }
             >
                 <BusyInput
                     busy={busy}
@@ -173,54 +214,87 @@ const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
             <fieldset className="m-0 min-w-0 border-0 p-0">
                 <legend className={fieldLabel}>{SETTINGS_TEXT.directWrites}</legend>
                 <div className="space-y-2">
-                    <label className="flex items-start gap-2 text-sm text-text-primary">
-                        <BusyInput
-                            busy={busy}
-                            type="checkbox"
-                            checked={settings.autoCreateAssets}
-                            onChange={(event) => set({ autoCreateAssets: event.target.checked })}
-                            className={choiceInput}
-                        />
-                        <span>{SETTINGS_TEXT.autoCreateAssets()}</span>
-                    </label>
-                    <label
-                        className={`flex items-start gap-2 text-sm ${
-                            databaseLayout ? "text-text-primary" : "text-text-disabled"
-                        }`}
+                    <SettingRow
+                        help={
+                            <OnOffHelp
+                                name={SETTINGS_TEXT.autoCreateAssets()}
+                                help={SETTINGS_HELP.autoCreateAssets(layout)}
+                            />
+                        }
                     >
-                        <BusyInput
-                            busy={busy}
-                            type="checkbox"
-                            checked={databaseLayout && settings.autoCreateDatabases}
-                            disabled={!databaseLayout}
-                            onChange={(event) => set({ autoCreateDatabases: event.target.checked })}
-                            aria-describedby={
-                                databaseLayout ? undefined : `${ids.directWrites}-layout-only`
-                            }
-                            className={choiceInput}
-                        />
-                        <span>
-                            {SETTINGS_TEXT.autoCreateDatabases()}
-                            {!databaseLayout && (
-                                <span
-                                    id={`${ids.directWrites}-layout-only`}
-                                    className="block text-xs text-text-secondary"
-                                >
-                                    {SETTINGS_TEXT.autoCreateDatabasesLayoutOnly}
-                                </span>
-                            )}
-                        </span>
-                    </label>
-                    <label className="flex items-start gap-2 text-sm text-text-primary">
-                        <BusyInput
-                            busy={busy}
-                            type="checkbox"
-                            checked={settings.tagSyncedObjects}
-                            onChange={(event) => set({ tagSyncedObjects: event.target.checked })}
-                            className={choiceInput}
-                        />
-                        <span>{SETTINGS_TEXT.tagSyncedObjects}</span>
-                    </label>
+                        <label className="flex min-w-0 items-start gap-2 text-sm text-text-primary">
+                            <BusyInput
+                                busy={busy}
+                                type="checkbox"
+                                checked={settings.autoCreateAssets}
+                                onChange={(event) =>
+                                    set({ autoCreateAssets: event.target.checked })
+                                }
+                                className={choiceInput}
+                            />
+                            <span>{SETTINGS_TEXT.autoCreateAssets()}</span>
+                        </label>
+                    </SettingRow>
+                    <SettingRow
+                        help={
+                            <OnOffHelp
+                                name={SETTINGS_TEXT.autoCreateDatabases()}
+                                help={SETTINGS_HELP.autoCreateDatabases(layout)}
+                            />
+                        }
+                    >
+                        <label
+                            className={`flex min-w-0 items-start gap-2 text-sm ${
+                                databaseLayout ? "text-text-primary" : "text-text-disabled"
+                            }`}
+                        >
+                            <BusyInput
+                                busy={busy}
+                                type="checkbox"
+                                checked={databaseLayout && settings.autoCreateDatabases}
+                                disabled={!databaseLayout}
+                                onChange={(event) =>
+                                    set({ autoCreateDatabases: event.target.checked })
+                                }
+                                aria-describedby={
+                                    databaseLayout ? undefined : `${ids.directWrites}-layout-only`
+                                }
+                                className={choiceInput}
+                            />
+                            <span>
+                                {SETTINGS_TEXT.autoCreateDatabases()}
+                                {!databaseLayout && (
+                                    <span
+                                        id={`${ids.directWrites}-layout-only`}
+                                        className="block text-xs text-text-secondary"
+                                    >
+                                        {SETTINGS_TEXT.autoCreateDatabasesLayoutOnly}
+                                    </span>
+                                )}
+                            </span>
+                        </label>
+                    </SettingRow>
+                    <SettingRow
+                        help={
+                            <OnOffHelp
+                                name={SETTINGS_TEXT.tagSyncedObjects()}
+                                help={SETTINGS_HELP.tagSyncedObjects(layout)}
+                            />
+                        }
+                    >
+                        <label className="flex min-w-0 items-start gap-2 text-sm text-text-primary">
+                            <BusyInput
+                                busy={busy}
+                                type="checkbox"
+                                checked={settings.tagSyncedObjects}
+                                onChange={(event) =>
+                                    set({ tagSyncedObjects: event.target.checked })
+                                }
+                                className={choiceInput}
+                            />
+                            <span>{SETTINGS_TEXT.tagSyncedObjects()}</span>
+                        </label>
+                    </SettingRow>
                 </div>
             </fieldset>
             <div>

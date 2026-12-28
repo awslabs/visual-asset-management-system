@@ -53,7 +53,8 @@ const runState = (
 
 const pills = () =>
     screen.getAllByTestId("validation-check").map((item) => {
-        const [name, pill] = Array.from(item.children).map((part) => part.textContent ?? "");
+        const [, pill] = Array.from(item.children).map((part) => part.textContent ?? "");
+        const name = within(item).getByTestId("validation-check-name").textContent ?? "";
         return `${name}: ${pill}`;
     });
 

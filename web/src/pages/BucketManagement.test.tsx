@@ -715,7 +715,9 @@ describe("Row action dialogs", () => {
         const save = within(dialog).getByTestId("save-bucket-settings-button");
         expect(save).toHaveAttribute("aria-disabled", "true");
         expect(save).toHaveAttribute("aria-description", "Nothing changed.");
-        await user.click(within(dialog).getByText("Tag the file versions bucket sync records"));
+        await user.click(
+            within(dialog).getByText("Tag each synced file version with its database and asset")
+        );
         const changed = within(dialog).getByTestId("save-bucket-settings-button");
         expect(changed).not.toHaveAttribute("aria-disabled");
         await user.click(changed);
@@ -928,7 +930,9 @@ describe("Row action dialogs", () => {
         const reload = deferred();
         api.fetchBucketRegistrations.mockReturnValue(reload.promise);
         if (kind === "edit") {
-            await user.click(within(dialog).getByText("Tag the file versions bucket sync records"));
+            await user.click(
+                within(dialog).getByText("Tag each synced file version with its database and asset")
+            );
             await user.click(within(dialog).getByTestId("save-bucket-settings-button"));
         } else {
             await user.click(within(dialog).getByTestId("confirm-disable-bucket-button"));

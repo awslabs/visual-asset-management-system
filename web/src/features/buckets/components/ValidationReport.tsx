@@ -6,6 +6,7 @@
 import React from "react";
 import Callout from "../../orchestration/components/Callout";
 import RefreshButton from "../../orchestration/components/RefreshButton";
+import InfoTooltip from "../../orchestration/components/InfoTooltip";
 import { btnPrimary, btnSecondary } from "../../orchestration/components/controlStyles";
 import {
     EMPTY_VALUE,
@@ -17,6 +18,7 @@ import {
 } from "../constants";
 import {
     BucketValidation,
+    checkHelp,
     checkLabel,
     checkResult,
     checkResultDisplay,
@@ -40,6 +42,32 @@ const timeOf = (value: string | null | undefined): string | null => {
 const failedText = (validation: BucketValidation | null | undefined): string | null => {
     const failed = failedChecks(validation).map((check) => checkLabel(check.check));
     return failed.length > 0 ? VALIDATION_TEXT.failedChecks(failed) : null;
+};
+
+/**
+ * The information control beside a check's name: what the check verifies and what the bucket needs to
+ * pass it (`CHECK_HELP`), or nothing for a check id the page does not know.
+ */
+export const CheckHelp: React.FC<{ check: string }> = ({ check }) => {
+    const help = checkHelp(check);
+    if (!help) return null;
+    return (
+        <InfoTooltip
+            label={VALIDATION_TEXT.checkHelpLabel(checkLabel(check))}
+            text={
+                <span className="block space-y-1.5" data-testid="check-help">
+                    <span className="block">
+                        <span className="font-semibold">{VALIDATION_TEXT.checkHelpChecks}</span>{" "}
+                        {help.checks}
+                    </span>
+                    <span className="block">
+                        <span className="font-semibold">{VALIDATION_TEXT.checkHelpToPass}</span>{" "}
+                        {help.toPass}
+                    </span>
+                </span>
+            }
+        />
+    );
 };
 
 export interface ValidationReportProps {
@@ -202,8 +230,13 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
                                 className="orch-outline flex flex-col gap-1 border-t border-border-default px-4 py-2.5 first:border-t-0 sm:flex-row sm:items-baseline sm:gap-4"
                                 data-testid="validation-check"
                             >
-                                <span className="text-sm font-medium text-text-primary sm:w-48 sm:shrink-0">
-                                    {checkLabel(item.check)}
+                                {/* The information control sits on the name's line, after it; the
+                                name's column keeps its width, so the pills and reasons stay aligned. */}
+                                <span className="flex items-center gap-1.5 text-sm font-medium text-text-primary sm:w-48 sm:shrink-0">
+                                    <span data-testid="validation-check-name">
+                                        {checkLabel(item.check)}
+                                    </span>
+                                    <CheckHelp check={item.check} />
                                 </span>
                                 <span className="sm:w-28 sm:shrink-0">
                                     <TonePill tone={display.tone} label={display.label} />

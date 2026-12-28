@@ -177,9 +177,7 @@ describe("Synonyms on Bucket Management", () => {
         }
         const edit = await openDialog(user, "scans/lidar/", "Edit settings");
         expect(within(edit).getByLabelText("Fallback project")).toBeInTheDocument();
-        expect(
-            within(edit).getByText("Create models for files written into folders no model owns")
-        ).toBeInTheDocument();
+        expect(within(edit).getByText("Create models for new folders")).toBeInTheDocument();
         await user.keyboard("{Escape}");
         await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 

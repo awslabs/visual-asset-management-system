@@ -10,6 +10,7 @@ import Breadcrumb from "../../orchestration/components/Breadcrumb";
 import { BusyButton, BusyInput } from "../../orchestration/components/BusyControls";
 import Callout from "../../orchestration/components/Callout";
 import CollapsibleSection from "../../orchestration/components/CollapsibleSection";
+import InfoTooltip from "../../orchestration/components/InfoTooltip";
 import Stepper from "../../orchestration/components/Stepper";
 import { btnPrimary, btnSecondary } from "../../orchestration/components/controlStyles";
 import { toastErrorMessage } from "../../orchestration/components/ToastProvider";
@@ -21,6 +22,7 @@ import {
     LAYOUT_DEFAULT_CHOICE,
     RUN_STATE_DISPLAY,
     RUN_STATE_PASSED,
+    SETTINGS_HELP,
     STATUS_ACTIVE,
     STATUS_PENDING,
     TOAST_TEXT,
@@ -253,7 +255,17 @@ const DetailsForm: React.FC<{
                     className="m-0 min-w-0 border-0 p-0"
                     aria-describedby={`${layoutName}-help`}
                 >
-                    <legend className={fieldLabel}>{WIZARD_TEXT.layout}</legend>
+                    {/* The information control is in the legend, after its text; a legend activates
+                    nothing, so a press on it opens the explanation only. */}
+                    <legend className={fieldLabel}>
+                        <span className="inline-flex items-center gap-1.5">
+                            {WIZARD_TEXT.layout}
+                            <InfoTooltip
+                                label={SETTINGS_HELP.label(WIZARD_TEXT.layout)}
+                                text={SETTINGS_HELP.layout()}
+                            />
+                        </span>
+                    </legend>
                     <p id={`${layoutName}-help`} className={`${fieldDescription} mb-2 mt-0`}>
                         {WIZARD_TEXT.layoutDescription()}
                     </p>

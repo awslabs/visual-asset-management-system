@@ -185,6 +185,77 @@ export const CHECK_LABELS: Record<string, string> = {
     run: "Validation run",
 };
 
+/**
+ * What each check of `CHECK_LABELS` verifies and what the bucket needs to pass it, shown in the report's
+ * information control beside the check's name. Each is read from what the check does (backend
+ * handlers/buckets/bucketValidation.py; `start` from bucketService.py); the external bucket guide's check
+ * table says the same at more length, and the CLI prints the same `toPass` under a failed or warned check
+ * (tools/VamsCLI/vamscli/constants.py BUCKET_CHECK_TO_PASS). `constants.checkHelp.test.ts` holds one entry
+ * to every check id the backend defines.
+ */
+export const CHECK_HELP: Record<string, { checks: string; toPass: string }> = {
+    start: {
+        checks: "Whether VAMS could start the validation function for this run.",
+        toPass: "Run the validation again. The bucket was not checked.",
+    },
+    ownerAndRegion: {
+        checks: "The bucket exists, belongs to the AWS account VAMS is deployed in (every Amazon S3 call of the run names that account as the bucket owner) and is in the Region the registration names.",
+        toPass: "Register a bucket of the deployment's account with its real Region, and apply the registration's access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings.",
+    },
+    versioning: {
+        checks: "Versioning is enabled on the bucket. Suspended versioning does not pass.",
+        toPass: "Turn on Bucket Versioning in the bucket's Properties in the Amazon S3 console.",
+    },
+    encryption: {
+        checks: "The bucket has default encryption. When the registration names a KMS key, the default is SSE-KMS with that key; a customer managed key the registration does not name fails.",
+        toPass: "Set Default encryption in the bucket's Properties. For a customer managed KMS key, enter its ARN as the registration's KMS key (Edit settings, or vamscli bucket update --bucket-kms-key-arn) and add the access policy's key-policy statements to the key's policy.",
+    },
+    notPublic: {
+        checks: "Amazon S3 does not rate the bucket policy as public.",
+        toPass: "Remove the bucket policy statements that allow every principal without a narrowing condition, and keep Block Public Access on in the bucket's Permissions.",
+    },
+    layout: {
+        checks: "For a registration made without an explicit layout, the prefix holds no files, older versions or delete markers yet. A registration given a layout, brought back, or enabled before passes.",
+        toPass: "Register an empty prefix. For a prefix that already holds files, delete this registration and register it again with the files' layout given explicitly (vamscli bucket register --asset-layout). Listing the prefix needs the access policy's VamsList statement.",
+    },
+    probeReadWrite: {
+        checks: "VAMS writes a small test object under .vams-validation/ in the prefix, reads it back, lists it and removes every version of it, also when a later check fails. Nothing is written when the bucket has an Object Lock default retention.",
+        toPass: "Apply the registration's access policy: VamsWriteObjects, VamsReadObjects and VamsList in the bucket policy, and VamsKeyWrite and VamsKeyRead in the key policy of a customer managed key. A bucket with an Object Lock default retention cannot be registered at run time.",
+    },
+    prefixScope: {
+        checks: "VAMS is refused when it lists keys outside the registered prefix. A registration of the whole bucket passes.",
+        toPass: "Allow listing only under the registered prefix, as the access policy's VamsList statement does, and remove any broader list permission the deployment's roles get from the bucket policy.",
+    },
+    canaryDenied: {
+        checks: "A role of this account with no permissions and none of the deployment's access tags is refused when it reads the test object or writes a key beside it.",
+        toPass: "Remove bucket policy and key policy statements that allow every principal of the account. Grant access by the deployment's access tags, as the access policy does.",
+    },
+    events: {
+        checks: "Amazon EventBridge notifications are on for the bucket, and a test object's Object Created event reaches VAMS within 90 seconds.",
+        toPass: "Turn on Amazon EventBridge in the bucket's Properties, Event notifications. For a bucket in another Region, that Region must be listed in the deployment's app.assetBuckets.runtimeRegistration.regions.",
+    },
+    cors: {
+        checks: "A CORS rule allows the VAMS web app's origin for GET, PUT and HEAD and exposes the ETag header. A deployment without a web app passes; a rule for every origin is a warning.",
+        toPass: "Add the CORS rule of the external bucket setup guide in the bucket's Permissions, Cross-origin resource sharing (CORS), with the web app's address as an allowed origin.",
+    },
+    location: {
+        checks: "No other registration overlaps this bucket and prefix, the location is not in the deployment configuration, and the bucket is not one VAMS keeps its own data in.",
+        toPass: "Register a prefix that does not overlap another registration of the bucket, or another bucket. A location in the deployment configuration is managed there.",
+    },
+    accessLogging: {
+        checks: "Advisory: server access logging is on for the bucket. A warning does not fail the run.",
+        toPass: "Turn on Server access logging in the bucket's Properties.",
+    },
+    bucketPolicy: {
+        checks: "Advisory: the bucket policy holds every statement VAMS generates for this registration, their IDs aside. A warning does not fail the run.",
+        toPass: "Apply the registration's access policy as generated (Access policy in Bucket Management, or vamscli bucket access-policy).",
+    },
+    run: {
+        checks: "Shown alone when the validation stopped on an unexpected error before it finished its checks.",
+        toPass: "Run the validation again.",
+    },
+};
+
 export const CHECK_RESULT_DISPLAY: Record<string, { label: string; tone: BucketTone }> = {
     [CHECK_RESULT_PASS]: { label: "Passed", tone: "success" },
     [CHECK_RESULT_FAIL]: { label: "Failed", tone: "error" },
@@ -410,14 +481,115 @@ export const SETTINGS_TEXT = {
     kmsKeyEditDescription:
         "The customer managed key the bucket encrypts with; when its default encryption uses one, name it here. A changed key sets the bucket back to pending until it passes validation again; clear the field to remove the key.",
     directWrites: "Direct writes",
-    autoCreateAssets: () =>
-        `Create ${Synonyms.assets} for files written into folders no ${Synonyms.asset} owns`,
+    autoCreateAssets: () => `Create ${Synonyms.assets} for new folders`,
     autoCreateDatabases: () =>
-        `Create the ${Synonyms.database} a folder names when it does not exist`,
+        `Create a ${Synonyms.database} when a folder names one that does not exist`,
     autoCreateDatabasesLayoutOnly: `Only with the ${LAYOUT_DATABASE_ASSET} layout.`,
-    tagSyncedObjects: "Tag the file versions bucket sync records",
+    tagSyncedObjects: () =>
+        `Tag each synced file version with its ${Synonyms.database} and ${Synonyms.asset}`,
     description: "Description - optional",
     descriptionConstraint: `At most ${MAX_DESCRIPTION_LENGTH} characters.`,
+};
+
+/**
+ * The information controls beside the direct-write settings, the layout choice and the fallback
+ * database: what bucket sync (backend handlers/indexing/sqsBucketSync.py) does with a file written straight
+ * to the bucket with the setting on and with it off, with an example key in the registration's layout
+ * (relative to the prefix). The external bucket guide, the CLI option help and the API docs say the same.
+ */
+const EXAMPLE_DATABASE = "survey";
+const EXAMPLE_ASSET = "site-17";
+const EXAMPLE_FILE = "scan.e57";
+/** The example key of a layout, relative to the prefix (`null` is the default layout). */
+export const exampleKey = (layout: string | null | undefined): string =>
+    layout === LAYOUT_ASSET
+        ? `${EXAMPLE_ASSET}/${EXAMPLE_FILE}`
+        : `${EXAMPLE_DATABASE}/${EXAMPLE_ASSET}/${EXAMPLE_FILE}`;
+
+export const SETTINGS_HELP = {
+    /** The accessible name of a setting's information control. */
+    label: (name: string) => `About: ${name}`,
+    whenOn: "When on:",
+    whenOff: "When off:",
+    autoCreateAssets: (layout: string | null | undefined) => ({
+        on:
+            layout === LAYOUT_ASSET
+                ? `A file written straight to the bucket into a folder no ${
+                      Synonyms.asset
+                  } owns creates a new ${
+                      Synonyms.asset
+                  } named after the folder, and the file is its first file. Example: ${exampleKey(
+                      layout
+                  )} under the prefix creates the ${
+                      Synonyms.asset
+                  } ${EXAMPLE_ASSET} in the bucket's one ${Synonyms.database}, or in the fallback ${
+                      Synonyms.database
+                  } when the bucket has none or more than one.`
+                : `A file written straight to the bucket into a folder no ${
+                      Synonyms.asset
+                  } owns creates a new ${
+                      Synonyms.asset
+                  } named after the folder, and the file is its first file. Example: ${exampleKey(
+                      layout
+                  )} under the prefix creates the ${Synonyms.asset} ${EXAMPLE_ASSET} in the ${
+                      Synonyms.database
+                  } ${EXAMPLE_DATABASE}.`,
+        off: `Such a file is not added to VAMS: bucket sync counts it as not attributed and creates nothing. A file written into the folder of an existing ${Synonyms.asset} is synced either way.`,
+    }),
+    autoCreateDatabases: (layout: string | null | undefined) =>
+        layout === LAYOUT_ASSET
+            ? {
+                  on: `With the ${LAYOUT_ASSET} layout no folder names a ${Synonyms.database}, so this setting does not apply.`,
+                  off: `New ${Synonyms.assets} go in the bucket's ${Synonyms.database} or the fallback ${Synonyms.database}.`,
+              }
+            : {
+                  on: `A new ${Synonyms.asset} whose first folder names a ${
+                      Synonyms.database
+                  } that does not exist creates that ${
+                      Synonyms.database
+                  } on this bucket first. Example: ${exampleKey(layout)} with no ${
+                      Synonyms.database
+                  } ${EXAMPLE_DATABASE} creates the ${
+                      Synonyms.database
+                  } ${EXAMPLE_DATABASE}, then the ${
+                      Synonyms.asset
+                  } ${EXAMPLE_ASSET} in it. The new ${
+                      Synonyms.database
+                  } has no permission constraint of its own, so only roles whose constraints already cover its ID reach it. Turning this on needs a role that may create any ${
+                      Synonyms.database
+                  }, and it applies only while new folders create ${Synonyms.assets}.`,
+                  off: `The new ${Synonyms.asset} goes in the fallback ${Synonyms.database} and keeps ${EXAMPLE_DATABASE}/${EXAMPLE_ASSET}/ as its location. Either way, a folder that names a ${Synonyms.database} on another bucket, an archived ${Synonyms.database}, or an ID that is not valid or is reserved is rejected, and nothing is created.`,
+              },
+    tagSyncedObjects: (layout: string | null | undefined) => ({
+        on: `Bucket sync writes the object tags VAMS:databaseId and VAMS:assetId on each file version it adds to ${
+            Synonyms.assets
+        } (on ${exampleKey(layout)}: ${
+            layout === LAYOUT_ASSET ? `the ${Synonyms.database}'s ID` : EXAMPLE_DATABASE
+        } and ${EXAMPLE_ASSET}), so Amazon S3 Lifecycle and Replication rules can match them. The file's other tags are kept, a version that already has 10 tags gets none, and tagging adds no file version.`,
+        off: "No tags are written; the files are synced the same way. VAMS never reads these tags to decide access or where a file belongs.",
+    }),
+    layout: () =>
+        `${LAYOUT_DATABASE_ASSET}: a file at ${exampleKey(null)} under the prefix belongs to the ${
+            Synonyms.asset
+        } ${EXAMPLE_ASSET} of the ${Synonyms.database} ${EXAMPLE_DATABASE}, so several ${
+            Synonyms.databases
+        } can share the bucket. ${LAYOUT_ASSET}: a file at ${exampleKey(
+            LAYOUT_ASSET
+        )} belongs to the ${Synonyms.asset} ${EXAMPLE_ASSET} of the bucket's ${
+            Synonyms.database
+        }. A prefix that already holds files fails the Layout check unless the layout is given explicitly: choose ${LAYOUT_ASSET}, or register ${LAYOUT_DATABASE_ASSET} with vamscli bucket register --asset-layout.`,
+    fallbackDatabase: () =>
+        `Bucket sync puts a new ${Synonyms.asset} here when its folder names no ${
+            Synonyms.database
+        } it can use: with ${LAYOUT_ASSET}, when the bucket has no ${
+            Synonyms.database
+        } or more than one; with ${LAYOUT_DATABASE_ASSET}, when the folder names a ${
+            Synonyms.database
+        } that does not exist and creating ${Synonyms.databases} is off. Example: ${exampleKey(
+            null
+        )} with no ${Synonyms.database} ${EXAMPLE_DATABASE} becomes the ${
+            Synonyms.asset
+        } ${EXAMPLE_ASSET} here, kept at ${EXAMPLE_DATABASE}/${EXAMPLE_ASSET}/.`,
 };
 
 // ----- Validation report -----
@@ -434,6 +606,10 @@ export const VALIDATION_TEXT = {
     checksRunning: "The checks are running.",
     noChecks: "No checks to show.",
     checksLabel: "Validation checks",
+    /** The accessible name of a check's information control. */
+    checkHelpLabel: (label: string) => `About the ${label} check`,
+    checkHelpChecks: "Checks:",
+    checkHelpToPass: "To pass:",
     stillRunning: "The run is still going. Select Refresh to read its result later.",
     runGoing: "A validation run is going. Its result shows here when it ends.",
     replaced: "A newer validation run replaced this one; the report shows the newer run.",

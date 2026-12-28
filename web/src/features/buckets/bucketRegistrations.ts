@@ -19,6 +19,7 @@ import {
     BUCKET_REGISTER_ROUTE,
     BUCKET_VALIDATE_ROUTE,
     BucketTone,
+    CHECK_HELP,
     CHECK_LABELS,
     CHECK_NOT_RUN_REASON,
     CHECK_RESULT_DISPLAY,
@@ -747,6 +748,10 @@ export const descriptionError = (description: string): string | undefined => {
 
 /** A check's name as the report shows it; an id the page does not know is shown as it is. */
 export const checkLabel = (check: string): string => CHECK_LABELS[check] ?? check;
+
+/** What a check verifies and what the bucket needs to pass it, or null for an id the page does not know. */
+export const checkHelp = (check: string): { checks: string; toPass: string } | null =>
+    Object.prototype.hasOwnProperty.call(CHECK_HELP, check) ? CHECK_HELP[check] : null;
 
 export const checkResultDisplay = (result: string): { label: string; tone: BucketTone } =>
     CHECK_RESULT_DISPLAY[result] ?? { label: result, tone: "info" };

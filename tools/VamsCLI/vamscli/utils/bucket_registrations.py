@@ -17,6 +17,7 @@ from ..constants import (
     BUCKET_CHECK_NOT_RUN,
     BUCKET_CHECK_NOT_RUN_REASON,
     BUCKET_CHECK_PASS,
+    BUCKET_CHECK_TO_PASS,
     BUCKET_CHECK_WARN,
     BUCKET_QUERY_SHOW_DISCONNECTED,
     BUCKET_QUERY_SHOW_INACTIVE,
@@ -470,6 +471,12 @@ def validation_lines(validation: Optional[Dict[str, Any]], indent: str = "  ") -
         if check.get('reason'):
             text += f" - {check.get('reason')}"
         lines.append(text)
+        # What the bucket needs, under a check to act on: a failure or a warning (a check that did not run
+        # waits on the failed one, and a passed one needs nothing).
+        to_pass = BUCKET_CHECK_TO_PASS.get(str(check.get('check'))) \
+            if result in (BUCKET_CHECK_FAIL, BUCKET_CHECK_WARN) else None
+        if to_pass:
+            lines.append(f"{indent}    To pass: {to_pass}")
     return lines
 
 

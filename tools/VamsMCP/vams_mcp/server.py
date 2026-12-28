@@ -1012,8 +1012,8 @@ def list_buckets(
 @mcp.tool(title="Get asset bucket", annotations=READ)
 @tool_result
 def get_bucket(bucket_id: str) -> Dict[str, Any]:
-    """Use to read one bucket registration: status, settings, `validation` (`state`, `checks`; a check
-    `notRun` is no failure)."""
+    """Use to read a bucket registration: status, settings, `validation` (`state`, `checks`; a check
+    `notRun` is no failure). Check fixes: External S3 setup docs."""
     _require_runtime_buckets()
     return CLIENT.api.get_bucket(bucket_id)
 
@@ -1021,7 +1021,7 @@ def get_bucket(bucket_id: str) -> Dict[str, Any]:
 @mcp.tool(title="Get asset bucket access policy", annotations=READ)
 @tool_result
 def get_bucket_access_policy(bucket_id: str) -> Dict[str, Any]:
-    """Use to get the bucket policy, key policy, EventBridge and CORS settings a run-time bucket needs."""
+    """Use to get the bucket/key policy, EventBridge and CORS setup a run-time bucket needs."""
     _require_runtime_buckets()
     return CLIENT.api.get_bucket_access_policy(bucket_id)
 
@@ -3807,7 +3807,7 @@ if CONFIG.enable_destructive:
         tag_synced_objects: Optional[bool] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Use only when asked to register an S3 bucket; starts `pending`, then validate_bucket and
+        """Use only when asked to register a bucket; starts `pending`, then validate_bucket,
         update_bucket(status="active"). default_sync_database_id: base name of a new database <id>-<8 hex>."""
         _require_runtime_buckets()
         body: Dict[str, Any] = {
@@ -3839,8 +3839,7 @@ if CONFIG.enable_destructive:
         description: Optional[str] = None,
         bucket_kms_key_arn: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Use to change a bucket registration; status "active" (after a passed validation) or
-        "disabled"."""
+        """Use to change a registration; status "active" (after a passed validation) or "disabled"."""
         _require_runtime_buckets()
         changes = {
             "status": status,
@@ -3862,15 +3861,14 @@ if CONFIG.enable_destructive:
     @mcp.tool(title="Validate asset bucket", annotations=DESTRUCTIVE)
     @tool_result
     def validate_bucket(bucket_id: str) -> Dict[str, Any]:
-        """Use to start a bucket validation run; poll get_bucket until `validation.state` is not
-        running."""
+        """Use to start a validation run; poll get_bucket until `validation.state` is not running."""
         _require_runtime_buckets()
         return CLIENT.api.validate_bucket(bucket_id)
 
     @mcp.tool(title="Delete asset bucket", annotations=DESTRUCTIVE)
     @tool_result
     def delete_bucket(bucket_id: str) -> Dict[str, Any]:
-        """Use only when asked to delete a pending or disabled bucket registration: `action` removed or
+        """Use only when asked to delete a pending or disabled registration: `action` removed or
         disconnected."""
         _require_runtime_buckets()
         return CLIENT.api.delete_bucket(bucket_id)

@@ -247,3 +247,9 @@ def test_a_route_the_deployment_no_longer_has_says_to_sign_in_again(switched_on)
 
 def test_the_description_says_a_check_that_did_not_run_is_no_failure():
     assert "`notRun` is no failure" in " ".join(server.get_bucket.__doc__.split())
+
+
+def test_the_description_points_to_the_check_table_of_the_docs():
+    # The report is answered as the API answers it; what each check verifies and how to pass it is the check
+    # table of the External Amazon S3 bucket setup guide.
+    assert "Check fixes: External S3 setup docs." in " ".join(server.get_bucket.__doc__.split())

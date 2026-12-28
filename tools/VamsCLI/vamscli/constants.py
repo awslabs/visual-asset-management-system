@@ -140,6 +140,72 @@ BUCKET_CHECK_FAIL = "fail"
 BUCKET_CHECK_WARN = "warn"
 BUCKET_CHECK_NOT_RUN = "notRun"
 BUCKET_CHECK_NOT_RUN_REASON = "Not run because an earlier check failed"
+# What a bucket needs to pass each validation check, printed under a failed or warned check by `bucket validate
+# --wait` and `bucket get` ("To pass: ..."). The same texts as the web report's information controls (web
+# src/features/buckets/constants.ts CHECK_HELP toPass); the external bucket guide's check table says it at more
+# length. backend/tests/handlers/buckets/test_cli_check_texts.py holds one entry to every check id the backend
+# defines, and each text to the web's.
+BUCKET_CHECK_TO_PASS = {
+    "start": (
+        "Run the validation again. The bucket was not checked."
+    ),
+    "ownerAndRegion": (
+        "Register a bucket of the deployment's account with its real Region, and apply the registration's "
+        "access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings."
+    ),
+    "versioning": (
+        "Turn on Bucket Versioning in the bucket's Properties in the Amazon S3 console."
+    ),
+    "encryption": (
+        "Set Default encryption in the bucket's Properties. For a customer managed KMS key, enter its ARN as "
+        "the registration's KMS key (Edit settings, or vamscli bucket update --bucket-kms-key-arn) and add "
+        "the access policy's key-policy statements to the key's policy."
+    ),
+    "notPublic": (
+        "Remove the bucket policy statements that allow every principal without a narrowing condition, and "
+        "keep Block Public Access on in the bucket's Permissions."
+    ),
+    "layout": (
+        "Register an empty prefix. For a prefix that already holds files, delete this registration and "
+        "register it again with the files' layout given explicitly (vamscli bucket register --asset-layout). "
+        "Listing the prefix needs the access policy's VamsList statement."
+    ),
+    "probeReadWrite": (
+        "Apply the registration's access policy: VamsWriteObjects, VamsReadObjects and VamsList in the bucket "
+        "policy, and VamsKeyWrite and VamsKeyRead in the key policy of a customer managed key. A bucket with "
+        "an Object Lock default retention cannot be registered at run time."
+    ),
+    "prefixScope": (
+        "Allow listing only under the registered prefix, as the access policy's VamsList statement does, and "
+        "remove any broader list permission the deployment's roles get from the bucket policy."
+    ),
+    "canaryDenied": (
+        "Remove bucket policy and key policy statements that allow every principal of the account. Grant "
+        "access by the deployment's access tags, as the access policy does."
+    ),
+    "events": (
+        "Turn on Amazon EventBridge in the bucket's Properties, Event notifications. For a bucket in another "
+        "Region, that Region must be listed in the deployment's app.assetBuckets.runtimeRegistration.regions."
+    ),
+    "cors": (
+        "Add the CORS rule of the external bucket setup guide in the bucket's Permissions, Cross-origin "
+        "resource sharing (CORS), with the web app's address as an allowed origin."
+    ),
+    "location": (
+        "Register a prefix that does not overlap another registration of the bucket, or another bucket. A "
+        "location in the deployment configuration is managed there."
+    ),
+    "accessLogging": (
+        "Turn on Server access logging in the bucket's Properties."
+    ),
+    "bucketPolicy": (
+        "Apply the registration's access policy as generated (Access policy in Bucket Management, or vamscli "
+        "bucket access-policy)."
+    ),
+    "run": (
+        "Run the validation again."
+    ),
+}
 
 # Tag Management API Endpoints
 API_TAGS = "/tags"

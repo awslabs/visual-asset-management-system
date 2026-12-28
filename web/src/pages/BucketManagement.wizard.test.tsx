@@ -496,20 +496,36 @@ describe("Register wizard", () => {
         );
     });
 
+    it("explains the layout choice in an information control in its legend", async () => {
+        const user = userEvent.setup();
+        renderPage();
+        await openWizard(user);
+        const legend = screen.getByText("Layout", { selector: "legend span" });
+        const control = within(legend).getByRole("button", { name: "About: Layout" });
+        await user.hover(control);
+        const copy = await screen.findByRole("tooltip");
+        expect(copy).toHaveTextContent("survey/site-17/scan.e57");
+        expect(copy).toHaveTextContent("--asset-layout");
+        // A press on it chooses no layout.
+        const chosen = screen.getByRole("radio", { checked: true });
+        await user.click(control);
+        expect(screen.getByRole("radio", { checked: true })).toBe(chosen);
+    });
+
     it("sends the chosen layout, and offers database auto-create only with the database layout", async () => {
         api.registerBucket.mockResolvedValue(registerAnswer());
         const user = userEvent.setup();
         renderPage();
         await openWizard(user);
         const create = screen.getByRole("checkbox", {
-            name: "Create the database a folder names when it does not exist",
+            name: "Create a database when a folder names one that does not exist",
         });
         expect(create).toBeEnabled();
         await user.click(create);
         await user.click(screen.getByRole("radio", { name: /^\{assetId\}/ }));
         expect(
             screen.getByRole("checkbox", {
-                name: /Create the database a folder names when it does not exist/,
+                name: /Create a database when a folder names one that does not exist/,
             })
         ).toBeDisabled();
         await fillDetails(user);

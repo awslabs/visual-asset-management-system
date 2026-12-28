@@ -14,6 +14,7 @@ import requests.adapters
 
 from vamscli.constants import (
     BUCKET_CHECK_NOT_RUN_REASON,
+    BUCKET_CHECK_TO_PASS,
     RUNTIME_BUCKETS_DISABLED_MESSAGE,
     RUNTIME_BUCKETS_DISABLED_OR_UNSUPPORTED_MESSAGE,
     RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE,
@@ -257,6 +258,74 @@ class TestChecksThatDidNotRun:
     def test_a_passed_run_has_no_summary(self):
         lines = bucket_registrations.validation_lines({"runId": "r1", "state": "passed", "checks": LAYOUT_FAILED[:1]})
         assert not [line for line in lines if "Summary" in line]
+
+
+class TestToPassLines:
+    """Under a failed or warned check the text output says what the bucket needs to pass it (the web report's
+    "To pass:" text, BUCKET_CHECK_TO_PASS); a passed check and one that did not run get none. --json-output keeps
+    the API's checks as answered."""
+
+    @pytest.mark.parametrize("checks", [LAYOUT_FAILED, LAYOUT_FAILED_OLD], ids=["notRun", "fail with the reason"])
+    def test_a_failed_and_a_warned_check_get_their_to_pass_line(self, checks):
+        lines = bucket_registrations.validation_lines({"runId": "r1", "state": "failed", "checks": checks})
+        layout = lines.index("    ✗ Layout (layout): Failed - The bucket policy does not let this deployment list")
+        assert lines[layout + 1] == f"      To pass: {BUCKET_CHECK_TO_PASS['layout']}"
+        logging = next(i for i, line in enumerate(lines) if line.startswith("    ! Access logging"))
+        assert lines[logging + 1] == f"      To pass: {BUCKET_CHECK_TO_PASS['accessLogging']}"
+        to_pass = [line for line in lines if "To pass:" in line]
+        assert len(to_pass) == 2, to_pass
+
+    def test_a_passed_run_prints_no_to_pass_line(self):
+        lines = bucket_registrations.validation_lines({"runId": "r1", "state": "passed", "checks": LAYOUT_FAILED[:1]})
+        assert not [line for line in lines if "To pass:" in line]
+
+    def test_an_unknown_check_gets_no_to_pass_line(self):
+        lines = bucket_registrations.validation_lines({"runId": "r1", "state": "failed", "checks": [
+            {"check": "newCheck", "result": "fail", "reason": "x"}]})
+        assert not [line for line in lines if "To pass:" in line]
+
+    def test_every_named_check_has_a_to_pass_text(self):
+        assert set(BUCKET_CHECK_TO_PASS) == set(bucket_registrations.CHECK_LABELS)
+        for check_id, text in BUCKET_CHECK_TO_PASS.items():
+            assert text.endswith(".") and "  " not in text, check_id
+
+    def test_validate_wait_prints_the_to_pass_line_of_a_failed_run(self, cli_runner, generic_command_mocks):
+        failed = {"bucketId": BUCKET_ID, "validation": {"runId": "r1", "state": "failed", "checks": LAYOUT_FAILED}}
+        with generic_command_mocks("bucket") as mocks, \
+                patch.object(bucket_registrations, "_sleep", lambda seconds: None):
+            mocks["api_client"].validate_bucket.return_value = {"message": "Validation started",
+                                                                "bucketId": BUCKET_ID, "runId": "r1"}
+            mocks["api_client"].get_bucket.return_value = failed
+            result = _invoke(cli_runner, "validate", "-b", BUCKET_ID, "--wait")
+            assert result.exit_code == 1, result.output
+            assert f"To pass: {BUCKET_CHECK_TO_PASS['layout']}" in result.output
+
+            result = _invoke(cli_runner, "validate", "-b", BUCKET_ID, "--wait", "--json-output")
+            assert "To pass:" not in result.output
+
+    def test_get_prints_the_to_pass_line_of_the_stored_run(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("bucket") as mocks:
+            mocks["api_client"].get_bucket.return_value = {
+                "bucketId": BUCKET_ID, "bucketName": "b", "baseAssetsPrefix": "p/", "source": "runtime",
+                "status": "pending", "validation": {"runId": "r1", "state": "failed", "checks": LAYOUT_FAILED}}
+            result = _invoke(cli_runner, "get", "-b", BUCKET_ID)
+            assert result.exit_code == 0, result.output
+            assert f"To pass: {BUCKET_CHECK_TO_PASS['accessLogging']}" in result.output
+
+
+class TestTheSettingsHelp:
+    """The direct-write options read as the web's labels and say what bucket sync does with the setting on and off."""
+
+    @pytest.mark.parametrize("command", ["register", "update"])
+    def test_the_options_say_what_bucket_sync_does(self, cli_runner, command):
+        result = _invoke(cli_runner, command, "--help")
+        assert result.exit_code == 0, result.output
+        text = " ".join(result.output.split())
+        for phrase in ("Create assets for new folders", "off, such a file is not added to VAMS",
+                       "Create a database when a folder names one that does not exist",
+                       "off, the new asset goes in the fallback database",
+                       "Tag each synced file version with its database and asset", "off, no tags are written"):
+            assert phrase in text, phrase
 
 
 class TestTheText:

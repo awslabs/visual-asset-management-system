@@ -21,6 +21,7 @@ import {
     fieldDescription,
     fieldError,
     fieldLabel,
+    fieldLabelInline,
     TONE_CLASSES,
     TONE_ICONS,
     TONE_MARKS,
@@ -186,12 +187,26 @@ export const Field: React.FC<{
     label: React.ReactNode;
     description?: React.ReactNode;
     error?: string;
+    /**
+     * An information control shown after the label, outside it: a press on it inside the label would
+     * move focus to the field.
+     */
+    info?: React.ReactNode;
     children: React.ReactNode;
-}> = ({ id, label, description, error, children }) => (
+}> = ({ id, label, description, error, info, children }) => (
     <div>
-        <label htmlFor={id} className={fieldLabel}>
-            {label}
-        </label>
+        {info ? (
+            <div className="mb-1 flex items-center gap-1.5">
+                <label htmlFor={id} className={fieldLabelInline}>
+                    {label}
+                </label>
+                {info}
+            </div>
+        ) : (
+            <label htmlFor={id} className={fieldLabel}>
+                {label}
+            </label>
+        )}
         {children}
         {description && (
             <p id={`${id}-description`} className={fieldDescription}>

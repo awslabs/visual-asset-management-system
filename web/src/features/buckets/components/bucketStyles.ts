@@ -22,6 +22,8 @@ export const fieldInput =
 
 /** A form field's label, description, constraint and error lines. */
 export const fieldLabel = "block text-sm font-medium text-text-primary mb-1";
+/** A label on one line with an information control after it (the line keeps `fieldLabel`'s margin). */
+export const fieldLabelInline = "block text-sm font-medium text-text-primary";
 export const fieldDescription = "text-sm text-text-secondary mt-1";
 export const fieldError = "text-sm text-vams-error mt-1";
 

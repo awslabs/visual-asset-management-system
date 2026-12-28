@@ -200,6 +200,24 @@ def access_policy(ctx: click.Context, bucket_id: str, json_output: bool):
     return result
 
 
+# The direct-write settings, worded as the web's labels and information controls (web
+# src/features/buckets/constants.ts SETTINGS_TEXT, SETTINGS_HELP): what bucket sync does with a file written
+# straight to the bucket with the setting on and with it off.
+_AUTO_CREATE_ASSETS_HELP = (
+    "Create assets for new folders: a file written straight to the bucket into a folder no asset owns creates "
+    "an asset named after the folder (survey/site-17/scan.e57 creates site-17); off, such a file is not added "
+    "to VAMS. A file in an existing asset's folder is synced either way")
+_AUTO_CREATE_DATABASES_HELP = (
+    "Create a database when a folder names one that does not exist (only with the {databaseId}/{assetId} "
+    "layout; turning it on needs permission to create databases): survey/site-17/scan.e57 with no database "
+    "survey creates it, with no permission constraint of its own; off, the new asset goes in the fallback "
+    "database")
+_TAG_SYNCED_OBJECTS_HELP = (
+    "Tag each synced file version with its database and asset (the object tags VAMS:databaseId and "
+    "VAMS:assetId, for S3 Lifecycle and Replication rules); off, no tags are written and files are synced the "
+    "same way")
+
+
 @bucket.command('register')
 @click.option('--bucket-name', required=True, help='The Amazon S3 bucket of the deployment account')
 @click.option('--bucket-region', required=True,
@@ -212,12 +230,11 @@ def access_policy(ctx: click.Context, bucket_id: str, json_output: bool):
 @click.option('--asset-layout', type=click.Choice(ASSET_LAYOUTS), default=None,
               help='The folder layout of new assets (default for a new registration: {databaseId}/{assetId})')
 @click.option('--auto-create-assets/--no-auto-create-assets', default=None,
-              help='Whether a direct write into a folder no asset owns creates an asset (default: yes)')
+              help=f"{_AUTO_CREATE_ASSETS_HELP} (default: yes)")
 @click.option('--auto-create-databases/--no-auto-create-databases', default=None,
-              help='Whether a direct write under a folder named after a missing database creates it '
-                   '(default: no; only with the {databaseId}/{assetId} layout)')
+              help=f"{_AUTO_CREATE_DATABASES_HELP} (default: no)")
 @click.option('--tag-synced-objects/--no-tag-synced-objects', default=None,
-              help='Whether bucket sync tags the file versions it syncs (default: yes)')
+              help=f"{_TAG_SYNCED_OBJECTS_HELP} (default: yes)")
 @click.option('--description', default=None, help='Text about the registration (at most 256 characters)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
@@ -290,13 +307,10 @@ def register(ctx: click.Context, bucket_name: str, bucket_region: str, default_s
 @bucket.command('update')
 @click.option('-b', '--bucket-id', required=True, help=_BUCKET_ID_HELP)
 @click.option('--default-sync-database-id', default=None, help=f"A new fallback database. {_FALLBACK_DATABASE_HELP}")
-@click.option('--auto-create-assets/--no-auto-create-assets', default=None,
-              help='Whether a direct write into a folder no asset owns creates an asset')
+@click.option('--auto-create-assets/--no-auto-create-assets', default=None, help=_AUTO_CREATE_ASSETS_HELP)
 @click.option('--auto-create-databases/--no-auto-create-databases', default=None,
-              help='Whether a direct write under a folder named after a missing database creates it '
-                   '(only with the {databaseId}/{assetId} layout)')
-@click.option('--tag-synced-objects/--no-tag-synced-objects', default=None,
-              help='Whether bucket sync tags the file versions it syncs')
+              help=_AUTO_CREATE_DATABASES_HELP)
+@click.option('--tag-synced-objects/--no-tag-synced-objects', default=None, help=_TAG_SYNCED_OBJECTS_HELP)
 @click.option('--description', default=None, help='New text about the registration')
 @click.option('--bucket-kms-key-arn', default=None,
               help='A new customer managed KMS key; the registration goes back to "pending" until validated again')
