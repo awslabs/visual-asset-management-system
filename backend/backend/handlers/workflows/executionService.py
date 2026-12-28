@@ -7004,10 +7004,24 @@ def permanent_delete_execution(event, execution_id):
 # Abort-by-group
 # ---------------------------------------------------------------------------
 
+def _active_execution_filter():
+    """DynamoDB filter for a main row that has not finished: its status is not terminal, and its stop date
+    is blank. The status is the field every writer sets; a launched row (RUNNING or QUEUED) is written
+    with ``executionStopDate`` as the EMPTY STRING, so the attribute exists and ``attribute_not_exists``
+    alone would match no active row. A missing, null or empty stop date all count as not stopped; a real
+    timestamp counts as stopped. Matches the in-memory test used for each row (``not stop date and status
+    not in TERMINAL_STATUSES``)."""
+    stop_blank = (Attr("executionStopDate").not_exists()
+                  | Attr("executionStopDate").eq("")
+                  | Attr("executionStopDate").attribute_type("NULL"))
+    return ~Attr("executionStatus").is_in(list(TERMINAL_STATUSES)) & stop_blank
+
+
 def _executions_in_group(group_id, counts=None):
     """Execution main rows in a group, via the sparse WorkflowExecutionsByGroupGSI (paginated).
 
-    With ``counts`` (a dict), the query leaves out finished rows (a stop date, or a terminal status) on the
+    With ``counts`` (a dict), the query leaves out finished rows (a stop date, or a terminal status; see
+    ``_active_execution_filter``) on the
     DynamoDB side and adds how many it left out to ``counts["terminal"]``, so a repeated group abort does
     not carry every row an earlier call finished back into the function. Without it, every row is returned."""
     main_table = dynamodb.Table(workflow_execution_database_v2)
@@ -7018,8 +7032,7 @@ def _executions_in_group(group_id, counts=None):
         "ScanIndexForward": False,
     }
     if counts is not None:
-        kwargs["FilterExpression"] = (Attr("executionStopDate").not_exists()
-                                      & ~Attr("executionStatus").is_in(list(TERMINAL_STATUSES)))
+        kwargs["FilterExpression"] = _active_execution_filter()
         counts.setdefault("terminal", 0)
     resp = main_table.query(**kwargs)
     while True:
