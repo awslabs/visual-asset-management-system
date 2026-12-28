@@ -167,9 +167,9 @@ VAMS creates two more kinds of resources at run time. They are not stack resourc
 -   **An AWS Step Functions state machine for each workflow**, created when the workflow is saved, named `vams-` followed by the workflow ID and eight random characters. It runs with the deployment's workflow role. VAMS never deletes a workflow's state machine, so the state machines of deleted workflows are still there too.
 -   **An Amazon SNS topic for each asset that has had a subscriber**, created on the asset's first subscription and named `AssetTopic` followed by the database ID, the asset ID and a hash. VAMS deletes it with its asset, or when the asset's last subscription is removed, and records it on the asset in the asset table.
 
-The name prefixes `vams-` and `AssetTopic` are the same for every VAMS deployment in the account and Region, so do not select these resources by name. The commands below select the state machines by the deployment's workflow role and its own workflow tables, and the topics by the deployment's asset table, and they select only resources in the deployment's own Region. They then leave in place every state machine and topic that another workflow or asset table in the account and Region records, because another deployment may use it:
+The name prefixes `vams-` and `AssetTopic` are the same for every VAMS deployment in the account and Region, so do not select these resources by name. The commands below select the state machines by the deployment's workflow role and its own workflow tables, and the topics by the deployment's asset table, and they select only resources in the deployment's own Region and account. They then leave in place every state machine and topic that another workflow or asset table in the account and Region records, because another deployment may use it:
 
--   **A/B deployment.** Stack B's tables are copies of Stack A's ([A/B deployment steps](update-the-solution.md#ab-deployment-steps)), so Stack B keeps using Stack A's topics and its copied workflows keep using Stack A's state machines. Saving such a workflow in Stack B updates that state machine in place with Stack B's role; it is still the same state machine.
+-   **A/B deployment.** Stack B's tables are copies of Stack A's ([A/B deployment steps](update-the-solution.md#ab-deployment-steps)), so Stack B keeps using Stack A's topics and its copied workflows keep using Stack A's state machines. Saving such a workflow in Stack B updates that state machine in place with Stack B's role; it is still the same state machine. In a cross-Region A/B deployment the check below reads only the tables of the current Region, so it does not see Stack B's tables in the other Region: before you delete shared state machines or topics, check the other Region's stack for tables that record them, and remove their lines from the lists.
 -   **Topics named before v2.7.0.** Their names carry no deployment marker, so two deployments with the same database and asset IDs share one topic.
 
 Run them while the stack still exists, and while any such other deployment is still deployed, before [Step 1](#step-1-destroy-the-cdk-stack), in the directory that holds `vams-nested-stack-resources.txt` from [Record stack resource identifiers](#record-stack-resource-identifiers). They read every other VAMS workflow and asset table in the Region, which needs `dynamodb:ListTables`, `dynamodb:Scan` on those tables, and `kms:Decrypt` on a table with a customer-managed key; when one of those reads fails, the block leaves both delete lists empty. The retained tables of a deployment that is already removed count as another deployment's too, so the resources it records are left in place until its tables are deleted ([Step 3](#step-3-delete-dynamodb-tables) of its own uninstall) and you run the block again.
@@ -183,7 +183,7 @@ Deleting a state machine stops its running executions at their next state transi
 First list them. These commands change nothing:
 
 ```bash
-# The deployment's Region: only resources there are selected. A table copied from a deployment in
+# The deployment's Region: only resources there, and in the account of the AWS CLI credentials, are selected. A table copied from a deployment in
 # another Region (a cross-Region A/B deployment) names that deployment's resources, which are left in
 # place. It must be the Region the AWS CLI uses for every call below; otherwise nothing is selected.
 REGION="<REGION>"
@@ -194,6 +194,12 @@ if [ -z "${REGION}" ] || [ "${REGION}" = "<REGION>" ]; then
     REGION_OK=
 elif [ "${REGION}" != "${CLI_REGION}" ]; then
     echo "STOP: REGION is ${REGION} but the AWS CLI uses ${CLI_REGION:-no Region}. Run export AWS_REGION=${REGION} or correct REGION, then run this block again. Nothing is selected." >&2
+    REGION_OK=
+fi
+# The account the AWS CLI uses: only resources of this account are selected
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+if [ -z "${ACCOUNT_ID}" ]; then
+    echo "STOP: could not read the account of the AWS CLI credentials. Nothing is selected." >&2
     REGION_OK=
 fi
 
@@ -283,9 +289,9 @@ for LIST in vams-other-state-machines.txt vams-other-asset-topics.txt; do
 done
 
 # The lists to delete, and the number of subscriptions of each topic
-grep ":states:${REGION}:" vams-workflow-state-machines.txt > vams-workflow-state-machines.region.txt
+grep ":states:${REGION}:${ACCOUNT_ID}:" vams-workflow-state-machines.txt > vams-workflow-state-machines.region.txt
 mv vams-workflow-state-machines.region.txt vams-workflow-state-machines.txt
-grep ":sns:${REGION}:" vams-asset-topics.txt > vams-asset-topics.region.txt
+grep ":sns:${REGION}:${ACCOUNT_ID}:" vams-asset-topics.txt > vams-asset-topics.region.txt
 mv vams-asset-topics.region.txt vams-asset-topics.txt
 LC_ALL=C comm -23 vams-workflow-state-machines.txt vams-other-state-machines.txt > vams-state-machines-to-delete.txt
 LC_ALL=C comm -23 vams-asset-topics.txt vams-other-asset-topics.txt > vams-asset-topics-to-delete.txt
@@ -299,7 +305,7 @@ if [ -n "${READ_FAILED}" ]; then
 fi
 if [ -z "${REGION_OK}" ]; then
     # The Region check at the top failed: the lists may not be used
-    echo "STOP: the Region check at the top failed (see the first message). Nothing is selected." >&2
+    echo "STOP: the Region or account check at the top failed (see the first message). Nothing is selected." >&2
     : > vams-state-machines-to-delete.txt
     : > vams-asset-topics-to-delete.txt
     rm -f vams-other-state-machines.txt vams-other-asset-topics.txt
