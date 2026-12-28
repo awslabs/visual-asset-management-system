@@ -73,6 +73,7 @@ from common.validators import validate, exceeds_s3_object_key_limit, parse_show_
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.dynamodb import validate_pagination_info, query_all_items, get_asset_record, asset_authorization_object
 from common.usageMetrics import file_key
+from common.usageMetricsLifecycle import delete_file_rows, rekey_file_rows, set_archived
 from common.usageMetricsRead import batch_get_rows, serialize_entity_metrics
 from common.usageMetricsRegistry import ENTITY_FILE
 from handlers.authz import CasbinEnforcer
@@ -3055,6 +3056,7 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     # Clean up version snapshot records in DynamoDB for deleted files, by their listed paths: the request
     # may name a file by its full key, and '//x' is not '/x'
     delete_file_version_records(databaseId, assetId, deleted_paths)
+    delete_file_rows(databaseId, assetId, deleted_paths)
 
     if incomplete is not None:
         raise VAMSGeneralErrorResponse(PREFIX_DELETE_INCOMPLETE_MESSAGE)
@@ -3214,6 +3216,9 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
                     write_archive_history(
                         databaseId, assetId, listed_path, marker_version_id, acting_user
                     )
+        set_archived(databaseId, assetId,
+                     [_relative_to_location(base_key, key) for key in archived_keys
+                      if contains(base_key, key) and not key.endswith('/')], True)
     else:
         # Check if this is a preview file - allow direct archive operations on preview files
         if not is_preview_file(file_path):
@@ -3249,6 +3254,7 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
         write_archive_history(
             databaseId, assetId, _relative_to_location(base_key, full_key), delete_marker_version_id, acting_user
         )
+        set_archived(databaseId, assetId, [_relative_to_location(base_key, full_key)], True)
 
     # Send email for asset file change
     send_subscription_email(databaseId, assetId)
@@ -3368,6 +3374,9 @@ def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_rol
         
         new_version_id = copy_response.get('VersionId', 'null')
         affected_files = [file_path]
+
+        # The file's usage counters show again, unchanged
+        set_archived(databaseId, assetId, [_relative_to_location(base_key, full_key)], False)
         
         # If this is a base file, also unarchive any associated preview files
         if not is_preview_file(file_path):
@@ -3806,6 +3815,9 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
     )
     if metadata_moved > 0:
         delete_file_metadata(databaseId, assetId, source_rel)
+
+    # The file's usage counters follow it to the new path
+    rekey_file_rows(databaseId, assetId, [(source_rel, dest_rel)])
 
     # Send email for asset file change
     send_subscription_email(databaseId, assetId)
