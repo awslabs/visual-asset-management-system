@@ -24,14 +24,19 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import catalogExtract
+import ros2Job
 
 MASK = (1 << 64) - 1
 SCHEMA_DATA_LIMIT = 1024 * 1024
 CHECK_EVERY = 256
 
 
-class BagUnreadable(Exception):
-    """The bag cannot be read. ``reason`` is one of the catalog's reason codes."""
+class BagUnreadable(ros2Job.JobRefused):
+    """The bag cannot be read. ``reason`` is one of the catalog's reason codes (``truncatedContainer``,
+    ``unreadableFile``, ``unsupportedVariant``, ``extractLimitExceeded``, ``emptyFile``).
+
+    It is a ``JobRefused``, so the job frame records the code as the result's ``reason``, as it does for every kind
+    that reads a bag (the point-cloud reader maps the same catalog codes the same way), and never as ``handlerError``."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
