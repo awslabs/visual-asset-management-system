@@ -83,7 +83,7 @@ function actionsFor(
         } else {
             actions.push({
                 key: "files",
-                label: item.remote ? PANEL_COPY.remote.choose : "Choose files",
+                label: PANEL_COPY.remote.choose,
                 icon: "files",
                 tone: "primary",
                 disabled: !!item.remote && !item.canResume,

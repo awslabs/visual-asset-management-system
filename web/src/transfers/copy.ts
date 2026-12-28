@@ -99,6 +99,19 @@ export const HANDLE_COPY = {
     stale: "The saved files or folder could not be opened. They may have been moved or removed. Choose the files again.",
 } as const;
 
+/** The prompt after a reload stopped uploads (#1528, owner UAT): one action for every saved upload. */
+export const RELOAD_COPY = {
+    title: (count: number) =>
+        count === 1
+            ? "1 upload stopped when the page reloaded"
+            : `${count} uploads stopped when the page reloaded`,
+    access: "This browser kept the files you chose. Allow access once to continue every upload that has them.",
+    choose: "Choose files to continue on each upload below. Files are matched by path and size.",
+    continued: (count: number) =>
+        count === 1 ? "1 upload continued on its own." : `${count} uploads continued on their own.`,
+    close: "Close this message",
+} as const;
+
 /** Shown when another VAMS tab holds this tab's transfer storage back (#2932). */
 export const STORAGE_BLOCKED_COPY = {
     header: "Close your other VAMS tabs",

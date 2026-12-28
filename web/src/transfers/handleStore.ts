@@ -271,13 +271,44 @@ async function sourceFrom(relativeKey: string, handle: HandleLike): Promise<File
  * is `ready` with the number of files still to choose.
  */
 export async function reopenFiles(record: HandleRecord): Promise<AccessResult> {
-    const handles = [
-        ...record.directories.map((group) => group.handle),
-        ...record.files.map((f) => f.handle),
-    ];
     // Every request starts here, before the first await, so each one still has the click's activation.
-    const answers = await Promise.all([...new Set(handles)].map(requestAccess));
+    const answers = await Promise.all(handlesOf(record).map(requestAccess));
     if (answers.some((granted) => !granted)) return { kind: "denied" };
+    return resolveSources(record);
+}
+
+/**
+ * Reopen a record's files only when the browser still grants read access without asking (`queryPermission`
+ * answers "granted", as Chromium does for a site the user let keep access). Never prompts, so it can run
+ * at page load with no user gesture. `needsGesture` means the user has to allow access from a click.
+ */
+export async function reopenIfGranted(
+    record: HandleRecord
+): Promise<AccessResult | { kind: "needsGesture" }> {
+    const answers = await Promise.all(handlesOf(record).map(alreadyGranted));
+    if (answers.some((granted) => !granted)) return { kind: "needsGesture" };
+    return resolveSources(record);
+}
+
+function handlesOf(record: HandleRecord): HandleLike[] {
+    return [
+        ...new Set([
+            ...record.directories.map((group) => group.handle),
+            ...record.files.map((f) => f.handle),
+        ]),
+    ];
+}
+
+async function alreadyGranted(handle: HandleLike): Promise<boolean> {
+    try {
+        if (!handle.queryPermission) return false;
+        return (await handle.queryPermission({ mode: "read" })) === "granted";
+    } catch {
+        return false;
+    }
+}
+
+async function resolveSources(record: HandleRecord): Promise<AccessResult> {
     const jobs: (() => Promise<FileSource>)[] = [];
     for (const group of record.directories) {
         for (const path of group.paths) {

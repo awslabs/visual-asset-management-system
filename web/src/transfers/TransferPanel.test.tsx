@@ -582,7 +582,7 @@ describe("TransferPanel saved file access (#2932)", () => {
         render(<TransferPanel open onClose={() => undefined} />);
         await Promise.resolve();
         expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
-        expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Choose files to continue" })).toBeTruthy();
     });
 
     it("with a stored handle, Allow access is the main action and the row does not tell the user to choose again", async () => {
@@ -655,7 +655,7 @@ describe("TransferPanel saved file access (#2932)", () => {
         expect(await screen.findByText(/could not be opened/)).toBeTruthy();
         expect(mockHandleStore.remove).toHaveBeenCalledWith("i-needsFiles");
         expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
-        expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Choose files to continue" })).toBeTruthy();
     });
 });
 
