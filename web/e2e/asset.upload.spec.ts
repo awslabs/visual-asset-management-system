@@ -155,6 +155,10 @@ async function mockAsyncOutcome(
     });
     await page.route(/\/uploads\/[^/?]+(\?.*)?$/, (route: any) => {
         if (route.request().method() !== "GET") return route.fallback();
+        // `GET /uploads/sessions?status=OPEN` is the transfer queue's own list of open sessions, not an
+        // upload status; it must not use up an answer meant for the page's status poll.
+        if (new URL(route.request().url()).pathname.endsWith("/uploads/sessions"))
+            return route.fallback();
         const index = Math.min(state.polls.length, statuses.length - 1);
         state.polls.push(route.request().url());
         const answer = statuses[index];
