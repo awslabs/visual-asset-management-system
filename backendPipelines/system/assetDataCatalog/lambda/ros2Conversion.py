@@ -273,7 +273,12 @@ def handle(ctx: Any) -> Dict[str, Any]:
         actual = ros2BagIO.MessageDigest()
         for index in sorted(sinks):
             guard.reset()
-            _merge_digest(actual, ros2BagIO.read_digest(sinks[index].path, sizes_out[index], "mcap", guard))
+            try:
+                _merge_digest(actual, ros2BagIO.read_digest(sinks[index].path, sizes_out[index], "mcap", guard))
+            except ros2BagIO.BagUnreadable:
+                # Our own output: a file we just wrote that cannot be read back is a failed verification, not a
+                # problem with the input.
+                raise ros2Job.JobRefused("verificationFailed") from None
         if not expected.same_as(actual):
             raise ros2Job.JobRefused("verificationFailed")
 
