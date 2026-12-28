@@ -33,6 +33,14 @@ export interface ColumnRef {
 export type Projection =
     | { kind: "column"; ref: ColumnRef; as?: string }
     | {
+          // A server-side time bucket (the time-series view builds it in bucketAdapter.ts).
+          kind: "bucket";
+          ref: ColumnRef;
+          width: number;
+          unit: "millisecond" | "second" | "minute" | "hour" | "day";
+          as: string;
+      }
+    | {
           kind: "aggregate";
           fn: "count" | "countDistinct" | "sum" | "min" | "max" | "avg";
           ref?: ColumnRef;
