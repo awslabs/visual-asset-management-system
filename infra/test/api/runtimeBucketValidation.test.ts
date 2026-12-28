@@ -4,7 +4,7 @@
  */
 
 /**
- * The validation of buckets registered at run time, CDK side (#1735, spec 6).
+ * The validation of buckets registered at run time, CDK side (#1735).
  *
  * With app.assetBuckets.runtimeRegistration off, nothing of it is synthesized in any shipped template: no
  * validation function, canary role, parameter, web bucket name or environment variable. With it on, in
@@ -112,7 +112,7 @@ describe.each(cells)("switch on (%s)", (cell, name, mutate) => {
     let fn: Resource;
     let role: Resource;
     beforeAll(() => {
-        s = synthTemplate(name, { mutate, mutateKey: `p1s5-validation-${cell}`, nag: true });
+        s = synthTemplate(name, { mutate, mutateKey: `runtime-validation-${cell}`, nag: true });
         fn = lambdaByHandler(s, VALIDATION);
         role = roleOf(s, fn);
     });

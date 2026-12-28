@@ -264,11 +264,12 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
     }
 
     /**
-     * The run-time ingest rules of this Region (#1735, inventory B8 option a): the rule pairs on this
-     * Region's default bus, created with the sentinel pattern (the rules reconcile in the deployment Region
-     * writes the bucket names), each sending its events to the deployment Region's default event bus. There
-     * the deployment Region's rules, which also list this Region's buckets, send them to the run-time
-     * queues. The forwarding role trusts only the EventBridge service acting for these rules of this
+     * The run-time ingest rules of this Region (#1735; its events are forwarded to the deployment Region):
+     * the rule pairs on this Region's default bus, created with the sentinel pattern (the rules reconcile
+     * in the deployment Region writes the bucket names), each sending its events to the deployment Region's
+     * default event bus. There the deployment Region's rules, which also list this Region's buckets, send
+     * them to the run-time queues. The forwarding role trusts only the EventBridge service acting for these
+     * rules of this
      * account (aws:SourceAccount, and aws:SourceArn matching exactly the deployment's rule names in this
      * Region) and may only put events on that one bus.
      */

@@ -126,7 +126,7 @@ class RuntimeQueueTarget implements events.IRuleTarget {
 }
 
 /**
- * The ingest of the buckets registered at run time, in the deployment Region (#1735, spec 8 and 9). Built
+ * The ingest of the buckets registered at run time, in the deployment Region (#1735). Built
  * only when app.assetBuckets.runtimeRegistration.enabled is true:
  *
  * - the run-time created and deleted queues, each with its dead-letter queue and alarm, encrypted as the

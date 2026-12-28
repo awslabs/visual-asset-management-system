@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The check `POST /buckets/register` makes after its write against concurrent writers (#1735, spec 3.3
-case 6 and 11), on tables built from the CDK definitions.
+"""The check `POST /buckets/register` makes after its write against concurrent writers (#1735: two
+registrations of one location, and a registration racing a deploy), on tables built from the CDK definitions.
 
 What each class pins:
 - after its write, a new or revived registration reads the table again with a strongly consistent scan of

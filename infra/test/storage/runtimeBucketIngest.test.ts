@@ -4,7 +4,7 @@
  */
 
 /**
- * The CDK side of the ingest of buckets registered at run time (#1735, spec 8 and 9; inventory B8 option a).
+ * The CDK side of the ingest of buckets registered at run time (#1735; other Regions forward their events).
  *
  * With app.assetBuckets.runtimeRegistration off, nothing of it is synthesized in any shipped template: no
  * queue, rule, function, parameter, environment variable or access tag. With it on:
@@ -24,7 +24,7 @@
  * - every bucket sync function is told the switch is on, and the static ones carry both access tags;
  * - per other Region of `regions`: the cross-Region stack holds that Region's rule pairs, sent to the
  *   deployment Region's default bus through a role that trusts only EventBridge acting for those rules of
- *   this account; the VPC's cross-Region S3 endpoints include the Region (WP1.6).
+ *   this account; the VPC's cross-Region S3 endpoints include the Region.
  * The limits at the largest configuration are in runtimeBucketRuleLimits.test.ts.
  */
 
@@ -132,7 +132,8 @@ describe.each(ALL_TEMPLATES)("switch off: nothing of the run-time ingest (%s)", 
 
     test("no new variable and no access tag on any resource", () => {
         expect(s.grep("RUNTIME_BUCKET_REGISTRATION_ENABLED").map((r) => r.logicalId)).toEqual([
-            // The populator is told the switch is off (session 2's switch-off guard).
+            // The populator is told the switch is off (a deploy that turns it off while run-time
+            // registrations are active fails).
             expect.stringMatching(/^PopulateS3AssetBucketsTableLambda/),
         ]);
         expect(s.grep(/RUNTIME_BUCKET_RULES|RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL/)).toEqual([]);
@@ -145,7 +146,7 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
     beforeAll(() => {
         s = synthTemplate(name, {
             mutate: switchOn(),
-            mutateKey: "p1s4-runtime-ingest-on",
+            mutateKey: "runtime-ingest-on",
             nag: true,
         });
     });
@@ -478,7 +479,7 @@ describe("hardened cell (CMK, VPC on, useForAllLambdas off), switch on", () => {
     beforeAll(() => {
         s = synthTemplate("commercial", {
             mutate: (c) => (hardened(c), switchOn()(c)),
-            mutateKey: "p1s4-runtime-ingest-hardened",
+            mutateKey: "runtime-ingest-hardened",
             nag: true,
         });
     });
@@ -509,7 +510,7 @@ describe("regions cell: two other Regions, VPC on", () => {
     beforeAll(() => {
         s = synthTemplate("commercial", {
             mutate: regionsCell,
-            mutateKey: "p1s4-runtime-ingest-regions",
+            mutateKey: "runtime-ingest-regions",
             nag: true,
         });
     });
@@ -609,7 +610,7 @@ describe("cross-Region stacks of the run-time Regions in other cells", () => {
     test("with customer managed keys, a stack that holds only the rules gets no key and no topic suppression", () => {
         const s = synthTemplate("commercial", {
             mutate: (c) => (hardened(c), regionsCell(c)),
-            mutateKey: "p1s4-runtime-ingest-regions-hardened",
+            mutateKey: "runtime-ingest-regions-hardened",
             nag: true,
         });
         expect(s.errors).toEqual([]);
@@ -634,7 +635,7 @@ describe("cross-Region stacks of the run-time Regions in other cells", () => {
                 regionsCell(c);
                 c.app.assetBuckets.runtimeRegistration.enabled = false;
             },
-            mutateKey: "p1s4-runtime-ingest-regions-off",
+            mutateKey: "runtime-ingest-regions-off",
         });
         expect(Object.keys(s.templates).filter((k) => k.includes("xregion"))).toEqual([]);
         expect(
@@ -657,7 +658,7 @@ describe("cross-Region stacks of the run-time Regions in other cells", () => {
                     },
                 ];
             },
-            mutateKey: "p1s4-runtime-ingest-regions-external",
+            mutateKey: "runtime-ingest-regions-external",
             nag: true,
         });
         expect(s.errors).toEqual([]);

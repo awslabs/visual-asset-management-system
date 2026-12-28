@@ -264,7 +264,7 @@ class TestRecordFieldsAndTheMergeWrite:
         assert result["data"]["RetiredRegistrations"] == ""
 
     def test_a_configured_entry_adopts_the_runtime_row_of_the_same_bucket_and_prefix(self):
-        # Before #1735 WP1.8 the deployment failed here with the stored-overlap message.
+        # Before the deploy adopted run-time registrations (#1735) it failed here with the stored-overlap message.
         result = run_case([row("id-rt", "b", "a/", source="runtime", status="active")],
                           [bucket("b", "a/", default=True, defaultSyncDatabaseId="db1")])
         assert result["ok"] is True
@@ -411,7 +411,7 @@ class TestOverlapWithStoredRegistrations:
         assert result["data"]["StoredOverlaps"] == "b prefix new1978/ overlaps stored registration id-old (prefix /)"
 
     @pytest.mark.parametrize("options,described", [
-        # A forward deploy of an assembly synthesized before the stack's last deployment (R1).
+        # A forward deploy of an assembly synthesized before the stack's last deployment.
         ({"timestamp": "2026-11-26T05:49:00.000Z", "old_timestamp": "2026-11-26T05:50:00.000Z"}, None),
         # A stack status that cannot be read (fail closed).
         ({"timestamp": "2026-11-26T05:49:00.000Z", "old_timestamp": "2026-11-26T05:50:00.000Z",

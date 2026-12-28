@@ -295,7 +295,7 @@ def overlapping_rows(bucket_name, prefix, rows):
     return found
 
 def adopt_runtime_rows(configured_pairs, existing_groups, runtime_rows):
-    """Move the run-time rows of each configured location into that pair's group (addendum case 1, T11).
+    """Move the run-time rows of each configured location into that pair's group (the deployment adopts them).
 
     A run-time row is compared by location (`location_prefix`: '/assets/', 'assets' and 'assets/' are one
     location). Every run-time row of the location moves, in any state (pending, active, disabled or
@@ -324,11 +324,11 @@ def runtime_registration_enabled():
 def request_rules_reconcile_after_deploy(adopted):
     """With run-time registration on, ask the rules reconcile function once, at the end of every Create and
     Update, to rebuild the run-time ingest's event patterns. Two reasons: an adopted registration leaves the
-    patterns in the same deploy (spec 3.5 item 6), and a deploy that changes a rule's definition makes
-    CloudFormation write the rule with its template pattern (the sentinel), which drops the bucket names the
-    reconcile wrote; the request puts them back. The custom resource depends on the deployment Region's
-    rules, so it runs after CloudFormation wrote them. The function name comes from this function's
-    environment (the reconcile function is in the same stack, and the resource-name parameters are
+    patterns in the same deploy (its files arrive on the configured path from then on), and a deploy that
+    changes a rule's definition makes CloudFormation write the rule with its template pattern (the sentinel),
+    which drops the bucket names the reconcile wrote; the request puts them back. The custom resource depends on
+    the deployment Region's rules, so it runs after CloudFormation wrote them. The function name comes from this
+    function's environment (the reconcile function is in the same stack, and the resource-name parameters are
     published after it). Not fatal: the hourly run of the reconcile catches up."""
     if not runtime_registration_enabled():
         return False

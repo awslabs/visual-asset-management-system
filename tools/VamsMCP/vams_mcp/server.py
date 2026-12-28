@@ -3789,7 +3789,7 @@ if CONFIG.enable_destructive:
         return CLIENT.api.delete_database(database_id)
 
     # The bucket registration tools change which Amazon S3 locations VAMS reads, writes and syncs, so the
-    # whole family sits in the destructive tier (spec #1735 section 12), including register and validate.
+    # whole family sits in the destructive tier (#1735), including register and validate.
     # An option left as None is not sent, so the API's default (or a revived registration's stored
     # value) applies.
 

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Moving a registration between run time and the deployment configuration (#1735 WP1.7, WP1.8), on
+"""Moving a registration between run time and the deployment configuration, in either direction (#1735), on
 moto tables built from the CDK storage stack's definitions, with the table populator
 (`crPopulateS3AssetBucketsTable.lambda_handler`) and the registration routes (`bucketService`) on the
 same buckets table.

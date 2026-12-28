@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The validation run of a run-time bucket registration (#1735, spec 6), on the S3 asset buckets table
+"""The validation run of a run-time bucket registration (#1735), on the S3 asset buckets table
 built from the CDK definition (moto).
 
 Amazon S3 is a recording fake (`FakeS3`), not moto: moto evaluates no bucket policy (the prefix scope and
@@ -12,7 +12,7 @@ against moto's versioned bucket, which models versions and delete markers.
 
 What each class pins:
 - every check passes on a ready bucket, each check fails alone with its fixed reason, the report keeps
-  the spec order, and every S3 call (the canary's included) names the deployment account as owner;
+  the documented check order, and every S3 call (the canary's included) names the deployment account as owner;
 - nothing is written before the layout check, and a bucket of the wrong layout, the wrong location or
   owner gets no test object at all; a registration that was brought back, or that was enabled before (its
   prefix holds the files VAMS wrote with the stored layout), skips the layout check and can be enabled again;

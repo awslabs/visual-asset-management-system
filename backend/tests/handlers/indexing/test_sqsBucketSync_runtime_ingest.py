@@ -142,7 +142,7 @@ def _ledger_rows(ledger):
 
 
 def _adopt(buckets, row):
-    """What the deploy writes on adoption: a configuration row with the same bucketId (WP1.8)."""
+    """What the deploy writes on adoption: a configuration row with the same bucketId."""
     buckets.update_item(Key={"bucketId": row["bucketId"], SORT: row[SORT]},
                         UpdateExpression="SET #source = :static, adoptedAt = :at REMOVE #status",
                         ExpressionAttributeNames={"#source": "source", "#status": "status"},

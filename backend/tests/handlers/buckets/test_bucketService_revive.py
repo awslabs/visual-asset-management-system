@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reviving a removed registration of the exact location (#1735 WP1.8, spec T4 and T10), on tables built
-from the CDK definitions.
+"""Reviving a removed registration of the exact location (#1735: it keeps its bucketId, layout and assets),
+on tables built from the CDK definitions.
 
 What each class pins:
 - every row of the location (duplicates included) is revived in one TransactWriteItems call, each row on
@@ -147,7 +147,7 @@ class TestReviveRecheck:
 
 
 #######################
-# The {bucketId} routes act on the whole location (spec 3.1: duplicate rows follow their primary)
+# The {bucketId} routes act on the whole location (duplicate rows follow their primary)
 #######################
 
 def _pass_validation(doubles, bucket_ids=None):

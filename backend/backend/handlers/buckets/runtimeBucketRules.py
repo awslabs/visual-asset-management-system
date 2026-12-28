@@ -4,7 +4,7 @@
 """Keep the EventBridge rules of the run-time ingest in step with the registrations added at run time.
 
 A bucket registered at run time reports its object changes to Amazon EventBridge. The deployment owns a
-fixed set of rules on the default event bus (spec 8): in each Region that serves run-time buckets, pairs of
+fixed set of rules on the default event bus: in each Region that serves run-time buckets, pairs of
 rules (`Object Created`, `Object Deleted`), each pattern listing at most RULE_BUCKET_LIMIT bucket names. This
 function rebuilds every pattern from the S3 asset buckets table: the buckets of the run-time rows that are
 `pending` (so the validation probe's event arrives), `active` or `disabled` (so a file written while a

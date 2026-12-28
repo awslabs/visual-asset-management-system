@@ -8,7 +8,7 @@ import * as cdk from "aws-cdk-lib";
 import * as Config from "../../config/config";
 
 /**
- * The fixed Amazon EventBridge rules of the ingest of buckets registered at run time (#1735, spec 8).
+ * The fixed Amazon EventBridge rules of the ingest of buckets registered at run time (#1735).
  *
  * In the deployment Region and in each Region of app.assetBuckets.runtimeRegistration.regions the
  * deployment owns RULE PAIRS on the default event bus: one rule for the `Object Created` events and one
@@ -18,7 +18,7 @@ import * as Config from "../../config/config";
  * the bucket table. The rule names are the same in every Region and are fixed by the configuration, so
  * every stack builds the rule ARNs it grants on or conditions on from the names, never from a reference.
  *
- * Topology (inventory B8 option a): a rule in another Region sends its events to the deployment Region's
+ * Topology (forwarding): a rule in another Region sends its events to the deployment Region's
  * default event bus, where the deployment Region's rules (which list the buckets of every Region) send
  * them to the run-time queues. The deployment Region's rule group therefore lists every Region; each other
  * Region's group lists its own.

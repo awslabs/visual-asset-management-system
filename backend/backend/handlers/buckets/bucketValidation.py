@@ -19,7 +19,7 @@ check that did not run because an earlier one failed answers ``notRun`` (reason 
 fails the run or counts as a failure. Every Amazon S3 call sends ``ExpectedBucketOwner`` = the deployment account, so a bucket of
 another account is refused by Amazon S3 itself.
 
-Checks (spec 6), in order:
+Checks, in order:
   1. ``ownerAndRegion``  the bucket answers its location for this account, in the registration's Region.
   2. ``versioning``      versioning is ``Enabled``.
   3. ``encryption``      default encryption is set; SSE-KMS with the registration's key when it names one.
@@ -498,7 +498,7 @@ def _first_version_key(s3, bucket: str, prefix: str, key_marker: Optional[str] =
 
 
 def check_layout(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
-    """D19: a registration whose layout was not given needs an empty prefix (no version, no delete
+    """A registration whose layout was not given needs an empty prefix (no version, no delete
     marker). The probe folder of an earlier run is skipped: its key range is listed past.
 
     The test is about data that was there before VAMS used the location. A registration that was brought

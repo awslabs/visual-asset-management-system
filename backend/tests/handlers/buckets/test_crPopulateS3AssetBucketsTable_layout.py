@@ -112,7 +112,7 @@ class TestNonEmptyPrefixCheck:
         assert ("Asset bucket registration b prefix team1/ already holds objects, and no assetLayout is set "
                 "for it.") in result["error"]
         assert "Asset bucket registration c prefix / already holds objects" in result["error"]
-        # The setting is the external entry's, in app.assetBuckets.externalAssetBuckets (D5).
+        # The setting is the external entry's, in app.assetBuckets.externalAssetBuckets.
         assert ('Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this bucket\'s entry in '
                 'app.assetBuckets.externalAssetBuckets and deploy again.') in result["error"]
         assert "app.assetBuckets.assetLayout" not in result["error"]

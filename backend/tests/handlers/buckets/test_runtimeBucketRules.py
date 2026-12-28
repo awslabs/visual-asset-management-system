@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The rules reconcile of the run-time ingest (#1735, spec 8).
+"""The rules reconcile of the run-time ingest (#1735).
 
 - Every pattern is rebuilt from the S3 asset buckets table: the buckets of run-time rows that are pending,
   active or disabled (a disabled bucket's events reach bucket sync, which drops and counts them as
@@ -38,7 +38,7 @@ OTHER = "us-west-2"
 TABLE = "rules-buckets-table"
 SORT = "bucketName:baseAssetsPrefix"
 # The rules function's environment as the CDK writes it (runtimeBucketRulesEnvironment): the rule names are
-# rebuilt from the base and the pair count. Option (a) of the platform inventory: the deployment Region's
+# rebuilt from the base and the pair count. The other Regions forward their events: the deployment Region's
 # rules list every run-time bucket (the other Region's events are forwarded to its default bus); the other
 # Region's rules list its own.
 RULES_ENVIRONMENT = {"ruleNameBase": "rt", "pairs": 2, "regions": [HOME, OTHER]}

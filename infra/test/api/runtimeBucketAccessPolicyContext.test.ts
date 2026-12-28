@@ -4,7 +4,7 @@
  */
 
 /**
- * The deployment values of the generated access of a run-time bucket, CDK side (#1735, spec 7).
+ * The deployment values of the generated access of a run-time bucket, CDK side (#1735).
  *
  * With app.assetBuckets.runtimeRegistration on, the bucket service (which answers
  * `GET /buckets/{bucketId}/accessPolicy`) and the validation function (which compares a bucket's policy with
@@ -82,7 +82,7 @@ describe.each([
 ] as [string, TemplateName, (c: any) => void][])("switch on (%s)", (cell, name, mutate) => {
     let s: SynthResult;
     beforeAll(() => {
-        s = synthTemplate(name, { mutate, mutateKey: `p1s10-access-context-${cell}` });
+        s = synthTemplate(name, { mutate, mutateKey: `access-context-${cell}` });
     });
 
     test("both functions carry the values, naming the validation and rules reconcile roles", () => {
@@ -122,7 +122,7 @@ describe("switch on with an IAM role name prefix in the CDK context", () => {
         environments.aws = { ...(environments.aws ?? {}), IamRoleNamePrefix: "vamsprod" };
         const s = synthTemplate("commercial", {
             mutate: switchOn,
-            mutateKey: "p1s10-access-context-role-prefix",
+            mutateKey: "access-context-role-prefix",
             context: { environments },
         });
         for (const handler of [VALIDATION, BUCKET_SERVICE]) {
@@ -178,7 +178,7 @@ describe("the additional bucket policy statement, as configured", () => {
                 switchOn(c);
                 c.s3AdditionalBucketPolicyJSON = JSON.parse(JSON.stringify(ADDITIONAL));
             },
-            mutateKey: "p1s11-access-context-additional",
+            mutateKey: "access-context-additional",
         });
         for (const handler of [VALIDATION, BUCKET_SERVICE]) {
             const fn = lambdaByHandler(s, handler);

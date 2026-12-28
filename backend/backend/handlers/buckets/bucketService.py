@@ -603,7 +603,7 @@ def get_bucket_access_policy(event, enforcer):
 
 
 def _register_access_policy(row: Dict[str, Any]) -> Optional[BucketAccessPolicyModel]:
-    """The register answer's `accessPolicy` (spec 5: the answer carries it). The caller holds `bucket` POST on
+    """The register answer's `accessPolicy` (the answer carries the access to set up). The caller holds `bucket` POST on
     this location, so it gets the setup artefact of what it registered without a second check (a PUT check
     would write a denial record for a registrant who was refused nothing). None when it cannot be generated;
     nextSteps names the route."""

@@ -235,7 +235,7 @@ REGISTER = ["register", "--bucket-name", "site-scans", "--bucket-region", "us-ea
 
 
 class TestLifecycleAgainstTheFakeApi:
-    """The scenarios of the brief: register, validate --wait, enable; disable, delete (disconnected); a
+    """The lifecycle of a registration: register, validate --wait, enable; disable, delete (disconnected); a
     registration never enabled is removed; the 409s and the 403 answer with the API's own reason."""
 
     def test_register_validate_wait_enable_disable_delete_disconnects(self, cli_runner, deployment):

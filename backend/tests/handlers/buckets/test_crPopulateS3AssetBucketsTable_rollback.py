@@ -1,8 +1,9 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A deployment that adopted a run-time registration and then failed on another resource (#1735, spec 15
-and 3.3 case 1), on moto tables built from the CDK storage stack's definitions.
+"""A deployment that adopted a run-time registration and then failed on another resource (#1735: the
+rollback gives the registration back to run time), on moto tables built from the CDK storage stack's
+definitions.
 
 CloudFormation rolls the custom resource back with an Update whose ResourceProperties are the last
 successful deployment's and whose OldResourceProperties are the failed one's. What each case pins:

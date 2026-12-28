@@ -7,10 +7,10 @@
   configuration (`ASSET_BUCKET_NAME` set) is the static path: it serves the `static` rows of its bucket
   and prefix, fed by the bucket's S3 notification (SNS, then SQS). A function deployed without it is the
   shared run-time path: it serves every `runtime` row that is `active`, fed by the deployment's
-  EventBridge rules (`handlers/buckets/runtimeBucketRules.py`) through the run-time queues. Each path
-  drops the records of the other source (spec 3.6); the sync ledger row of a version names the path
-  that wrote it (`INGEST_PATH_FIELD`), so a version that already arrived on the other path is not
-  processed twice while a registration moves between the two (adoption, revive).
+  EventBridge rules (`handlers/buckets/runtimeBucketRules.py`) through the run-time queues. Each path drops
+  the records of the other source (a location is on one path at a time); the sync ledger row of a version
+  names the path that wrote it (`INGEST_PATH_FIELD`), so a version that already arrived on the other path is
+  not processed twice while a registration moves between the two (adoption, revive).
 * The why-dropped reasons of the run-time path, the dimension of its `RecordsDropped` count.
 * The validation probe key `{prefix}.vams-validation/{runId}`. The validation run
   (`bucketService.request_validation_run`, then the validation function) writes it; the run-time path
