@@ -35,7 +35,8 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * and the NVIDIA Cosmos cell: every Cosmos and Cosmos 3 model (they share one nested stack), image builds on
  * CodeBuild (larger than a local build), a customer managed key and the global VPC, at the longest base name a
  * us-east-1 deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
- * about 80% of the limit, with the Cosmos IAM suppressions written on IAM resources only (#2229).
+ * 937,148 bytes with the Cosmos 3 Edge and reasoning models (#3169), 93.7% of the limit,
+ * with the Cosmos IAM suppressions written on IAM resources only (#2229).
  *
  * NOT GUARDED: `useGlobalVpc.useForAllLambdas`. That option puts a VpcConfig block and a security group
  * on EVERY function and makes ApiBuilder2 the largest template by far (651,446 bytes, 65.1% of the
@@ -60,7 +61,7 @@ const CFN_HARD_LIMIT_BYTES = 1_000_000;
  * limit): measured at 635,450 bytes in the largest (commercial worst, ApiBuilder2), so about
  * 300,000 bytes of room. The long-base-name cell stays under LONG_NAME_THRESHOLD_BYTES (4% below):
  * measured at 673,768 bytes, about 286,000 bytes of room. The Cosmos cell, also at a long base name, has
- * the same bound and sits at about 80% of the limit.
+ * the same bound and measures 937,148 bytes (93.7% of the limit), about 22,800 bytes of room.
  */
 const STANDARD_THRESHOLD_BYTES = 940_000;
 const LONG_NAME_THRESHOLD_BYTES = 960_000;

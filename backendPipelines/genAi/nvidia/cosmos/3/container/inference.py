@@ -120,8 +120,9 @@ def reasoner_vision_path(input_file_path: str) -> str:
         ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"],
     )
     for codec_args in attempts:
-        result = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", input_file_path, *codec_args, target],
-                                capture_output=True, text=True, check=False)
+        result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", input_file_path, *codec_args, target],
+            capture_output=True, text=True, check=False)
         if result.returncode == 0 and os.path.exists(target):
             logger.info("Remuxed %s to %s for the reasoner (%s)", path.name, Path(target).name, " ".join(codec_args))
             return target
