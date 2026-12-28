@@ -7,6 +7,7 @@ import {
     coverageSentence,
     excludedSentences,
     holdingSentence,
+    holdingTotal,
     readAssetsExcluded,
 } from "./assetCoverage";
 
@@ -30,7 +31,13 @@ describe("assetCoverage", () => {
                 outOfTimeRange: "4",
                 id: "a9",
             })
-        ).toEqual({ schemaMismatch: 2, noSuchTable: 0, outOfTimeRange: 0 });
+        ).toEqual({
+            schemaMismatch: 2,
+            noSuchTable: 0,
+            outOfTimeRange: 0,
+            unsupportedSource: 0,
+            truncated: 0,
+        });
     });
 
     test("excludedSentences names a reason only when its count is above zero, never an asset", () => {
@@ -42,6 +49,21 @@ describe("assetCoverage", () => {
         expect(text).toHaveLength(3);
         expect(text[0]).toMatch(/^1 asset left out because a column type differs/);
         expect(text[1]).toMatch(/^12 assets left out because no file overlaps/);
+    });
+
+    test("holdingTotal prefers the API's total, then included plus left out, then the table count", () => {
+        expect(holdingTotal(2, { schemaMismatch: 1 }, 9, 4)).toBe(9);
+        expect(
+            holdingTotal(2, { schemaMismatch: 1, truncated: 3, outOfTimeRange: 0 }, undefined, 4)
+        ).toBe(6);
+        expect(holdingTotal(undefined, undefined, undefined, 4)).toBe(4);
+        expect(holdingTotal(undefined, undefined, undefined, undefined)).toBeUndefined();
+    });
+
+    test("unsupported and truncated reasons have their own sentence", () => {
+        const text = excludedSentences({ unsupportedSource: 1, truncated: 2 });
+        expect(text[0]).toMatch(/reads folders/);
+        expect(text[1]).toMatch(/too many for one query/);
     });
 
     test("holdingSentence", () => {

@@ -13,6 +13,8 @@ export interface AssetsExcluded {
     schemaMismatch?: number;
     noSuchTable?: number;
     outOfTimeRange?: number;
+    unsupportedSource?: number;
+    truncated?: number;
 }
 
 const count = (value: unknown): number =>
@@ -26,6 +28,8 @@ export function readAssetsExcluded(value: unknown): AssetsExcluded | undefined {
         schemaMismatch: count(source.schemaMismatch),
         noSuchTable: count(source.noSuchTable),
         outOfTimeRange: count(source.outOfTimeRange),
+        unsupportedSource: count(source.unsupportedSource),
+        truncated: count(source.truncated),
     };
     return result;
 }
@@ -47,6 +51,25 @@ export function coverageSentence(included?: number, holding?: number): string | 
     )} queried.`;
 }
 
+/**
+ * M of "N of M": the API's `assetsReadable` when it sends one, else the assets included plus every
+ * count left out, else the schema route's count for the table. Undefined when none is known.
+ */
+export function holdingTotal(
+    included: number | undefined,
+    excluded: AssetsExcluded | undefined,
+    readable: number | undefined,
+    tableCount: number | undefined
+): number | undefined {
+    if (typeof readable === "number" && readable >= 0) return Math.floor(readable);
+    if (included !== undefined && excluded) {
+        return (
+            included + Object.values(excluded).reduce<number>((sum, value) => sum + count(value), 0)
+        );
+    }
+    return tableCount;
+}
+
 /** One sentence per reason that left assets out, in a fixed order. */
 export function excludedSentences(excluded?: AssetsExcluded): string[] {
     if (!excluded) return [];
@@ -65,6 +88,22 @@ export function excludedSentences(excluded?: AssetsExcluded): string[] {
             `${range.toLocaleString("en-US")} ${plural(
                 range
             )} left out because no file overlaps the time range.`
+        );
+    }
+    const unsupported = count(excluded.unsupportedSource);
+    if (unsupported > 0) {
+        out.push(
+            `${unsupported.toLocaleString("en-US")} ${plural(
+                unsupported
+            )} left out because the table reads folders the query cannot cover.`
+        );
+    }
+    const cut = count(excluded.truncated);
+    if (cut > 0) {
+        out.push(
+            `${cut.toLocaleString("en-US")} ${plural(
+                cut
+            )} left out because there are too many for one query.`
         );
     }
     const none = count(excluded.noSuchTable);

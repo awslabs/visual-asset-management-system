@@ -19,6 +19,7 @@ import {
     type DataCatalogSchemaTable,
     type DataCatalogStatus,
 } from "./api/assetDataCatalogAPIService";
+import { holdingTotal } from "./assetCoverage";
 import { DATA_CATALOG_API_ROUTES } from "./constants";
 import { parseQueryJson, withFileIndex } from "./dslTypes";
 import type { DataCatalogQueryRequest } from "./dslTypes";
@@ -285,8 +286,13 @@ export default function DataCatalogPanel({
                             assetsIncluded={state.assetsIncluded}
                             assetsHolding={
                                 scope.kind === "database"
-                                    ? schemaTables.find((t) => t.table === state.request?.table)
-                                          ?.assetCount
+                                    ? holdingTotal(
+                                          state.assetsIncluded,
+                                          state.assetsExcluded,
+                                          state.assetsReadable,
+                                          schemaTables.find((t) => t.table === state.request?.table)
+                                              ?.assetCount
+                                      )
                                     : undefined
                             }
                             assetsExcluded={state.assetsExcluded}
