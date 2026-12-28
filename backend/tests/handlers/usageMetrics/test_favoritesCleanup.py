@@ -48,7 +48,7 @@ def mod(monkeypatch):
     state = types.SimpleNamespace(m=module, rows=set(), cleaned=[])
     monkeypatch.setattr(module, "_row_exists", lambda db, asset: (db, asset) in state.rows)
     monkeypatch.setattr(module, "cleanup_asset",
-                        lambda db, asset, deadline: state.cleaned.append((db, asset)) or
+                        lambda db, asset, deadline, *rest: state.cleaned.append((db, asset)) or
                         {"favoritesRemoved": 1, "counterRowsDeleted": 2})
     return state
 
@@ -57,6 +57,26 @@ def _run(state, *records):
     context = MagicMock()
     context.get_remaining_time_in_millis.return_value = 120000
     return state.m.lambda_handler({"Records": list(records)}, context)
+
+
+@pytest.mark.unit
+class TestRecreatedAsset:
+    def test_the_removal_time_and_a_live_check_reach_the_cleanup(self, mod, monkeypatch):
+        seen = {}
+        monkeypatch.setattr(mod.m, "cleanup_asset", lambda db, asset, deadline, removed_at, still_gone:
+                            seen.update(removed_at=removed_at, still_gone=still_gone) or
+                            {"favoritesRemoved": 0, "counterRowsDeleted": 0})
+        message = _stream()
+        message["dynamodb"]["ApproximateCreationDateTime"] = 1798462800  # 2026-12-28T13:00:00Z
+        _run(mod, _record(message))
+        assert seen["removed_at"] == "2026-12-28T13:00:00.000Z"
+        assert seen["still_gone"]() is True
+        mod.rows.add(("db1", "asset1"))  # created again while the cleanup runs
+        assert seen["still_gone"]() is False
+
+    def test_a_record_without_a_stream_time_cleans_without_a_cutoff(self, mod):
+        assert mod.m.removal_time(_stream()) is None
+        assert mod.m.removal_time({"dynamodb": {"ApproximateCreationDateTime": "x"}}) is None
 
 
 @pytest.mark.unit
@@ -134,7 +154,7 @@ class TestWhichRecordsAct:
 @pytest.mark.unit
 class TestFailures:
     def test_a_failed_cleanup_fails_only_its_record(self, mod, monkeypatch):
-        def cleanup(db, asset, deadline):
+        def cleanup(db, asset, deadline, *rest):
             if asset == "asset2":
                 raise RuntimeError("throttled")
             mod.cleaned.append((db, asset))
@@ -146,7 +166,7 @@ class TestFailures:
         assert mod.cleaned == [("db1", "asset1"), ("db1", "asset3")]
 
     def test_running_out_of_time_fails_the_record_so_the_queue_delivers_it_again(self, mod, monkeypatch):
-        def out_of_time(db, asset, deadline):
+        def out_of_time(db, asset, deadline, *rest):
             raise mod.m.OutOfTime()
         monkeypatch.setattr(mod.m, "cleanup_asset", out_of_time)
         assert _run(mod, _record(_stream())) == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
@@ -174,7 +194,7 @@ class TestFailures:
 @pytest.mark.unit
 class TestContinuation:
     def test_a_run_out_of_time_shortens_the_visibility_of_its_own_message(self, mod, monkeypatch):
-        def out_of_time(db, asset, deadline):
+        def out_of_time(db, asset, deadline, *rest):
             raise mod.m.OutOfTime()
         monkeypatch.setattr(mod.m, "cleanup_asset", out_of_time)
         client = MagicMock()
@@ -187,7 +207,7 @@ class TestContinuation:
         assert kwargs["ReceiptHandle"] == "handle-1" and kwargs["VisibilityTimeout"] == mod.m.CONTINUE_VISIBILITY_SECONDS <= 10
 
     def test_a_failed_visibility_change_still_reports_the_record(self, mod, monkeypatch):
-        def out_of_time(db, asset, deadline):
+        def out_of_time(db, asset, deadline, *rest):
             raise mod.m.OutOfTime()
         monkeypatch.setattr(mod.m, "cleanup_asset", out_of_time)
         client = MagicMock()

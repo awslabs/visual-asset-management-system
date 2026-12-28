@@ -27,6 +27,7 @@ line, not retried.
 import json
 import os
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
 import boto3
@@ -36,6 +37,7 @@ from common.favoritesCleanup import OutOfTime, cleanup_asset
 from common.resourceNames import ResourceKeys, get_table_name
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
+from models.usageMetrics import format_event_time
 
 logger = safeLogger(service_name="FavoritesCleanup")
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
@@ -85,6 +87,16 @@ def asset_ids_of_removal(message: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     if database_id.endswith(ARCHIVED_SUFFIX):
         database_id = database_id[:-len(ARCHIVED_SUFFIX)]
     return database_id, asset_id
+
+
+def removal_time(message: Dict[str, Any]) -> Optional[str]:
+    """The event time (`YYYY-MM-DDTHH:MM:SS.mmmZ`) of the stream record's change: `ApproximateCreationDateTime`
+    is epoch seconds rounded down. None when absent (the run then relies on `still_gone` alone)."""
+    value = (message.get("dynamodb") or {}).get("ApproximateCreationDateTime")
+    try:
+        return format_event_time(datetime.fromtimestamp(float(value), timezone.utc))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def _row_exists(database_id: str, asset_id: str) -> bool:
@@ -139,7 +151,8 @@ def lambda_handler(event, context):
         try:
             if not asset_is_gone(*ids):
                 continue  # an archive or an unarchive: the favorites and counts stay
-            counts = cleanup_asset(ids[0], ids[1], deadline)
+            counts = cleanup_asset(ids[0], ids[1], deadline, removal_time(message),
+                                   lambda ids=ids: asset_is_gone(*ids))
             seen.add(ids)
             logger.info(f"Asset cleanup finished: favoritesRemoved={counts['favoritesRemoved']} "
                         f"counterRowsDeleted={counts['counterRowsDeleted']}")

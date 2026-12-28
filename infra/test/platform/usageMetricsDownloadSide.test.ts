@@ -208,6 +208,31 @@ describe("readers", () => {
 
 const FAVORITES_WRITERS = FAVORITES_PRODUCERS;
 
+describe("write grants are limited to the rows the function touches", () => {
+    const leadingKeysOf = (statements: any[], action: string) =>
+        statements
+            .filter(mentionsMetricsTable)
+            .filter((st) => actionsOf([st]).includes(action))
+            .map((st) => st.Condition?.["ForAllValues:StringLike"]?.["dynamodb:LeadingKeys"]);
+
+    test.each(ALL_TEMPLATES)(
+        "%s: the file row writer writes only A# keys, the database resetter only D# keys",
+        (name) => {
+            const s = synthTemplate(name);
+            const files = statementsOf(s, byHandler(s, FILE_ROW_WRITER)[0]);
+            for (const action of [
+                "dynamodb:PutItem",
+                "dynamodb:DeleteItem",
+                "dynamodb:UpdateItem",
+            ]) {
+                expect(leadingKeysOf(files, action)).toEqual([["A#*"]]);
+            }
+            const reset = statementsOf(s, byHandler(s, DATABASE_ROW_RESETTER)[0]);
+            expect(leadingKeysOf(reset, "dynamodb:DeleteItem")).toEqual([["D#*"]]);
+        }
+    );
+});
+
 describe("routes", () => {
     test.each(ALL_TEMPLATES)(
         "%s: the two metrics routes and the favorites list are registered",
