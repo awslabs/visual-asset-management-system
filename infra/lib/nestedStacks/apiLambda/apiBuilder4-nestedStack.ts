@@ -12,6 +12,7 @@ import { Function as LambdaFunction } from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
+import { buildApiBuilder4Routes } from "./apiBuilder4Routes";
 import * as Config from "../../../config/config";
 
 /**
@@ -39,10 +40,9 @@ export interface ApiBuilder4Route {
  * Fourth backend API nested stack, and the home of every NEW API route family (#3165). It is built in
  * every deployment and every partition and, today, holds no Lambda and no route: no function that
  * exists in ApiBuilder, ApiBuilder2 or ApiBuilder3 moved here, so no logical id of an existing
- * resource changed and nothing is replaced on upgrade. The next feature builds its Lambdas in this
- * stack (`new ApiBuilder4NestedStack` hands the builder `this`, `config`, `storageResources`,
- * `lambdaCommonBaseLayer`, `vpc` and `subnets` exactly as ApiBuilder3 does), then registers each route
- * with {@link ApiBuilder4NestedStack.attachRoutes}.
+ * resource changed and nothing is replaced on upgrade. The constructor hands its props to
+ * `buildApiBuilder4Routes` (`apiBuilder4Routes.ts`), where the next feature builds its Lambdas with
+ * the repo's builder pattern and registers each route with {@link ApiBuilder4NestedStack.attachRoutes}.
  *
  * Why a placeholder resource: CloudFormation rejects a nested template with no resources. A wait
  * condition handle is free, needs no IAM role, has no physical name, and exists in every partition,
@@ -66,9 +66,8 @@ export class ApiBuilder4NestedStack extends NestedStack {
         // free, permissionless placeholder that keeps the stack valid until the first function lands.
         new cloudformation.CfnWaitConditionHandle(this, "ApiBuilder4Placeholder");
 
-        // New Lambdas and their routes go below this line (see the class comment). Add the IAM5
-        // suppressions scoped with appliesTo, as ApiBuilder3 does, and keep a function's nag
-        // suppressions in the same stack as the function.
+        // The route families of this stack (builds nothing yet; see apiBuilder4Routes.ts).
+        buildApiBuilder4Routes(this, props);
     }
 
     /** Register the routes of a Lambda built in this stack into the shared route registry. */

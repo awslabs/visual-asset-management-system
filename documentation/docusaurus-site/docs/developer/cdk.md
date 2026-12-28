@@ -179,7 +179,7 @@ Missing `setupSecurityAndLoggingEnvironmentAndPermissions` breaks authorization 
 
 ## API Route Wiring
 
-Routes are wired with the `attachFunctionToApi` helper (`lib/nestedStacks/apiLambda/apiRouteRegistry.ts`) from the nested stack that builds the route's Lambda function. Add new core routes in `apiBuilder2-nestedStack.ts` (a template size guard, `infra/test/api/nestedTemplateSizeGuard.test.ts`, fails when an API stack nears the 1,000,000 byte CloudFormation limit, and then new functions go in `apiBuilder3-nestedStack.ts`); use `apiBuilder-nestedStack.ts` only when the function must share a function instance defined there.
+Routes are wired with the `attachFunctionToApi` helper (`lib/nestedStacks/apiLambda/apiRouteRegistry.ts`) from the nested stack that builds the route's Lambda function. Build a new route family in `apiBuilder4Routes.ts`, which the ApiBuilder4 stack calls, and register its routes with `attachRoutes`; a new route of an existing family goes in the stack that already builds its Lambda (a template size guard, `infra/test/api/nestedTemplateSizeGuard.test.ts`, fails when an API stack nears the 1,000,000 byte CloudFormation limit); use `apiBuilder-nestedStack.ts` only when the function must share a function instance defined there.
 
 ### Attaching a Function to Amazon API Gateway
 
@@ -420,7 +420,7 @@ Features are tracked in the `enabledFeatures` array on `CoreVAMSStack` and persi
 1. Create the builder function in `lib/lambdaBuilder/{domain}Functions.ts`
 2. Follow the standard pattern with all four security calls
 3. Grant Amazon DynamoDB table permissions (`grantReadData` or `grantReadWriteData`)
-4. Wire to Amazon API Gateway using `attachFunctionToApi()`, in `apiBuilder2-nestedStack.ts` for a new core route
+4. Wire to Amazon API Gateway: a new core route family is built in `apiBuilder4Routes.ts` and registered with `attachRoutes()`; a route of an existing family uses `attachFunctionToApi()` in the stack that builds its Lambda
 
 ### Adding a New Amazon DynamoDB Table
 

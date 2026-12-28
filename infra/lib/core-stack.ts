@@ -282,7 +282,7 @@ export class CoreVAMSStack extends cdk.Stack {
             //Deploy Backend API framework - secondary stack (nested stack).
             //Holds API domains moved out of ApiBuilder to keep both stacks clear of the
             //per-template CloudFormation ceilings (500 resources, 1 MB template body).
-            //Add new API endpoints here. See "API Stack Ceilings" in infra/CLAUDE.md.
+            //New route families go in ApiBuilder4. See "Where new API routes go" in infra/CLAUDE.md.
             const apiBuilder2NestedStack = new ApiBuilder2NestedStack(this, "ApiBuilder2", {
                 config: props.config,
                 registry: apiRouteRegistry,

@@ -53,7 +53,26 @@ export function buildMyNewFunction(
 
 ---
 
-## New API Route Wiring (in apiBuilder2-nestedStack.ts; apiBuilder3-nestedStack.ts when the size guard says apiBuilder2 is full)
+## New API Route Wiring (a new route family in apiBuilder4Routes.ts; a route of an existing family in the stack that builds its Lambda)
+
+A new route family, in `buildApiBuilder4Routes(stack, props)` (`lib/nestedStacks/apiLambda/apiBuilder4Routes.ts`):
+
+```typescript
+const myFunction = buildMyNewFunction(
+    stack,
+    props.lambdaCommonBaseLayer,
+    props.storageResources,
+    props.config,
+    props.vpc,
+    props.subnets
+);
+stack.attachRoutes(myFunction, [
+    { routePath: "/my-resource/{resourceId}", method: apigateway.HttpMethod.GET },
+    { routePath: "/my-resource", method: apigateway.HttpMethod.POST },
+]);
+```
+
+A new route of an existing family, in the stack that already builds its Lambda:
 
 ```typescript
 // Build the function

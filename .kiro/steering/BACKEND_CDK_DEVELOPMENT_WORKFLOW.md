@@ -219,7 +219,7 @@ Mirrors the rest of the "Status" rule in `backend/CLAUDE.md` "Download as Zip (P
 -   [ ] **Configure Permissions**: Grant appropriate DynamoDB/S3/SNS permissions
 -   [ ] **Configure VPC**: Add VPC/subnet configuration based on config flags
 -   [ ] **Add KMS Permissions**: Include KMS key permissions for encryption
--   [ ] **Add API Routes**: Register routes in `apiBuilder2-nestedStack.ts` (preferred; the two API stacks stay split so each keeps its own CloudFormation per-template budget — see Rule 6)
+-   [ ] **Add API Routes**: Build a new route family in `apiBuilder4Routes.ts` (the ApiBuilder4 stack) and register it with `stack.attachRoutes`; a route of an existing family goes in the stack that builds its Lambda (the API stacks stay split so each keeps its own CloudFormation per-template budget — see Rule 6 and "Where new API routes go" in `infra/CLAUDE.md`)
 -   [ ] **Follow Naming Conventions**: Use consistent naming patterns
 
 #### **Step 4: API Gateway Integration**
@@ -1504,9 +1504,9 @@ return {
 
 ### **Rule 6: API Routes MUST Be Registered in an apiBuilder Nested Stack**
 
-Prefer `apiBuilder2-nestedStack.ts` for new endpoints. Place a function in `apiBuilder` only when it must share a directly-referenced function instance defined there. `attachFunctionToApi` records a descriptor in the cross-stack `RouteRegistry` (passed as `registry`) and creates no API resource itself; the API implementation, built last, renders the whole registry into one OpenAPI document. Registering the same method + path twice throws at synth. This rule governs core endpoints. `apiBuilder-nestedStack.ts` and `apiBuilder2-nestedStack.ts` hold most routes (`apiBuilder3-nestedStack.ts` holds the audit log search routes), but a feature stack registers the routes of the Lambdas it builds into the same registry: `searchBuilder-nestedStack.ts` registers `/search` and `/search/simple`, plus `POST /search/nlp` only when `app.vectorSearch.enabled` is on, and add-on stacks such as `physnaSyncBuilder-nestedStack.ts` register theirs only when the add-on is enabled. A fork registers its routes from `infra/lib/nestedStacks/custom/customResources.ts`, built inside the `CustomBuilder` nested stack, which the REST API stack depends on. `rest-api-gateway-construct.ts` registers the anonymous `/api/amplify-config` and `/api/version` with `registry.register(` directly. `infra/test/api/apiRouteBackendCdkParity.test.ts` checks the synthesized routes against `apiRoutes.py` and the route lists it splices in (`addonApiRoutes.py`, `custom/customApiRoutes.py`).
+Build a new route family in `apiBuilder4Routes.ts` (the ApiBuilder4 stack, `stack.attachRoutes(fn, routes)`); a new route of an existing family goes in the stack that already builds its Lambda. Place a function in `apiBuilder` only when it must share a directly-referenced function instance defined there. `attachFunctionToApi` records a descriptor in the cross-stack `RouteRegistry` (passed as `registry`) and creates no API resource itself; the API implementation, built last, renders the whole registry into one OpenAPI document. Registering the same method + path twice throws at synth. This rule governs core endpoints. `apiBuilder-nestedStack.ts` and `apiBuilder2-nestedStack.ts` hold most routes (`apiBuilder3-nestedStack.ts` holds the audit log search routes; `apiBuilder4-nestedStack.ts` is the home of new route families), but a feature stack registers the routes of the Lambdas it builds into the same registry: `searchBuilder-nestedStack.ts` registers `/search` and `/search/simple`, plus `POST /search/nlp` only when `app.vectorSearch.enabled` is on, and add-on stacks such as `physnaSyncBuilder-nestedStack.ts` register theirs only when the add-on is enabled. A fork registers its routes from `infra/lib/nestedStacks/custom/customResources.ts`, built inside the `CustomBuilder` nested stack, which the REST API stack depends on. `rest-api-gateway-construct.ts` registers the anonymous `/api/amplify-config` and `/api/version` with `registry.register(` directly. `infra/test/api/apiRouteBackendCdkParity.test.ts` checks the synthesized routes against `apiRoutes.py` and the route lists it splices in (`addonApiRoutes.py`, `custom/customApiRoutes.py`).
 
-**Do not consolidate the API stacks.** They stay split so each carries its own budget against the two per-template CloudFormation ceilings — 500 resources and a 1,000,000-byte template body, neither adjustable. In the worst-case commercial cell (customer managed key, every Lambda in the VPC, Deadline Cloud, Download as Zip) `apiBuilder` emits 151 resources in a ~0.47 MB template and `apiBuilder2` emits 246 in ~0.80 MB, so body size fills well ahead of resource count and is what the split buys headroom against. `apiBuilder3` holds the audit log search and its five `/audit` routes (3 resources, ~0.02 MB), and `infra/test/api/nestedTemplateSizeGuard.test.ts` fails when a shipped or standard worst-case template (commercial, GovCloud, EU Sovereign) exceeds 940,000 bytes (960,000 with a long base stack name, and in the NVIDIA Cosmos every-model cell at the longest deployable base name, #2229); put new functions in `apiBuilder3` when it does. Shared IAM suppressions go through `addIamNagSuppressions`, which writes them on the IAM resources alone; copied onto every resource, they put `apiBuilder2` over the body limit in that cell.
+**Do not consolidate the API stacks.** They stay split so each carries its own budget against the two per-template CloudFormation ceilings — 500 resources and a 1,000,000-byte template body, neither adjustable. In the worst-case commercial cell (customer managed key, every Lambda in the VPC, Deadline Cloud, Download as Zip) `apiBuilder` emits 151 resources in a ~0.47 MB template and `apiBuilder2` emits 246 in ~0.80 MB, so body size fills well ahead of resource count and is what the split buys headroom against. `apiBuilder3` holds the audit log search and its five `/audit` routes (3 resources, ~0.02 MB), `apiBuilder4` is the home of new route families (a placeholder resource only, #3165), and `infra/test/api/nestedTemplateSizeGuard.test.ts` fails when a shipped or standard worst-case template (commercial, GovCloud, EU Sovereign) exceeds 940,000 bytes (960,000 with a long base stack name, and in the NVIDIA Cosmos every-model cell at the longest deployable base name, #2229); put new functions in `apiBuilder3` when it does. Shared IAM suppressions go through `addIamNagSuppressions`, which writes them on the IAM resources alone; copied onto every resource, they put `apiBuilder2` over the body limit in that cell.
 
 A third limit is not relieved by the split: **API Gateway resources per REST API** (300 by default, adjustable). Routes from all the API stacks land in one `RouteRegistry` and are materialized on one `SpecRestApi`, so the path tree — 164 nodes from 131 OpenAPI paths — is a whole-deployment figure. It counts nodes, not routes: `/database/{databaseId}/assets` is three nodes, and a sibling path sharing that prefix adds only its own leaf. `infra/test/api/apiStackCeilings.test.ts` asserts every figure here against the synthesized templates.
 
@@ -2727,7 +2727,7 @@ if __name__ == '__main__':
 -   [ ] Error handling comprehensive with proper exceptions
 -   [ ] CDK lambda builders created with proper permissions
 -   [ ] Storage resources added to interface and builder
--   [ ] API routes registered in apiBuilder2-nestedStack.ts (or apiBuilder for a shared function instance)
+-   [ ] API routes of a new family registered in apiBuilder4Routes.ts (an existing family's stack for its own routes; apiBuilder for a shared function instance)
 -   [ ] Frontend service methods added with proper patterns
 -   [ ] CLI API client methods added with proper exceptions
 
@@ -3224,7 +3224,7 @@ A file can hold several `<file>.previewFile.<ext>` objects (a pipeline re-run in
 
 -   [ ] Follows `assetFunctions.ts` patterns for lambda builders
 -   [ ] Updates `storageBuilder-nestedStack.ts` for new resources
--   [ ] Registers routes in `apiBuilder2-nestedStack.ts` (or `apiBuilder` for a shared function instance)
+-   [ ] Registers a new route family's routes in `apiBuilder4Routes.ts` (an existing family's stack for its own routes; `apiBuilder` for a shared function instance)
 -   [ ] Configures proper IAM permissions
 -   [ ] Includes KMS key permissions
 -   [ ] Configures VPC/subnet based on config flags
@@ -3586,7 +3586,7 @@ required_table = dynamodb.Table(required_table_name)
 
 1. **Always** follow `assetFunctions.ts` patterns for lambda builders
 2. **Always** update `storageBuilder-nestedStack.ts` for new resources
-3. **Always** register routes in `apiBuilder2-nestedStack.ts` (or `apiBuilder` for a shared function instance)
+3. **Always** register a new route family in `apiBuilder4Routes.ts` (an existing family's routes in the stack that builds its Lambda; `apiBuilder` for a shared function instance)
 4. **Always** configure proper IAM permissions
 5. **Always** include KMS key permissions
 6. **Always** configure VPC/subnet based on config flags
