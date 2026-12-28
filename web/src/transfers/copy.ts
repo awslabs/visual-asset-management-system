@@ -146,6 +146,14 @@ export function reservedFolderNotice(segments: string[]): string {
     } not indexed, searchable or started by workflow triggers automatically.`;
 }
 
+/** Words of the reserved-folder notice and its full list (#1528). */
+export const RESERVED_FOLDER_COPY = {
+    title: "Files in folders reserved for system data",
+    showAll: (count: number) => `Show the ${count === 1 ? "file" : `${count} files`}`,
+    reason: (segment: string) =>
+        `In a folder named ${segment}: stored, not indexed or auto-processed`,
+} as const;
+
 /** The detail line for an item: its own cause when it has one, else the state's copy. */
 export function detailFor(item: TransferItem): string {
     return item.message || STATE_COPY[item.state].detail;

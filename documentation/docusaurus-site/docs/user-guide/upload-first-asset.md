@@ -235,6 +235,10 @@ Select **Transfers** to open the panel. While uploads are running, its header sh
 | **Cancelled**        | You cancelled it. Files already added to the asset stay.                                                                                                                                                                                                                                    |
 | **Expired**          | The upload session ran out of time. Start the upload again.                                                                                                                                                                                                                                 |
 
+#### Folders reserved for system data
+
+VAMS keeps its own data in folders named `pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace` and `workspaces`. Files you upload in folders with these names below the asset are stored like any other file. Search, bucket sync and workflow triggers skip them, though, so they are not indexed, cannot be found by search, and do not start a workflow automatically. When an upload holds such files, its row in **Transfers** says how many files are in which folders, and **Show the N files** lists them. The note stays on the row after a reload. To have the files indexed, rename the folder before you upload. A file whose path would put it in VAMS's own storage folders of the bucket is refused with "This file path is reserved for system data."
+
 #### When an upload fails
 
 A failed upload lists its first three failed files with the reason for each. Select **Show all N failed files** to open the full list: filter it by path or reason, select **Copy list** to copy the paths and reasons, or download them as CSV or text. The list stays on the upload's row in the panel and on the **Transfers** page after the notification has gone. What the actions do:
