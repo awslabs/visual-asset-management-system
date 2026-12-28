@@ -139,3 +139,69 @@ class TestTheRequestCarriesItsTime:
                 patch.object(rules, "get_table_name", lambda key: "t"):
             rules.runtime_rows()
         assert table.scan.call_args.kwargs["ConsistentRead"] is True
+
+
+class _Events:
+    """An EventBridge client whose DescribeRule and PutRule answer as a test says."""
+
+    def __init__(self, describe_error=None, put_error=None):
+        self.describe_error, self.put_error, self.puts = describe_error, put_error, []
+
+    def describe_rule(self, Name):
+        if self.describe_error:
+            raise rules.ClientError({"Error": {"Code": self.describe_error}}, "DescribeRule")
+        return {"Name": Name, "EventPattern": json.dumps({"source": ["aws.s3"]}), "State": "ENABLED"}
+
+    def put_rule(self, **kwargs):
+        if self.put_error:
+            raise rules.ClientError({"Error": {"Code": self.put_error}}, "PutRule")
+        self.puts.append(kwargs)
+
+
+@pytest.mark.unit
+class TestTheRuleReadAndWriteFailures:
+    PATTERN = {"source": ["aws.s3"], "detail-type": ["Object Created"], "detail": {"bucket": {"name": ["b"]}}}
+
+    @pytest.mark.parametrize("code,outcome", [("ResourceNotFoundException", rules.REASON_RULE_MISSING),
+                                              ("AccessDeniedException", rules.REASON_RULE_FAILED),
+                                              ("ThrottlingException", rules.REASON_RULE_FAILED)])
+    def test_a_rule_that_cannot_be_read_is_not_written(self, code, outcome):
+        events = _Events(describe_error=code)
+        with patch.object(rules, "_events_client", lambda region: events):
+            assert rules.apply_pattern("us-east-1", "rt-rtBucketsCreated-0", self.PATTERN) == outcome
+        assert events.puts == []
+
+    def test_a_refused_write_is_counted_as_a_failed_write(self):
+        events = _Events(put_error="AccessDeniedException")
+        with patch.object(rules, "_events_client", lambda region: events):
+            assert rules.apply_pattern("us-east-1", "rt-rtBucketsCreated-0", self.PATTERN) == rules.REASON_RULE_FAILED
+
+    def test_the_run_counts_each_failure_and_names_them_in_its_summary(self, monkeypatch):
+        monkeypatch.setenv("RUNTIME_BUCKET_RULES", json.dumps(ENVIRONMENT))
+        counted = MagicMock()
+        outcomes = iter([rules.REASON_RULE_FAILED, rules.REASON_RULE_MISSING])
+        with patch.object(rules, "_last_completed_rebuild", {"startedAt": None}), \
+                patch.object(rules, "runtime_rows", lambda: []), \
+                patch.object(rules, "apply_pattern", lambda region, name, pattern: next(outcomes)), \
+                patch.object(rules, "emit_bucket_sync_count", counted):
+            summary = rules.lambda_handler({"reason": "update"}, None)
+            served = rules._last_completed_rebuild["startedAt"]
+        assert (summary["failed"], summary["missing"]) == (1, 1)
+        assert sorted(call.args[1] for call in counted.call_args_list) == [rules.REASON_RULE_MISSING,
+                                                                           rules.REASON_RULE_FAILED]
+        assert served is None
+
+    def test_a_table_read_that_fails_fails_the_run_before_any_rule_is_touched(self, monkeypatch):
+        monkeypatch.setenv("RUNTIME_BUCKET_RULES", json.dumps(ENVIRONMENT))
+        applied = []
+        table = MagicMock()
+        table.scan.side_effect = rules.ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}},
+                                                   "Scan")
+        served = {"startedAt": None}
+        with patch.object(rules, "_last_completed_rebuild", served), \
+                patch.object(rules, "dynamodb", MagicMock(Table=lambda name: table)), \
+                patch.object(rules, "get_table_name", lambda key: "t"), \
+                patch.object(rules, "apply_pattern", lambda *args: applied.append(args)), \
+                pytest.raises(rules.ClientError):
+            rules.lambda_handler({"reason": "update", "requestedAt": 1}, None)
+        assert applied == [] and served == {"startedAt": None}

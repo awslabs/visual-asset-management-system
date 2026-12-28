@@ -322,3 +322,52 @@ class TestRetireAndReviveDropTheAdoption:
         s3.seed(after["baseAssetsPrefix"] + "asset-1/model.glb")
         assert validation.check_layout(s3, after["bucketName"], after) == {
             "check": "layout", "result": "fail", "reason": validation.LAYOUT_NOT_EMPTY}
+
+
+
+class _RewritesAdoptedAtAfterTheScan:
+    """The populator's table, on which another write changes the adopted row's `adoptedAt` after the rollback's
+    scan read it and before its conditional write (`rewrite` None: no such write)."""
+
+    def __init__(self, table, rewrite):
+        self._table, self._rewrite = table, rewrite
+
+    def scan(self, **kwargs):
+        response = self._table.scan(**kwargs)
+        if self._rewrite is not None:
+            self._rewrite()
+        return response
+
+    def __getattr__(self, name):
+        return getattr(self._table, name)
+
+
+@pytest.mark.unit
+class TestTheRollbackRevertsOnlyTheAdoptionItMade:
+    @pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "adoptedAt rewritten"])
+    def test_an_adopted_row_whose_adoptedAt_changed_after_the_scan_is_left_alone(self, changed):
+        with deployment([_config_row(), _runtime_row(status="active")]) as (_unused, table):
+            _prepare_config_bucket()
+            deploys = Deployments(table.name)
+            assert deploys.forward([_config_entry()], "2026-12-20T00:00:00Z")["ok"]
+            assert deploys.forward([_config_entry(), _runtime_entry()], "2026-12-21T00:00:00Z")["ok"]
+            adopted = _items(table)[RUNTIME_ID]
+            assert adopted["source"] == "static" and adopted["adoptedAt"]
+            key = {"bucketId": RUNTIME_ID, "bucketName:baseAssetsPrefix": adopted["bucketName:baseAssetsPrefix"]}
+
+            def rewrite():
+                table.update_item(Key=key, UpdateExpression="SET adoptedAt = :at",
+                                  ExpressionAttributeValues={":at": "2026-12-21T09:09:09Z"})
+
+            proxy = _RewritesAdoptedAtAfterTheScan(table, rewrite if changed else None)
+            with patch.object(populator, "dynamodb", MagicMock(Table=lambda _name: proxy)):
+                reverted = populator.revert_adoptions(table.name, adopted["adoptedByDeployment"],
+                                                      [("config-data", "/")], "2026-12-21T10:00:00Z")
+            after = _items(table)[RUNTIME_ID]
+        if changed:
+            assert reverted == []
+            assert after["source"] == "static" and after["adoptedAt"] == "2026-12-21T09:09:09Z"
+            assert after["adoptedByDeployment"] == adopted["adoptedByDeployment"]
+        else:
+            assert [row["bucketId"] for row in reverted] == [RUNTIME_ID]
+            assert after["source"] == "runtime"

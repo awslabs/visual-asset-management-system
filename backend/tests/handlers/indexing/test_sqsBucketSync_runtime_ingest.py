@@ -21,9 +21,10 @@ bucket sync's collaborators are the stand-ins the other bucket sync tests use.
 
 import copy
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 # Imported at collection, as its own tests import it: the backend conftest puts a stand-in in place of a
 # `backend.backend.handlers` package no test module has imported yet, so an import inside a test fails when
@@ -312,6 +313,32 @@ class TestValidationProbes:
         assert stored["validation"]["probeDeleted"]["eventName"] == "ObjectRemoved:Delete"
         assert _published(m) == []
 
+    @pytest.mark.parametrize("kind", ["created", "deleted"])
+    def test_a_probe_that_cannot_be_recorded_is_received_again_so_the_run_can_still_see_it(self, world, kind):
+        m, buckets, _ = world
+        _put(buckets, PENDING)
+        key = f"assets/.vams-validation/{RUN_ID}"
+        real = m.dynamodb
+
+        class _RefusesWrites:
+            def __init__(self, table):
+                self._table = table
+
+            def update_item(self, **kwargs):
+                raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "UpdateItem")
+
+            def __getattr__(self, name):
+                return getattr(self._table, name)
+
+        body = _created(PENDING["bucketName"], key) if kind == "created" else _deleted(PENDING["bucketName"], key)
+        handler = m.lambda_handler_created if kind == "created" else m.lambda_handler_deleted
+        with patch.object(m, "dynamodb", MagicMock(Table=lambda name: _RefusesWrites(real.Table(name)))):
+            response = handler({"Records": [_sqs("probe", body)]}, MagicMock())
+        stored = buckets.get_item(Key={"bucketId": PENDING["bucketId"], SORT: PENDING[SORT]})["Item"]
+        assert response["batchItemFailures"] == [{"itemIdentifier": "probe"}]
+        assert "probeCreated" not in stored["validation"] and "probeDeleted" not in stored["validation"]
+        assert _published(m) == []
+
     def test_the_write_names_only_the_validation_attribute(self):
         from common import runtimeBucketEvents as rbe
         update = rbe.probe_update(PENDING, SORT, RUN_ID, rbe.PROBE_CREATED_FIELD, {"at": "t"})
@@ -385,6 +412,20 @@ class TestTheStaticPathAndRuntimeRows:
         self._static(m, "pair-bucket", "assets/")
         _put(buckets, _runtime("pair", "pair-bucket", "assets/"))
         m.lambda_handler_created({"Records": [_static_sqs("s", "pair-bucket", "assets/a1/m.glb")]}, MagicMock())
+        assert _published(m) == []
+        assert _dropped_metrics(capsys.readouterr().out) == {"runtimeRegistration": 1}
+
+    def test_a_runtime_row_of_its_pair_drops_the_static_delete_too(self, world, capsys):
+        m, buckets, _ = world
+        self._static(m, "pair-bucket", "assets/")
+        _put(buckets, _runtime("pair", "pair-bucket", "assets/"))
+        # The static path's delivery of the same delete (an S3 notification through SNS, then SQS).
+        record = eb.s3_record_from_eventbridge(_deleted("pair-bucket", "assets/a1/m.glb"))
+        record.pop(eb.RECORD_ORIGIN_FIELD)
+        body = {"Type": "Notification", "Message": json.dumps({"Records": [record]})}
+        response = m.lambda_handler_deleted({"Records": [{**_static_sqs("s", "pair-bucket", "assets/a1/m.glb"),
+                                                          "body": json.dumps(body)}]}, MagicMock())
+        assert response["batchItemFailures"] == []
         assert _published(m) == []
         assert _dropped_metrics(capsys.readouterr().out) == {"runtimeRegistration": 1}
 

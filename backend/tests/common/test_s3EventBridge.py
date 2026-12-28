@@ -38,6 +38,52 @@ DELETED = {
 }
 
 
+# The record of an Amazon S3 event notification (Amazon S3 User Guide, "Event message structure", version 2.1),
+# for the CREATED object above: the record a configured bucket's topic delivers. The converter's record is
+# compared with this one, not with its own output.
+DOCUMENTED_NOTIFICATION_RECORD = {
+    "eventVersion": "2.1", "eventSource": "aws:s3", "awsRegion": "ca-central-1",
+    "eventTime": "2021-11-12T00:00:00Z", "eventName": "ObjectCreated:Put",
+    "userIdentity": {"principalId": "AWS:AIDAEXAMPLE"},
+    "requestParameters": {"sourceIPAddress": "192.0.2.1"},
+    "responseElements": {"x-amz-request-id": "N4N7GDK58NMKJ12R", "x-amz-id-2": "example-id-2"},
+    "s3": {"s3SchemaVersion": "1.0", "configurationId": "example-configuration",
+           "bucket": {"name": "amzn-s3-demo-bucket1", "ownerIdentity": {"principalId": "A3NL1KOZZKExample"},
+                      "arn": "arn:aws:s3:::amzn-s3-demo-bucket1"},
+           "object": {"key": "example-key", "size": 5, "eTag": "b1946ac92492d2347c6235b4d2611184",
+                      "versionId": "IYV3p45BT0ac8hjHg1houSdS1a.Mro8e", "sequencer": "617f08299329d189"}},
+}
+# What the EventBridge event does not carry, so the converted record leaves it out. A reader of the bucket
+# sync messages that needs one of these fields cannot get it for a bucket registered at run time.
+LEFT_OUT_OF_THE_CONVERTED_RECORD = {"userIdentity.principalId", "requestParameters.sourceIPAddress",
+                                    "responseElements.x-amz-id-2", "s3.configurationId",
+                                    "s3.bucket.ownerIdentity.principalId"}
+
+
+def _paths(value, prefix=""):
+    if not isinstance(value, dict):
+        return {prefix}
+    return {path for key, item in value.items() for path in _paths(item, f"{prefix}.{key}" if prefix else key)}
+
+
+@pytest.mark.unit
+class TestTheConvertedRecordAgainstTheDocumentedNotification:
+    def test_every_field_but_the_left_out_ones_is_there_with_the_documented_value(self):
+        converted = eb.s3_record_from_eventbridge(CREATED)
+        documented = DOCUMENTED_NOTIFICATION_RECORD
+        assert _paths(documented) - _paths(converted) == LEFT_OUT_OF_THE_CONVERTED_RECORD
+        # The converter adds only its origin marker.
+        assert _paths(converted) - _paths(documented) == {eb.RECORD_ORIGIN_FIELD}
+
+        def value(record, path):
+            for part in path.split("."):
+                record = record[part]
+            return record
+
+        for path in _paths(documented) - LEFT_OUT_OF_THE_CONVERTED_RECORD:
+            assert value(converted, path) == value(documented, path), path
+
+
 def _event(base, **detail):
     event = copy.deepcopy(base)
     obj = detail.pop("object", None)
