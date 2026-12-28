@@ -73,6 +73,12 @@ def _client_error(code):
     return ClientError({"Error": {"Code": code, "Message": "raw text naming vams-assets"}}, "Op")
 
 
+def _access_denied(operation):
+    """The error S3 returns to a role that lacks a permission: code AccessDenied, HTTP 403."""
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"},
+                        "ResponseMetadata": {"HTTPStatusCode": 403}}, operation)
+
+
 class FakeEnforcer:
     def __init__(self):
         self.tier1, self.tier2 = True, True
@@ -108,6 +114,11 @@ class FakeS3:
         return {"Contents": [{"Key": k} for k in keys]}
 
     def copy_object(self, **kwargs):
+        # The deployed launcher role holds no object-tagging permission. CopyObject's default TaggingDirective
+        # (COPY) reads the source's tags and writes them to the target, so S3 refuses it with AccessDenied; only
+        # TaggingDirective REPLACE with no tag set needs no tagging permission (round 4 D3).
+        if kwargs.get("TaggingDirective") != "REPLACE" or "Tagging" in kwargs:
+            raise _access_denied("CopyObject")
         self.copies.append(kwargs)
         source = self.objects[kwargs["CopySource"]["Key"]]
         self.objects[kwargs["Key"]] = {"data": source["data"], "version": "v9", "type": kwargs["ContentType"],
@@ -735,3 +746,85 @@ def test_every_copy_lands_under_the_asset_root_and_outside_catalog(world, bag, f
         assert "//" not in relative and "/../" not in relative, copy["Key"]
     assert {s["key"]: s["reason"] for s in body["skipped"]}.get("/abs.png") == "destinationInvalid"
     assert {s["key"]: s["reason"] for s in body["skipped"]}.get("a//b.png") == "destinationInvalid"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Round 4 (deploy smoke): D3 promote copies no tags, D4 a result the role cannot read is no result
+# --------------------------------------------------------------------------------------------------------------
+
+def test_promote_replaces_tags_with_none_so_no_tagging_permission_is_needed(world):
+    """D3: on the deployed stack every promote answered 500, because CopyObject copies tags by default and the role
+    has no tagging permission. The copy replaces the tag set with none (a job writes its outputs without tags)."""
+    world.asset()
+    job = started(world)
+    world.finish(job["jobId"])
+    response = run(promote_event(job["jobId"]))
+    assert response["statusCode"] == 200, response["body"]
+    assert len(world.s3.copies) == 2
+    for copy in world.s3.copies:
+        assert copy["TaggingDirective"] == "REPLACE" and "Tagging" not in copy
+        assert copy["MetadataDirective"] == "REPLACE"
+
+
+def _deny_result_reads(world):
+    real = world.aux.get_object
+
+    def get_object(**kwargs):
+        if kwargs["Key"].endswith("/result.json"):
+            raise _access_denied("GetObject")
+        return real(**kwargs)
+
+    world.aux.get_object = get_object
+
+
+def test_a_cancelled_job_without_a_result_reads_as_no_outputs_not_a_500(world):
+    """D4: a job cancelled before it wrote its result has no object. Without s3:ListBucket, S3 answers 403 for a
+    missing key; the read must still answer 200 with the job and no outputs."""
+    world.asset()
+    job = started(world)
+    run(job_event("DELETE", job["jobId"]))
+    _deny_result_reads(world)
+    response = run(job_event("GET", job["jobId"]))
+    assert response["statusCode"] == 200, response["body"]
+    body = _body(response)
+    assert body["state"] == "cancelled" and body["outputs"] == [] and "outputsNextStart" not in body
+    listed = run(list_event())
+    assert listed["statusCode"] == 200
+
+
+def test_a_failed_batch_job_whose_result_cannot_be_read_is_failed_not_a_500(world):
+    world.asset()
+    job = started(world)
+    world.batch.status["batch-1"] = "FAILED"
+    _deny_result_reads(world)
+    response = run(job_event("GET", job["jobId"]))
+    assert response["statusCode"] == 200, response["body"]
+    assert _body(response)["state"] == "failed" and _body(response)["reason"] == "jobFailed"
+
+
+def test_a_promote_of_a_job_whose_result_cannot_be_read_is_refused_not_a_500(world):
+    """Batch says SUCCEEDED but the result cannot be read: the job reads as failed (jobFailed), so a promote is the
+    409 of a job that cannot be promoted, and nothing is copied."""
+    world.asset()
+    job = started(world)
+    world.finish(job["jobId"])
+    _deny_result_reads(world)
+    response = run(promote_event(job["jobId"]))
+    assert response["statusCode"] == 409, response["body"]
+    assert world.s3.copies == []
+
+
+def test_another_s3_error_on_the_result_still_fails_loudly(world):
+    """Only a missing (404) or unreadable (403) result reads as none; a throttle or a server error is not hidden."""
+    world.asset()
+    job = started(world)
+    run(job_event("DELETE", job["jobId"]))
+    real = world.aux.get_object
+
+    def get_object(**kwargs):
+        if kwargs["Key"].endswith("/result.json"):
+            raise _client_error("SlowDown")
+        return real(**kwargs)
+
+    world.aux.get_object = get_object
+    assert run(job_event("GET", job["jobId"]))["statusCode"] == 500

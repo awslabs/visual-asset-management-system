@@ -36,11 +36,12 @@ const launcherFunctions = (s: SynthResult) =>
                 "handlers.addon.assetDataCatalog.dataCatalogRos2Jobs.lambda_handler"
         );
 
+/** Every statement on the launcher role: its inline policy and, once that is full, CDK's overflow managed policy. */
 const launcherStatements = (s: SynthResult): any[] => {
     const fn = launcherFunctions(s)[0];
     const roleRef = fn.properties.Role["Fn::GetAtt"][0];
-    return s
-        .ofType("AWS::IAM::Policy")
+    return ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]
+        .flatMap((type) => s.ofType(type))
         .filter((p) => (p.properties.Roles || []).some((r: any) => r.Ref === roleRef))
         .flatMap((p) => p.properties.PolicyDocument.Statement);
 };
@@ -143,6 +144,49 @@ describe("conversion on", () => {
                 expect(text(put.Condition)).toContain("bucket-owner-full-control");
             }
         }
+    });
+
+    // Round 4 (deploy smoke). Synth cannot prove a live policy: the handoff lists each of these as a live check.
+    test("D1: TagResource names the job, this job definition (any revision) and this queue", () => {
+        const tag = statements().filter((st) => asArray(st.Action).includes("batch:TagResource"));
+        expect(tag).toHaveLength(1);
+        const resources = asArray(tag[0].Resource).map(text);
+        expect(resources).toHaveLength(4);
+        expect(resources.some((r) => /:job\/\*/.test(r))).toBe(true);
+        expect(resources.filter((r) => r.includes("AssetDataCatalogRos2"))).toHaveLength(2);
+        expect(resources.some((r) => /:\*"/.test(r) && r.includes("AssetDataCatalogRos2"))).toBe(
+            true
+        );
+        expect(resources.some((r) => r.includes("JobQueue"))).toBe(true);
+        expect(text(tag[0].Resource)).not.toContain("AssetDataCatalogExtract");
+        // The same resources SubmitJob is allowed on, plus the job itself.
+        const submit = statements().find((st) => asArray(st.Action).includes("batch:SubmitJob"));
+        for (const resource of asArray(submit.Resource).map(text)) {
+            expect(resources).toContain(resource);
+        }
+    });
+
+    test("D3: no object-tagging permission anywhere (the promote copy replaces tags with none)", () => {
+        const tagging = statements().filter((st) =>
+            asArray(st.Action).some((a: string) =>
+                /^s3:(Get|Put)Object(Version)?Tagging$|^s3:\*$/.test(a)
+            )
+        );
+        expect(tagging).toEqual([]);
+    });
+
+    test("D4: ListBucket on the auxiliary bucket, limited to the ROS 2 job prefix", () => {
+        const list = statements().filter((st) => asArray(st.Action).includes("s3:ListBucket"));
+        const aux = list.filter((st) =>
+            String(text(st.Condition)).includes("pipelines/system-asset-data-catalog/ros2/")
+        );
+        expect(aux).toHaveLength(1);
+        expect(asArray(aux[0].Action)).toEqual(["s3:ListBucket"]);
+        expect(asArray(aux[0].Resource)).toHaveLength(1);
+        expect(text(aux[0].Resource)).not.toContain("/*");
+        expect(aux[0].Condition).toEqual({
+            StringLike: { "s3:prefix": ["pipelines/system-asset-data-catalog/ros2/*"] },
+        });
     });
 
     test("no wildcard trust: the launcher role trusts the Lambda service only", () => {

@@ -121,8 +121,18 @@ export function grantRos2JobFunction(
         );
     }
 
-    // Auxiliary bucket: the job request it writes and the result it reads, under the ROS 2 prefix only.
+    // Auxiliary bucket: the job request it writes and the result it reads, under the ROS 2 prefix only. The list
+    // grant is there so that a result the job never wrote answers 404 (NoSuchKey), not 403: without s3:ListBucket
+    // S3 hides whether a key exists. It is limited to the same prefix by the s3:prefix condition.
     const aux = storage.s3.assetAuxiliaryBucket;
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:ListBucket"],
+            resources: [aux.bucketArn],
+            conditions: { StringLike: { "s3:prefix": [`${ROS2_JOB_AUX_PREFIX}*`] } },
+        })
+    );
     fn.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -132,7 +142,10 @@ export function grantRos2JobFunction(
     );
 
     // Batch: submit to the ROS 2 job definition (any revision) and the queue; describe (no resource type); tag a
-    // job at submit and terminate one, both only for this deployment's catalog jobs.
+    // job at submit and terminate one, both only for this deployment's catalog jobs. A SubmitJob that carries tags
+    // is also authorised for batch:TagResource on the job definition and the queue it names (as
+    // pipelineJobTags.ts batchJobTaggingStatement does with wildcards), so the tag grant names this job
+    // definition (any revision) and this queue, not only job/*.
     fn.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -152,7 +165,12 @@ export function grantRos2JobFunction(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: ["batch:TagResource"],
-            resources: [jobArn],
+            resources: [
+                jobArn,
+                jobDefinitionArn,
+                `${jobDefinitionArn}:*`,
+                props.ros2Job.jobQueue.jobQueueArn,
+            ],
             conditions: { StringEquals: tagConditions("aws:RequestTag/") },
         })
     );
@@ -179,7 +197,7 @@ export function grantRos2JobFunction(
                 "The ROS 2 job launcher: batch:DescribeJobs has no resource type; a job id is generated at submit, so " +
                 "TagResource and TerminateJob name job/* limited to this deployment's catalog jobs by their " +
                 "vams:pipeline and vams:stackname tags; SubmitJob names the ROS 2 job definition with any revision; " +
-                "the auxiliary-bucket grant is limited to the ROS 2 job prefix; and the asset-bucket write names each " +
+                "the auxiliary-bucket grants (objects, and ListBucket by s3:prefix) are limited to the ROS 2 job prefix; and the asset-bucket write names each " +
                 "registration's base prefix because a promoted file lands in a folder the user names, which the " +
                 "handler confines to the asset's own folder outside catalog/ (no delete is granted).",
             appliesTo: [
