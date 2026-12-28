@@ -8,9 +8,27 @@ value that becomes an argument of upstream's launch_finetune.py or open_loop_eva
 and the arguments are passed as a list, never through a shell. The launch lambda applies the same refusals
 (embodiment tag, modality configuration, LoRA, GPU count) before an AWS Batch job is queued; this module is the
 check at the point of use, because the asset's gr00t_config.json is read only here.
+
+The values that reach an argument, and where each is held to the contract:
+
+- ``embodimentTag``: one of n1_7_profile's tags (resolve_embodiment_tag), passed as its value.
+- ``modalityConfig``: one of n1_7_profile's built-in configurations, passed as the clone's file path.
+- The whole-number, decimal and true/false fields (INT_FIELDS, FLOAT_FIELDS, BOOL_FIELDS): parsed and bounded,
+  passed as the parsed number or as a fixed flag.
+- ``evalModalityKeys``: parse_eval_modality_keys (each key EVAL_MODALITY_KEY, at most MAX_EVAL_MODALITY_KEYS, no
+  repeat), then check_eval_modality_keys (each an action key of the dataset's meta/modality.json).
+- ``baseModelPath``: __main__.validate_base_model_path (allowlisted owner, plain segments), then
+  check_n1_7_base_model for a fine-tune (a GR00T N1.7 model).
+- ``datasetPath`` and ``checkpointFolder``: confined to the asset by __main__ (resolve_asset_relative_path,
+  validate_checkpoint_folder); the arguments are the resolved local paths.
+- The checkpoint's embodiment tag an evaluation falls back to: evaluation.resolve_eval_embodiment_tag, one of
+  n1_7_profile's tags.
+
+A refusal names the field, not the value it was given.
 """
 
 import json
+import re
 from pathlib import Path
 
 import n1_7_profile
@@ -22,6 +40,15 @@ BACKBONE_REPO = "nvidia/Cosmos-Reason2-2B"
 GPUS_PER_JOB = 1
 # Where the image's Isaac-GR00T clone is (the Dockerfile's /workspace).
 GROOT_REPO_DIR = "/workspace"
+# The model_type of a GR00T N1.7 model's config.json (nvidia/GR00T-N1.7-3B and every fine-tune of it).
+N1_7_MODEL_TYPE = "Gr00tN1d7"
+# evalModalityKeys: the action keys open_loop_eval.py's --modality-keys takes, as meta/modality.json names them.
+EVAL_MODALITY_KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.]{0,63}")
+MAX_EVAL_MODALITY_KEYS = 16
+# The name part of a Hugging Face repository that names a GR00T release (GR00T-N1.5-3B, GR00T-N1-2B, GR00T-N1.7-3B),
+# with the release number, read so a repository of another release is refused before it is downloaded.
+_GR00T_RELEASE_NAME = re.compile(r"gr00t[-_]?n(\d+(?:[._d]\d+)?)", re.IGNORECASE)
+_N1_7_RELEASE = "1.7"
 
 DEFAULTS = {
     "datasetPath": "dataset",
@@ -109,7 +136,7 @@ def _parse_int(name, value):
     low, high = INT_FIELDS[name]
     text = str(value).strip()
     if isinstance(value, bool) or not text.lstrip("-").isdigit():
-        raise ConfigurationError(f"{name} '{value}' is not a whole number.")
+        raise ConfigurationError(f"{name} is not a whole number.")
     number = int(text)
     if not low <= number <= high:
         raise ConfigurationError(f"{name} {number} is outside {low} to {high}.")
@@ -121,9 +148,9 @@ def _parse_float(name, value):
     try:
         number = float(str(value).strip())
     except ValueError:
-        raise ConfigurationError(f"{name} '{value}' is not a number.") from None
+        raise ConfigurationError(f"{name} is not a number.") from None
     if number != number or not low <= number <= high:  # NaN compares unequal to itself
-        raise ConfigurationError(f"{name} {value} is outside {low} to {high}.")
+        raise ConfigurationError(f"{name} {number} is outside {low} to {high}.")
     return number
 
 
@@ -135,7 +162,91 @@ def _parse_bool(name, value):
         return True
     if text in ("false", "0", "no"):
         return False
-    raise ConfigurationError(f"{name} '{value}' is not true or false.")
+    raise ConfigurationError(f"{name} is not true or false.")
+
+
+def parse_eval_modality_keys(value):
+    """``evalModalityKeys`` as a list of action keys, or None when the run names none.
+
+    A comma-separated text or a list. Each key matches EVAL_MODALITY_KEY (letters, digits, '_' and '.', starting
+    with a letter, digit or '_', at most 64 characters), at most MAX_EVAL_MODALITY_KEYS keys, none twice; empty
+    items of a comma-separated text are skipped. Validated as the configuration contract requires: each key
+    becomes one argument of open_loop_eval.py."""
+    if _blank(value):
+        return None
+    if isinstance(value, str):
+        items = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        raise ConfigurationError("evalModalityKeys must be a comma-separated text or a list of action keys.")
+    keys = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ConfigurationError("evalModalityKeys must list the action keys as text.")
+        key = item.strip()
+        if not key:
+            continue
+        if not EVAL_MODALITY_KEY.fullmatch(key):
+            raise ConfigurationError(
+                "evalModalityKeys must list action keys made of letters, digits, '_' and '.', each starting with a "
+                "letter, digit or '_' and at most 64 characters long.")
+        if key in keys:
+            raise ConfigurationError("evalModalityKeys names an action key more than once.")
+        keys.append(key)
+    if len(keys) > MAX_EVAL_MODALITY_KEYS:
+        raise ConfigurationError(f"evalModalityKeys names more than {MAX_EVAL_MODALITY_KEYS} action keys.")
+    return keys or None
+
+
+def check_eval_modality_keys(dataset_dir, keys):
+    """Raise unless every key of the normalized ``evalModalityKeys`` is an action key of the dataset's
+    meta/modality.json (its ``action`` object), naming the dataset's own action keys. None passes."""
+    if not keys:
+        return
+    try:
+        modality = json.loads((Path(dataset_dir) / "meta" / "modality.json").read_text(encoding="utf-8"))
+        action = modality.get("action")
+    except (OSError, ValueError, AttributeError):
+        action = None
+    if not isinstance(action, dict):
+        raise ConfigurationError(
+            "evalModalityKeys cannot be checked: the dataset's meta/modality.json has no action object.")
+    unknown = [key for key in keys if key not in action]
+    if unknown:
+        listed = ", ".join(sorted(str(k) for k in action if isinstance(k, str) and EVAL_MODALITY_KEY.fullmatch(k)))
+        raise ConfigurationError(
+            "evalModalityKeys names an action key the dataset's meta/modality.json does not define. Its action "
+            f"keys: {listed or 'none'}.")
+
+
+def check_n1_7_base_model(value):
+    """Raise when a fine-tune's ``baseModelPath`` is not a GR00T N1.7 model, before anything is downloaded.
+
+    A local folder (an absolute path, already confined by __main__.validate_base_model_path) is read: its
+    config.json must name model_type N1_7_MODEL_TYPE. A Hugging Face repository whose name names a GR00T release
+    other than N1.7 (nvidia/GR00T-N1.5-3B, for example) is refused; another repository name cannot be read before
+    the download, and upstream's loader checks it."""
+    text = "" if _blank(value) else str(value).strip()
+    if not text:
+        return
+    if text.startswith("/"):
+        try:
+            model_type = json.loads((Path(text) / "config.json").read_text(encoding="utf-8")).get("model_type")
+        except (OSError, ValueError, AttributeError):
+            raise ConfigurationError(
+                "baseModelPath names a local folder without a readable config.json, so it cannot be checked as a "
+                "GR00T N1.7 model.") from None
+        if model_type != N1_7_MODEL_TYPE:
+            raise ConfigurationError(
+                "baseModelPath names a local model that is not a GR00T N1.7 model (its config.json model_type). "
+                "Fine-tune GR00T N1.7 models with this pipeline, and an N1.5 model with the GR00T N1.5 pipeline.")
+        return
+    match = _GR00T_RELEASE_NAME.match(text.split("/")[-1])
+    if match and match.group(1).replace("_", ".").replace("d", ".") != _N1_7_RELEASE:
+        raise ConfigurationError(
+            "baseModelPath names a GR00T release other than N1.7. Fine-tune nvidia/GR00T-N1.7-3B or a GR00T N1.7 "
+            "fine-tune with this pipeline, and an N1.5 model with the GR00T N1.5 pipeline.")
 
 
 def resolve_modality_config(name, embodiment_tag, required=True):
@@ -154,17 +265,18 @@ def resolve_modality_config(name, embodiment_tag, required=True):
         return None
     relative = n1_7_profile.N1_7_MODALITY_CONFIGS.get(text.lower())
     if relative is None:
-        raise ConfigurationError(f"modalityConfig '{text}' is not one of: {accepted}.")
+        raise ConfigurationError(f"modalityConfig is not one of: {accepted}.")
     if embodiment_tag != n1_7_profile.MODALITY_CONFIG_EMBODIMENT:
         raise ConfigurationError(
-            f"modalityConfig '{text}' describes a new_embodiment robot; leave modalityConfig empty to fine-tune "
-            f"embodimentTag {embodiment_tag}, whose configuration upstream registers.")
+            f"modalityConfig '{text.lower()}' describes a new_embodiment robot; leave modalityConfig empty to "
+            f"fine-tune embodimentTag {embodiment_tag}, whose configuration upstream registers.")
     return f"{GROOT_REPO_DIR}/{relative}"
 
 
 def normalize(config, logger, require_modality=True):
     """The merged configuration held to what GR00T N1.7 accepts, as a new dict; raises ConfigurationError.
-    ``require_modality`` is False for an evaluation, whose robot description comes from the checkpoint."""
+    ``require_modality`` is False for an evaluation, whose robot description comes from the checkpoint; an
+    evaluation loads no base model, so ``baseModelPath`` is checked for a fine-tune only."""
     out = dict(config)
     for name in IGNORED_N1_5_FIELDS:
         if name in out:
@@ -174,13 +286,13 @@ def normalize(config, logger, require_modality=True):
     lora_rank = out.pop("loraRank", None)
     if not _blank(lora_rank) and str(lora_rank).strip() not in ("0", "0.0"):
         raise ConfigurationError(
-            f"loraRank {lora_rank}: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank to 0 or leave it empty, "
+            "loraRank above 0: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank to 0 or leave it empty, "
             "or run the GR00T N1.5 pipeline.")
 
     tag = n1_7_profile.resolve_embodiment_tag(out.get("embodimentTag"))
     if tag is None:
         raise ConfigurationError(
-            f"embodimentTag '{out.get('embodimentTag')}' is not a GR00T N1.7 embodiment tag. Accepted: "
+            "embodimentTag is not a GR00T N1.7 embodiment tag. Accepted: "
             f"{', '.join(n1_7_profile.accepted_embodiment_tags())}.")
     out["embodimentTag"] = tag
     out["modalityConfigPath"] = resolve_modality_config(out.get("modalityConfig"), tag, require_modality)
@@ -202,6 +314,14 @@ def normalize(config, logger, require_modality=True):
             out.pop(name, None)
     if out.get("numGpus", GPUS_PER_JOB) != GPUS_PER_JOB:
         raise ConfigurationError(f"numGpus must be {GPUS_PER_JOB}: each fine-tune job uses {GPUS_PER_JOB} GPU.")
+
+    keys = parse_eval_modality_keys(out.get("evalModalityKeys"))
+    if keys:
+        out["evalModalityKeys"] = keys
+    else:
+        out.pop("evalModalityKeys", None)
+    if require_modality:
+        check_n1_7_base_model(out.get("baseModelPath"))
     return out
 
 

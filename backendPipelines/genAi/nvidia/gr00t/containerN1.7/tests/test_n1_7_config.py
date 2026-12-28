@@ -161,3 +161,128 @@ def test_normalize_logs_through_a_real_logger(caplog):
     with caplog.at_level(logging.INFO):
         n1_7_config.normalize(_base(videoBackend="torchvision_av"), logging.getLogger("t"))
     assert "Ignoring videoBackend" in caplog.text
+
+
+# A value that does not follow the key contract (an option-shaped item, a path, a space inside a key). The tests
+# check the refusal and that the message names the field without repeating the value.
+_UNUSABLE_KEY_VALUES = [
+    "single_arm,--save-plot-path=/tmp/output/x.jpeg",
+    "--model-path",
+    "single arm",
+    "a/b",
+    ".hidden",
+    "k" * 65,
+    ["single_arm", "-x"],
+    ["single_arm", 3],
+    {"single_arm": True},
+]
+
+
+@pytest.mark.unit
+class TestEvalModalityKeys:
+    @pytest.mark.parametrize("value", _UNUSABLE_KEY_VALUES)
+    def test_a_value_outside_the_key_contract_is_refused_naming_the_field(self, value):
+        with pytest.raises(n1_7_config.ConfigurationError) as raised:
+            n1_7_config.normalize(_base(evalModalityKeys=value), _Log(), require_modality=False)
+        message = str(raised.value)
+        assert message.startswith("evalModalityKeys")
+        assert "save-plot-path" not in message and "/tmp" not in message
+
+    def test_more_than_sixteen_keys_are_refused(self):
+        keys = ",".join(f"k{i}" for i in range(n1_7_config.MAX_EVAL_MODALITY_KEYS + 1))
+        with pytest.raises(n1_7_config.ConfigurationError, match="evalModalityKeys names more than 16"):
+            n1_7_config.normalize(_base(evalModalityKeys=keys), _Log(), require_modality=False)
+
+    def test_a_repeated_key_is_refused(self):
+        with pytest.raises(n1_7_config.ConfigurationError, match="more than once"):
+            n1_7_config.normalize(_base(evalModalityKeys="single_arm, single_arm"), _Log(), require_modality=False)
+
+    @pytest.mark.parametrize("value, keys", [
+        ("single_arm, gripper", ["single_arm", "gripper"]),
+        ("single_arm,,gripper,", ["single_arm", "gripper"]),
+        (["eef_9d", "gripper_position"], ["eef_9d", "gripper_position"]),
+        ("arm.left", ["arm.left"]),
+        ("k" * 64, ["k" * 64]),
+    ])
+    def test_usable_keys_normalize_to_a_list(self, value, keys):
+        out = n1_7_config.normalize(_base(evalModalityKeys=value), _Log(), require_modality=False)
+        assert out["evalModalityKeys"] == keys
+
+    @pytest.mark.parametrize("value", ["", "  ", None, ",", []])
+    def test_no_key_drops_the_field(self, value):
+        out = n1_7_config.normalize(_base(evalModalityKeys=value), _Log(), require_modality=False)
+        assert "evalModalityKeys" not in out
+
+    def _modality(self, tmp_path, action):
+        meta = tmp_path / "meta"
+        meta.mkdir()
+        (meta / "modality.json").write_text(json.dumps({"state": {"single_arm": {}}, "action": action}),
+                                            encoding="utf-8")
+        return tmp_path
+
+    def test_keys_the_dataset_defines_pass(self, tmp_path):
+        n1_7_config.check_eval_modality_keys(
+            self._modality(tmp_path, {"single_arm": {}, "gripper": {}}), ["gripper", "single_arm"])
+
+    def test_a_key_the_dataset_does_not_define_is_refused_listing_its_keys(self, tmp_path):
+        with pytest.raises(n1_7_config.ConfigurationError) as raised:
+            n1_7_config.check_eval_modality_keys(self._modality(tmp_path, {"single_arm": {}}), ["wrist"])
+        assert str(raised.value).startswith("evalModalityKeys") and "single_arm" in str(raised.value)
+        assert "wrist" not in str(raised.value)
+
+    def test_a_dataset_without_an_action_object_is_refused(self, tmp_path):
+        with pytest.raises(n1_7_config.ConfigurationError, match="no action object"):
+            n1_7_config.check_eval_modality_keys(self._modality(tmp_path, ["single_arm"]), ["single_arm"])
+
+    def test_no_keys_need_no_dataset_file(self, tmp_path):
+        n1_7_config.check_eval_modality_keys(tmp_path, None)
+
+
+@pytest.mark.unit
+class TestRefusalsNameTheFieldNotTheValue:
+    @pytest.mark.parametrize("field, value", [
+        ("maxSteps", "2000 --save-steps 1"),
+        ("learningRate", "fast --x"),
+        ("tuneLlm", "maybe --x"),
+        ("embodimentTag", "robot --x"),
+        ("modalityConfig", "../x --y"),
+        ("loraRank", "4 --x"),
+    ])
+    def test_the_given_value_is_not_repeated(self, field, value):
+        with pytest.raises(n1_7_config.ConfigurationError) as raised:
+            n1_7_config.normalize(_base(**{field: value}), _Log())
+        assert field in str(raised.value) and "--" not in str(raised.value)
+
+
+@pytest.mark.unit
+class TestN17BaseModel:
+    @pytest.mark.parametrize("value", ["nvidia/GR00T-N1.5-3B", "nvidia/gr00t-n1.5-3b", "nvidia/GR00T-N1-2B",
+                                       "nvidia/GR00T_N1.6-3B", "nvidia/GR00T-N1d5-3B"])
+    def test_another_gr00t_release_is_refused_before_the_download(self, value):
+        with pytest.raises(n1_7_config.ConfigurationError) as raised:
+            n1_7_config.normalize(_base(baseModelPath=value), _Log())
+        assert str(raised.value).startswith("baseModelPath") and "N1.5" in str(raised.value)
+
+    @pytest.mark.parametrize("value", ["nvidia/GR00T-N1.7-3B", "nvidia/gr00t-n1.7-3b", "nvidia/GR00T-N1d7-3B",
+                                       "my-org/so101-cube-policy"])
+    def test_an_n1_7_or_unnamed_repository_passes(self, value):
+        assert n1_7_config.normalize(_base(baseModelPath=value), _Log())["baseModelPath"] == value
+
+    def _local(self, tmp_path, model_type):
+        if model_type is not None:
+            (tmp_path / "config.json").write_text(json.dumps({"model_type": model_type}), encoding="utf-8")
+        return str(tmp_path)
+
+    def test_a_local_n1_7_model_passes(self, tmp_path):
+        path = self._local(tmp_path, "Gr00tN1d7")
+        assert n1_7_config.normalize(_base(baseModelPath=path), _Log())["baseModelPath"] == path
+
+    @pytest.mark.parametrize("model_type", ["gr00t_n1_5", "llama", None])
+    def test_a_local_folder_that_is_not_an_n1_7_model_is_refused(self, tmp_path, model_type):
+        with pytest.raises(n1_7_config.ConfigurationError, match="^baseModelPath"):
+            n1_7_config.normalize(_base(baseModelPath=self._local(tmp_path, model_type)), _Log())
+
+    def test_an_evaluation_does_not_check_the_base_model(self):
+        out = n1_7_config.normalize(_base(baseModelPath="nvidia/GR00T-N1.5-3B", modalityConfig=""), _Log(),
+                                    require_modality=False)
+        assert out["baseModelPath"] == "nvidia/GR00T-N1.5-3B"
