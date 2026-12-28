@@ -75,12 +75,18 @@ UPDATABLE_DATABASE_FIELDS = (
 # seeds an absent pageSize from its max-items default, so the listing's own page size is supplied to it.
 BUCKETS_DEFAULT_PAGE_SIZE = 3000
 # When the caller's Tier 2 filter (and the state filter) leaves a page short, the listing scans on within the
-# same request, each further scan reading a full page of rows. The page keeps every row of each scan the caller
-# may see, so it can hold more rows than its size (fewer than twice as many) and NextToken, the last scanned key,
-# never skips a row. It stops once the page holds its size, at the end of the table, after
-# BUCKETS_FILL_MAX_SCANS scans, or when less than BUCKETS_FILL_MIN_REMAINING_MS of the function's time is left.
+# same request. Each scan reads max(pageSize, BUCKETS_FILL_SCAN_ROWS) rows (DynamoDB's `Limit` counts the rows
+# read before the filter, so a small page size alone would read too few rows to find a selective role's rows).
+# A page holds at most its size: it stops at the row that fills it, and NextToken is that row's table key, so
+# the next page starts right after it. A page that does not fill stops at the end of the table, after
+# BUCKETS_FILL_MAX_SCANS scans, or when less than BUCKETS_FILL_MIN_REMAINING_MS of the function's time is left,
+# and its NextToken is the last scanned key.
 BUCKETS_FILL_MAX_SCANS = 10
+BUCKETS_FILL_SCAN_ROWS = 100
 BUCKETS_FILL_MIN_REMAINING_MS = 10000
+# The S3AssetBucketsStorageTable key schema (partition and sort key, storageBuilder-nestedStack.ts): a NextToken
+# issued from a listed row carries these attributes alone, the shape DynamoDB accepts as ExclusiveStartKey.
+BUCKETS_TABLE_KEY_ATTRIBUTES = ('bucketId', 'bucketName:baseAssetsPrefix')
 
 # The compliance tables a database delete moves rows of (`common.compliance.databaseRetirement`),
 # resolved on first use.
@@ -698,12 +704,12 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
 
     Both tiers apply: the route (Tier 1, in lambda_handler) and, per row, a `bucket` GET check on the
     registration (Tier 2). A row is returned only when the caller may read it, so a role without a
-    `bucket` constraint gets an empty list. The filter applies to each scanned row, so a scan page can
-    yield fewer rows than the page size; the listing then scans on within the request (BUCKETS_FILL_*),
-    each further scan reading a full page of rows, and keeps every row of a scanned page the caller may
-    see (so a page holds fewer than twice the page size), and NextToken continues after the last scanned
-    row. `time_left` is the function's remaining-time clock (milliseconds). Each refused row writes the
-    authorization audit record.
+    `bucket` constraint gets an empty list. The filter applies to each scanned row, so a scan can yield
+    fewer rows than the page size; the listing then scans on within the request (BUCKETS_FILL_*), each
+    scan reading max(pageSize, BUCKETS_FILL_SCAN_ROWS) rows. A page holds at most `pageSize` rows: it
+    stops at the row that fills it and NextToken is that row's table key, so the next page starts right
+    after it; a page that does not fill gives the last scanned key. `time_left` is the function's
+    remaining-time clock (milliseconds). Each refused row writes the authorization audit record.
     """
     try:
         casbin_enforcer = None
@@ -719,10 +725,11 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
             showInactive=str(query_params.get('showInactive', 'false')).strip().lower() == 'true'
         )
         
-        # Build scan parameters
+        # Build scan parameters. Each scan reads at least BUCKETS_FILL_SCAN_ROWS rows, whatever the page size:
+        # `Limit` counts the rows read before the Tier 2 filter.
         scan_params = {
             'TableName': s3_asset_buckets_table,
-            'Limit': request_model.pageSize
+            'Limit': max(request_model.pageSize, BUCKETS_FILL_SCAN_ROWS)
         }
         
         # Add ExclusiveStartKey if startingToken provided
@@ -731,6 +738,10 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
 
         items = []
         response = {}
+        # The table key the next page starts after: the row that filled the page when it filled before the
+        # end of the table, else (below) the last scanned key.
+        filled_after = None
+        page_filled = False
         # The page decides each row (Tier 2 GET) and, for a run-time row, the advisory PUT and DELETE of
         # its `permissions` (each only when Tier 1 allows the route; one probe per page). The row reads'
         # refusals are written as one batched authorization audit when the page is built. The advisory
@@ -747,20 +758,27 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
                 for scan_index in range(BUCKETS_FILL_MAX_SCANS):
                     if scan_index > 0:
                         # A short page scans on while the table, the scan count and the function's time
-                        # last. Each scan reads a full page of rows (`Limit` counts the rows read before the
-                        # Tier 2 filter, so asking for the missing count would read one or two rows with a
-                        # selective role), and the page keeps every row it read that the caller may see, so
-                        # NextToken never skips one: a page holds fewer than twice its size.
-                        if 'LastEvaluatedKey' not in response or len(items) >= request_model.pageSize \
-                                or not _fill_time_left(time_left):
+                        # last.
+                        if 'LastEvaluatedKey' not in response or not _fill_time_left(time_left):
                             break
                         scan_params['ExclusiveStartKey'] = response['LastEvaluatedKey']
                     response = dbClient.scan(**scan_params)
-                    for item in response.get('Items', []):
+                    scanned = response.get('Items', [])
+                    for position, item in enumerate(scanned):
                         bucket_model = _listed_row(item, request_model, casbin_enforcer, claims_and_roles,
                                                    advisory, may_read_database, deployment_account_id)
-                        if bucket_model is not None:
-                            items.append(bucket_model)
+                        if bucket_model is None:
+                            continue
+                        items.append(bucket_model)
+                        if len(items) >= request_model.pageSize:
+                            # The page is full at this row: the rows after it are left for the next page,
+                            # which starts right after this row's key (none when it was the table's last).
+                            page_filled = True
+                            if position < len(scanned) - 1 or 'LastEvaluatedKey' in response:
+                                filled_after = _table_key(item)
+                            break
+                    if page_filled:
+                        break
         finally:
             if advisory is not None:
                 advisory.flush()
@@ -768,8 +786,11 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
         # Build response with nextToken
         result = GetBucketsResponseModel(Items=items)
 
-        # Return the last scanned key as nextToken if the scan did not reach the end (common.pagingToken)
-        if 'LastEvaluatedKey' in response:
+        # NextToken (common.pagingToken): after the row that filled the page, or the last scanned key when the
+        # page did not fill before the scan stopped short of the end of the table.
+        if filled_after is not None:
+            result.NextToken = issue_token(filled_after)
+        elif not page_filled and 'LastEvaluatedKey' in response:
             result.NextToken = issue_token(response['LastEvaluatedKey'])
 
         return result
@@ -780,6 +801,12 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
     except Exception as e:
         logger.exception(f"Error getting buckets: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting buckets.")
+
+
+def _table_key(item):
+    """A scanned row's table key (its BUCKETS_TABLE_KEY_ATTRIBUTES, in the scan's attribute-value form), the
+    ExclusiveStartKey that resumes the scan right after the row."""
+    return {name: item[name] for name in BUCKETS_TABLE_KEY_ATTRIBUTES}
 
 
 def _listed_row(item, request_model, casbin_enforcer, claims_and_roles, advisory, may_read_database,
