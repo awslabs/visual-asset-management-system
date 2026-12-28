@@ -314,7 +314,7 @@ EDH_ADMIN: FrozenSet[str] = frozenset(
     }
 )
 
-# Asset Data Catalog add-on: status, schemas, queries, results and file resolution.
+# Asset Data Catalog add-on: status, schemas, queries, results, file resolution and ROS 2 jobs.
 DATA_CATALOG: FrozenSet[str] = frozenset(
     {
         "get_asset_data_catalog_status",
@@ -327,6 +327,11 @@ DATA_CATALOG: FrozenSet[str] = frozenset(
         "resolve_data_catalog_query_files",
         "reprocess_asset_data_catalog",
         "cancel_data_catalog_query",
+        "list_data_catalog_ros2_jobs",
+        "get_data_catalog_ros2_job",
+        "start_data_catalog_ros2_job",
+        "cancel_data_catalog_ros2_job",
+        "promote_data_catalog_ros2_job",
     }
 )
 

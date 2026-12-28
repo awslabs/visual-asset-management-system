@@ -12,6 +12,14 @@ are not read-only (``BILLED_QUERY``) and stay out of ``autoApprove`` as ``search
 tools under ``config.enable_writes``. The two list-like reads (query results and resolved files) page
 through ``VamsClient.paginate`` by the real list field of each response (``rows`` and ``files``).
 
+The ROS 2 job tools (``*_data_catalog_ros2_job*``) are registered with the add-on but pre-flight their own
+switch, ``FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS``, which the deployment publishes while a ROS 2 compute
+sub-switch is on, so a deployment without the job routes answers the CLI's "not enabled" message before
+any request. The two reads list and read jobs; ``start_data_catalog_ros2_job`` and
+``cancel_data_catalog_ros2_job`` are compute tools and ``promote_data_catalog_ros2_job`` a write tool
+(it copies outputs into the asset as new file versions), all under ``config.enable_writes``. Promotion is
+one bounded batch per call: the tool returns the API's ``nextStart`` for the agent to pass back.
+
 The tool descriptions are written for the agent and held to a budget (Mandatory Rules 11 and 12 of
 ``tools/VamsMCP/CLAUDE.md``); the add-on's guide is
 ``documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/``.
@@ -19,9 +27,14 @@ The tool descriptions are written for the agent and held to a budget (Mandatory 
 
 from typing import Any, Callable, Dict, List, Optional
 
-from vamscli.addon_constants import DATA_CATALOG_ADDON_DISABLED_MESSAGE, FEATURE_ASSET_DATA_CATALOG_ADDON
+from vamscli.addon_constants import (
+    DATA_CATALOG_ADDON_DISABLED_MESSAGE,
+    DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE,
+    FEATURE_ASSET_DATA_CATALOG_ADDON,
+    FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS,
+)
 
-from ..annotations import BILLED_QUERY, COMPUTE, READ
+from ..annotations import BILLED_QUERY, COMPUTE, READ, WRITE
 
 # The switch whose presence in the profile's snapshot registers these tools.
 FEATURE = FEATURE_ASSET_DATA_CATALOG_ADDON
@@ -34,6 +47,8 @@ OUTCOME_CHECKS = (
     ("query_database_data_catalog", "get_data_catalog_query"),
     ("data_catalog_query", "get_data_catalog_query"),
     ("asset_data_catalog", "get_asset_data_catalog_status"),
+    # A ROS 2 job start, cancel or promote: the job read shows its state, outputs and promotions.
+    ("data_catalog_ros2_job", "get_data_catalog_ros2_job"),
 )
 
 
@@ -176,6 +191,28 @@ def register(
 
         return client.paginate(fetch, max_items=max_items, items_key="files", starting_token=starting_token)
 
+    @mcp.tool(title="List an asset's ROS 2 jobs", annotations=READ)
+    @tool_result
+    def list_data_catalog_ros2_jobs(database_id: str, asset_id: str) -> Dict[str, Any]:
+        """Use to list an asset's ROS 2 jobs, newest first. Each job has `jobId`, `kind` (camera, pointCloud,
+        conversion), `state` (submitted, running, succeeded, capped, failed, cancelled), `relativeFileKey` of
+        the bag, `reason` on a failure, `outputCount` and `outputBytes`. `truncated: true` means older jobs were
+        left out. Read one job with get_data_catalog_ros2_job."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
+        return client.api.list_data_catalog_ros2_jobs(database_id, asset_id)
+
+    @mcp.tool(title="Get a ROS 2 job", annotations=READ)
+    @tool_result
+    def get_data_catalog_ros2_job(
+        database_id: str, asset_id: str, job_id: str, outputs_start: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Use to read one ROS 2 job: its `state`, `reason`, `stats` (the job's report), `promotions` and one
+        page of `outputs` (`key` under the job's output folder, `bytes`). When `outputsNextStart` is present,
+        pass it back as `outputs_start` for the next page. Poll it after start_data_catalog_ros2_job until the
+        state is succeeded, capped, failed or cancelled; only a succeeded or capped job can be promoted."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
+        return client.api.get_data_catalog_ros2_job(database_id, asset_id, job_id, outputs_start=outputs_start)
+
     # --- Compute tools (require VAMS_ENABLE_WRITES) -----------------------
 
     if config.enable_writes:
@@ -199,3 +236,65 @@ def register(
             who started a query can cancel it. Read the outcome with get_data_catalog_query."""
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
             return client.api.cancel_data_catalog_query(query_id)
+
+        @mcp.tool(title="Start a ROS 2 job", annotations=COMPUTE)
+        @tool_result
+        def start_data_catalog_ros2_job(
+            database_id: str,
+            asset_id: str,
+            kind: str,
+            relative_file_key: str,
+            version_id: Optional[str] = None,
+            params: Optional[Dict[str, Any]] = None,
+            caps: Optional[Dict[str, int]] = None,
+        ) -> Dict[str, Any]:
+            """Use to start a ROS 2 job on one bag (.mcap, .db3, .db3.zstd) of an asset: `kind` camera (images
+            from camera topics), pointCloud (LAS from PointCloud2 topics) or conversion (`params.operation`
+            convert, split or merge, to MCAP). It runs billed batch compute, so it is not auto-approved, and
+            writes only under the asset's `catalog/ros2/<jobId>/` folder. `params` holds the kind's options
+            (`topics`; for a split `startNs`, `endNs`, `segmentSeconds`; for a merge `mergeWith`); `caps` may
+            only lower the deployment's caps. Returns the job (`jobId`, `state` submitted): poll
+            get_data_catalog_ros2_job. Errors: ROS2_KIND_NOT_ENABLED means the deployment does not run that
+            kind; ROS2_ACTIVE_JOB_LIMIT means wait for one of the asset's jobs to end."""
+            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
+            body: Dict[str, Any] = {"kind": kind, "relativeFileKey": relative_file_key}
+            if version_id is not None:
+                body["versionId"] = version_id
+            if params is not None:
+                body["params"] = params
+            if caps is not None:
+                body["caps"] = caps
+            return client.api.start_data_catalog_ros2_job(database_id, asset_id, body)
+
+        @mcp.tool(title="Cancel a ROS 2 job", annotations=COMPUTE)
+        @tool_result
+        def cancel_data_catalog_ros2_job(database_id: str, asset_id: str, job_id: str) -> Dict[str, Any]:
+            """Use to cancel a submitted or running ROS 2 job and stop its compute. A job that has ended
+            answers a refusal. Outputs the job already wrote stay in its folder until the job record
+            expires. Read the outcome with get_data_catalog_ros2_job."""
+            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
+            return client.api.cancel_data_catalog_ros2_job(database_id, asset_id, job_id)
+
+        @mcp.tool(title="Promote a ROS 2 job's outputs", annotations=WRITE)
+        @tool_result
+        def promote_data_catalog_ros2_job(
+            database_id: str,
+            asset_id: str,
+            job_id: str,
+            destination_folder: Optional[str] = None,
+            keys: Optional[List[str]] = None,
+            start: Optional[int] = None,
+        ) -> Dict[str, Any]:
+            """Use to copy a succeeded or capped ROS 2 job's outputs into a folder of the asset as new file
+            versions, so versioning, quarantine and distribution apply. `destination_folder` defaults to a
+            folder beside the bag and may not be under `catalog/`; `keys` limits it to some outputs. One call
+            copies one batch: when the answer has `nextStart`, call again with it as `start` and the same
+            folder. It never overwrites: a first call into a folder that holds files is refused. Returns
+            `copied` and `skipped` (each with a `reason`)."""
+            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
+            body: Dict[str, Any] = {}
+            if destination_folder is not None:
+                body["destinationFolder"] = destination_folder
+            if keys is not None:
+                body["keys"] = keys
+            return client.api.promote_data_catalog_ros2_job(database_id, asset_id, job_id, body, start=start)

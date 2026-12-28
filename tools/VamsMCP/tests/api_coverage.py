@@ -240,6 +240,11 @@ TOOLS = {
     "cancel_data_catalog_query": ("cancel_data_catalog_query",),
     "get_data_catalog_query_results": ("get_data_catalog_query_results",),
     "resolve_data_catalog_query_files": ("resolve_data_catalog_query_files",),
+    "list_data_catalog_ros2_jobs": ("list_data_catalog_ros2_jobs",),
+    "get_data_catalog_ros2_job": ("get_data_catalog_ros2_job",),
+    "start_data_catalog_ros2_job": ("start_data_catalog_ros2_job",),
+    "cancel_data_catalog_ros2_job": ("cancel_data_catalog_ros2_job",),
+    "promote_data_catalog_ros2_job": ("promote_data_catalog_ros2_job",),
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"
@@ -299,12 +304,6 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
-    # --- Asset Data Catalog ROS 2 jobs (#3195): the MCP tools follow in their own change ---
-    "start_data_catalog_ros2_job": "start a ROS 2 job on an asset's bag",
-    "list_data_catalog_ros2_jobs": "list an asset's ROS 2 jobs",
-    "get_data_catalog_ros2_job": "read a ROS 2 job and its report",
-    "cancel_data_catalog_ros2_job": "cancel a ROS 2 job",
-    "promote_data_catalog_ros2_job": "copy a ROS 2 job's outputs into the asset",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",
     "delete_file_metadata_v2": "delete a file's metadata or attribute keys",

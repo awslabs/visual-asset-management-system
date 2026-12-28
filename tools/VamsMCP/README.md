@@ -195,7 +195,7 @@ most 100 tools per connection.
 | `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
 | `edh`          | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
 | `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
-| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results and file resolution                                                              |
+| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results, file resolution and ROS 2 jobs                                                  |
 | `custom`       | The tools a fork adds in `custom_tools.py`                                                                                                    |
 | `all`          | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
 
@@ -1454,7 +1454,7 @@ status, or a build whose stack cannot be found, is refused (409).
 ### Asset Data Catalog
 
 The Asset Data Catalog add-on's tools read the catalog of an asset or a database, run queries on its tables,
-page the results and resolve the files a query matched. The add-on's guide is in
+page the results, resolve the files a query matched and run ROS 2 jobs on an asset's bags. The add-on's guide is in
 `documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/`, and the tools are in
 `vams_mcp/addon_tools/data_catalog.py`. They form the `data-catalog` tool set.
 
@@ -1470,6 +1470,10 @@ until the server restarts. `get_data_catalog_query_results` and `resolve_data_ca
 and returns `NextToken`, which the agent passes back as `starting_token`. The results tool also returns
 `columns`, `warnings` and `resultTruncated` (the query's own row limit cut the result).
 
+`list_data_catalog_ros2_jobs` and `get_data_catalog_ros2_job` read an asset's ROS 2 jobs. They and the three
+ROS 2 write tools answer `ROS 2 jobs are not enabled for this deployment ...` before any request unless the
+deployment publishes `ASSET_DATA_CATALOG_ROS2_JOBS` (a ROS 2 compute sub-switch is on).
+
 The reads that are safe to add to the sample's `autoApprove`:
 
 ```json
@@ -1479,7 +1483,9 @@ The reads that are safe to add to the sample's `autoApprove`:
     "get_database_data_catalog_schema",
     "get_data_catalog_query",
     "get_data_catalog_query_results",
-    "resolve_data_catalog_query_files"
+    "resolve_data_catalog_query_files",
+    "list_data_catalog_ros2_jobs",
+    "get_data_catalog_ros2_job"
 ]
 ```
 
@@ -1491,6 +1497,10 @@ above and both carry `readOnlyHint: false`.
 
 `reprocess_asset_data_catalog` (starts a catalog pipeline run) and `cancel_data_catalog_query`. Both are compute
 tools and stay out of `autoApprove`.
+
+`start_data_catalog_ros2_job` (starts billed batch compute) and `cancel_data_catalog_ros2_job` are compute tools;
+`promote_data_catalog_ros2_job` is a write tool that copies a job's outputs into the asset as new file versions,
+one bounded batch a call (pass the answer's `nextStart` back as `start`). All three stay out of `autoApprove`.
 
 ## Adding tools in a fork
 
