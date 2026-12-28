@@ -75,3 +75,38 @@ class TestBucketSyncUploadCount:
         _handle(m, "a1/model.glb")
         events.assert_not_called()
         assert m.sns_client.publish.called
+
+
+@pytest.mark.unit
+class TestBucketSyncRevivesArchivedRows:
+    """Every created object (any write path) queues the clearing of an archive flag on its usage row."""
+
+    def _revive(self, monkeypatch, m):
+        revive = MagicMock(return_value=True)
+        monkeypatch.setattr(m, "revive_file_row", revive)
+        return revive
+
+    @pytest.mark.parametrize("metadata", [{}, {"vams-changesource": "upload"}, {"vams-changesource": "copy"}])
+    def test_a_created_file_queues_a_revive_whoever_wrote_it(self, monkeypatch, _restore_module_attrs, metadata):  # noqa: F811
+        m, _events = _wired(monkeypatch, metadata)
+        revive = self._revive(monkeypatch, m)
+        _handle(m, "a1/dir/model.glb")
+        revive.assert_called_once()
+        args = revive.call_args.args
+        assert args[0] == "db1" and args[1] == "a1" and args[2].endswith("model.glb")
+
+    def test_a_folder_marker_and_an_archived_partition_queue_nothing(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m, _events = _wired(monkeypatch, {})
+        revive = self._revive(monkeypatch, m)
+        _handle(m, "a1/sub/")
+        revive.assert_not_called()
+        m2, _ = _wired(monkeypatch, {}, database_id="db1#deleted")
+        revive2 = self._revive(monkeypatch, m2)
+        _handle(m2, "a1/model.glb")
+        revive2.assert_not_called()
+
+    def test_a_failing_revive_never_fails_the_sync(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m, _events = _wired(monkeypatch, {})
+        self._revive(monkeypatch, m).side_effect = RuntimeError("queue down")
+        _handle(m, "a1/model.glb")
+        assert m.sns_client.publish.called
