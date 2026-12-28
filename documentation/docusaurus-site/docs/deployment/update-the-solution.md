@@ -1519,6 +1519,14 @@ Review the items below before you deploy; the [revision history](../additional/r
 -   **Isaac Lab, NVIDIA Cosmos and GR00T image builds.** These builds reach `snapshot.ubuntu.com`; see [v2.7.1 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com](#v271-and-later-isaac-lab-nvidia-cosmos-and-gr00t-image-builds-reach-snapshotubuntucom).
 -   **PlayCanvas Gaussian Splat Viewer.** A splat whose data is +Y up, which v2.7.0 showed upright in this viewer, opens upside down; Flip X with Flip Y shows it as v2.7.0 did.
 
+### v2.7.1 to v2.7.2
+
+v2.7.2 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update).
+
+Review the items below before you deploy; the [revision history](../additional/revisions.md#272) lists every behavior change of the release.
+
+-   **vamscli BOM assembly exit code.** `vamscli industry engineering bom bomassemble` leaves out a part whose GLB cannot be combined, warns, and exits with code 0 for the partial assembly; with `--asset-create-name` it creates the asset from it. It exits with code 1 only when no root node can be assembled. Update a script that treated a non-zero exit as a failed part: with `--json-output`, read the `skipped_parts` list instead.
+
 ## Breaking changes checklist
 
 Use this checklist to determine if additional actions are needed after updating.

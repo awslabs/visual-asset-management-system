@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Scripts that run `vamscli industry engineering bom bomassemble`: a part whose GLB cannot be combined is left out with a warning, and a partial assembly exits with code 0 instead of 1. With `--json-output` the result lists each left-out part under `skipped_parts`, and `--asset-create-name` creates the asset from the partial assembly. The command exits with code 1 only when no root node can be assembled. A script that relied on the non-zero exit reads `skipped_parts` instead. (#2915)
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
