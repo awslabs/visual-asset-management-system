@@ -385,6 +385,34 @@ describe("TransferEngine permissions", () => {
     });
 });
 
+describe("TransferEngine session without files", () => {
+    it("fails once and stays failed, without completing the session or looping", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        store.put({
+            id: "empty-1",
+            userId: "user-1",
+            sessionId: "s-empty",
+            databaseId: "db1",
+            assetId: "a1",
+            completionMode: "autoMove",
+            state: "needsFiles",
+            createdAt: Date.now(),
+            files: [],
+            canResume: true,
+            canAbort: true,
+        } as any);
+        await (engine as any).run("empty-1");
+        await (engine as any).run("empty-1");
+        const item = store.get("empty-1")!;
+        expect(item.state).toBe("failed");
+        expect(item.canResume).toBe(false);
+        expect(item.canAbort).toBe(true);
+        expect(item.message).toMatch(/no files/);
+        expect(server.calls).not.toContain("completeSession");
+    });
+});
+
 describe("TransferEngine stored entries", () => {
     async function storedEngine(server = fakeServer()) {
         const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });

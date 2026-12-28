@@ -653,6 +653,14 @@ export class TransferEngine {
         const item = this.deps.store.get(id);
         if (!item || !item.sessionId) return;
         if (this.controllers.has(id) && !this.controllers.get(id)!.signal.aborted) return;
+        if (!item.files.length) {
+            // A session that holds no files has nothing to send or to complete: the server would refuse
+            // it, and trying again would loop. It can only be cancelled.
+            item.message = "This upload session has no files. Cancel it to remove it.";
+            item.canResume = false;
+            this.setState(item, "failed");
+            return;
+        }
         const missing = this.filesMissingSource(item);
         if (missing.length) {
             item.message = `${missing.length} of ${item.files.length} files need to be chosen again.`;
