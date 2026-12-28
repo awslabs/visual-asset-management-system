@@ -12155,7 +12155,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/DataCatalogQueryStartResponse"
                 "400":
-                    description: "A path identifier is malformed, the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), or the scope is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`)."
+                    description: "A path identifier is malformed, the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), or the scope is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`; for a summary across assets above one statement the body also carries `maxAssetsPerSummary` and `assetsInScope`, and the message says how to narrow the query)."
                     content:
                         application/json:
                             schema:
@@ -17051,6 +17051,12 @@ components:
                     maxItems: 517
                     items:
                         $ref: "#/components/schemas/DataCatalogColumn"
+                assetCount:
+                    type: integer
+                    description: "Logical tables only (every entry after `file_index`): how many readable catalogued assets hold a table of this name. Never an asset id."
+                assetCountTruncated:
+                    type: boolean
+                    description: "Present and `true` when the time budget or the per-query asset cap made `assetCount` a lower bound. Absent otherwise."
         DataCatalogDatabaseSchemaResponse:
             type: object
             properties:
@@ -17066,6 +17072,9 @@ components:
                 catalogedAssetCountTruncated:
                     type: boolean
                     description: "Present and `true` only when more readable assets exist than the per-query asset cap (the count is then the cap) or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Exactly the cap is not flagged. Absent otherwise."
+                logicalTablesTruncated:
+                    type: boolean
+                    description: "Present and `true` when table discovery stopped early (the time budget, the per-query asset cap, or more than 64 table names), so a logical table held only by assets not read can be missing. Absent otherwise."
         DataCatalogQueryRequest:
             type: object
             description: "A query in the Data Catalog DSL: a JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."
@@ -17135,7 +17144,7 @@ components:
                     description: "A database query over a logical table only: the number of assets the caller may read that hold a table of that name (the query reads `assetsIncluded` of them). Assets the caller may not read are never counted."
                 assetsExcluded:
                     type: object
-                    description: "A database query over a logical table only: readable assets left out, counted by reason (`schemaMismatch`, `noSuchTable`, `unsupportedSource`, `outOfTimeRange`, `truncated`). Counts only, never asset ids."
+                    description: "A database query over a logical table only: readable assets left out, counted by reason (`schemaMismatch`, `tableNotRegistered` (the asset's table is recorded but no longer registered in AWS Glue), `unsupportedSource`, `outOfTimeRange`, `truncated`). An asset that never held the table is not counted. Older deployments could send `noSuchTable` for it; clients do not show that reason as left out. Counts only, never asset ids."
                     additionalProperties:
                         type: integer
             required:

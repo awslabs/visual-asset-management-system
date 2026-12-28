@@ -75,7 +75,10 @@ ALLOWED_FUNCTIONS = ("count", "sum", "min", "max", "avg", "approx_distinct", "co
 ALLOWED_KEYWORDS = frozenset((
     "SELECT", "DISTINCT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "BETWEEN", "LIKE", "ESCAPE",
     "GROUP", "BY", "ORDER", "ASC", "DESC", "NULLS", "FIRST", "LAST", "LIMIT", "AS", "TRUE", "CAST", "TRY_CAST",
-    "JSON", "BIGINT", "DOUBLE", "UNION", "ALL"))
+    "JSON", "BIGINT", "DOUBLE", "UNION", "ALL",
+    # The SQL type names of a union branch's casts (``_sql_type``): Hive type names become Athena DML ones.
+    "TINYINT", "SMALLINT", "INTEGER", "REAL", "DECIMAL", "VARCHAR", "BOOLEAN", "VARBINARY", "DATE", "TIMESTAMP",
+    "ARRAY", "MAP", "ROW"))
 _ALLOWED_WORDS = ALLOWED_KEYWORDS | frozenset(ALLOWED_FUNCTIONS)
 
 _INTEGER_RANGES = {
@@ -100,6 +103,17 @@ class DataCatalogQueryInvalid(DataCatalogQueryBodyError):
 
 class DataCatalogScopeTooLarge(Exception):
     """The statement or the key set is above the compiler's limits (400 ``DATA_CATALOG_SCOPE_TOO_LARGE``)."""
+
+
+class DataCatalogUnionAggregateTooLarge(DataCatalogScopeTooLarge):
+    """A summary (``aggregate``) across assets that does not fit one statement: its groups would come back once per
+    statement and cannot be combined into one answer here, so it is refused with the limit and the number of readable
+    assets in the query's range (counts only), for a message that tells the caller how to narrow it."""
+
+    def __init__(self, max_assets: int, assets_in_scope: int):
+        super().__init__("a summary across assets is above the one-statement limit")
+        self.max_assets = max_assets
+        self.assets_in_scope = assets_in_scope
 
 
 class DataCatalogCompilerError(Exception):
@@ -131,6 +145,8 @@ class UnionBranch:
     asset_id: str
     glue_table: str
     present: FrozenSet[str]
+    # The present columns whose own type differs from the union's (a narrower integer or float): cast in the branch.
+    widened: FrozenSet[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -551,8 +567,41 @@ def _hex_expression(text: str) -> str:
     return f"from_utf8(from_hex('{_hex_text(text)}'))"
 
 
+_SQL_SCALARS = {"tinyint": "TINYINT", "smallint": "SMALLINT", "int": "INTEGER", "bigint": "BIGINT",
+                "float": "REAL", "double": "DOUBLE", "string": "VARCHAR", "boolean": "BOOLEAN", "binary": "VARBINARY",
+                "date": "DATE", "timestamp": "TIMESTAMP"}
+
+
+def _sql_type(hive: HiveType) -> str:
+    """The Athena (Trino) SQL type of a Hive type, for a CAST in a union branch. Built from the parsed type only."""
+    if hive.kind in _SQL_SCALARS:
+        return _SQL_SCALARS[hive.kind]
+    if hive.kind == "decimal":
+        return f"DECIMAL({hive.params[0]}, {hive.params[1]})"
+    if hive.kind == "array":
+        return f"ARRAY({_sql_type(hive.children[0])})"
+    if hive.kind == "map":
+        return f"MAP({_sql_type(hive.children[0])}, {_sql_type(hive.children[1])})"
+    if hive.kind == "struct":
+        return "ROW(" + ", ".join(f"{_q(name)} {_sql_type(child)}"
+                                  for name, child in zip(hive.field_names, hive.children)) + ")"
+    raise DataCatalogCompilerError("a column type has no SQL type")
+
+
+def _union_column_text(table: ResolvedTable, branch: UnionBranch, name: str) -> str:
+    """A typed column of a branch: the column, the column cast to the union type when its own type is narrower, or
+    a NULL of the union type when the branch lacks it, so every branch of a statement has the same types (a branch
+    of bare NULLs would leave Athena an unknown type)."""
+    sql_type = _sql_type(table.columns[name].hive)
+    if name not in branch.present:
+        return f"CAST(NULL AS {sql_type}) AS {_q(name)}"
+    if name in branch.widened:
+        return f"CAST({_q(name)} AS {sql_type}) AS {_q(name)}"
+    return _q(name)
+
+
 def _union_branch_text(table: ResolvedTable, branch: UnionBranch) -> str:
-    pieces = [_q(name) if name in branch.present else f"NULL AS {_q(name)}" for name in table.union_columns]
+    pieces = [_union_column_text(table, branch, name) for name in table.union_columns]
     pieces.append(f"{_hex_expression(table.union_database_id)} AS {_q(UNION_DATABASE_COLUMN)}")
     pieces.append(f"{_hex_expression(branch.asset_id)} AS {_q(UNION_ASSET_COLUMN)}")
     return f"SELECT {', '.join(pieces)} FROM {_q(table.glue_database)}.{_q(branch.glue_table)}"
@@ -917,7 +966,7 @@ def _check_union(table: ResolvedTable, scope: CompileScope) -> None:
             raise DataCatalogCompilerError("a union branch is outside the scope")
         if branch.glue_table != f"a_{branch.asset_key}_{table.logical_name}":
             raise DataCatalogCompilerError("a union branch names another Glue table than the asset's")
-        if not branch.present <= set(table.union_columns):
+        if not branch.present <= set(table.union_columns) or not branch.widened <= branch.present:
             raise DataCatalogCompilerError("a union branch holds a column the union does not")
         seen.add(branch.asset_key)
     if not set(table.union_columns) <= {path for path in table.columns if "." not in path}:
@@ -1437,7 +1486,15 @@ class _Expected:
                 tokens += [_word("UNION"), _word("ALL")]
             tokens.append(_word("SELECT"))
             for name in table.union_columns:
-                tokens += [_ident(name)] if name in branch.present else [_word("NULL"), _word("AS"), _ident(name)]
+                type_tokens = _type_tokens(table.columns[name].hive)
+                if name not in branch.present:
+                    tokens += [_word("CAST"), _OPEN, _word("NULL"), _word("AS"), *type_tokens, _CLOSE,
+                               _word("AS"), _ident(name)]
+                elif name in branch.widened:
+                    tokens += [_word("CAST"), _OPEN, _ident(name), _word("AS"), *type_tokens, _CLOSE,
+                               _word("AS"), _ident(name)]
+                else:
+                    tokens.append(_ident(name))
                 tokens.append(_COMMA)
             for value, name in ((table.union_database_id, UNION_DATABASE_COLUMN), (branch.asset_id, UNION_ASSET_COLUMN)):
                 tokens += [_word("from_utf8"), _OPEN, _word("from_hex"), _OPEN, _string(value.encode("utf-8").hex()),
@@ -1471,6 +1528,29 @@ class _Expected:
         out += self._order()
         out += [_word("LIMIT"), _number(request.limit)]
         return tuple(out)
+
+
+_TYPE_WORDS = {"tinyint": "TINYINT", "smallint": "SMALLINT", "int": "INTEGER", "bigint": "BIGINT",
+               "float": "REAL", "double": "DOUBLE", "string": "VARCHAR", "boolean": "BOOLEAN", "binary": "VARBINARY",
+               "date": "DATE", "timestamp": "TIMESTAMP"}
+
+
+def _type_tokens(hive: HiveType) -> List[SqlToken]:
+    """The tokens of a cast type, written from the parsed type apart from ``_sql_type``."""
+    if hive.kind in _TYPE_WORDS:
+        return [_word(_TYPE_WORDS[hive.kind])]
+    if hive.kind == "decimal":
+        return [_word("DECIMAL"), _OPEN, _number(hive.params[0]), _COMMA, _number(hive.params[1]), _CLOSE]
+    if hive.kind == "array":
+        return [_word("ARRAY"), _OPEN, *_type_tokens(hive.children[0]), _CLOSE]
+    if hive.kind == "map":
+        return [_word("MAP"), _OPEN, *_type_tokens(hive.children[0]), _COMMA, *_type_tokens(hive.children[1]), _CLOSE]
+    tokens: List[SqlToken] = [_word("ROW"), _OPEN]
+    for index, (name, child) in enumerate(zip(hive.field_names, hive.children)):
+        if index:
+            tokens.append(_COMMA)
+        tokens += [_ident(name), *_type_tokens(child)]
+    return [*tokens, _CLOSE]
 
 
 def expected_chunk_tokens(request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope,
