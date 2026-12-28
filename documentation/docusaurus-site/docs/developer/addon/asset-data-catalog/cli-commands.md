@@ -42,6 +42,8 @@ vamscli data-catalog status -d my-db -a my-asset
 
 Show the tables and columns a query can use. With `-a` the command shows one asset's schema. Without it, it shows the combined schema of the database's cataloged assets.
 
+Without `-a`, the output also lists the database's logical tables, the tables a query across assets can name, each with the number of readable assets that hold it (`held by 42 assets`; `at least` when the count was cut by time). A note follows when more tables may exist.
+
 | Option                | Description            |
 | --------------------- | ---------------------- |
 | `-d`, `--database-id` | Database ID (required) |
@@ -92,7 +94,7 @@ vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x -
 vamscli data-catalog query start -d my-db --json-input ./query.json --json-output
 ```
 
-Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason, and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`.
+Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`.
 
 ```bash
 vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait

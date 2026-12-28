@@ -264,12 +264,23 @@ def _format_schema(body: Dict[str, Any]) -> str:
         header = table.get("table", "")
         if table.get("source"):
             header += f" ({table['source']})"
+        count = table.get("assetCount")
+        if isinstance(count, int) and not isinstance(count, bool):
+            # A logical table of the database schema: the readable assets that hold it (a query across assets).
+            at_least = "at least " if table.get("assetCountTruncated") else ""
+            header += f" (held by {at_least}{count} asset{'' if count == 1 else 's'})"
         rows = [[column.get("name", ""), column.get("type", "")] for column in table.get("columns") or []]
         blocks.append(f"{header}\n{_table_text(['column', 'type'], rows)}")
     if body.get("catalogedAssetCount") is not None:
         at_least = "at least " if body.get("catalogedAssetCountTruncated") else ""
         blocks.append(f"Cataloged assets: {at_least}{body['catalogedAssetCount']}")
+    if body.get("logicalTablesTruncated"):
+        blocks.append("More tables may exist: not every readable asset could be read in time.")
     return "\n\n".join(blocks)
+
+
+# The reason an older API gave readable assets that do not hold the table at all.
+NOT_A_HOLDER_REASON = "noSuchTable"
 
 
 def _assets_line(body: Dict[str, Any]) -> Optional[str]:
@@ -278,14 +289,15 @@ def _assets_line(body: Dict[str, Any]) -> Optional[str]:
     included = body.get("assetsIncluded")
     if not isinstance(included, int) or isinstance(included, bool):
         return None
-    excluded = body.get("assetsExcluded") or {}
-    parts = [f"{count} {reason}" for reason, count in sorted(excluded.items())
-             if isinstance(count, int) and not isinstance(count, bool) and count > 0]
+    # An older API counted readable assets that never held the table as noSuchTable: they were never left out,
+    # so that reason is never shown (and never counted as a holder), in either path.
+    excluded = {reason: count for reason, count in (body.get("assetsExcluded") or {}).items()
+                if reason != NOT_A_HOLDER_REASON and isinstance(count, int) and not isinstance(count, bool)}
+    parts = [f"{count} {reason}" for reason, count in sorted(excluded.items()) if count > 0]
     readable = body.get("assetsReadable")
     if not isinstance(readable, int) or isinstance(readable, bool):
         # An API before assetsReadable: the readable holders are the read ones plus those left out with the table.
-        readable = included + sum(int(count) for reason, count in excluded.items() if reason != "noSuchTable"
-                                  and isinstance(count, int) and not isinstance(count, bool))
+        readable = included + sum(int(count) for count in excluded.values())
     line = f"Assets: {included} of {readable} read"
     return line + (f" (left out: {', '.join(parts)})" if parts else "")
 
