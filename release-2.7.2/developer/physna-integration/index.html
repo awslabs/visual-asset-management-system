@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!--
+    The Physna Integration page moved to developer/addon/physna-integration. This page keeps the old
+    published URL working on every deploy path (site root and release-X.Y.Z folders), with its query and
+    #anchor. The target is the current path with its leading slashes collapsed to one, so a crafted
+    "//host/..." path cannot turn it into a protocol-relative URL that leaves the site; a target that
+    still does not start with exactly one "/" is not followed. shortcut: a static redirect page, as the
+    site has no redirect plugin; switch to @docusaurus/plugin-client-redirects if more published pages
+    move.
+-->
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Physna Integration has moved</title>
+        <meta name="robots" content="noindex" />
+        <script>
+            (function () {
+                var to = location.pathname
+                    .replace(/^[\/\\]+/, "/")
+                    .replace(
+                        /developer\/physna-integration(\/index\.html|\/)?$/,
+                        "developer/addon/physna-integration/"
+                    );
+                if (to !== location.pathname && /^\/[^\/\\]/.test(to))
+                    location.replace(to + location.search + location.hash);
+            })();
+        </script>
+        <meta http-equiv="refresh" content="0; url=../addon/physna-integration/" />
+    </head>
+    <body>
+        <p>This page has moved to <a href="../addon/physna-integration/">Physna Integration</a>.</p>
+    </body>
+</html>
