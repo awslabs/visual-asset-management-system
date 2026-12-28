@@ -105,7 +105,7 @@ class TestArchive:
         assert row["archived"] is True and row["dlCount"] == 7
         af.unarchive_file(DB, ASSET, "/x.txt", CLAIMS)
         row = _get(table, "/x.txt")
-        assert "archived" not in row and {k: row[k] for k in COUNTERS} == COUNTERS
+        assert row["archived"] is False and {k: row[k] for k in COUNTERS} == COUNTERS
 
     def test_a_folder_archive_flags_every_file_row_under_it(self, af, table):
         _put(table, "/sub/other")
@@ -117,6 +117,42 @@ class TestArchive:
         monkeypatch.setattr(life, "metrics_table", lambda: (_ for _ in ()).throw(RuntimeError("down")))
         response = af.archive_file(DB, ASSET, "/x.txt", False, CLAIMS)
         assert response.success is True
+
+
+@pytest.mark.unit
+class TestFolderWideWithTheQueue:
+    """A folder operation does the first rows in the request and queues the rest as a cursor message."""
+
+    def _many(self, table, monkeypatch, count=250):
+        for i in range(count):
+            _put(table, f"/sub/many{i:04d}")
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
+        monkeypatch.setattr(life, "INLINE_ROWS", 100)
+        sent = []
+        monkeypatch.setattr(life, "send_file_op", lambda *args: sent.append(args) or True)
+        return sent
+
+    def test_a_folder_archive_queues_the_rest_of_the_rows(self, af, table, monkeypatch):
+        sent = self._many(table, monkeypatch)
+        af.archive_file(DB, ASSET, "/sub/", True, CLAIMS)
+        assert len(sent) == 1 and sent[0][0] == "archive" and sent[0][3] == "/sub/" and sent[0][5]
+        op, db, asset, prefix, at, cursor = sent[0]
+        life.apply_prefix_page(op, db, asset, prefix, at, cursor)  # what the aggregator does with it
+        assert _get(table, "/sub/many0249")["archived"] is True and _get(table, "/sub/x")["archived"] is True
+        assert "archived" not in _get(table, "/x.txt")
+
+    def test_a_folder_delete_queues_the_rest_of_the_rows(self, af, table, monkeypatch):
+        sent = self._many(table, monkeypatch)
+        af.delete_file(DB, ASSET, "/sub/", True, True, CLAIMS)
+        assert len(sent) == 1 and sent[0][0] == "delete"
+        life.apply_prefix_page(*sent[0][:5], sent[0][5])
+        assert _get(table, "/sub/many0249") is None and _get(table, "/sub/x") is None
+        assert _get(table, "/x.txt") is not None and _totals_unchanged(table)
+
+    def test_a_failed_queue_send_does_not_fail_the_folder_operation(self, af, table, monkeypatch):
+        self._many(table, monkeypatch)
+        monkeypatch.setattr(life, "send_file_op", lambda *args: False)
+        assert af.archive_file(DB, ASSET, "/sub/", True, CLAIMS).success is True
 
 
 @pytest.mark.unit

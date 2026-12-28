@@ -28,6 +28,8 @@ const PRODUCERS = [
     "handlers.assets.streamAsset.lambda_handler",
     "handlers.assets.zipDownloadService.lambda_handler",
     "handlers.assets.assetExportService.lambda_handler",
+    // Hands the rest of a folder-wide archive or delete of file rows to the queue.
+    "handlers.assets.assetFiles.lambda_handler",
 ];
 const AGGREGATOR = "handlers.usageMetrics.usageMetricsAggregator.lambda_handler";
 const SERVICE_HANDLER = "handlers.usageMetrics.usageMetricsService.lambda_handler";
@@ -67,7 +69,9 @@ describe("producers", () => {
     test.each(ALL_TEMPLATES)("%s: no other function can send to the queue", (name) => {
         const s = synthTemplate(name);
         for (const fn of lambdas(s)) {
-            if (PRODUCERS.includes(fn.properties.Handler)) continue;
+            // The aggregator queues the next page of a folder-wide file operation.
+            if (PRODUCERS.includes(fn.properties.Handler) || fn.properties.Handler === AGGREGATOR)
+                continue;
             if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
             expect({
                 handler: fn.properties.Handler,

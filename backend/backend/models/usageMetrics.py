@@ -105,6 +105,70 @@ class UsageMetricMessage(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# File operation messages: the rest of a folder-wide file row update (#3103)
+# ---------------------------------------------------------------------------
+
+FILE_OP_ARCHIVE = "archive"
+FILE_OP_UNARCHIVE = "unarchive"
+FILE_OP_DELETE = "delete"
+FILE_OPS = (FILE_OP_ARCHIVE, FILE_OP_UNARCHIVE, FILE_OP_DELETE)
+MAX_FILE_OP_PREFIX_LENGTH = 1024
+MAX_FILE_OP_CURSOR_LENGTH = 1100
+
+
+class UsageMetricFileOp(BaseModel):
+    """What a file operation on a whole folder still has to do to the file usage rows under that folder:
+    flag them archived, clear the flag, or delete them. `at` is the time of the file operation (rows
+    carry the time of the newest archive or unarchive applied, so a late message never undoes a newer
+    one). `cursor` is the sort key of the last row done; the next page starts after it."""
+    op: str
+    databaseId: str
+    assetId: str
+    prefix: str = Field(..., min_length=2, max_length=MAX_FILE_OP_PREFIX_LENGTH)
+    at: str
+    cursor: Optional[str] = Field(None, max_length=MAX_FILE_OP_CURSOR_LENGTH)
+
+    @validator("op")
+    def _known_op(cls, value):
+        if value not in FILE_OPS:
+            raise ValueError("unknown file operation")
+        return value
+
+    @validator("databaseId", "assetId")
+    def _id_shape(cls, value):
+        if not ID_PATTERN.match(value):
+            raise ValueError("id is not a valid database or asset id")
+        return value
+
+    @validator("prefix")
+    def _prefix_shape(cls, value):
+        if not (value.startswith("/") and value.endswith("/")) or "\x00" in value:
+            raise ValueError("prefix is not a folder path")
+        return value
+
+    @validator("at")
+    def _canonical_at(cls, value):
+        return parse_event_time(value)
+
+    @validator("cursor")
+    def _cursor_shape(cls, value):
+        if value is not None and (not value.startswith("F#") or "\x00" in value):
+            raise ValueError("cursor is not a file row key")
+        return value
+
+
+class UsageMetricFileOpMessage(BaseModel):
+    version: int
+    fileOp: UsageMetricFileOp
+
+    @validator("version")
+    def _known_version(cls, value):
+        if value != MESSAGE_VERSION:
+            raise ValueError("unsupported message version")
+        return value
+
+
+# ---------------------------------------------------------------------------
 # API models (the metrics read routes)
 # ---------------------------------------------------------------------------
 
