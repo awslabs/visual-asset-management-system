@@ -4,7 +4,7 @@
  */
 
 import Synonyms from "../synonyms";
-import { assetDisplayName } from "./copy";
+import { assetDisplayName, refusalMessage } from "./copy";
 
 describe("assetDisplayName", () => {
     it("shows the asset's name when it is known", () => {
@@ -16,5 +16,19 @@ describe("assetDisplayName", () => {
         expect(assetDisplayName({ assetLabel: "", assetId: "x1f3" })).toBe(
             `${Synonyms.asset} x1f3`
         );
+    });
+});
+
+describe("refusalMessage", () => {
+    it("names the reserved folder and says what to do", () => {
+        expect(refusalMessage("reservedPath", "pipeline")).toBe(
+            "The folder name 'pipeline' is reserved for system data. Rename the folder or upload without it."
+        );
+    });
+
+    it("explains other reasons in words and keeps an unknown code visible", () => {
+        expect(refusalMessage("keyTooLong")).toBe("This file path is too long.");
+        expect(refusalMessage("somethingNew")).toContain("somethingNew");
+        expect(refusalMessage()).toBe("The server refused this file.");
     });
 });
