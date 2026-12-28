@@ -160,6 +160,21 @@ describe("useDataCatalogQuery", () => {
         expect(result.current.state.error).not.toContain("DATA_CATALOG_SCOPE_TOO_LARGE");
     });
 
+    test("the refusal's own numbers are used when the API sends them", async () => {
+        startDatabase.mockResolvedValue(
+            failure({
+                status: 400,
+                code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+                message: "x",
+                maxAssetsPerSummary: 300,
+                assetsInScope: 1200,
+            })
+        );
+        const { result } = await begin(dbScope);
+        expect(result.current.state.error).toContain("at most 300");
+        expect(result.current.state.error).toContain("1,200");
+    });
+
     test("unmounting aborts the poll in flight", async () => {
         const { unmount } = await begin();
         await flush(1000);
