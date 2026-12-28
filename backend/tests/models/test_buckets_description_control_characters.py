@@ -29,7 +29,8 @@ def _register(description):
 
 
 def _update(description):
-    return UpdateBucketRequestModel(description=description)
+    # With another field, so the request has something to change when the description is left out.
+    return UpdateBucketRequestModel(description=description, autoCreateAssets=True)
 
 
 @pytest.mark.unit

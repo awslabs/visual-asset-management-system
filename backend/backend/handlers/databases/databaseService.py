@@ -728,7 +728,7 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
             scan_params['ExclusiveStartKey'] = read_token(request_model.startingToken)
 
         items = []
-        last_evaluated_key = None
+        response = {}
         # The page decides each row (Tier 2 GET) and, for a run-time row, the advisory PUT and DELETE of
         # its `permissions` (each only when Tier 1 allows the route; one probe per page). The row reads'
         # refusals are written as one batched authorization audit when the page is built. The advisory
@@ -746,13 +746,12 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
                     if scan_index > 0:
                         # A short page scans on, for the missing rows only, while the table, the scan count
                         # and the function's time last.
-                        if last_evaluated_key is None or len(items) >= request_model.pageSize \
+                        if 'LastEvaluatedKey' not in response or len(items) >= request_model.pageSize \
                                 or not _fill_time_left(time_left):
                             break
-                        scan_params['ExclusiveStartKey'] = last_evaluated_key
+                        scan_params['ExclusiveStartKey'] = response['LastEvaluatedKey']
                         scan_params['Limit'] = request_model.pageSize - len(items)
                     response = dbClient.scan(**scan_params)
-                    last_evaluated_key = response.get('LastEvaluatedKey')
                     for item in response.get('Items', []):
                         bucket_model = _listed_row(item, request_model, casbin_enforcer, claims_and_roles,
                                                    advisory, may_read_database, deployment_account_id)
@@ -766,8 +765,8 @@ def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", t
         result = GetBucketsResponseModel(Items=items)
 
         # Return the last scanned key as nextToken if the scan did not reach the end (common.pagingToken)
-        if last_evaluated_key:
-            result.NextToken = issue_token(last_evaluated_key)
+        if 'LastEvaluatedKey' in response:
+            result.NextToken = issue_token(response['LastEvaluatedKey'])
 
         return result
     except (VAMSGeneralErrorResponse, PagingTokenUnavailableError):

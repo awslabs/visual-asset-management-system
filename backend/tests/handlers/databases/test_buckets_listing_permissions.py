@@ -283,6 +283,9 @@ class TestTheProbeRecordsOfAPageAreBounded:
 def test_the_route_probe_is_the_one_the_route_listing_makes():
     from common.apiRoutes import API_BUCKET_BY_ID
     from backend.backend.common.bucketRegistrations import BUCKET_ROUTE_TEMPLATE
-    from backend.backend.handlers.auth import routes as routes_module
+    # The real routes.py, through the entry tests/conftest.py registers for it (`handlers.auth` is a stand-in, so
+    # an import of the package by another name depends on the order the suite ran in).
+    import sys
+    routes_module = sys.modules["handlers.auth.routes"]
     assert API_BUCKET_BY_ID.path == BUCKET_ROUTE_TEMPLATE
     assert routes_module._route_probe_path(BUCKET_ROUTE_TEMPLATE) == BUCKET_ROUTE_PROBE_PATH

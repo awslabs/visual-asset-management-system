@@ -350,7 +350,8 @@ def lambda_handler(event, context):
     in it is read. A request older than the start of the last rebuild this function completed is skipped,
     with a log line and no table read or EventBridge call."""
     if _served_already(event):
-        logger.info(f"Run-time bucket rules: request of {_requested_at(event)} skipped, the rebuild started at "
+        requested_at = _requested_at(event)
+        logger.info(f"Run-time bucket rules: request of {requested_at} skipped, the rebuild started at "
                     f"{_last_completed_rebuild['startedAt']} already read the table after it")
         return {"skipped": True}
     started_at = int(time.time() * 1000)
