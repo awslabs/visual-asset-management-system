@@ -4,7 +4,7 @@
  */
 
 import Synonyms from "../synonyms";
-import { assetDisplayName, refusalMessage } from "./copy";
+import { assetDisplayName, refusalMessage, reservedFolderNotice } from "./copy";
 
 describe("assetDisplayName", () => {
     it("shows the asset's name when it is known", () => {
@@ -20,6 +20,10 @@ describe("assetDisplayName", () => {
 });
 
 describe("refusalMessage", () => {
+    it("says a system-prefix refusal without naming a folder", () => {
+        expect(refusalMessage("reservedPath")).toBe("This file path is reserved for system data.");
+    });
+
     it("names the reserved folder and says what to do", () => {
         expect(refusalMessage("reservedPath", "pipeline")).toBe(
             "The folder name 'pipeline' is reserved for system data. Rename the folder or upload without it."
@@ -30,5 +34,17 @@ describe("refusalMessage", () => {
         expect(refusalMessage("keyTooLong")).toBe("This file path is too long.");
         expect(refusalMessage("somethingNew")).toContain("somethingNew");
         expect(refusalMessage()).toBe("The server refused this file.");
+    });
+});
+
+describe("reservedFolderNotice", () => {
+    it("counts the files and names each folder once", () => {
+        expect(reservedFolderNotice(["pipeline", "preview", "pipeline"])).toBe(
+            "3 files are in folders named pipeline / preview (reserved for system data). They are stored but are not indexed, searchable or started by workflow triggers automatically."
+        );
+        expect(reservedFolderNotice(["workspace"])).toContain(
+            "1 file is in folders named workspace"
+        );
+        expect(reservedFolderNotice([])).toBe("");
     });
 });

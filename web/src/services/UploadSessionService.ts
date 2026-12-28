@@ -51,6 +51,8 @@ export interface RegisterResult {
     reason?: string;
     /** The reserved folder name in the path, with reason `reservedPath`. */
     segment?: string;
+    /** What VAMS does not do with a stored file (#1528), for example a folder named like system data. */
+    notices?: FileNotice[];
     partCount?: number;
     partSizeBytes?: number;
     state?: string;
@@ -87,6 +89,12 @@ export interface PartUrlsForFilesResponse {
     expiresInSeconds?: number;
 }
 
+/** A notice the server attached to a file it accepted. It names a folder, never a key. */
+export interface FileNotice {
+    code: string;
+    segment?: string;
+}
+
 export interface FileView {
     fileId: string;
     relativeKey: string;
@@ -94,6 +102,7 @@ export interface FileView {
     partCount: number;
     partSizeBytes: number;
     state: string;
+    notices?: FileNotice[];
     error?: { code: string; message: string };
 }
 

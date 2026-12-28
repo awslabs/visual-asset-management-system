@@ -36,3 +36,19 @@ export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
     "failed",
     "expired",
 ];
+
+/**
+ * Folder names the search indexers, bucket sync and workflow triggers skip (backend
+ * `RESERVED_S3_PREFIX_FOLDERS`). A file below the asset in such a folder is stored, with a notice (#1528).
+ * Used only to describe the selection before an upload; the server decides and returns the notices.
+ */
+export const RESERVED_FOLDER_NAMES: readonly string[] = [
+    "pipeline",
+    "pipelines",
+    "preview",
+    "previews",
+    "temp-upload",
+    "temp-uploads",
+    "workspace",
+    "workspaces",
+];
