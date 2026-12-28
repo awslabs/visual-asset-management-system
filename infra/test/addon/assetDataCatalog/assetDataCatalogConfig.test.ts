@@ -34,6 +34,7 @@ import { newTestApp } from "../../support/testApp";
 import { applyAddonRestrictedPartitionDefaults } from "../../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
 import {
     ROS2_CAP_RANGES,
+    assetDataCatalogRos2CameraEnvironment,
     assetDataCatalogRos2FeatureSwitches,
     assetDataCatalogRos2VpcRequiringFeatures,
     validateAssetDataCatalogRos2Config,
@@ -971,6 +972,24 @@ describe("ROS 2 sub-switches", () => {
             })()
         );
         expect(off.DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED).toBe("false");
+    });
+
+    test("the camera extractor's job environment carries the caps under the names the entry reads", () => {
+        const environment = assetDataCatalogRos2CameraEnvironment(resolve(() => undefined)());
+        expect(environment).toEqual({
+            CATALOG_CAMERA_MAX_FRAMES: "10000",
+            CATALOG_CAMERA_MAX_PIXELS: "33177600",
+            CATALOG_CAMERA_MAX_BYTES: "10737418240",
+            CATALOG_CAMERA_MAX_SECONDS: "3600",
+        });
+        const entry = fs.readFileSync(
+            path.join(
+                __dirname,
+                "../../../../backendPipelines/system/assetDataCatalog/lambda/catalogCameraEntry.py"
+            ),
+            "utf8"
+        );
+        for (const name of Object.keys(environment)) expect(entry).toContain(`"${name}"`);
     });
 
     test("the restricted templates ship the whole ros2 block off", () => {

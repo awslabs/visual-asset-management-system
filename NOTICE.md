@@ -481,6 +481,8 @@ All rights reserved.
 | protobuf                  | 7.36.2      | BSD-3-Clause               | Parses protobuf descriptors in MCAP schemas     |
 | zstandard                 | 0.26.0      | BSD-3-Clause               | Bounded decompression of zstd MCAP chunks       |
 | lz4                       | 4.4.5       | BSD-3-Clause               | Bounded decompression of lz4 MCAP chunks        |
+| pillow                    | 13.0.0      | MIT-CMU (HPND)             | Decodes and encodes camera frames (JPEG, PNG)   |
+| numpy                     | 2.5.5       | BSD-3-Clause               | Converts raw camera pixel layouts               |
 | attrs                     | 26.1.0      | MIT                        | Dependency of jsonschema                        |
 | jsonschema-specifications | 2025.9.1    | MIT                        | Dependency of jsonschema                        |
 | referencing               | 0.37.0      | MIT                        | Dependency of jsonschema                        |
