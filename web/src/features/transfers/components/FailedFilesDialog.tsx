@@ -21,7 +21,7 @@ const ROW_HEIGHT = 52;
 const LIST_HEIGHT = 360;
 
 const QUIET =
-    "rounded-md border border-border-input px-3 py-1.5 text-sm text-text-primary hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
+    "orch-outline rounded-md border border-border-input px-3 py-1.5 text-sm text-text-primary hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 
 /** The trigger a list of failed files shows under its first lines: "Show all N failed files". */
 export const ShowAllFailedButton: React.FC<{ count: number; onClick: () => void }> = ({
@@ -142,10 +142,10 @@ const FailedFilesDialog: React.FC<{
                         rowKey={(entry, index) => `${entry.path}-${index}`}
                         aria-label={FAILED_FILES_COPY.title}
                         testId="failed-files-list"
-                        className="rounded-md border border-border-default"
+                        className="orch-outline rounded-md border border-border-default"
                         renderRow={(entry) => (
                             <div
-                                className="flex h-full flex-col justify-center border-b border-border-default px-3"
+                                className="orch-outline flex h-full flex-col justify-center border-b border-border-default px-3"
                                 data-testid="failed-files-row"
                             >
                                 <span
