@@ -142,6 +142,9 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 ADDON_APP_FEATURES.EDH_AMI_RECIPES,
                 ADDON_APP_FEATURES.MIRIS_ADDON,
                 ...COMMERCIAL_ADDON,
+                // enableRouteContributingAddons turns on ros2.conversion for the ROS 2 job routes.
+                ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_CONVERSION,
+                ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_JOBS,
                 ...COMMERCIAL_CORE,
             ].join(",")
         );

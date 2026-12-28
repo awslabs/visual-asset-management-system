@@ -47,4 +47,8 @@ export function enableRouteContributingAddons(c: any): void {
     // The Asset Data Catalog add-on registers the /addon/data-catalog/* routes. It ships enabled in the
     // commercial template and disabled in the GovCloud and EU Sovereign ones, so the hook turns it on.
     enableAssetDataCatalog(c);
+    // The ROS 2 job launcher routes exist only while a compute sub-switch is on, which needs the global VPC.
+    c.app.useGlobalVpc.enabled = true;
+    c.app.addons.useAssetDataCatalog.ros2.conversion.enabled = true;
+    c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
 }
