@@ -337,4 +337,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Started as `python -m ros2Job`: this copy is `__main__`, and the handler modules import `ros2Job`, a second
+    # copy, and register there. Hand over to the copy they register into, so `main` reads the registry that is filled.
+    import ros2Job as _registered
+
+    sys.exit(_registered.main())
