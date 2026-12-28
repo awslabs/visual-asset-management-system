@@ -41,7 +41,20 @@ MAX_SESSION_POLICY_CHARS = 2048
 MIN_SESSION_SECONDS = 900
 MAX_CHAINED_SESSION_SECONDS = 3600
 SESSION_MARGIN_SECONDS = 300
+# At most this many exact prefixes before the ladder moves to the coarse rung (spike S4 measures the packed size).
 EXACT_PREFIX_LIMIT = 16
+
+# The session policy's actions, one tuple per statement, so a spike result (spike S4) changes one constant and the
+# tests that pin the policy shape follow it. A session policy only narrows: an action the role does not hold has no
+# effect, and an action left out here is refused to the session even when the role holds it.
+SESSION_ATHENA_ACTIONS = ("athena:StartQueryExecution", "athena:GetQueryExecution")
+SESSION_GLUE_ACTIONS = ("glue:GetDatabase", "glue:GetTable", "glue:GetPartition", "glue:GetPartitions")
+SESSION_DATA_OBJECT_ACTIONS = ("s3:GetObject", "s3:GetObjectVersion")
+SESSION_DATA_BUCKET_ACTIONS = ("s3:ListBucket", "s3:GetBucketLocation")
+SESSION_RESULTS_OBJECT_ACTIONS = ("s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload",
+                                  "s3:ListMultipartUploadParts")
+SESSION_RESULTS_BUCKET_ACTIONS = ("s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads")
+SESSION_KMS_ACTIONS = ("kms:Decrypt", "kms:GenerateDataKey*")
 
 
 def mode_enforces(value: Optional[str]) -> bool:
@@ -101,25 +114,21 @@ def build_session_policy(*, partition: str, region: str, account: str, workgroup
     for grant in dict.fromkeys(s3):
         buckets.setdefault(grant.bucket, []).append(f"{grant.prefix}*")
     statements: List[Dict[str, Any]] = [
-        {"Effect": "Allow", "Action": ["athena:StartQueryExecution", "athena:GetQueryExecution"],
+        {"Effect": "Allow", "Action": list(SESSION_ATHENA_ACTIONS),
          "Resource": _arn(partition, "athena", region, account, f"workgroup/{workgroup}")},
-        {"Effect": "Allow", "Action": ["glue:GetDatabase", "glue:GetTable", "glue:GetPartition",
-                                       "glue:GetPartitions"], "Resource": glue},
-        {"Effect": "Allow", "Action": ["s3:GetObject", "s3:GetObjectVersion"], "Resource": objects},
+        {"Effect": "Allow", "Action": list(SESSION_GLUE_ACTIONS), "Resource": glue},
+        {"Effect": "Allow", "Action": list(SESSION_DATA_OBJECT_ACTIONS), "Resource": objects},
     ]
     for bucket, prefixes in buckets.items():
-        statements.append({"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+        statements.append({"Effect": "Allow", "Action": list(SESSION_DATA_BUCKET_ACTIONS),
                            "Resource": f"arn:{partition}:s3:::{bucket}",
                            "Condition": {"StringLike": {"s3:prefix": prefixes}}})
-    statements.append({"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload",
-                                                     "s3:ListMultipartUploadParts"],
+    statements.append({"Effect": "Allow", "Action": list(SESSION_RESULTS_OBJECT_ACTIONS),
                        "Resource": f"arn:{partition}:s3:::{results.bucket}/{results.prefix}*"})
-    statements.append({"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation",
-                                                     "s3:ListBucketMultipartUploads"],
+    statements.append({"Effect": "Allow", "Action": list(SESSION_RESULTS_BUCKET_ACTIONS),
                        "Resource": f"arn:{partition}:s3:::{results.bucket}"})
     if kms_key_arn:
-        statements.append({"Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey*"],
-                           "Resource": kms_key_arn})
+        statements.append({"Effect": "Allow", "Action": list(SESSION_KMS_ACTIONS), "Resource": kms_key_arn})
     text = json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
     if len(text) > MAX_SESSION_POLICY_CHARS:
         raise ScopedCredentialsUnavailable("the session policy is too large")
