@@ -54,7 +54,9 @@ NEWER_RUN = "1c7d9f9f-4a8b-4e3c-8d2f-6b5c4d3e2f10"
 BUCKET = "team-data"
 PREFIX = "projects/"
 PROBE_KEY = f"{PREFIX}.vams-validation/{RUN_ID}"
-KMS_KEY = f"arn:aws:kms:us-east-1:{DEPLOYMENT_ACCOUNT}:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+# A made-up key id (not a credential): the tests name the key in its three forms from this one constant.
+KMS_KEY_ID = "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+KMS_KEY = f"arn:aws:kms:us-east-1:{DEPLOYMENT_ACCOUNT}:key/{KMS_KEY_ID}"
 CANARY_ROLE = f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:role/vams-validation-canary"
 WEB_ORIGIN = "https://web.example.com"
 OWNED = ["vams-auxiliary", "vams-access-logs", "vams-web", "vams-web-access-logs"]
@@ -1405,7 +1407,7 @@ def _kms_default(key_id=None, algorithm="aws:kms"):
 
 @pytest.mark.unit
 class TestACustomerManagedKeyTheRegistrationDoesNotName:
-    KEY_ID = "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+    KEY_ID = KMS_KEY_ID
 
     def _encryption(self, encryption, **attributes):
         with run_world(FakeS3(encryption=encryption)) as (run, table, s3, canary, audit, clock):
@@ -1414,8 +1416,7 @@ class TestACustomerManagedKeyTheRegistrationDoesNotName:
             checks = _checks(_stored(table))
         return answer, checks["encryption"]
 
-    @pytest.mark.parametrize("configured", [KMS_KEY, "0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab",
-                                            "key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"])
+    @pytest.mark.parametrize("configured", [KMS_KEY, KMS_KEY_ID, f"key/{KMS_KEY_ID}"])
     @pytest.mark.parametrize("algorithm", ["aws:kms", "aws:kms:dsse"])
     def test_fails_encryption_and_names_the_key_id_only(self, configured, algorithm):
         answer, check = self._encryption(_kms_default(configured, algorithm))
