@@ -260,5 +260,16 @@ The `conversion` kind of the ROS 2 batch job (`ros2.conversion.enabled`, off by 
 -   **Counts are verified.** Before an output is uploaded the job reads it back and compares it with the selection by message count per topic and a hash of topic, time and data. A mismatch ends the run with `verificationFailed` and uploads nothing.
 -   **Conflicts are reported, not merged.** When two bags describe one topic differently (type, schema or message encoding), the run ends with `schemaConflict` and lists the topics. The first pass over the inputs finds them, so the run ends before anything is written.
 -   **Bounds.** `maxBytesPerRun` caps the input (checked against the object sizes before anything is downloaded, and against the message bytes read) and the output, `maxSecondsPerRun` the run. The reader's record, chunk, schema, channel and topic bounds are the catalog's. Message-compressed `.db3` bags convert; a file-compressed `.db3.zstd` is not an accepted source.
+-   **Reason codes.** A run that ends without output records one `reason` in its result. For a bag that cannot be read the codes are the catalog's, the same ones the camera and point-cloud kinds record:
+
+    | Reason                 | Meaning                                                                                                                             |
+    | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+    | `truncatedContainer`   | The file ends before the bag does (a cut MCAP, a file shorter than its header, a cut `.db3`).                                       |
+    | `unreadableFile`       | The bytes are not a bag the bounded reader accepts (random data, a record that lies about its length, a chunk past its size bound). |
+    | `unsupportedVariant`   | A SQLite file that is not a ROS 2 bag, or a bag variant the reader does not take.                                                   |
+    | `extractLimitExceeded` | The bag passes a reader bound (more topics, channels or schemas than the bounds allow).                                             |
+
+    Other reasons the conversion adds: `schemaConflict` (merge), `noMessagesSelected`, `tooManySegments`, `paramsInvalid`, `sourceOutsideAsset`, `unsupportedSource` (not `.mcap` or `.db3`), `verificationFailed`, and the cap names (`maxBytesPerRun`, `maxSecondsPerRun`) with status `capped`. `handlerError` is kept for a fault of the job itself and carries only the exception type.
+
 -   **Output format.** MCAP only. A `.db3` writer needs the native SQLite engine on bytes taken from an untrusted bag, which the job does not run, so there is no conversion back to `.db3`.
 -   **Order.** A merge interleaves the bags by log time, assuming each bag is in time order; a bag whose messages are out of order keeps that disorder inside the merged file, which stays valid.
