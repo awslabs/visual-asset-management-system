@@ -164,6 +164,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Documentation** The NVIDIA Cosmos Predict page gives the v2.5 Video2World output name the container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. ([#3203](https://github.com/awslabs/visual-asset-management-system/issues/3203))
 -   **Documentation** The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`; a default run writes none. ([#3232](https://github.com/awslabs/visual-asset-management-system/issues/3232))
 -   **Pipelines** NVIDIA GR00T fine-tuning: validate the evaluation and fine-tune configuration values before they are passed to the training and evaluation scripts. A value outside its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names for `evalModalityKeys`) fails the run with a message that names the field ([#3205](https://github.com/awslabs/visual-asset-management-system/pull/3205))
+-   **CLI** The `vamscli workflow create --help` and `vamscli workflow execute --help` examples, and the workflow examples in the CLI documentation, spell the `GLOBAL` database ID in capitals, as the API requires, instead of `global`, which it refuses with a 400. ([#3177](https://github.com/awslabs/visual-asset-management-system/issues/3177))
 
 ### Chores
 
