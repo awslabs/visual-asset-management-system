@@ -153,12 +153,13 @@ class TestDataCatalogErrorMapping:
         assert excinfo.value.json_fields["code"] == code
         assert error_type_name(excinfo.value) == error_class.__name__
 
-    def test_the_mapping_names_exactly_the_eight_codes(self):
+    def test_the_mapping_names_exactly_the_ten_codes(self):
         assert set(DATA_CATALOG_ERROR_CLASSES) == {
             "DATA_CATALOG_NOT_ENABLED_FOR_ASSET", "DATA_CATALOG_CATALOG_FOLDER_CONFLICT",
             "DATA_CATALOG_TABLES_NOT_REGISTERED",
             "DATA_CATALOG_QUERY_INVALID", "DATA_CATALOG_SCOPE_TOO_LARGE", "DATA_CATALOG_QUERY_NOT_FOUND",
-            "DATA_CATALOG_CONCURRENCY_LIMIT", "DATA_CATALOG_BYTES_BUDGET_EXCEEDED"}
+            "DATA_CATALOG_CONCURRENCY_LIMIT", "DATA_CATALOG_BYTES_BUDGET_EXCEEDED",
+            "ROS2_KIND_NOT_ENABLED", "ROS2_ACTIVE_JOB_LIMIT"}
 
     def test_a_message_under_another_key_is_read(self, offline_client):
         body = {"Message": "m2", "code": "DATA_CATALOG_QUERY_INVALID"}

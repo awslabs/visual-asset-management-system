@@ -77,6 +77,8 @@ from models.addon.assetDataCatalog import (
 )
 from models.addon.assetDataCatalogRos2 import (
     ACTIVE_STATES,
+    ERROR_CODE_ROS2_ACTIVE_JOB_LIMIT,
+    ERROR_CODE_ROS2_KIND_NOT_ENABLED,
     MESSAGE_CAP_ABOVE_DEPLOYMENT,
     MESSAGE_DESTINATION_EXISTS,
     MESSAGE_DESTINATION_INVALID,
@@ -431,7 +433,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
     request = Ros2JobStartRequestModel.parse_obj(json.loads(event.get("body") or "{}"))
     deployment = deployment_caps(request.kind)
     if deployment is None:
-        return validation_error(body={"message": MESSAGE_KIND_NOT_ENABLED, "code": "ROS2_KIND_NOT_ENABLED"},
+        return validation_error(body={"message": MESSAGE_KIND_NOT_ENABLED, "code": ERROR_CODE_ROS2_KIND_NOT_ENABLED},
                                 event=event)
     caps = dict(request.caps or {})
     if any(value > deployment[name] for name, value in caps.items()):
@@ -455,7 +457,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
         params["mergeWith"] = resolved
     if _active_job_count(database_id, asset_id) >= MAX_ACTIVE_JOBS_PER_ASSET:
         return general_error(status_code=429, body={"message": MESSAGE_TOO_MANY_ACTIVE,
-                                                    "code": "ROS2_ACTIVE_JOB_LIMIT"}, event=event)
+                                                    "code": ERROR_CODE_ROS2_ACTIVE_JOB_LIMIT}, event=event)
 
     job_id = uuid.uuid4().hex
     now = _now()

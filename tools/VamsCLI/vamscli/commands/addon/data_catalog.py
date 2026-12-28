@@ -21,9 +21,12 @@ from ...addon_constants import (
     DATA_CATALOG_ADDON_DISABLED_MESSAGE, DATA_CATALOG_IDENT_PATTERN, DATA_CATALOG_MAX_PAGE_SIZE,
     DATA_CATALOG_MAX_QUERY_LIMIT, DATA_CATALOG_MAX_SELECT_COLUMNS, DATA_CATALOG_MAX_WHERE_ARGS,
     DATA_CATALOG_TABLE_PATTERN, FEATURE_ASSET_DATA_CATALOG_ADDON,
+    DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE, DATA_CATALOG_ROS2_JOB_KINDS, DATA_CATALOG_ROS2_TERMINAL_STATES,
+    FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS,
 )
 from ...utils.addon.data_catalog_exceptions import (
     DataCatalogAPIError, DataCatalogBytesBudgetExceededError, DataCatalogConcurrencyLimitError,
+    DataCatalogRos2ActiveJobLimitError,
 )
 from ...utils.addon_group import AddonGroup
 from ...utils.api_client import APIClient
@@ -309,6 +312,8 @@ def _reports_errors(func):
             if isinstance(e, (DataCatalogConcurrencyLimitError, DataCatalogBytesBudgetExceededError)) \
                     and e.retry_after_seconds is not None:
                 helpful = f"Retry after {e.retry_after_seconds} seconds."
+            elif isinstance(e, DataCatalogRos2ActiveJobLimitError):
+                helpful = "List the asset's jobs with `vamscli data-catalog ros2 list` and wait for one to end."
             output_error(e, bool(kwargs.get("json_output")), helpful_message=helpful)
             raise click.ClickException(str(e))
     return wrapper
@@ -487,3 +492,285 @@ def query_resolve(ctx: click.Context, query_id: str, starting_token: Optional[st
     """List the asset files a `--mode files` query matched, one page at a time."""
     body = _api_client(ctx).resolve_data_catalog_query_files(query_id, starting_token, page_size)
     output_result(body, json_output, cli_formatter=_format_files)
+
+
+# ---------------------------------------------------------------------------
+# ROS 2 jobs
+# ---------------------------------------------------------------------------
+
+ROS2_DEFAULT_WAIT_TIMEOUT_SECONDS = 3600
+ROS2_POLL_MAX_DELAY_SECONDS = 30
+ROS2_PROMOTE_MAX_CALLS = 10000
+
+
+def _ros2_command(func):
+    """`_add_on_command` with the ROS 2 job switch: the routes exist only while a ROS 2 compute sub-switch is on."""
+    wrapped = _reports_errors(func)
+    wrapped = requires_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)(wrapped)
+    wrapped = requires_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)(wrapped)
+    wrapped = requires_setup_and_auth(wrapped)
+    wrapped = click.pass_context(wrapped)
+    return click.option("--json-output", is_flag=True, help="Output raw JSON response")(wrapped)
+
+
+def _format_job(job: Dict[str, Any]) -> str:
+    lines = [f"Job {job.get('jobId')}: {job.get('kind')} on {job.get('relativeFileKey')} "
+             f"(version {job.get('versionId')})",
+             f"  State: {job.get('state')}" + (f" ({job['reason']})" if job.get("reason") else ""),
+             f"  Started by {job.get('createdBy')} at {job.get('createdAt')}; updated {job.get('updatedAt')}"]
+    if job.get("outputCount") is not None:
+        lines.append(f"  Outputs: {job['outputCount']} file(s), {job.get('outputBytes', 0)} bytes")
+    if job.get("stats"):
+        lines.append("  Stats: " + json.dumps(job["stats"], sort_keys=True))
+    for output in job.get("outputs") or []:
+        lines.append(f"    {output.get('key')}  {output.get('bytes')} bytes")
+    if job.get("outputsNextStart") is not None:
+        lines.append(f"  More outputs: --outputs-start {job['outputsNextStart']}")
+    for promotion in job.get("promotions") or []:
+        lines.append(f"  Promoted to {promotion.get('destinationFolder')} by {promotion.get('by')}")
+    return "\n".join(lines)
+
+
+def _format_jobs(body: Dict[str, Any]) -> str:
+    jobs = body.get("jobs") or []
+    if not jobs:
+        return "No ROS 2 jobs for this asset."
+    rows = [[j.get("jobId", ""), j.get("kind", ""), j.get("state", ""), j.get("reason") or "",
+             j.get("relativeFileKey", ""), j.get("createdAt", "")] for j in jobs]
+    text = _table_text(["Job", "Kind", "State", "Reason", "Bag", "Started"], rows)
+    if body.get("truncated"):
+        text += "\nOnly the newest jobs are listed."
+    return text
+
+
+def _ros2_poll_delays() -> Iterator[int]:
+    delay = 2
+    while True:
+        yield delay
+        delay = min(delay * 2, ROS2_POLL_MAX_DELAY_SECONDS)
+
+
+def _wait_for_job(api: Any, database_id: str, asset_id: str, job_id: str, timeout_seconds: int,
+                  sleep: Optional[Callable[[float], None]] = None,
+                  clock: Optional[Callable[[], float]] = None) -> Tuple[Dict[str, Any], bool]:
+    """Poll a job until it ends or `timeout_seconds` pass: `(last body, timed_out)`."""
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    deadline = clock() + timeout_seconds
+    delays = _ros2_poll_delays()
+    while True:
+        body = api.get_data_catalog_ros2_job(database_id, asset_id, job_id)
+        if body.get("state") in DATA_CATALOG_ROS2_TERMINAL_STATES:
+            return body, False
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return body, True
+        sleep(min(next(delays), remaining))
+
+
+def _parse_caps(values: Tuple[str, ...]) -> Dict[str, int]:
+    caps: Dict[str, int] = {}
+    for value in values:
+        name, sep, number = value.partition("=")
+        if not sep or not name.strip() or not number.strip().isdigit() or int(number) < 1:
+            raise click.BadParameter(f"--cap must be NAME=WHOLE_NUMBER (at least 1), got {value!r}", param_hint="--cap")
+        caps[name.strip()] = int(number)
+    return caps
+
+
+def _end_with_job_state(job: Dict[str, Any], json_output: bool) -> None:
+    """Show the job; exit 1 when it ended failed or cancelled (a capped job kept its outputs: exit 0)."""
+    output_result(job, json_output, cli_formatter=_format_job)
+    if job.get("state") in ("failed", "cancelled"):
+        sys.exit(1)
+
+
+@data_catalog.group(name="ros2")
+def ros2():
+    """ROS 2 jobs on an asset's bags: camera topics to images, point clouds, conversion, split and merge.
+
+    A job runs on the add-on's isolated batch compute and writes only under the asset's catalog/ros2/<jobId>/
+    folder; `promote` copies its outputs into the asset as ordinary files. Shown while a ROS 2 compute
+    sub-switch is on in the deployment.
+    """
+    pass
+
+
+@ros2.command(name="start")
+@click.option("-d", "--database-id", required=True, help="Database ID")
+@click.option("-a", "--asset-id", required=True, help="Asset ID")
+@click.option("--kind", type=click.Choice(list(DATA_CATALOG_ROS2_JOB_KINDS)), default=None,
+              help="camera (camera topics to images), pointCloud (PointCloud2 to LAS) or conversion")
+@click.option("--file", "relative_file_key", default=None,
+              help="The bag's path in the asset, for example /recordings/run_0.mcap (.mcap, .db3, .db3.zstd)")
+@click.option("--version-id", default=None, help="The bag's S3 version (default: its current version)")
+@click.option("--topic", "topics", multiple=True, help="A topic to process (repeatable; default every topic)")
+@click.option("--operation", type=click.Choice(["convert", "split", "merge"]), default=None,
+              help="conversion only: convert to MCAP, split a selection, or merge bags")
+@click.option("--merge-with", "merge_with", multiple=True,
+              help="conversion merge only: another bag of the same asset (repeatable, 1 to 15)")
+@click.option("--start-ns", type=click.IntRange(0), default=None, help="split only: first log time (ns)")
+@click.option("--end-ns", type=click.IntRange(0), default=None, help="split only: end log time (ns, exclusive)")
+@click.option("--segment-seconds", type=click.IntRange(1, 86400), default=None,
+              help="split only: one file per window of this many seconds")
+@click.option("--interval-seconds", type=click.IntRange(0, 3600), default=None,
+              help="pointCloud only: one cloud per interval (0: one per message)")
+@click.option("--cap", "caps", multiple=True,
+              help="Lower one of the deployment's caps for this job, NAME=NUMBER (for example maxFramesPerRun=500)")
+@click.option("--json-input", default=None, help="The whole request as a JSON string or the path of a JSON file")
+@click.option("--wait", is_flag=True, help="Poll until the job ends, then show it")
+@click.option("--timeout", type=click.IntRange(1), default=ROS2_DEFAULT_WAIT_TIMEOUT_SECONDS, show_default=True,
+              help="Seconds --wait polls before it gives up (the job keeps running)")
+@_ros2_command
+def ros2_start(ctx: click.Context, database_id: str, asset_id: str, kind: Optional[str],
+               relative_file_key: Optional[str], version_id: Optional[str], topics: Tuple[str, ...],
+               operation: Optional[str], merge_with: Tuple[str, ...], start_ns: Optional[int], end_ns: Optional[int],
+               segment_seconds: Optional[int], interval_seconds: Optional[int], caps: Tuple[str, ...],
+               json_input: Optional[str], wait: bool, timeout: int, json_output: bool):
+    """Start a ROS 2 job on one bag of an asset. The job is billed for the compute it uses."""
+    if json_input is not None:
+        if kind or relative_file_key or topics or operation or merge_with or caps or version_id \
+                or start_ns is not None or end_ns is not None or segment_seconds is not None \
+                or interval_seconds is not None:
+            raise click.BadParameter("--json-input cannot be combined with the other request options",
+                                     param_hint="--json-input")
+        body = parse_json_input(json_input)
+    else:
+        if not kind or not relative_file_key:
+            raise click.BadParameter("--kind and --file are required (or give the request with --json-input)",
+                                     param_hint="--kind")
+        body = {"kind": kind, "relativeFileKey": relative_file_key}
+        if version_id:
+            body["versionId"] = version_id
+        if caps:
+            body["caps"] = _parse_caps(caps)
+        params: Dict[str, Any] = {}
+        if topics:
+            params["topics"] = list(topics)
+        if kind == "pointCloud" and interval_seconds is not None:
+            params["intervalSeconds"] = interval_seconds
+        if kind == "conversion":
+            if not operation:
+                raise click.BadParameter("a conversion needs --operation", param_hint="--operation")
+            params["operation"] = operation
+            if start_ns is not None:
+                params["startNs"] = start_ns
+            if end_ns is not None:
+                params["endNs"] = end_ns
+            if segment_seconds is not None:
+                params["segmentSeconds"] = segment_seconds
+            if merge_with:
+                params["mergeWith"] = [{"relativeFileKey": path} for path in merge_with]
+        elif operation or merge_with or start_ns is not None or end_ns is not None or segment_seconds is not None:
+            raise click.BadParameter("--operation, --merge-with, --start-ns, --end-ns and --segment-seconds are for "
+                                     "--kind conversion", param_hint="--operation")
+        if kind != "pointCloud" and interval_seconds is not None:
+            raise click.BadParameter("--interval-seconds is for --kind pointCloud", param_hint="--interval-seconds")
+        if params:
+            body["params"] = params
+    api = _api_client(ctx)
+    job = api.start_data_catalog_ros2_job(database_id, asset_id, body)
+    if not wait:
+        output_result(job, json_output, cli_formatter=_format_job)
+        return
+    final, timed_out = _wait_for_job(api, database_id, asset_id, job["jobId"], timeout)
+    if timed_out:
+        output_result(final, json_output, cli_formatter=_format_job)
+        output_info(f"Job {job['jobId']} is still {final.get('state')}; check it with "
+                    f"`vamscli data-catalog ros2 status -d {database_id} -a {asset_id} {job['jobId']}`.", json_output)
+        sys.exit(1)
+    _end_with_job_state(final, json_output)
+
+
+@ros2.command(name="list")
+@click.option("-d", "--database-id", required=True, help="Database ID")
+@click.option("-a", "--asset-id", required=True, help="Asset ID")
+@_ros2_command
+def ros2_list(ctx: click.Context, database_id: str, asset_id: str, json_output: bool):
+    """List an asset's ROS 2 jobs, newest first."""
+    output_result(_api_client(ctx).list_data_catalog_ros2_jobs(database_id, asset_id), json_output,
+                  cli_formatter=_format_jobs)
+
+
+@ros2.command(name="status")
+@click.option("-d", "--database-id", required=True, help="Database ID")
+@click.option("-a", "--asset-id", required=True, help="Asset ID")
+@click.argument("job_id")
+@click.option("--outputs-start", type=click.IntRange(0), default=None, help="First output of the page")
+@click.option("--outputs-page-size", type=click.IntRange(1, 1000), default=None, help="Outputs per page (1-1000)")
+@click.option("--wait", is_flag=True, help="Poll until the job ends")
+@click.option("--timeout", type=click.IntRange(1), default=ROS2_DEFAULT_WAIT_TIMEOUT_SECONDS, show_default=True,
+              help="Seconds --wait polls before it gives up")
+@_ros2_command
+def ros2_status(ctx: click.Context, database_id: str, asset_id: str, job_id: str, outputs_start: Optional[int],
+                outputs_page_size: Optional[int], wait: bool, timeout: int, json_output: bool):
+    """Show a ROS 2 job, its report and a page of its outputs. Exits 1 for a failed or cancelled job."""
+    api = _api_client(ctx)
+    if wait:
+        final, timed_out = _wait_for_job(api, database_id, asset_id, job_id, timeout)
+        if timed_out:
+            output_result(final, json_output, cli_formatter=_format_job)
+            output_info(f"Job {job_id} is still {final.get('state')}.", json_output)
+            sys.exit(1)
+    body = api.get_data_catalog_ros2_job(database_id, asset_id, job_id, outputs_start, outputs_page_size)
+    _end_with_job_state(body, json_output)
+
+
+@ros2.command(name="cancel")
+@click.option("-d", "--database-id", required=True, help="Database ID")
+@click.option("-a", "--asset-id", required=True, help="Asset ID")
+@click.argument("job_id")
+@_ros2_command
+def ros2_cancel(ctx: click.Context, database_id: str, asset_id: str, job_id: str, json_output: bool):
+    """Cancel an active ROS 2 job. What it wrote stays in its output folder and cannot be promoted."""
+    body = _api_client(ctx).cancel_data_catalog_ros2_job(database_id, asset_id, job_id)
+    output_result(body, json_output, cli_formatter=lambda r: f"Job {r.get('jobId', job_id)}: {r.get('state')}")
+
+
+@ros2.command(name="promote")
+@click.option("-d", "--database-id", required=True, help="Database ID")
+@click.option("-a", "--asset-id", required=True, help="Asset ID")
+@click.argument("job_id")
+@click.option("--destination-folder", default=None,
+              help="A folder of the asset, for example /recordings/run_0-images/ (default: a folder beside the bag)")
+@click.option("--key", "keys", multiple=True, help="Promote only this output (as `status` lists it; repeatable)")
+@_ros2_command
+def ros2_promote(ctx: click.Context, database_id: str, asset_id: str, job_id: str, destination_folder: Optional[str],
+                 keys: Tuple[str, ...], json_output: bool):
+    """Copy a succeeded or capped job's outputs into a folder of the asset as ordinary files.
+
+    The API copies up to 200 files a call; this command repeats the call until every output is copied and
+    reports the total. Exits 1 when any output was skipped.
+    """
+    api = _api_client(ctx)
+    body: Dict[str, Any] = {}
+    if destination_folder:
+        body["destinationFolder"] = destination_folder
+    if keys:
+        body["keys"] = list(keys)
+    copied: List[str] = []
+    skipped: List[Dict[str, Any]] = []
+    start: Optional[int] = None
+    answer: Dict[str, Any] = {}
+    for _ in range(ROS2_PROMOTE_MAX_CALLS):
+        answer = api.promote_data_catalog_ros2_job(database_id, asset_id, job_id, body, start)
+        copied.extend(answer.get("copied") or [])
+        skipped.extend(answer.get("skipped") or [])
+        # Later calls continue into the folder the first call chose (the default one included).
+        body["destinationFolder"] = answer.get("destinationFolder") or body.get("destinationFolder")
+        start = answer.get("nextStart")
+        if start is None:
+            break
+    result = {"jobId": job_id, "destinationFolder": answer.get("destinationFolder"), "copied": copied,
+              "skipped": skipped, "total": answer.get("total")}
+
+    def formatter(r: Dict[str, Any]) -> str:
+        lines = [f"Copied {len(r['copied'])} of {r.get('total')} output(s) into {r.get('destinationFolder')}."]
+        for entry in r["skipped"]:
+            lines.append(f"  Skipped {entry.get('key')}: {entry.get('reason')}")
+        return "\n".join(lines)
+
+    output_result(result, json_output, cli_formatter=formatter)
+    if skipped:
+        sys.exit(1)
+
