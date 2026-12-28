@@ -1151,7 +1151,7 @@ Selector facts worth not rediscovering:
 
 Prefer role-based, user-visible assertions. A crash regression asserts no uncaught errors
 (`collectPageErrors` empty), not only that something rendered. A layering fix proves the dialog receives the
-click (`document.elementFromPoint` at the dialog lands inside it); a z-index alone proves nothing.
+click (`document.elementFromPoint` at the dialog lands inside it); a z-index alone proves nothing. A spec reads a page size, width threshold or fixed text from the page's constants module, never as a literal (`buckets.spec.ts` imports its page size and band thresholds from `src/features/buckets/constants.ts`).
 
 ### **Viewer render proof (shared by every viewer PR)**
 

@@ -265,9 +265,12 @@ asymmetry other callers rely on):
    `delete_bucket`) are destructive tier, register and validate included: they change which Amazon S3
    locations VAMS reads, writes and syncs, and a validation writes and removes a test object in the
    bucket. Each opens with `_require_runtime_buckets()` (the `RUNTIMEBUCKETS` switch, as the CLI's
-   `bucket` commands) and is checked with `get_bucket` (`_CORE_OUTCOME_CHECKS`); the reads `get_bucket`
+   `bucket` commands, with the CLI's `runtime_buckets_off_message` sentence: the setting is off, the
+   deployment's VAMS version is earlier than 2.8.0, or either one; the remote server's shared switch cache
+   records whether `/secure-config` answered the run-time bucket field) and is checked with `get_bucket` (`_CORE_OUTCOME_CHECKS`); the reads `get_bucket`
    and `get_bucket_access_policy` (the generated bucket policy, key policy, EventBridge and CORS settings)
-   may be auto-approved.
+   may be auto-approved. `list_buckets(show_inactive=True)` sends `showInactive` and `showDisconnected`, so a
+   deployment before 2.8.0 still lists the disconnected registrations.
 
     **A required-true request field is not a confirmation to re-expose.**
     `delete_asset` sends `confirmPermanentDelete=True` because
@@ -447,7 +450,8 @@ asymmetry other callers rely on):
     (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. The asset bucket registration tools
     (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `get_bucket_access_policy`, `register_bucket`, `update_bucket`,
     `validate_bucket`, `delete_bucket`) keep one too, within 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core
-    total, so they take no room from the other core tools. Before
+    total, so they take no room from the other core tools; it is all but used up, so a bucket tool's new text
+    needs a cut first. Before
     adding text, cut text. Many older
     contract tests pin phrases in docstrings; keep the phrase, shorten around it. A release that
     changes tools, descriptions or `SERVER_INSTRUCTIONS` runs the scenarios of

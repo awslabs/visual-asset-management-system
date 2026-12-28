@@ -1842,7 +1842,7 @@ paths:
     /buckets:
         get:
             summary: "List the S3 bucket configurations the caller may read."
-            description: "Lists the active bucket configurations (with showDisconnected=true also the disconnected ones, and with showInactive=true every configuration that is not active) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
+            description: "Lists the active bucket configurations (with showDisconnected=true also the disconnected ones, and with showInactive=true every configuration that is not active) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. When the rows the caller may not read leave a page short, the route reads on within the same request (up to 10 reads of the table, while at least 10 seconds of the function's time are left). A page can still hold fewer items than its size; follow NextToken until it is absent. The refused checks behind the rows' advisory permissions and defaultSyncDatabaseId are written as at most one probe-marked summary record per page, not as refused calls."
             responses:
                 "200":
                     description: OK
@@ -1903,7 +1903,7 @@ paths:
     /buckets/register:
         post:
             summary: "Register a bucket and prefix of this account at run time."
-            description: "Deployed only when app.assetBuckets.runtimeRegistration.enabled is true. Needs POST on the `bucket` object of the requested location (bucketName, bucketRegion, source runtime). defaultSyncDatabaseId is the fallback database: a database on this registration (its defaultBucketId is this registration), which needs GET on it and an asset create there, or the base name of the database bucket sync creates on this registration, <name>-<8 hex characters>, which needs POST on the `database` object. A name of no database the caller may read is such a base name; a database the caller may read that is on another bucket answers 400. A new registration has no database on it, so its defaultSyncDatabaseId is always such a base name. A new registration is stored as pending: it answers no lookups and takes no database until it passes validation and is enabled. When the exact bucket and prefix were registered before and left (a configuration registration removed from the deployment, or a run-time registration deleted), the registration comes back with its bucketId, layout, databases and assets, as pending (200, revived true). A prefix that equals, contains or sits inside another registration of the bucket is refused, and so is a location of the deployment configuration. Bringing a registration back rewrites its stored rows, so it also needs GET and PUT on the `bucket` object of every stored row of the location as the row is stored (its own bucketId and source): a row the caller may not read answers 400 (This bucket and prefix cannot be registered), one it may read but not change answers 403."
+            description: "Deployed only when app.assetBuckets.runtimeRegistration.enabled is true. Needs POST on the `bucket` object of the requested location (bucketName, bucketRegion, source runtime). defaultSyncDatabaseId is the fallback database: a database on this registration (its defaultBucketId is this registration), which needs GET on it and an asset create there, or the base name of the database bucket sync creates on this registration, <name>-<8 hex characters>, which needs POST on the `database` object. A name of no database the caller may read is such a base name, at most 54 characters; a database the caller may read that is on another bucket answers 400. A new registration has no database on it, so its defaultSyncDatabaseId is always such a base name. autoCreateDatabases true needs POST on the `database` object that stands for any new database (databaseId empty). description holds no control character. A new registration is stored as pending: it answers no lookups and takes no database until it passes validation and is enabled. When the exact bucket and prefix were registered before and left (a configuration registration removed from the deployment, or a run-time registration deleted), the registration comes back with its bucketId, layout, databases and assets, as pending (200, revived true). A prefix that equals, contains or sits inside another registration of the bucket is refused, and so is a location of the deployment configuration. Bringing a registration back rewrites its stored rows, so it also needs GET and PUT on the `bucket` object of every stored row of the location as the row is stored (its own bucketId and source): a row the caller may not read answers 400 (This bucket and prefix cannot be registered), one it may read but not change answers 403."
             requestBody:
                 required: true
                 content:
@@ -1924,7 +1924,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/registerBucketResponse"
                 "400":
-                    description: "Invalid request; a Region, KMS key, layout or fallback database the deployment does not allow; a location of the deployment configuration (This bucket and prefix are defined in the deployment configuration and cannot be changed here), an overlapping prefix (This prefix overlaps another registration of this bucket), an overlap the caller may not read (This bucket and prefix cannot be registered), or the most registrations reached."
+                    description: "Invalid request (also a description with a control character: description cannot contain control characters); a Region, KMS key, layout or fallback database the deployment or the caller does not allow (A fallback database must use this bucket registration. ... for a database on another bucket, naming the database bucket sync would create; defaultSyncDatabaseId names a new database, which bucket sync creates as <defaultSyncDatabaseId>-<8 hex characters>; use at most 54 characters; autoCreateDatabases needs permission to create databases); a location of the deployment configuration (This bucket and prefix are defined in the deployment configuration and cannot be changed here), an overlapping prefix (This prefix overlaps another registration of this bucket), an overlap the caller may not read (This bucket and prefix cannot be registered), or the most registrations reached."
                     content:
                         application/json:
                             schema:
@@ -1982,7 +1982,7 @@ paths:
               - DefaultCognitoAuthorizer: []
         put:
             summary: "Enable, disable or change a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours and is still the latest run (on every row of the location; a run started meanwhile answers 409); active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId is the fallback database: a database on this registration (its defaultBucketId is this registration), which needs GET on it and an asset create there, or the base name of the database bucket sync creates on this registration, <name>-<8 hex characters>, which needs POST on the `database` object. A name of no database the caller may read is such a base name; a database the caller may read that is on another bucket answers 400. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours and is still the latest run (on every row of the location; a run started meanwhile answers 409, and while a requested run has not finished the answer is 409 A validation of this registration is running; wait for it to finish, then enable it if every check passed); active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId is the fallback database: a database on this registration (its defaultBucketId is this registration), which needs GET on it and an asset create there, or the base name of the database bucket sync creates on this registration, <name>-<8 hex characters>, which needs POST on the `database` object. A name of no database the caller may read is such a base name, at most 54 characters; a database the caller may read that is on another bucket answers 400. Turning autoCreateDatabases on needs POST on the `database` object that stands for any new database, as on register. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             requestBody:
                 required: true
                 content:
@@ -1997,7 +1997,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/updateBucketResponse"
                 "400":
-                    description: "Invalid request, an unchangeable field, a KMS key or fallback database the deployment does not allow, or a registration of the deployment configuration."
+                    description: "Invalid request (also a description with a control character), an unchangeable field, a KMS key or fallback database the deployment or the caller does not allow (the fallback database and autoCreateDatabases refusals of POST /buckets/register), or a registration of the deployment configuration."
                     content:
                         application/json:
                             schema:
@@ -2015,7 +2015,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "409":
-                    description: "Not validated for its current settings, a state change that is not allowed, a disconnected registration, or a change made at the same time."
+                    description: "Not validated for its current settings, a validation that is still running, a state change that is not allowed, a disconnected registration, or a change made at the same time."
                     content:
                         application/json:
                             schema:
@@ -20103,7 +20103,7 @@ components:
                 bucketAccountId:
                     type: string
                     nullable: true
-                    description: "The 12-digit AWS account that owns the bucket when it is not the deployment account; null otherwise."
+                    description: "The 12-digit AWS account that owns the bucket when it is not the deployment account; null otherwise, and always null for a registration added at run time, which is of the deployment account."
                 isAccelerated:
                     type: boolean
                     description: "Whether S3 Transfer Acceleration is on for the bucket, as the bucket's registration records it. Uploads and downloads for an accelerated bucket use its accelerate endpoint. False when the registration does not say."
@@ -20138,7 +20138,7 @@ components:
                 defaultSyncDatabaseId:
                     type: string
                     nullable: true
-                    description: "The fallback database of a direct write whose folder names no database bucket sync can use. Bucket sync puts the file in this database when the database is on this registration (its defaultBucketId), and otherwise in a database it creates on this registration, named <defaultSyncDatabaseId>-<8 hex characters>."
+                    description: "The fallback database of a direct write whose folder names no database bucket sync can use. Bucket sync puts the file in this database when the database is on this registration (its defaultBucketId), and otherwise in a database it creates on this registration, named <defaultSyncDatabaseId>-<8 hex characters>. Answered only when the caller may GET that database; null otherwise, and when the row does not record it."
                 tagSyncedObjects:
                     type: boolean
                     description: "Whether bucket sync tags the file versions it syncs with VAMS:databaseId and VAMS:assetId."
@@ -20185,7 +20185,7 @@ components:
                 permissions:
                     type: object
                     nullable: true
-                    description: "Advisory, for a client that shows only the controls the API would accept: your role's allowed actions on the registration, decided on the server by the run-time routes' own `bucket` checks (update, validate and accessPolicy: PUT, delete: DELETE). Deny by default: all false on a configuration row and when run-time registration is off. Answered by GET /buckets and the /buckets/{bucketId} routes; each route still decides its own call, on every row of the location and on the registration's state."
+                    description: "Advisory, for a client that shows only the controls the API would accept: your role's allowed actions on the registration, decided on the server by the run-time routes' own `bucket` checks (update, validate and accessPolicy: PUT, delete: DELETE). Deny by default: all false on a configuration row, when run-time registration is off, and for a method the caller's `api` grant refuses on /buckets/{bucketId} (asked once per answer). Answered by GET /buckets and the /buckets/{bucketId} routes; each route still decides its own call, on every row of the location and on the registration's state. The refused checks are written as at most one probe-marked summary record per page or answer."
                     properties:
                         update:
                             type: boolean
@@ -20289,13 +20289,14 @@ components:
                 autoCreateDatabases:
                     type: boolean
                     default: false
-                    description: "Only with the {databaseId}/{assetId} layout."
+                    description: "Only with the {databaseId}/{assetId} layout. true needs POST on the `database` object that stands for any new database (autoCreateDatabases needs permission to create databases otherwise)."
                 tagSyncedObjects:
                     type: boolean
                     default: true
                 description:
                     type: string
                     maxLength: 256
+                    description: "At most 256 characters, with no control character (C0, DEL or C1): description cannot contain control characters."
             required:
                 - bucketName
                 - bucketRegion
@@ -20402,6 +20403,7 @@ components:
                 description:
                     type: string
                     maxLength: 256
+                    description: "At most 256 characters, with no control character, as on register."
                 bucketKmsKeyArn:
                     type: string
                     description: "A new key sets the registration back to pending; an empty string removes the key."
