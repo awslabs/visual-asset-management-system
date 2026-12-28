@@ -17,6 +17,7 @@ section below, and ``ADDON_ROUTES`` lists every one of them.
 from typing import Tuple
 
 from common.addonFeatures import ADDON_FEATURE_ASSET_DATA_CATALOG as _ASSET_DATA_CATALOG
+from common.addonFeatures import ADDON_FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS as _ASSET_DATA_CATALOG_ROS2_JOBS
 from common.addonFeatures import ADDON_FEATURE_EDH_AMI_RECIPES as _EDH_AMI_RECIPES
 from common.addonFeatures import ADDON_FEATURE_EDH_CONTAINERS as _EDH_CONTAINERS
 from common.addonFeatures import ADDON_FEATURE_EDH_WORKSTATIONS as _EDH
@@ -174,6 +175,23 @@ API_ADDON_DATA_CATALOG_QUERY_RESULTS = ApiRoute(
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = ApiRoute(
     "/addon/data-catalog/queries/{queryId}/resolve", (POST,), "addons", addon_feature=_ASSET_DATA_CATALOG)
 
+# The ROS 2 job routes: deployed (and listed) only while a ROS 2 compute sub-switch is on.
+API_ADDON_DATA_CATALOG_ROS2_JOBS = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs", (GET, POST), "addons",
+    addon_feature=_ASSET_DATA_CATALOG_ROS2_JOBS)
+API_ADDON_DATA_CATALOG_ROS2_JOB = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}", (GET, DELETE), "addons",
+    addon_feature=_ASSET_DATA_CATALOG_ROS2_JOBS)
+API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote", (POST,), "addons",
+    addon_feature=_ASSET_DATA_CATALOG_ROS2_JOBS)
+
+ADDON_ASSET_DATA_CATALOG_ROS2_ROUTES: Tuple[ApiRoute, ...] = (
+    API_ADDON_DATA_CATALOG_ROS2_JOBS,
+    API_ADDON_DATA_CATALOG_ROS2_JOB,
+    API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE,
+)
+
 ADDON_ASSET_DATA_CATALOG_ROUTES: Tuple[ApiRoute, ...] = (
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
@@ -190,4 +208,5 @@ ADDON_ASSET_DATA_CATALOG_ROUTES: Tuple[ApiRoute, ...] = (
 # Every add-on route
 # ---------------------------------------------------------------------------
 ADDON_ROUTES: Tuple[ApiRoute, ...] = (
-    API_ADDON_PHYSNA_VIEWER, *EDH_ROUTES, *MIRIS_ROUTES, *ADDON_ASSET_DATA_CATALOG_ROUTES)
+    API_ADDON_PHYSNA_VIEWER, *EDH_ROUTES, *MIRIS_ROUTES, *ADDON_ASSET_DATA_CATALOG_ROUTES,
+    *ADDON_ASSET_DATA_CATALOG_ROS2_ROUTES)

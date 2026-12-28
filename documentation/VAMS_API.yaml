@@ -12379,6 +12379,268 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+        get:
+            summary: "List the asset's ROS 2 jobs."
+            description: "The asset's ROS 2 jobs, newest first (at most 200; `truncated` is true when there are more). Needs `GET` on the asset and the Data Catalog capability. An active job is brought up to date from AWS Batch when it is listed (at most 10 per call). A job record is kept 30 days after it ends. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            responses:
+                "200":
+                    description: "The jobs."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogRos2JobList"
+                "400":
+                    description: "The asset is not set for Data Catalog."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist (`Asset not found`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+        post:
+            summary: "Start a ROS 2 job on a bag of the asset."
+            description: "Starts a camera extraction, point-cloud extraction or conversion (convert, split, merge) of one MCAP or ROS 2 bag (`.mcap`, `.db3`, `.db3.zstd`) on the isolated batch compute and answers 202 with the job. Needs `POST` on the asset and the Data Catalog capability. `versionId` defaults to the file's current version. `caps` may only lower the deployment's caps of the kind. A kind whose sub-switch is off answers 400 `ROS2_KIND_NOT_ENABLED`. An asset may have 4 active jobs (429 `ROS2_ACTIVE_JOB_LIMIT`). The job writes only under the asset's `catalog/ros2/<jobId>/` folder and never changes the bag; promote copies its outputs into the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogRos2JobStartRequest"
+            responses:
+                "202":
+                    description: "The job was submitted."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogRos2Job"
+                "400":
+                    description: "The body is invalid, the file is not a bag, a cap is above the deployment's, the kind is not enabled (`ROS2_KIND_NOT_ENABLED`), or the asset is not set for Data Catalog."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist, or the file or version does not exist or belongs to a nested asset (`File not found`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    $ref: "#/components/responses/BucketNotConnected"
+                "429":
+                    description: "The asset has 4 active ROS 2 jobs (`ROS2_ACTIVE_JOB_LIMIT`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "503":
+                    description: "The job could not be submitted; it is recorded as failed with the reason `submitFailed`."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+            - name: jobId
+              in: path
+              required: true
+              description: "The job id (32 lower-case hexadecimal characters)."
+              schema:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+        get:
+            summary: "Read a ROS 2 job, its report and a page of its outputs."
+            description: "Reads the job, bringing an active one up to date from AWS Batch and the job's result. `outputs` holds one page of the job's output files, as paths relative to the job's output folder; `outputsNextStart` is present while more remain. Needs `GET` on the asset. A job of another asset answers 404. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            parameters:
+                - name: outputsStart
+                  in: query
+                  required: false
+                  description: "The index of the first output of the page (default 0)."
+                  schema:
+                      type: integer
+                      minimum: 0
+                - name: outputsPageSize
+                  in: query
+                  required: false
+                  description: "Outputs per page (default 100, at most 1000)."
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 1000
+            responses:
+                "200":
+                    description: "The job."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogRos2Job"
+                "400":
+                    description: "A query parameter is invalid."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset or the job does not exist (`Job not found`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+        delete:
+            summary: "Cancel an active ROS 2 job."
+            description: "Terminates the job's AWS Batch job and marks it `cancelled` (reason `cancelledByUser`). Files the job wrote stay in its output folder and cannot be promoted. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            responses:
+                "200":
+                    description: "The cancelled job."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogRos2Job"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset or the job does not exist."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: "The job has already ended."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+            - name: jobId
+              in: path
+              required: true
+              description: "The job id (32 lower-case hexadecimal characters)."
+              schema:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+        post:
+            summary: "Copy a ROS 2 job's outputs into a folder of the asset."
+            description: "Copies a `succeeded` or `capped` job's outputs into `destinationFolder` (default a folder beside the bag named `<bag stem>-<kind>-<first 8 characters of the job id>`), keeping their paths under the job's output folder. Each copy is an ordinary file copy (change source `fileCopy`), so versions, file indexing, compliance and distribution apply as for any copy. A call copies up to 200 files and answers `nextStart` while more remain; send the same `destinationFolder` with `?start=<nextStart>` to continue. A first call into a folder that already holds a file answers 409 and copies nothing. A file whose name is blocked, reserved for previews, too long, held by a nested asset, already present, or larger than 5 GiB is skipped and listed with its reason. The destination cannot be under `catalog/`. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            parameters:
+                - name: start
+                  in: query
+                  required: false
+                  description: "The index of the first output to copy (the previous answer's `nextStart`)."
+                  schema:
+                      type: integer
+                      minimum: 0
+            requestBody:
+                required: false
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogRos2JobPromoteRequest"
+            responses:
+                "200":
+                    description: "What this call copied and skipped."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogRos2JobPromoteResponse"
+                "400":
+                    description: "The body or `start` is invalid, the destination is not a writable folder of the asset, a key is not one of the job's outputs, or a continuation names another folder."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset or the job does not exist."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: "The job's outputs cannot be promoted (it is active, failed or cancelled), or the destination folder already holds a file."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
     /compliance/schemas:
         get:
             summary: "List compliance schemas."
@@ -17014,6 +17276,97 @@ components:
                     maxItems: 65
                     items:
                         $ref: "#/components/schemas/DataCatalogAssetSchemaTable"
+        DataCatalogRos2JobStartRequest:
+            type: object
+            additionalProperties: false
+            required: [kind, relativeFileKey]
+            properties:
+                kind:
+                    type: string
+                    enum: [camera, pointCloud, conversion]
+                relativeFileKey:
+                    type: string
+                    description: "The bag's path in the asset, with a leading `/`; `.mcap`, `.db3` or `.db3.zstd`; not under `catalog/`."
+                versionId:
+                    type: string
+                    description: "The bag's S3 version (default: the current version)."
+                caps:
+                    type: object
+                    description: "Lower caps for this job, by the kind's cap names (camera: maxFramesPerRun, maxPixelsPerFrame, maxBytesPerRun, maxSecondsPerRun; pointCloud: maxPointsPerCloud, maxCloudsPerRun, maxBytesPerRun, maxSecondsPerRun; conversion: maxBytesPerRun, maxSecondsPerRun)."
+                    additionalProperties:
+                        type: integer
+                        minimum: 1
+                params:
+                    type: object
+                    description: "The kind's options. camera: `topics` (1 to 64 names). pointCloud: `topics`, `intervalSeconds` (0 to 3600). conversion (required): `operation` (`convert`, `split`, `merge`); split takes `topics`, `startNs`, `endNs`, `segmentSeconds` (1 to 86400); merge takes `mergeWith`, 1 to 15 `{relativeFileKey, versionId?}` bags of the same asset."
+        DataCatalogRos2Job:
+            type: object
+            properties:
+                jobId: {type: string}
+                databaseId: {type: string}
+                assetId: {type: string}
+                kind: {type: string, enum: [camera, pointCloud, conversion]}
+                state: {type: string, enum: [submitted, running, succeeded, capped, failed, cancelled]}
+                relativeFileKey: {type: string}
+                versionId: {type: string}
+                createdBy: {type: string}
+                createdAt: {type: string, format: date-time}
+                updatedAt: {type: string, format: date-time}
+                reason:
+                    type: string
+                    description: "A reason code: the cap that ended a `capped` job, or why a job failed (for example `jobFailed`, `timeLimit`, `submitFailed`, `cancelledByUser`, or a refusal of the job such as `truncatedContainer`)."
+                detail: {description: "A short structured detail of a refusal (for example the conflicting topics of a merge)."}
+                stats: {type: object, description: "The job's counters (frames written, skipped by reason, and so on)."}
+                outputCount: {type: integer}
+                outputBytes: {type: integer}
+                outputs:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            key: {type: string, description: "The path under the job's output folder."}
+                            bytes: {type: integer}
+                outputsNextStart: {type: integer}
+                params: {type: object}
+                caps: {type: object}
+                promotions:
+                    type: array
+                    items: {type: object, properties: {destinationFolder: {type: string}, by: {type: string}, at: {type: string}}}
+        DataCatalogRos2JobList:
+            type: object
+            properties:
+                jobs:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DataCatalogRos2Job"
+                truncated: {type: boolean}
+        DataCatalogRos2JobPromoteRequest:
+            type: object
+            additionalProperties: false
+            properties:
+                destinationFolder:
+                    type: string
+                    description: "A folder of the asset, starting and ending with `/`, not under `/catalog/`."
+                keys:
+                    type: array
+                    maxItems: 1000
+                    items: {type: string}
+                    description: "Only these outputs (paths as `outputs[].key`)."
+        DataCatalogRos2JobPromoteResponse:
+            type: object
+            properties:
+                jobId: {type: string}
+                destinationFolder: {type: string}
+                copied: {type: array, items: {type: string}}
+                skipped:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            key: {type: string}
+                            reason: {type: string, enum: [destinationInvalid, previewNameReserved, keyTooLong, extensionNotAllowed, nestedAssetPath, tooLargeToCopy, destinationExists, outputMissing]}
+                total: {type: integer}
+                nextStart: {type: integer}
         DataCatalogReprocessRequest:
             type: object
             properties:

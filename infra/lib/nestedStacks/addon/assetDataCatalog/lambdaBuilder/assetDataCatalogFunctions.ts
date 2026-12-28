@@ -316,7 +316,7 @@ export function quarantineEnvironment(
 
 type FunctionKind = "api" | "worker";
 
-interface BackendFunctionSpec {
+export interface BackendFunctionSpec {
     name: string;
     kind: FunctionKind;
     recursiveLoop?: lambda.RecursiveLoop;
@@ -360,6 +360,8 @@ function buildBackendFunction(
         props.storageResources.encryption.kmsKey,
         name === "dataCatalogQueryService"
             ? ["dynamodb", "s3", "athena"]
+            : name === "dataCatalogRos2Jobs"
+            ? ["dynamodb", "s3"]
             : ["dynamodb", "s3", "sqs"]
     );
     grantCatalogAuthorizationTables(fn, props.storageResources);
@@ -369,6 +371,15 @@ function buildBackendFunction(
     // Names the table `index/*`, `grantInvoke` and bucket-object `/*` shapes the data plane grants emit.
     suppressCdkNagErrorsByGrantReadWrite(scope);
     return fn;
+}
+
+/** One of the add-on's backend functions (the shared builder, for the builders in sibling files). */
+export function buildAssetDataCatalogBackendFunction(
+    scope: Construct,
+    spec: BackendFunctionSpec,
+    props: AssetDataCatalogFunctionProps
+): lambda.Function {
+    return buildBackendFunction(scope, spec, props);
 }
 
 /** Backs the asset status, schema, reprocess and database schema routes. API default timeout. */

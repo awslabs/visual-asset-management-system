@@ -136,13 +136,19 @@ describe("a compute sub-switch on", () => {
         expect(actions.slice(-2)).toEqual(["EXIT", "EXIT"]);
     });
 
-    test("uses the extractor's roles and adds none", () => {
+    test("uses the extractor's roles and adds none for the job (the launcher function has its own)", () => {
+        // The ROS 2 job launcher (#3195) is the one role a compute sub-switch adds: its Lambda function's role,
+        // pinned by assetDataCatalogRos2Launcher.test.ts. The job itself adds none.
         const roles = (s: SynthResult) =>
             s
                 .ofType("AWS::IAM::Role")
                 .map((r) => r.logicalId)
+                .filter((id) => !/dataCatalogRos2Jobs/.test(id))
                 .sort();
         expect(roles(camera)).toEqual(roles(flagOnly));
+        expect(
+            camera.ofType("AWS::IAM::Role").filter((r) => /dataCatalogRos2Jobs/.test(r.logicalId))
+        ).toHaveLength(1);
         expect(ros2Jobs[0].properties.ContainerProperties.JobRoleArn).toEqual(
             extractJobs[0].properties.ContainerProperties.JobRoleArn
         );

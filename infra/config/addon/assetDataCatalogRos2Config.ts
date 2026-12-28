@@ -60,6 +60,42 @@ export const ROS2_FEATURE_SWITCHES: Record<keyof ConfigAssetDataCatalogRos2, ADD
     rangeReads: ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_RANGE_READS,
 };
 
+/**
+ * The environment variable of each cap of each compute sub-switch, read by the batch job
+ * (`backendPipelines/system/assetDataCatalog/lambda/ros2Job.py`, `CAP_ENVIRONMENT`). The job refuses a request
+ * that asks for more than these deployment caps and treats an absent variable as "this kind is off".
+ */
+export const ROS2_JOB_ENVIRONMENT: Record<Ros2ComputeSwitch, Record<string, string>> = {
+    cameraExtraction: {
+        maxFramesPerRun: "CATALOG_ROS2_CAMERA_MAX_FRAMES",
+        maxPixelsPerFrame: "CATALOG_ROS2_CAMERA_MAX_PIXELS",
+        maxBytesPerRun: "CATALOG_ROS2_CAMERA_MAX_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_CAMERA_MAX_SECONDS",
+    },
+    pointCloudExtraction: {
+        maxPointsPerCloud: "CATALOG_ROS2_POINTCLOUD_MAX_POINTS",
+        maxCloudsPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_CLOUDS",
+        maxBytesPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_SECONDS",
+    },
+    conversion: {
+        maxBytesPerRun: "CATALOG_ROS2_CONVERSION_MAX_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_CONVERSION_MAX_SECONDS",
+    },
+    rangeReads: {
+        maxBagBytes: "CATALOG_ROS2_RANGEREADS_MAX_BAG_BYTES",
+        maxSecondsPerRun: "CATALOG_ROS2_RANGEREADS_MAX_SECONDS",
+    },
+};
+
+/** The job `kind` each compute sub-switch runs, as `ros2Job.py` names it. */
+export const ROS2_JOB_KINDS: Record<Ros2ComputeSwitch, string> = {
+    cameraExtraction: "camera",
+    pointCloudExtraction: "pointCloud",
+    conversion: "conversion",
+    rangeReads: "rangeRead",
+};
+
 // ============================================================================================
 // Constants used only to check configuration
 //
@@ -218,42 +254,6 @@ export function assetDataCatalogRos2VpcRequiringFeatures(config: Config): string
 }
 
 /**
- * The environment variable of each cap of each compute sub-switch, read by the batch job
- * (`backendPipelines/system/assetDataCatalog/lambda/ros2Job.py`, `CAP_ENVIRONMENT`). The job refuses a request
- * that asks for more than these deployment caps and treats an absent variable as "this kind is off".
- */
-export const ROS2_JOB_ENVIRONMENT: Record<Ros2ComputeSwitch, Record<string, string>> = {
-    cameraExtraction: {
-        maxFramesPerRun: "CATALOG_ROS2_CAMERA_MAX_FRAMES",
-        maxPixelsPerFrame: "CATALOG_ROS2_CAMERA_MAX_PIXELS",
-        maxBytesPerRun: "CATALOG_ROS2_CAMERA_MAX_BYTES",
-        maxSecondsPerRun: "CATALOG_ROS2_CAMERA_MAX_SECONDS",
-    },
-    pointCloudExtraction: {
-        maxPointsPerCloud: "CATALOG_ROS2_POINTCLOUD_MAX_POINTS",
-        maxCloudsPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_CLOUDS",
-        maxBytesPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_BYTES",
-        maxSecondsPerRun: "CATALOG_ROS2_POINTCLOUD_MAX_SECONDS",
-    },
-    conversion: {
-        maxBytesPerRun: "CATALOG_ROS2_CONVERSION_MAX_BYTES",
-        maxSecondsPerRun: "CATALOG_ROS2_CONVERSION_MAX_SECONDS",
-    },
-    rangeReads: {
-        maxBagBytes: "CATALOG_ROS2_RANGEREADS_MAX_BAG_BYTES",
-        maxSecondsPerRun: "CATALOG_ROS2_RANGEREADS_MAX_SECONDS",
-    },
-};
-
-/** The job `kind` each compute sub-switch runs, as `ros2Job.py` names it. */
-export const ROS2_JOB_KINDS: Record<Ros2ComputeSwitch, string> = {
-    cameraExtraction: "camera",
-    pointCloudExtraction: "pointCloud",
-    conversion: "conversion",
-    rangeReads: "rangeRead",
-};
-
-/**
  * The environment of the ROS 2 batch job definition: the kinds that are on and each one's deployment caps. Empty
  * while every compute sub-switch is off. A kind whose sub-switch is off has no variables, so the job refuses it.
  */
@@ -289,9 +289,14 @@ export function assetDataCatalogRos2AttemptSeconds(config: Config): number {
 export function assetDataCatalogRos2FeatureSwitches(config: Config): ADDON_APP_FEATURES[] {
     const block = config.app.addons.useAssetDataCatalog;
     if (!block.enabled) return [];
-    return ROS2_KEYS.filter((name) => block.ros2[name]?.enabled === true).map(
+    const switches = ROS2_KEYS.filter((name) => block.ros2[name]?.enabled === true).map(
         (name) => ROS2_FEATURE_SWITCHES[name]
     );
+    // The job routes (the launcher) are deployed while any compute sub-switch is on.
+    if (ROS2_COMPUTE_SWITCHES.some((name) => block.ros2[name]?.enabled === true)) {
+        switches.push(ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_JOBS);
+    }
+    return switches;
 }
 
 function fail(message: string): never {

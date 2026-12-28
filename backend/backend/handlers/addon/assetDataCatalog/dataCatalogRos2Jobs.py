@@ -1,0 +1,786 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The ROS 2 job launcher of the Asset Data Catalog add-on: start, list, read, cancel and promote jobs that run on
+the isolated batch compute (``backendPipelines/system/assetDataCatalog/lambda/ros2Job.py``).
+
+Routes (all on one asset, all behind the ``ASSET_DATA_CATALOG_ROS2_JOBS`` switch, deployed only while a ROS 2
+compute sub-switch is on):
+
+* ``POST   .../assets/{assetId}/ros2-jobs``                  start a job (asset POST)
+* ``GET    .../assets/{assetId}/ros2-jobs``                  the asset's jobs, newest first (asset GET)
+* ``GET    .../assets/{assetId}/ros2-jobs/{jobId}``          a job, its report and a page of its outputs (asset GET)
+* ``DELETE .../assets/{assetId}/ros2-jobs/{jobId}``          cancel an active job (asset POST)
+* ``POST   .../assets/{assetId}/ros2-jobs/{jobId}/promote``  copy outputs into a folder of the asset (asset POST)
+
+Order on every route: ``normalize_event``, Tier 1 (the generic 403), id validation, Tier 2 on the live asset row
+(GET or POST, decided by Casbin) and only then 404 for a missing asset, then the capability check. A job is read from
+the asset's own catalog-state partition (``ROS2JOB#<jobId>``), so a job id of another asset answers 404 like a
+missing one. Nothing a client sends decides a permission.
+
+State is tracked by storing the Batch job id and reading Batch when the job is read (read-time reconcile): an active
+row whose job ended is brought to its terminal state from the job's result object, under a condition on the state it
+was read in. No callback, no rule. Raw AWS error text and payload bytes are never returned or logged.
+
+Promotion copies outputs into the asset with ``CopyObject`` and the change provenance of a file copy
+(``vams-changesource: fileCopy``), so the copy is a new version of an ordinary asset file: bucket sync indexes it, the
+compliance and distribution rules see it, and the file's history names the job's output as its source. It refuses a
+destination folder that already holds a file, a nested asset's key, a preview-file name, a blocked extension and an
+over-long key, as the core copy does.
+"""
+
+import json
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import boto3
+from aws_lambda_powertools.utilities.parser import ValidationError
+from aws_lambda_powertools.utilities.typing import LambdaContext
+from boto3.dynamodb.conditions import Attr, Key
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+from common import assetLocations
+from common.addonApiRoutes import (
+    API_ADDON_DATA_CATALOG_ROS2_JOB,
+    API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE,
+    API_ADDON_DATA_CATALOG_ROS2_JOBS,
+)
+from common.auth.apiEvent import normalize_event
+from common.catalogPaths import LOCATION_FOLDER, asset_root_key, location_state
+from common.dynamodb import get_asset_record
+from common.eventLogSummary import event_log_summary
+from common.fileAttribution import nested_locations_of_asset
+from common.resourceNames import ResourceKeys, get_table_name
+from common.s3 import s3_client_for_bucket, validateUnallowedFileExtensionAndContentType
+from common.s3MetadataKeys import (
+    ASSET_ID_METADATA_KEY,
+    DATABASE_ID_METADATA_KEY,
+    VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY,
+    VAMS_CHANGE_SOURCE_FILE_COPY,
+    VAMS_CHANGE_SOURCE_METADATA_KEY,
+    VAMS_CHANGE_USER_ID_METADATA_KEY,
+)
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN
+from common.validators import exceeds_s3_object_key_limit, validate
+from customLogging.auditLogging import audited_handler, log_action
+from customLogging.logger import safeLogger
+from handlers.auth import request_to_claims
+from handlers.authz import CasbinEnforcer
+from models.addon.assetDataCatalog import (
+    DATA_CATALOG_ERROR_MESSAGES,
+    ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET,
+)
+from models.addon.assetDataCatalogRos2 import (
+    ACTIVE_STATES,
+    MESSAGE_CAP_ABOVE_DEPLOYMENT,
+    MESSAGE_DESTINATION_EXISTS,
+    MESSAGE_DESTINATION_INVALID,
+    MESSAGE_FILE_NOT_FOUND,
+    MESSAGE_JOB_NOT_FOUND,
+    MESSAGE_KIND_NOT_ENABLED,
+    MESSAGE_NOT_CANCELLABLE,
+    MESSAGE_NOT_PROMOTABLE,
+    MESSAGE_PROMOTE_KEY_UNKNOWN,
+    MESSAGE_TOO_MANY_ACTIVE,
+    PROMOTABLE_STATES,
+    ROS2_KIND_CAPS,
+    STATE_CANCELLED,
+    STATE_CAPPED,
+    STATE_FAILED,
+    STATE_RUNNING,
+    STATE_SUBMITTED,
+    STATE_SUCCEEDED,
+    Ros2JobModel,
+    Ros2JobPromoteRequestModel,
+    Ros2JobStartRequestModel,
+    is_bag_path,
+)
+from models.common import (
+    APIGatewayProxyResponseV2,
+    BucketNotConnectedError,
+    VAMSGeneralErrorResponse,
+    authorization_error,
+    bucket_not_connected_error,
+    general_error,
+    internal_error,
+    service_unavailable,
+    success,
+    validation_error,
+    validation_error_message,
+)
+
+from .dataCatalogAuthzScope import (
+    DataCatalogScopeForbidden,
+    DataCatalogScopeUnavailable,
+    authorize_asset,
+    has_data_catalog_capability,
+)
+from .dataCatalogState import asset_bucket_details, catalog_state_key, catalog_state_table_name, partition_key
+
+logger = safeLogger(service_name="AssetDataCatalogRos2Jobs")
+
+JOB_RECORD_PREFIX = "ROS2JOB#"
+# Jobs an asset may have active at once; the deployment-wide bound is the Batch queue's compute environment.
+MAX_ACTIVE_JOBS_PER_ASSET = 4
+# The rows a list reads (newest first after the read), and the active ones it reconciles per call.
+LIST_ROWS_LIMIT = 200
+LIST_RECONCILE_LIMIT = 10
+# A job row expires 30 days after it ends (the catalog-state table's ``expiresAt`` TTL); the outputs stay in the
+# asset's ``catalog/ros2/<jobId>/`` folder until the asset's owner removes them.
+JOB_RETENTION_SECONDS = 30 * 86400
+RESULT_READ_LIMIT = 32 * 1024 * 1024
+OUTPUTS_PAGE_DEFAULT = 100
+OUTPUTS_PAGE_LIMIT = 1000
+# A promotion call copies at most this many objects and stops early near the API timeout; the answer says where to
+# continue. An object above 5 GiB (the CopyObject bound) is not copied by this route and is reported.
+PROMOTE_BATCH_LIMIT = 200
+PROMOTE_SECONDS_BUDGET = 20.0
+COPY_OBJECT_LIMIT = 5 * 1024 ** 3
+AUX_PREFIX = "pipelines/system-asset-data-catalog/ros2/"
+JOB_ID = re.compile(r"^[0-9a-f]{32}\Z")
+REASON_CODE = re.compile(r"^[A-Za-z0-9]{1,64}\Z")
+_BATCH_STATE = {"SUBMITTED": STATE_SUBMITTED, "PENDING": STATE_SUBMITTED, "RUNNABLE": STATE_SUBMITTED,
+                "STARTING": STATE_SUBMITTED, "RUNNING": STATE_RUNNING}
+_RESULT_STATE = {"succeeded": STATE_SUCCEEDED, "capped": STATE_CAPPED, "failed": STATE_FAILED}
+_PUBLIC_FIELDS = ("jobId", "databaseId", "assetId", "kind", "state", "relativeFileKey", "versionId", "createdBy",
+                  "createdAt", "updatedAt", "reason", "detail", "stats", "outputCount", "outputBytes", "params", "caps",
+                  "promotions")
+
+_retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
+dynamodb = boto3.resource("dynamodb", config=_retry_config)
+batch_client = boto3.client("batch", config=_retry_config)
+aux_s3 = boto3.client("s3", config=_retry_config)
+
+try:
+    asset_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
+    buckets_table = dynamodb.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE))
+    catalog_state_table = dynamodb.Table(catalog_state_table_name())
+except Exception:
+    logger.exception("Failed loading resource names")
+    raise
+
+_ASSET_TABLE_NAME = asset_table.name
+
+
+class _Refusal(Exception):
+    """An answer to return (``response``) from deep in a route."""
+
+    def __init__(self, response: APIGatewayProxyResponseV2):
+        super().__init__("refusal")
+        self.response = response
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"{name} is not configured")
+    return value
+
+
+def _is(error: ClientError, *codes: str) -> bool:
+    return error.response.get("Error", {}).get("Code") in codes
+
+
+def deployment_caps(kind: str, environ: Optional[Dict[str, str]] = None) -> Optional[Dict[str, int]]:
+    """The deployment's caps for ``kind`` from the same ``CATALOG_ROS2_*`` variables the job reads, or None when the
+    kind is off (not in ``CATALOG_ROS2_ENABLED_KINDS``, or a cap missing or not a positive whole number)."""
+    environ = os.environ if environ is None else environ
+    enabled = [part for part in environ.get("CATALOG_ROS2_ENABLED_KINDS", "").split(",") if part]
+    if kind not in ROS2_KIND_CAPS or kind not in enabled:
+        return None
+    caps: Dict[str, int] = {}
+    for name, variable in ROS2_KIND_CAPS[kind].items():
+        raw = environ.get(variable, "")
+        if not re.fullmatch(r"[0-9]{1,18}", raw) or int(raw) < 1:
+            return None
+        caps[name] = int(raw)
+    return caps
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Asset and job reads
+# --------------------------------------------------------------------------------------------------------------
+
+def _read_asset(event, claims_and_roles, database_id, asset_id, action):
+    row = get_asset_record(asset_table, database_id, asset_id)
+    if not authorize_asset(row, database_id, asset_id, action, claims_and_roles):
+        raise _Refusal(authorization_error(event=event))
+    if not row or row.get("status") == "archived":
+        raise _Refusal(general_error(status_code=404, body={"message": "Asset not found"}, event=event))
+    if not has_data_catalog_capability(row):
+        raise _Refusal(validation_error(body={
+            "message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET],
+            "code": ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET}, event=event))
+    return row
+
+
+def _asset_location(event, row) -> Tuple[Dict[str, Any], str, Any]:
+    if location_state(row) != LOCATION_FOLDER:
+        raise _Refusal(validation_error(body={"message": "The asset location does not support ROS 2 jobs."},
+                                        event=event))
+    details = asset_bucket_details(row, buckets_table=buckets_table)
+    return details, asset_root_key(row, details), s3_client_for_bucket(details)
+
+
+def _job_key(database_id: str, asset_id: str, job_id: str) -> Dict[str, str]:
+    return catalog_state_key(database_id, asset_id, JOB_RECORD_PREFIX + job_id)
+
+
+def _get_job(event, database_id, asset_id, job_id) -> Dict[str, Any]:
+    if not isinstance(job_id, str) or not JOB_ID.match(job_id):
+        raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_JOB_NOT_FOUND}, event=event))
+    item = catalog_state_table.get_item(Key=_job_key(database_id, asset_id, job_id), ConsistentRead=True).get("Item")
+    if not item:
+        raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_JOB_NOT_FOUND}, event=event))
+    return item
+
+
+def _public(row: Dict[str, Any]) -> Dict[str, Any]:
+    out = {name: row[name] for name in _PUBLIC_FIELDS if row.get(name) is not None}
+    for name in ("outputCount", "outputBytes"):
+        if name in out:
+            out[name] = int(out[name])
+    if out.get("caps"):
+        out["caps"] = {k: int(v) for k, v in out["caps"].items()}
+    return _plain(Ros2JobModel(**out).dict(exclude_none=True))
+
+
+def _plain(value: Any) -> Any:
+    """DynamoDB Decimals to int or float, recursively."""
+    from decimal import Decimal
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Reconcile: Batch's state and the job's result object, read when the job is read
+# --------------------------------------------------------------------------------------------------------------
+
+def _read_result(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    try:
+        body = aux_s3.get_object(Bucket=_env("ASSET_AUXILIARY_BUCKET_NAME"), Key=row["resultKey"])["Body"]
+        raw = body.read(RESULT_READ_LIMIT + 1)
+    except ClientError as error:
+        if _is(error, "NoSuchKey", "404", "NotFound"):
+            return None
+        raise
+    if len(raw) > RESULT_READ_LIMIT:
+        return {"status": "failed", "reason": "resultTooLarge", "outputs": []}
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return {"status": "failed", "reason": "resultUnreadable", "outputs": []}
+    return document if isinstance(document, dict) else {"status": "failed", "reason": "resultUnreadable"}
+
+
+def _safe_reason(value: Any, default: str) -> str:
+    return value if isinstance(value, str) and REASON_CODE.match(value) else default
+
+
+def _terminal_from_result(row: Dict[str, Any], result: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if result is None:
+        return {"state": STATE_FAILED, "reason": "jobFailed"}
+    state = _RESULT_STATE.get(result.get("status"), STATE_FAILED)
+    outputs = result.get("outputs") if isinstance(result.get("outputs"), list) else []
+    prefix = row["outputPrefix"]
+    count, total = 0, 0
+    for entry in outputs:
+        if isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"].startswith(prefix):
+            count += 1
+            total += int(entry.get("bytes") or 0)
+    update: Dict[str, Any] = {"state": state, "outputCount": count, "outputBytes": total,
+                              "reason": _safe_reason(result.get("reason"), "") or None}
+    stats = result.get("stats")
+    if isinstance(stats, dict) and len(json.dumps(stats, default=str)) <= 16384:
+        update["stats"] = json.loads(json.dumps(stats, default=str))
+    detail = result.get("detail")
+    if detail is not None and len(json.dumps(detail, default=str)) <= 4096:
+        update["detail"] = json.loads(json.dumps(detail, default=str))
+    return update
+
+
+def reconcile(row: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Any]:
+    """Brings an active row to what Batch says; a row that is terminal is returned as it is."""
+    if row.get("state") not in ACTIVE_STATES or not row.get("batchJobId"):
+        return row
+    now = _now() if now is None else now
+    jobs = batch_client.describe_jobs(jobs=[row["batchJobId"]]).get("jobs") or []
+    if not jobs:
+        update = {"state": STATE_FAILED, "reason": "jobRecordGone"}
+    else:
+        status = jobs[0].get("status")
+        if status in _BATCH_STATE:
+            new_state = _BATCH_STATE[status]
+            if new_state == row["state"]:
+                return row
+            update = {"state": new_state}
+        elif status == "SUCCEEDED":
+            update = _terminal_from_result(row, _read_result(row))
+        elif status == "FAILED":
+            result = _read_result(row)
+            update = _terminal_from_result(row, result) if result else {
+                "state": STATE_FAILED,
+                "reason": "timeLimit" if "timeout" in str(jobs[0].get("statusReason", "")).lower() else "jobFailed"}
+        else:
+            return row
+    return _write_update(row, update, now)
+
+
+def _write_update(row: Dict[str, Any], update: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """Applies ``update`` (a ``None`` value removes the attribute) under the condition that the row is still in the
+    state it was read in; when another writer moved it first, the fresh row is returned instead."""
+    update = dict(update, updatedAt=_iso(now))
+    if update.get("state") in (STATE_SUCCEEDED, STATE_CAPPED, STATE_FAILED, STATE_CANCELLED):
+        update["expiresAt"] = int(now + JOB_RETENTION_SECONDS)
+    names: Dict[str, str] = {"#s": "state"}
+    values: Dict[str, Any] = {":old": row["state"]}
+    sets, removes = [], []
+    for index, (name, value) in enumerate(update.items()):
+        names[f"#k{index}"] = name
+        if value is None:
+            removes.append(f"#k{index}")
+        else:
+            values[f":v{index}"] = value
+            sets.append(f"#k{index} = :v{index}")
+    expression = "SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else "")
+    key = _job_key(row["databaseId"], row["assetId"], row["jobId"])
+    try:
+        catalog_state_table.update_item(Key=key, UpdateExpression=expression, ConditionExpression="#s = :old",
+                                        ExpressionAttributeNames=names, ExpressionAttributeValues=values)
+    except ClientError as error:
+        if not _is(error, "ConditionalCheckFailedException"):
+            raise
+        return catalog_state_table.get_item(Key=key, ConsistentRead=True).get("Item") or row
+    merged = dict(row)
+    for name, value in update.items():
+        if value is None:
+            merged.pop(name, None)
+        else:
+            merged[name] = value
+    return merged
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Start
+# --------------------------------------------------------------------------------------------------------------
+
+def _resolve_file(event, s3, bucket: str, asset_root: str, nested, relative: str,
+                  version: Optional[str]) -> Tuple[str, str]:
+    """The full key and version of a bag of the asset; a nested asset's key, a missing key or version, and a key
+    outside the asset answer 404 alike."""
+    key = assetLocations.object_key_for_request(asset_root, relative)
+    if key is None or nested.holder(key) is not None:
+        raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_FILE_NOT_FOUND}, event=event))
+    try:
+        head = s3.head_object(Bucket=bucket, Key=key, **({"VersionId": version} if version else {}))
+    except ClientError as error:
+        if _is(error, "404", "NoSuchKey", "NotFound", "NoSuchVersion", "400", "InvalidArgument"):
+            raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_FILE_NOT_FOUND}, event=event))
+        raise
+    if head.get("DeleteMarker"):
+        raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_FILE_NOT_FOUND}, event=event))
+    resolved = head.get("VersionId") or ""
+    if not resolved or resolved == "null":
+        raise _Refusal(validation_error(body={"message": "The bag has no S3 version; the bucket must be versioned."},
+                                        event=event))
+    return key, resolved
+
+
+def _active_job_count(database_id: str, asset_id: str) -> int:
+    count, kwargs = 0, {"KeyConditionExpression": Key("databaseId:assetId").eq(partition_key(database_id, asset_id))
+                        & Key("recordKey").begins_with(JOB_RECORD_PREFIX),
+                        "FilterExpression": Attr("state").is_in(list(ACTIVE_STATES)),
+                        "ProjectionExpression": "recordKey", "ConsistentRead": True}
+    for _ in range(20):
+        page = catalog_state_table.query(**kwargs)
+        count += len(page.get("Items") or [])
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    return count
+
+
+def _job_tags() -> Dict[str, str]:
+    try:
+        tags = json.loads(os.environ.get("ASSET_DATA_CATALOG_ROS2_JOB_TAGS") or "{}")
+    except ValueError:
+        tags = {}
+    return {str(k): str(v) for k, v in tags.items()} if isinstance(tags, dict) else {}
+
+
+def _start(event, claims_and_roles, database_id, asset_id):
+    row = _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
+    request = Ros2JobStartRequestModel.parse_obj(json.loads(event.get("body") or "{}"))
+    deployment = deployment_caps(request.kind)
+    if deployment is None:
+        return validation_error(body={"message": MESSAGE_KIND_NOT_ENABLED, "code": "ROS2_KIND_NOT_ENABLED"},
+                                event=event)
+    caps = dict(request.caps or {})
+    if any(value > deployment[name] for name, value in caps.items()):
+        return validation_error(body={"message": MESSAGE_CAP_ABOVE_DEPLOYMENT}, event=event)
+    details, asset_root, s3 = _asset_location(event, row)
+    bucket = details["bucketName"]
+    nested = nested_locations_of_asset(asset_table, buckets_table, row, bucket, asset_table_name=_ASSET_TABLE_NAME)
+    key, version = _resolve_file(event, s3, bucket, asset_root, nested, request.relativeFileKey, request.versionId)
+    params = dict(request.params or {})
+    if params.get("mergeWith"):
+        resolved = []
+        for entry in params["mergeWith"]:
+            if not is_bag_path(entry["relativeFileKey"]):
+                return validation_error(body={"message": "Every bag to merge must be an MCAP or ROS 2 bag."},
+                                        event=event)
+            other_key, other_version = _resolve_file(event, s3, bucket, asset_root, nested, entry["relativeFileKey"],
+                                                     entry.get("versionId"))
+            if other_key == key:
+                return validation_error(body={"message": "A bag cannot be merged with itself."}, event=event)
+            resolved.append({"key": other_key, "versionId": other_version})
+        params["mergeWith"] = resolved
+    if _active_job_count(database_id, asset_id) >= MAX_ACTIVE_JOBS_PER_ASSET:
+        return general_error(status_code=429, body={"message": MESSAGE_TOO_MANY_ACTIVE,
+                                                    "code": "ROS2_ACTIVE_JOB_LIMIT"}, event=event)
+
+    job_id = uuid.uuid4().hex
+    now = _now()
+    user = (claims_and_roles.get("tokens") or ["unknown"])[0]
+    output_prefix = f"{asset_root}catalog/ros2/{job_id}/"
+    aux_bucket = _env("ASSET_AUXILIARY_BUCKET_NAME")
+    request_key = f"{AUX_PREFIX}{job_id}/request.json"
+    result_key = f"{AUX_PREFIX}{job_id}/result.json"
+    job_request = {"kind": request.kind, "run": job_id, "databaseId": database_id, "assetId": asset_id,
+                   "source": {"bucket": bucket, "key": key, "versionId": version}, "outputBucket": bucket,
+                   "outputPrefix": output_prefix}
+    if caps:
+        job_request["caps"] = caps
+    if params:
+        job_request["params"] = params
+    stored_params = dict(request.params or {})
+    item = {**_job_key(database_id, asset_id, job_id), "databaseId": database_id, "assetId": asset_id,
+            "jobId": job_id, "kind": request.kind, "state": STATE_SUBMITTED, "relativeFileKey": request.relativeFileKey,
+            "versionId": version, "createdBy": user, "createdAt": _iso(now), "updatedAt": _iso(now),
+            "outputPrefix": output_prefix, "resultKey": result_key, "requestKey": request_key}
+    if caps:
+        item["caps"] = caps
+    if stored_params:
+        item["params"] = json.loads(json.dumps(stored_params))
+    aux_s3.put_object(Bucket=aux_bucket, Key=request_key, Body=json.dumps(job_request).encode("utf-8"),
+                      ContentType="application/json")
+    catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
+    try:
+        submitted = batch_client.submit_job(
+            jobName=f"vams-ros2-{request.kind}-{job_id[:12]}", jobQueue=_env("ASSET_DATA_CATALOG_ROS2_JOB_QUEUE_ARN"),
+            jobDefinition=_env("ASSET_DATA_CATALOG_ROS2_JOB_DEFINITION_ARN"),
+            containerOverrides={"environment": [
+                {"name": "CATALOG_ROS2_JOB_S3_URI", "value": f"s3://{aux_bucket}/{request_key}"},
+                {"name": "CATALOG_RESULT_S3_URI", "value": f"s3://{aux_bucket}/{result_key}"}]},
+            tags=_job_tags(), propagateTags=True)
+    except ClientError as error:
+        logger.error("ROS 2 job submission failed", extra={"errorCode": error.response.get("Error", {}).get("Code")})
+        _write_update(item, {"state": STATE_FAILED, "reason": "submitFailed"}, _now())
+        return service_unavailable(body={"message": "The job could not be submitted. Try again later."}, event=event)
+    item = _set_batch_id(item, submitted["jobId"])
+    log_action(event, "dataCatalogRos2JobStart", entity_id=job_id, database_id=database_id, asset_id=asset_id,
+               details={"jobId": job_id, "kind": request.kind, "relativeFileKey": request.relativeFileKey,
+                        "versionId": version, "caps": caps or None, "params": stored_params or None})
+    return success(status_code=202, body=_public(item))
+
+
+def _set_batch_id(item: Dict[str, Any], batch_job_id: str) -> Dict[str, Any]:
+    catalog_state_table.update_item(Key=_job_key(item["databaseId"], item["assetId"], item["jobId"]),
+                                    UpdateExpression="SET batchJobId = :b", ExpressionAttributeValues={":b": batch_job_id})
+    return {**item, "batchJobId": batch_job_id}
+
+
+# --------------------------------------------------------------------------------------------------------------
+# List, read, cancel
+# --------------------------------------------------------------------------------------------------------------
+
+def _list(event, claims_and_roles, database_id, asset_id):
+    _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
+    rows: List[Dict[str, Any]] = []
+    kwargs = {"KeyConditionExpression": Key("databaseId:assetId").eq(partition_key(database_id, asset_id))
+              & Key("recordKey").begins_with(JOB_RECORD_PREFIX), "ConsistentRead": True}
+    truncated = False
+    while True:
+        page = catalog_state_table.query(**kwargs)
+        rows.extend(page.get("Items") or [])
+        if "LastEvaluatedKey" not in page:
+            break
+        if len(rows) >= LIST_ROWS_LIMIT * 5:
+            truncated = True
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    truncated = truncated or len(rows) > LIST_ROWS_LIMIT
+    rows = sorted(rows, key=lambda r: (str(r.get("createdAt", "")), str(r.get("jobId", ""))), reverse=True)
+    rows = rows[:LIST_ROWS_LIMIT]
+    reconciled = 0
+    for index, row in enumerate(rows):
+        if row.get("state") in ACTIVE_STATES and reconciled < LIST_RECONCILE_LIMIT:
+            rows[index] = reconcile(row)
+            reconciled += 1
+    log_action(event, "dataCatalogRos2JobList", entity_id=asset_id, database_id=database_id, asset_id=asset_id,
+               details={"count": len(rows)})
+    body: Dict[str, Any] = {"jobs": [_public(row) for row in rows]}
+    if truncated:
+        body["truncated"] = True
+    return success(body=body)
+
+
+def _outputs_page(row: Dict[str, Any], event) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    query = event.get("queryStringParameters") or {}
+    try:
+        start = int(query.get("outputsStart", 0))
+        size = int(query.get("outputsPageSize", OUTPUTS_PAGE_DEFAULT))
+    except (TypeError, ValueError):
+        raise _Refusal(validation_error(body={"message": "outputsStart and outputsPageSize must be whole numbers."},
+                                        event=event))
+    if start < 0 or not 1 <= size <= OUTPUTS_PAGE_LIMIT:
+        raise _Refusal(validation_error(body={"message": "outputsStart must be 0 or more and outputsPageSize 1 to 1000."},
+                                        event=event))
+    outputs = _job_outputs(row)
+    page = outputs[start:start + size]
+    return page, (start + size if start + size < len(outputs) else None)
+
+
+def _job_outputs(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The job's outputs from its result object, as keys relative to its output folder, in the job's order."""
+    if row.get("state") not in (STATE_SUCCEEDED, STATE_CAPPED, STATE_FAILED, STATE_CANCELLED):
+        return []
+    result = _read_result(row) or {}
+    prefix = row["outputPrefix"]
+    out = []
+    for entry in result.get("outputs") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"].startswith(prefix):
+            relative = entry["key"][len(prefix):]
+            if relative and ".." not in relative.split("/"):
+                out.append({"key": relative, "bytes": int(entry.get("bytes") or 0)})
+    return out
+
+
+def _get(event, claims_and_roles, database_id, asset_id, job_id):
+    _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
+    row = reconcile(_get_job(event, database_id, asset_id, job_id))
+    page, next_start = _outputs_page(row, event)
+    body = _public(row)
+    body["outputs"] = page
+    if next_start is not None:
+        body["outputsNextStart"] = next_start
+    log_action(event, "dataCatalogRos2JobGet", entity_id=job_id, database_id=database_id, asset_id=asset_id)
+    return success(body=body)
+
+
+def _cancel(event, claims_and_roles, database_id, asset_id, job_id):
+    _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
+    row = reconcile(_get_job(event, database_id, asset_id, job_id))
+    if row.get("state") not in ACTIVE_STATES:
+        return general_error(status_code=409, body={"message": MESSAGE_NOT_CANCELLABLE}, event=event)
+    if row.get("batchJobId"):
+        batch_client.terminate_job(jobId=row["batchJobId"], reason="Cancelled by a VAMS user")
+    row = _write_update(row, {"state": STATE_CANCELLED, "reason": "cancelledByUser"}, _now())
+    log_action(event, "dataCatalogRos2JobCancel", entity_id=job_id, database_id=database_id, asset_id=asset_id,
+               changes={"state": row.get("state")}, details={"jobId": job_id})
+    return success(body=_public(row))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Promote
+# --------------------------------------------------------------------------------------------------------------
+
+def default_destination(relative_file_key: str, kind: str, job_id: str) -> str:
+    """A folder beside the bag: ``<bag folder>/<bag stem>-<kind>-<first 8 of the job id>/``."""
+    folder, _, name = relative_file_key.rpartition("/")
+    lowered = name.lower()
+    for suffix in (".db3.zstd", ".db3", ".mcap"):
+        if lowered.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._") or "bag"
+    return f"{folder}/{stem[:64]}-{kind}-{job_id[:8]}/"
+
+
+def _folder_is_empty(s3, bucket: str, prefix: str) -> bool:
+    page = s3.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=2)
+    return not [entry for entry in page.get("Contents") or [] if entry["Key"] != prefix]
+
+
+def _promote(event, claims_and_roles, database_id, asset_id, job_id):
+    row = _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
+    request = Ros2JobPromoteRequestModel.parse_obj(json.loads(event.get("body") or "{}"))
+    query = event.get("queryStringParameters") or {}
+    try:
+        start = int(query.get("start", 0))
+    except (TypeError, ValueError):
+        return validation_error(body={"message": "start must be a whole number."}, event=event)
+    job = reconcile(_get_job(event, database_id, asset_id, job_id))
+    if job.get("state") not in PROMOTABLE_STATES:
+        return general_error(status_code=409, body={"message": MESSAGE_NOT_PROMOTABLE}, event=event)
+    details, asset_root, s3 = _asset_location(event, row)
+    bucket = details["bucketName"]
+    destination = request.destinationFolder or default_destination(job["relativeFileKey"], job["kind"], job_id)
+    destination_prefix = assetLocations.object_key_for_request(asset_root, destination.rstrip("/") + "/x")
+    if destination_prefix is None:
+        return validation_error(body={"message": MESSAGE_DESTINATION_INVALID}, event=event)
+    destination_prefix = destination_prefix[:-1]
+    if destination_prefix.startswith(asset_root + "catalog/") or destination_prefix == asset_root:
+        return validation_error(body={"message": MESSAGE_DESTINATION_INVALID}, event=event)
+    outputs = _job_outputs(job)
+    if request.keys is not None:
+        wanted = set(request.keys)
+        known = {entry["key"] for entry in outputs}
+        if not wanted <= known:
+            return validation_error(body={"message": MESSAGE_PROMOTE_KEY_UNKNOWN}, event=event)
+        outputs = [entry for entry in outputs if entry["key"] in wanted]
+    if start < 0 or start > len(outputs):
+        return validation_error(body={"message": "start is past the outputs."}, event=event)
+    promotions = list(job.get("promotions") or [])
+    continuing = any(p.get("destinationFolder") == destination for p in promotions)
+    if start > 0 and not continuing:
+        return validation_error(body={"message": "A promotion continues only into the folder it started in."},
+                                event=event)
+    if start == 0 and not continuing and not _folder_is_empty(s3, bucket, destination_prefix):
+        return general_error(status_code=409, body={"message": MESSAGE_DESTINATION_EXISTS}, event=event)
+    nested = nested_locations_of_asset(asset_table, buckets_table, row, bucket, include_shared=True,
+                                       asset_table_name=_ASSET_TABLE_NAME)
+    user = (claims_and_roles.get("tokens") or ["unknown"])[0]
+    deadline = time.monotonic() + PROMOTE_SECONDS_BUDGET
+    copied: List[str] = []
+    skipped: List[Dict[str, str]] = []
+    index = start
+    while index < len(outputs) and len(copied) + len(skipped) < PROMOTE_BATCH_LIMIT and time.monotonic() < deadline:
+        entry = outputs[index]
+        index += 1
+        reason = _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested, user, database_id,
+                              asset_id)
+        if reason:
+            skipped.append({"key": entry["key"], "reason": reason})
+        else:
+            copied.append(entry["key"])
+    if not continuing:
+        promotions.append({"destinationFolder": destination, "by": user, "at": _iso(_now())})
+        catalog_state_table.update_item(Key=_job_key(database_id, asset_id, job_id),
+                                        UpdateExpression="SET promotions = :p", ExpressionAttributeValues={
+                                            ":p": promotions[-20:]})
+    next_start = index if index < len(outputs) else None
+    log_action(event, "dataCatalogRos2JobPromote", entity_id=job_id, database_id=database_id, asset_id=asset_id,
+               details={"jobId": job_id, "destinationFolder": destination, "start": start, "copied": len(copied),
+                        "skipped": len(skipped)})
+    body: Dict[str, Any] = {"jobId": job_id, "destinationFolder": destination, "copied": copied, "skipped": skipped,
+                            "total": len(outputs)}
+    if next_start is not None:
+        body["nextStart"] = next_start
+    return success(body=body)
+
+
+def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested, user, database_id,
+                 asset_id) -> Optional[str]:
+    """Copies one output; returns a reason code when the output is not copied."""
+    source_key = job["outputPrefix"] + entry["key"]
+    dest_key = destination_prefix + entry["key"]
+    relative = assetLocations.relative_path_in(asset_root, dest_key)
+    if relative is None or "//" in relative:
+        return "destinationInvalid"
+    if PREVIEW_FILE_PATTERN in relative:
+        return "previewNameReserved"
+    if exceeds_s3_object_key_limit(dest_key):
+        return "keyTooLong"
+    if not validateUnallowedFileExtensionAndContentType(dest_key, ""):
+        return "extensionNotAllowed"
+    if nested.holder(dest_key) is not None:
+        return "nestedAssetPath"
+    if int(entry.get("bytes") or 0) > COPY_OBJECT_LIMIT:
+        return "tooLargeToCopy"
+    try:
+        s3.head_object(Bucket=bucket, Key=dest_key)
+        return "destinationExists"
+    except ClientError as error:
+        if not _is(error, "404", "NoSuchKey", "NotFound"):
+            raise
+    try:
+        head = s3.head_object(Bucket=bucket, Key=source_key)
+    except ClientError as error:
+        if _is(error, "404", "NoSuchKey", "NotFound"):
+            return "outputMissing"
+        raise
+    metadata = {
+        ASSET_ID_METADATA_KEY: asset_id,
+        DATABASE_ID_METADATA_KEY: database_id,
+        VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_FILE_COPY,
+        VAMS_CHANGE_USER_ID_METADATA_KEY: user,
+        VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY: "/" + source_key[len(asset_root):],
+    }
+    s3.copy_object(Bucket=bucket, Key=dest_key, ACL="bucket-owner-full-control", MetadataDirective="REPLACE",
+                   Metadata=metadata, ContentType=head.get("ContentType") or "application/octet-stream",
+                   CopySource={"Bucket": bucket, "Key": source_key, "VersionId": head.get("VersionId")}
+                   if head.get("VersionId") else {"Bucket": bucket, "Key": source_key})
+    return None
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Entrypoint
+# --------------------------------------------------------------------------------------------------------------
+
+@audited_handler
+def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayProxyResponseV2:
+    normalize_event(event)
+    logger.info(event_log_summary(event))
+    try:
+        claims_and_roles = request_to_claims(event)
+        allowed = False
+        if len(claims_and_roles.get("tokens", [])) > 0:
+            if CasbinEnforcer(claims_and_roles).enforceAPI(event):
+                allowed = True
+        if not allowed:
+            return authorization_error(event=event)
+        http = event["requestContext"]["http"]
+        path, method = http["path"], http["method"]
+        parameters = event.get("pathParameters") or {}
+        database_id, asset_id, job_id = parameters.get("databaseId"), parameters.get("assetId"), parameters.get("jobId")
+        valid, message = validate({"databaseId": {"value": database_id, "validator": "ID"},
+                                   "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
+        if not valid:
+            return validation_error(body={"message": message}, event=event)
+        if API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE.matches(path) and method == "POST":
+            return _promote(event, claims_and_roles, database_id, asset_id, job_id)
+        if API_ADDON_DATA_CATALOG_ROS2_JOB.matches(path) and method == "GET":
+            return _get(event, claims_and_roles, database_id, asset_id, job_id)
+        if API_ADDON_DATA_CATALOG_ROS2_JOB.matches(path) and method == "DELETE":
+            return _cancel(event, claims_and_roles, database_id, asset_id, job_id)
+        if API_ADDON_DATA_CATALOG_ROS2_JOBS.matches(path) and method == "POST":
+            return _start(event, claims_and_roles, database_id, asset_id)
+        if API_ADDON_DATA_CATALOG_ROS2_JOBS.matches(path) and method == "GET":
+            return _list(event, claims_and_roles, database_id, asset_id)
+        return general_error(status_code=404, body={"message": "Not Found"}, event=event)
+    except _Refusal as refusal:
+        return refusal.response
+    except ValidationError as error:
+        return validation_error(body={"message": validation_error_message(error)}, event=event)
+    except json.JSONDecodeError:
+        return validation_error(body={"message": "The request body is not valid JSON."}, event=event)
+    except DataCatalogScopeForbidden:
+        return authorization_error(event=event)
+    except DataCatalogScopeUnavailable:
+        return service_unavailable(body={"message": "Service unavailable"}, event=event)
+    except BucketNotConnectedError as error:
+        return bucket_not_connected_error(error, event)
+    except VAMSGeneralErrorResponse as error:
+        return general_error(status_code=error.status_code, body={"message": error.user_message}, event=event)
+    except Exception as error:
+        logger.error("ROS 2 job request failed", extra={"errorType": type(error).__name__})
+        return internal_error(event=event)

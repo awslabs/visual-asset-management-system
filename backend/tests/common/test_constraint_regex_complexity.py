@@ -66,6 +66,7 @@ SHIPPED_CRITERION_VALUES = [
     '/addon/data-catalog/database/[^/]+/queries',
     '/addon/data-catalog/queries/',
     '/addon/data-catalog/queries/[^/]+/resolve',
+    '/addon/data-catalog/database/[^/]+/assets/[^/]+/ros2-jobs/[^/]+',
     '/addon/edh/admin',
     '/addon/edh/catalog',
     '/addon/edh/workstations',
