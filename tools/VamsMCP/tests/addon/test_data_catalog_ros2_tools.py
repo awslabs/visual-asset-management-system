@@ -198,7 +198,8 @@ def test_descriptions(tools):
     for fragment in ("billed", "catalog/ros2/<jobId>/", "ROS2_KIND_NOT_ENABLED", "ROS2_ACTIVE_JOB_LIMIT",
                      "get_data_catalog_ros2_job", "not auto-approved"):
         assert fragment in flat["start_data_catalog_ros2_job"], fragment
-    for fragment in ("nextStart", "`start`", "never overwrites", "`catalog/`", "new file versions"):
+    for fragment in ("nextStart", "`start`", "never overwrites", "`catalog/`", "new file versions",
+                     "list of output keys this call copied, not a count", "`total`"):
         assert fragment in flat["promote_data_catalog_ros2_job"], fragment
     assert "outputsNextStart" in flat["get_data_catalog_ros2_job"]
     # Cancel and promote are creator-bound in the API; the agent is told so, and what anyone else sees.
