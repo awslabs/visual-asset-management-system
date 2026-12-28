@@ -11,6 +11,14 @@ from backend.backend.models.pipelines import (
     CreatePipelineRequestModel,
     UpdatePipelineRequestModel,
     INPUT_FILE_ARITIES,
+    CreateTemplateRequestModel,
+    TEMPLATE_OVERRIDE_KEYS,
+    TemplateTagFieldModel,
+    _ASSET_SCOPE_KEYS,
+    _EXECUTION_CONFIG_KEYS,
+    _INPUT_FILE_FILTER_KEYS,
+    _METADATA_INPUT_KEYS,
+    _SYSTEM_CONFIG_KEYS,
 )
 
 
@@ -271,3 +279,48 @@ class TestLambdaResourceIdValidation:
     def test_invalid_lambda_resource_ids_rejected(self, resource_id):
         with pytest.raises(ValidationError):
             self._create({"executionType": "Lambda", "lambda": {"resourceId": resource_id}})
+
+
+@pytest.mark.unit
+class TestUnknownKeyMessagesListKeysAsPlainText:
+    """An unknown-key rejection names the allowed keys as a plain comma-separated list (issue #1147),
+    the same form as the 'must be one of: a, b, c' messages, not as a Python tuple."""
+
+    def test_input_file_filters_message_matches_issue(self):
+        with pytest.raises(ValidationError) as excinfo:
+            _create({"inputFileFilters": {"allows": ["*.glb"]}})
+        assert (
+            "systemConfig.inputFileFilters has unknown key 'allows'; allowed: allow, exclude"
+            in str(excinfo.value)
+        )
+
+    @pytest.mark.parametrize("build, expected", [
+        (lambda: _create({"assetScope": {"bogusKey": True}}),
+         "systemConfig.assetScope has unknown key 'bogusKey'; allowed: " + ", ".join(_ASSET_SCOPE_KEYS)),
+        (lambda: _create({"metadataInputs": {"bogusKey": True}}),
+         "systemConfig.metadataInputs has unknown key 'bogusKey'; allowed: " + ", ".join(_METADATA_INPUT_KEYS)),
+        (lambda: _create({"inputFileFilters": {"bogusKey": []}}),
+         "systemConfig.inputFileFilters has unknown key 'bogusKey'; allowed: " + ", ".join(_INPUT_FILE_FILTER_KEYS)),
+        (lambda: _create({"bogusKey": True}),
+         "systemConfig has unknown key 'bogusKey'; allowed: " + ", ".join(_SYSTEM_CONFIG_KEYS)),
+        (lambda: CreatePipelineRequestModel(
+            databaseId="db1",
+            pipelineName="P",
+            executionConfig={"executionType": "Lambda", "lambda": {"resourceId": "fn"}, "bogusKey": 1},
+        ),
+         "executionConfig has unknown key 'bogusKey'; allowed: " + ", ".join(_EXECUTION_CONFIG_KEYS)),
+        (lambda: CreateTemplateRequestModel(templateName="t", overrides={"bogusKey": 1}),
+         "overrides may only contain " + ", ".join(TEMPLATE_OVERRIDE_KEYS) + "; got unknown key 'bogusKey'"),
+        (lambda: CreateTemplateRequestModel(
+            templateName="t",
+            tagSchema=[{"tagKey": "PROMPT", "type": "string", "requried": True}],
+        ),
+         "tagSchema[0] has unknown key 'requried'; allowed: " + ", ".join(TemplateTagFieldModel.__fields__)),
+    ], ids=["assetScope", "metadataInputs", "inputFileFilters", "systemConfig", "executionConfig",
+            "overrides", "tagSchema"])
+    def test_message_lists_keys_without_tuple_syntax(self, build, expected):
+        with pytest.raises(ValidationError) as excinfo:
+            build()
+        message = str(excinfo.value)
+        assert expected in message
+        assert "('" not in message

@@ -201,6 +201,16 @@ To limit the exposure:
 -   Set `app.assetBuckets.presignedUrlNetworkRestrictions`, which applies to the VAMS-created asset bucket and the auxiliary bucket only.
 -   Set `enabled` to `false` on the `supersplat-viewer` entry in `web/src/visualizerPlugin/config/viewerConfig.json`. This removes the editor and also skips its build.
 
+### Sign-Out and Identity Provider Sessions
+
+**Sign out** ends the session on the current device only.
+
+-   **Amazon Cognito.** Sign-out revokes the refresh token of the current device and clears the session stored in the browser. Access and ID tokens that were already issued stay valid until they expire, and sessions on other devices are not affected.
+-   **External OAuth identity provider.** Sign-out clears the tokens stored in the browser. The refresh token is not revoked at the identity provider and the identity provider's own session is not ended, so the next sign-in can complete without a prompt. VAMS does not configure a revocation or end-session endpoint for the identity provider.
+-   **Token validity.** The API authorizer checks a token's signature and expiry. It does not track revocation, so a token stays accepted until it expires.
+
+To limit the exposure, shorten the access token lifetime in the identity provider, end the identity provider session in the identity provider itself, and use a private browser profile on shared devices. A global sign-out option and identity provider logout endpoints are tracked in [issue 2770](https://github.com/awslabs/visual-asset-management-system/issues/2770).
+
 ### File Extension Upload Restrictions
 
 The blocked extension list is enforced only on files written through the VAMS API: uploads, and the destination file name of a move, rename or copy. Files added directly to the Amazon S3 asset bucket bypass it when they are written. The blocked MIME type list does not refuse an upload (see [Blocked File Types](../architecture/security.md#blocked-file-types)). Both lists are checked against a stored file's name and content type when it is downloaded, streamed, exported or zipped. The following file extensions are blocked on upload:

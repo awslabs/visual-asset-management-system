@@ -2219,8 +2219,8 @@ global_settings:
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-gr00t-finetune.md
-          line_start: 319
-          line_end: 319
+          line_start: 323
+          line_end: 323
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
 

@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
+import { PLY_SPACE_EULER_DEGREES } from "../splatOrientation";
 
 interface RenderSettingsProps {
     /** PlayCanvas Application instance. */
@@ -119,14 +120,14 @@ const RenderSettings: React.FC<RenderSettingsProps> = ({ app, camera, splatEntit
     }, [splatEntity, splatVisible]);
 
     /**
-     * Reset the splat entity's local transform back to identity, in
-     * case the user has nudged it elsewhere.
+     * Reset the splat entity's local transform to the upright display (no offset, unit scale and
+     * the PLY-space rotation), in case the user has nudged it elsewhere.
      */
     const resetTransform = useCallback(() => {
         if (!splatEntity || !pc) return;
         try {
             splatEntity.setLocalPosition(0, 0, 0);
-            splatEntity.setLocalEulerAngles(0, 0, 0);
+            splatEntity.setLocalEulerAngles(...PLY_SPACE_EULER_DEGREES);
             splatEntity.setLocalScale(1, 1, 1);
             setFlipped({ x: false, y: false, z: false });
             console.log("PlayCanvas Splat: Transform reset");

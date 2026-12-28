@@ -10,6 +10,10 @@
  *   function holds `sns:CreateTopic` (asset create and bucket sync make no topic), so creating assets no
  *   longer counts against the account's SNS topic quota. The functions that remove a topic keep
  *   `sns:DeleteTopic`.
+ * - Each function that works on asset topics holds exactly the SNS actions its code calls (#2694): the
+ *   subscription service and the unsubscribe function no `sns:GetSubscriptionAttributes`, the unsubscribe
+ *   function no `sns:Subscribe`, and bucket sync, which only publishes to the file indexer topic, no
+ *   `sns:DeleteTopic`.
  * - The subscription service reads a subscriber's email from the Amazon Cognito user pool (AdminGetUser on
  *   that pool only) when Cognito is the identity provider and its Lambda function runs outside the VPC. With
  *   the global VPC on for all Lambda functions it gets neither the environment variable nor the grant (VAMS
@@ -33,6 +37,7 @@ const CREATE_HANDLER = "handlers.assets.createAsset.lambda_handler";
 const ASSET_SERVICE_HANDLER = "handlers.assets.assetService.lambda_handler";
 const SYNC_HANDLER_PREFIX = "handlers.indexing.sqsBucketSync.lambda_handler_";
 const SUBSCRIPTION_HANDLER = "handlers.subscription.subscriptionService.lambda_handler";
+const UNSUBSCRIBE_HANDLER = "handlers.subscription.unsubscribeService.lambda_handler";
 
 const snsActions = (s: SynthResult, handler: string): string[] =>
     statementsOf(s, lambdaByHandler(s, handler))
@@ -69,6 +74,43 @@ describe.each(TEMPLATES)("%s: who may create an asset's SNS topic", (name) => {
         for (const resource of resourcesOf(statements[0])) {
             expect(resource).toContain(":AssetTopic*");
             expect(resource).not.toContain("sns:*:*");
+        }
+    });
+});
+
+// #2694: the SNS actions each function's code calls, and no more.
+describe.each(TEMPLATES)("%s: the SNS actions of the asset topic functions", (name) => {
+    const s = synthTemplate(name);
+    const sorted = (actions: string[]) => [...new Set(actions)].sort();
+
+    test("the subscription service: create, subscribe, list, unsubscribe and delete", () => {
+        expect(sorted(snsActions(s, SUBSCRIPTION_HANDLER))).toEqual([
+            "sns:CreateTopic",
+            "sns:DeleteTopic",
+            "sns:ListSubscriptionsByTopic",
+            "sns:Subscribe",
+            "sns:Unsubscribe",
+        ]);
+    });
+
+    test("the unsubscribe function: list, unsubscribe and delete", () => {
+        expect(sorted(snsActions(s, UNSUBSCRIBE_HANDLER))).toEqual([
+            "sns:DeleteTopic",
+            "sns:ListSubscriptionsByTopic",
+            "sns:Unsubscribe",
+        ]);
+    });
+
+    test("bucket sync only publishes", () => {
+        const sync = s.where("AWS::Lambda::Function", (r) =>
+            handlerOf(r).startsWith(SYNC_HANDLER_PREFIX)
+        );
+        expect(sync.length).toBeGreaterThan(0);
+        for (const fn of sync) {
+            const actions = statementsOf(s, fn)
+                .flatMap(actionsOf)
+                .filter((a) => a.startsWith("sns:"));
+            expect(sorted(actions)).toEqual(["sns:Publish"]);
         }
     });
 });

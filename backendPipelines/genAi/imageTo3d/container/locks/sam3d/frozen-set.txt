@@ -8,6 +8,8 @@
 # Moved on purpose since: smplx 0.1.28 left out (pyproject.toml override-dependencies); upstream's requirements.txt
 # names it, and no SAM 3D code imports it. openexr 3.3.3 -> 3.3.9 (pyproject.toml override-dependencies), a security
 # fix (#1909); upstream's requirements.txt pins 3.3.3, and no SAM 3D code imports it.
+# lightning 2.3.3 -> 2.6.6 (pyproject.toml override-dependencies), a security fix; upstream's requirements.txt pins
+# 2.3.3.
 absl-py==2.5.1
 accelerate==1.15.0
 addict==2.4.0
@@ -191,7 +193,7 @@ lark==1.3.1
 lazy-loader==0.6
 libcst==1.9.0
 librosa==0.10.1
-lightning==2.3.3
+lightning==2.6.6
 lightning-utilities==0.15.3
 llvmlite==0.50.0
 loguru==0.7.2

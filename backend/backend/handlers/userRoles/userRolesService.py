@@ -607,39 +607,35 @@ def get_user_roles(query_params):
                 if len(page_iterator["Items"]) > 0:
                     raw_user_roles.extend(page_iterator["Items"])
         
-        # Group by userId
-        grouped_data = {"Items": []}
-        
-        for user_role in raw_user_roles:
+        # Group by userId. One enforcer decides every row of the request.
+        grouped_by_user = {}
+        casbin_enforcer = CasbinEnforcer(claims_and_roles) if len(claims_and_roles["tokens"]) > 0 else None
+
+        for user_role in raw_user_roles if casbin_enforcer is not None else []:
             deserialized_document = {k: deserializer.deserialize(v) for k, v in user_role.items()}
-            
-            # Add Casbin Enforcer to check if the current user has permissions to GET the User Roles
+
+            # Check that the current user has permissions to GET the User Roles
             deserialized_document.update({"object__type": "userRole"})
-            
-            if len(claims_and_roles["tokens"]) > 0:
-                casbin_enforcer = CasbinEnforcer(claims_and_roles)
-                if casbin_enforcer.enforce(deserialized_document, "GET"):
-                    user_id_exists = False
-                    for item in grouped_data["Items"]:
-                        if item["userId"] == deserialized_document["userId"]:
-                            # Found record so just add the roleName to the existing record
-                            item["roleName"].append(deserialized_document["roleName"])
-                            user_id_exists = True
-                            break
-                    
-                    if not user_id_exists:
-                        grouped_data["Items"].append({
-                            "userId": deserialized_document["userId"],
-                            "roleName": [deserialized_document["roleName"]],
-                            # A row stored without createdOn (pre-V2 or hand-inserted) sorts
-                            # first, under a constant default, and never fails the sort.
-                            "createdOn": deserialized_document.get("createdOn") or ""
-                        })
+            if not casbin_enforcer.enforce(deserialized_document, "GET"):
+                continue
+
+            user_id = deserialized_document["userId"]
+            if user_id in grouped_by_user:
+                # Found record so just add the roleName to the existing record
+                grouped_by_user[user_id]["roleName"].append(deserialized_document["roleName"])
+            else:
+                grouped_by_user[user_id] = {
+                    "userId": user_id,
+                    "roleName": [deserialized_document["roleName"]],
+                    # A row stored without createdOn (pre-V2 or hand-inserted) sorts
+                    # first, under a constant default, and never fails the sort.
+                    "createdOn": deserialized_document.get("createdOn") or ""
+                }
 
         # Sort by createdOn. createdOn is not unique -- the grouping keeps the first row's value
         # per userId -- so userId breaks the tie and makes the order total, which is what keeps
         # the page boundaries identical between requests.
-        users = sorted(grouped_data["Items"], key=lambda x: (x["createdOn"], x["userId"]))
+        users = sorted(grouped_by_user.values(), key=lambda x: (x["createdOn"], x["userId"]))
 
         # Resume strictly after the last user the previous page returned. That user need not
         # still exist: the walk continues with the users that follow it in the order.

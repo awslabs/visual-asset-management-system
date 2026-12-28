@@ -104,7 +104,7 @@ This software includes third party software subject to the following copyrights:
 | tough-cookie                        | ^4.1.3        | BSD-3-Clause            |
 | typescript                          | ^5.0.0        | Apache-2.0              |
 | utif2                               | 4.1.0         | MIT                     |
-| vite                                | 8.3.5         | MIT                     |
+| vite                                | 8.3.7         | MIT                     |
 | zod                                 | ^4.6.7        | MIT                     |
 
 The GeoTIFF Map Viewer's raster libraries bring these transitive dependencies: `d3-scale` 4 and its `d3-*` and `internmap` dependencies (ISC), `quick-lru` (MIT), `@mapbox/sphericalmercator` 2 (BSD-3-Clause; its package.json declares only "BSD"), `pako` 2 (MIT AND Zlib), `lerc` 3 (Apache-2.0), `zstddec` (MIT AND BSD-3-Clause), `xml-utils` (CC0-1.0), `web-worker` (Apache-2.0), `parse-headers` (MIT), `@petamoriken/float16` (MIT), `wkt-parser` and `mgrs` (MIT).
@@ -669,7 +669,7 @@ The Cosmos 3 pipeline container uses the NVIDIA CUDA 12.8.1 base image with cuDN
 | :---------------- | :-------------------------------------------------------------------------- | :--------------- | :------------------------------------------------------------------------------ |
 | FFmpeg (`ffmpeg`) | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later | System video codec dependency for the fine-tuning code's dataset video decoding |
 
-The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the NVIDIA Open Model License and is downloaded from HuggingFace at run time after the license has been accepted there.
+The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE) and is downloaded from HuggingFace at run time after the license has been accepted there. Section 3.3 of the license limits the model and any derivative works of it, including fine-tuned checkpoints, to non-commercial use, meaning research or evaluation purposes only; section 3.1 allows redistribution only under the same license and with a complete copy of it.
 
 **Container Base Image**
 

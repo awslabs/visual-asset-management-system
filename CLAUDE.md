@@ -589,6 +589,7 @@ When implementing new features, follow the patterns in these files:
 ## 🔀 **Git Workflow**
 
 -   **Branch naming**: `release/X.Y.Z` for releases, `feature/description` for features. Main branch is `main`.
+-   **Support branches**: `support/X.Y` carries fixes for an older supported line (LTS or Maintenance), cut by maintainers from the last `vX.Y.Z` tag of that line. Fixes land on `development` first and are ported there; contributions never target it. Policy: `documentation/docusaurus-site/docs/additional/support-policy.md`
 -   **Current branch**: `release/2.X.0` based on version in `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py`
 -   **Changelog format**: `standard-version` format in `CHANGELOG.md`
 -   **Commit style**: descriptive imperative mood ("Fix bugs", "Add cognito user management")

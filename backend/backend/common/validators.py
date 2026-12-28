@@ -5,6 +5,7 @@ import math
 import re
 import json
 import unicodedata
+from urllib.parse import unquote
 from datetime import datetime
 
 from common.constants import SYSTEM_USER_ID
@@ -39,6 +40,21 @@ filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
 # The two-dot lookahead uses [\s\S], not '.', so a line break before the dots
 # does not hide them.
 new_asset_id_pattern = r'^(?![\s\S]*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
+# The pattern counts characters, but an asset id travels in bytes: percent-encoded in
+# every API path (a 3-byte character is 9 characters there), and in UTF-8 inside the
+# DynamoDB keys that carry it with the database id and a file key (1,024 bytes for
+# the workflow execution range key) and in the indexer's OpenSearch writes. A
+# 255-character id of 3-byte characters (765 bytes) made an asset that every asset
+# route answered 414 for (#2588). Bucket sync names a new asset after a folder, so
+# it also bounds the folder name by its UTF-8 length. 255 bytes keeps every ASCII id
+# the pattern admits, encodes to at most 765 characters of path, and leaves the rest
+# of a 1,024-byte key for the database id and the file key.
+NEW_ASSET_ID_MAX_UTF8_BYTES = 255
+
+
+def new_asset_id_fits_byte_bound(asset_id: str) -> bool:
+    """Whether a new asset id's UTF-8 encoding is within NEW_ASSET_ID_MAX_UTF8_BYTES."""
+    return len(asset_id.encode('utf-8', errors='surrogatepass')) <= NEW_ASSET_ID_MAX_UTF8_BYTES
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'
@@ -194,11 +210,47 @@ def exceeds_s3_object_key_limit(value, limit=MAX_S3_OBJECT_KEY_BYTES):
 def _s3_object_key_limit_message(name):
     return name + " exceeds the maximum S3 object key length of " + str(MAX_S3_OBJECT_KEY_BYTES) + " bytes"
 
+# A path segment that is '..' once the whitespace and NUL characters around it are removed. The
+# class is Python's whitespace plus NUL and U+FEFF (the byte order mark).
+_dot_dot_segment_regex = re.compile(r'[\s\x00\ufeff]*\.\.[\s\x00\ufeff]*')
+
+DOT_DOT_SEGMENT_MESSAGE = "Cannot contain a '..' path segment."
+ENCODED_DOT_DOT_SEGMENT_MESSAGE = "Cannot contain a percent-encoded '..' path segment."
+NESTED_PERCENT_ENCODING_MESSAGE = "Cannot contain percent-encoding nested more than three levels deep."
+
+def dot_dot_segment_refusal(value):
+    """The refusal message for a value with a '..' path segment, or '' when it has none.
+
+    The traversal rule for file keys and paths: '..' inside a longer name ('a..b.txt', '..hidden',
+    'dir..x/file.txt') is an ordinary name, while a '..' segment ('a/../x', '/..', '../x') is
+    refused. A segment is '..' when it is exactly '..' once the whitespace and NUL characters
+    around it are removed. A backslash separates segments too, because it is how a Windows-style
+    traversal is written and a client that writes the key to disk treats it as a separator.
+    Percent-encoded forms ('%2e%2e', '..%2f', '..%5c') are refused because a layer in front of the
+    handler may decode them: the value is decoded up to three times and every form is checked, and
+    a value that a fourth decode would still change is refused too, whatever it decodes to.
+    """
+    current = value
+    for depth in range(4):
+        if any(_dot_dot_segment_regex.fullmatch(segment) for segment in re.split(r'[\\/]', current)):
+            return DOT_DOT_SEGMENT_MESSAGE if depth == 0 else ENCODED_DOT_DOT_SEGMENT_MESSAGE
+        decoded = unquote(current)
+        if decoded == current:
+            return ''
+        current = decoded
+    return NESTED_PERCENT_ENCODING_MESSAGE
+
+def has_dot_dot_segment(value):
+    """True when value has a '..' path segment, as written or percent-encoded, or is
+    percent-encoded more than three levels deep (dot_dot_segment_refusal)."""
+    return bool(dot_dot_segment_refusal(value))
+
 def validate_relative_file_path(name, value):
+    segment_refusal = dot_dot_segment_refusal(value)
     if not relative_file_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+relative_file_path_pattern)
-    elif value.count('..') > 0:
-        return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
+    elif segment_refusal:
+        return (False, name + " is invalid. " + segment_refusal)
     elif len(value) < 2:
         return (False, name + " is invalid. Must be at least 2 characters long.")
     elif exceeds_s3_object_key_limit(value):
@@ -219,28 +271,30 @@ def validate_download_key_array(name, values):
 
     Accepts both asset-relative keys (leading '/', e.g. '/dir/file.txt') and
     full asset-prefixed keys (e.g. 'assetId/dir/file.txt'), matching the forms
-    the single-file download key accepts. Rejects empty keys, non-strings,
-    any '..' (two dots in a row anywhere, not only a '..' path segment), and a
-    key over the S3 object key byte limit.
+    the single-file download key accepts. Rejects empty keys, non-strings, a
+    key with a '..' path segment (dot_dot_segment_refusal; two dots inside a
+    name are accepted), and a key over the S3 object key byte limit.
     """
     if not isinstance(values, list):
         return (False, name + " must be an array of file keys")
     for value in values:
         if not isinstance(value, str) or not value.strip():
             return (False, name + " entries must be non-empty strings")
-        if '..' in value:
-            return (False, name + " is invalid. Cannot contain '..'.")
+        segment_refusal = dot_dot_segment_refusal(value)
+        if segment_refusal:
+            return (False, name + " is invalid. " + segment_refusal)
         if exceeds_s3_object_key_limit(value):
             return (False, _s3_object_key_limit_message(name))
     return (True, '')
 
 def validate_asset_path(name, value, isFolder):
+    segment_refusal = dot_dot_segment_refusal(value)
     if isFolder and not asset_folder_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_folder_path_pattern)
     elif not isFolder and not asset_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_path_pattern)
-    elif value.count('..') > 0:
-        return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
+    elif segment_refusal:
+        return (False, name + " is invalid. " + segment_refusal)
     elif not isFolder and len(value) < 4:
         return (False, name + " is invalid. Must be at least 4 characters long.")
     elif isFolder and len(value) < 4:
@@ -264,10 +318,11 @@ def _auxiliarypreview_empty_segments_allowed(value):
     return not value.startswith('/') or value.startswith('//')
 
 def validate_asset_auxiliarypreview_path(name, value):
+    segment_refusal = dot_dot_segment_refusal(value)
     if not asset_auxiliarypreview_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_auxiliarypreview_path_pattern)
-    elif value.count('..') > 0:
-        return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
+    elif segment_refusal:
+        return (False, name + " is invalid. " + segment_refusal)
     elif not _auxiliarypreview_empty_segments_allowed(value):
         return (False, name + " is invalid. Cannot contain consecutive forward slashes (//).")
     elif exceeds_s3_object_key_limit(value):

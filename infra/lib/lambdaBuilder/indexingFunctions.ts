@@ -51,12 +51,6 @@ export function buildSqsBucketSyncFunction(
     subnets: ec2.ISubnet[],
     rejectedQueue?: sqs.IQueue
 ): lambda.Function {
-    // Per-asset subscription topics are named AssetTopic<assetId> and created at runtime, so the
-    // exact ARN is not known at synthesis. The account and Region ARE known, and wildcarding them
-    // made this a publish grant against any account's topics of that name.
-    const assetTopicWildcardArn = cdk.Fn.sub(
-        `arn:${Service.Partition()}:sns:${config.env.region}:${config.env.account}:AssetTopic*`
-    );
     // Lambda's recursive-loop detection stays on (the default) for both directions: bucket sync writes
     // no object back to its bucket. The VAMS object tags it writes raise only s3:ObjectTagging events,
     // which no bucket notification subscribes to.
@@ -121,14 +115,6 @@ export function buildSqsBucketSyncFunction(
                     "events:detail-type": FILE_UPLOAD_EVENT_DETAIL_TYPE,
                 },
             },
-        })
-    );
-
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            // Bucket sync creates no topic (an asset gets one on its first subscription); it only removes one
-            actions: ["sns:DeleteTopic"],
-            resources: [assetTopicWildcardArn],
         })
     );
 

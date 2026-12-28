@@ -101,5 +101,9 @@ describe("MetadataTable column widths", () => {
         expect(value.style.width).toBe("");
         const declared = px(key.style.minWidth) + px(type.style.width) + px(actions.style.width);
         expect(px(table.style.minWidth) - declared).toBeGreaterThanOrEqual(180);
+
+        // The type selector's widest label ("Multiline String") draws a trigger about 150px wide, and
+        // the cell has 12px of padding on each side.
+        expect(px(type.style.width)).toBeGreaterThanOrEqual(150 + 24);
     });
 });

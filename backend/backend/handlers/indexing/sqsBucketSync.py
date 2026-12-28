@@ -22,7 +22,9 @@ from typing import Dict, List, Optional, Tuple
 from botocore.exceptions import ClientError
 from botocore.config import Config as BotoConfig
 from boto3.dynamodb.conditions import Key
-from common.validators import new_asset_id_regex, object_name_regex, validate
+from common.validators import (
+    NEW_ASSET_ID_MAX_UTF8_BYTES, new_asset_id_fits_byte_bound, new_asset_id_regex, object_name_regex, validate,
+)
 from common.eventLogSummary import event_log_summary
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
@@ -1620,6 +1622,13 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
             "a letter, digit, underscore, comma, apostrophe or hyphen, and holds no two dots in a row"
         )
         return None
+    # A folder name longer than the byte bound would make an asset no API route can address (#2588)
+    if not new_asset_id_fits_byte_bound(asset_id):
+        logger.warning(
+            f"Bucket sync cannot create asset {asset_id!r}: the folder name is longer than "
+            f"{NEW_ASSET_ID_MAX_UTF8_BYTES} bytes in UTF-8"
+        )
+        return None
     # A folder name with a control character (a tab, a newline) is refused as asset create refuses it; other
     # characters the asset id rule admits, non-ASCII ones included, create as before (#2152)
     if not asset_id.isprintable():
@@ -3088,6 +3097,15 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                 if not first_folder_valid or not new_asset_id_regex.fullmatch(asset_id):
                     logger.info(f"Asset ID {asset_id} is not valid, skipping processing but forwarding to indexers")
                     return False, True, f"Asset ID {asset_id} is not valid"
+                # A folder name over the byte bound passes the character rule but would make an asset that the
+                # API, the workflow execution records and the indexer cannot hold (#2588): skipped the same way,
+                # at WARNING, since the rule it breaks is not visible in the name.
+                if not new_asset_id_fits_byte_bound(asset_id):
+                    logger.warning(
+                        f"Asset ID {asset_id} is longer than {NEW_ASSET_ID_MAX_UTF8_BYTES} bytes in UTF-8, "
+                        "skipping processing but forwarding to indexers"
+                    )
+                    return False, True, f"Asset ID {asset_id} is longer than {NEW_ASSET_ID_MAX_UTF8_BYTES} bytes"
                 # A file directly under the base prefix is in no folder, so it names no asset: a folder is
                 # an asset's location, and an asset created for the file would hold nothing (#1986). Counted
                 # and forwarded to the indexers, never redriven.

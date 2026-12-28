@@ -182,9 +182,10 @@ class TestNameOnlyLookup:
 
 @pytest.mark.unit
 class TestDenialIsExplained:
-    def _client_answering_403(self, shipped):
+    def _client_answering_403(self, shipped, with_owner_hooks=True):
         client = boto3.client("s3", region_name="us-east-1")
-        shipped._with_expected_owner(client)
+        if with_owner_hooks:
+            shipped._with_expected_owner(client)
 
         def deny(**_kw):
             from botocore.awsrequest import AWSResponse
@@ -205,6 +206,10 @@ class TestDenialIsExplained:
         warn = MagicMock()
         monkeypatch.setattr(shipped.logger, "warning", warn)
         shipped.register_bucket_owner("owned-bucket", OWNER)
+        shipped.register_bucket_region("owned-bucket", "us-east-1")
+        # The owner probe's HeadBucket is refused with and without the owner: the role reaches neither.
+        probe = self._client_answering_403(shipped, with_owner_hooks=False)
+        monkeypatch.setattr(shipped, "s3_client_for_region", lambda region=None: probe)
         client = self._client_answering_403(shipped)
         with pytest.raises(Exception):
             client.get_object(Bucket="owned-bucket", Key="k")

@@ -51,9 +51,21 @@ _COMMON_UPGRADES = {
 REQUIRED_UPGRADES = {
     "backendPipelines/conversion/3dBasic/lambdaContainer/Dockerfile": _COMMON_UPGRADES,
     "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda":
-        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc"},
-    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": _COMMON_UPGRADES | {"dbus-libs"},
-    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES,
+        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc", "expat", "shadow-utils"},
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile":
+        _COMMON_UPGRADES | {"dbus-libs", "expat", "shadow-utils"},
+    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES | {"shadow-utils"},
+}
+
+# The oldest Amazon Linux 2023 release each image may upgrade from: the first release that carries the fixed
+# package the image's list names for its latest advisory (shadow-utils 2:4.9-12.amzn2023.0.5, ALAS2023-2026-3631,
+# in all three lists; the release also carries expat 2.11.0-1.amzn2023.0.1, ALAS2023-2026-3614, which the
+# thumbnail and Blender lists name). A release moved back below it installs the old package again with the
+# package still named.
+MINIMUM_RELEASES = {
+    "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda": "2023.12.20261215",
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": "2023.12.20261215",
+    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": "2023.12.20261215",
 }
 
 PACKAGE_MANAGERS = ("dnf", "microdnf", "yum")
@@ -219,6 +231,11 @@ def problems(words):
     return found
 
 
+def _release_order(release):
+    """A dated release 2023.<n>.<yyyymmdd> as numbers, so 2023.12.20261210 sorts after 2023.12.20261209."""
+    return tuple(int(part) for part in release.split("."))
+
+
 def _lambda_dockerfiles():
     files = []
     for base in SEARCH_DIRS:
@@ -257,6 +274,15 @@ class TestLambdaImagesUpgradeByNameFromANamedRelease:
         named = {name for words in _upgrades(REPO_ROOT / relative) for name in parse(words)[2]}
         missing = sorted(REQUIRED_UPGRADES[relative] - named)
         assert not missing, f"{relative} does not upgrade {missing} by name"
+
+    @pytest.mark.parametrize("relative", sorted(MINIMUM_RELEASES))
+    def test_each_image_upgrades_from_its_minimum_release_or_later(self, relative):
+        releases = [release for words in _upgrades(REPO_ROOT / relative) for release in parse(words)[1]]
+        assert releases, f"{relative} names no release"
+        floor = MINIMUM_RELEASES[relative]
+        below = [release for release in releases
+                 if not DATED_RELEASE.match(release) or _release_order(release) < _release_order(floor)]
+        assert not below, f"{relative} upgrades from {below}, older than {floor}"
 
     def test_every_upgrade_names_a_dated_release_and_its_packages(self):
         bad = {}
@@ -379,8 +405,8 @@ class TestTheCheckerItself:
         the rule, and the unmutated file passes, so the rule reads the file as the build runs it."""
         path = REPO_ROOT / "backendPipelines/system/genAiMetadata/containers/media/Dockerfile"
         text = path.read_text(encoding="utf-8")
-        original = ("dnf upgrade -y --releasever=2023.12.20261209 rpm rpm-libs glibc glibc-common glibc-langpack-en "
-                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs libyaml")
+        original = ("dnf upgrade -y --releasever=2023.12.20261215 rpm rpm-libs glibc glibc-common glibc-langpack-en "
+                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs libyaml shadow-utils")
         assert text.count(original) == 1
         assert all(problems(words) == [] for words in _package_manager_commands_in(text))
         mutated = _package_manager_commands_in(text.replace(original, replacement))

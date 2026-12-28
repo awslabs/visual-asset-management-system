@@ -325,6 +325,7 @@ web/
 
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
+                            #   useDatabaseUnreadable.ts (did GET /database/{databaseId} answer 403 or 404),
                             #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
                             #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
 
@@ -1510,6 +1511,17 @@ The Search view's answers follow these rules (`ModernSearchContainer.tsx`):
 -   **Filter panels.** The Database multiselect reads its selection through `selectedValues` (`hooks/searchRequestBuilders.ts`), because a database route locks the filter with `value` only, and the locked control names that database (`SearchLayout/lockedDatabase.ts`). Facet counts carry `+` when the count beside them is a minimum (`nlpCountsAreMinimums` in natural-language mode, `isTotalLowerBound` for a keyword answer). In a filtered search the type and tag lists keep the values of the last unfiltered search but show the current answer's counts, and none for a value it has no bucket for. A facet whose `sum_other_doc_count` is above 0 is cut (`isFacetCut`, `SearchLayout/BasicFiltersPanel.tsx`): the Database filter shows no count for a database without a bucket, and a type or tag list built from a cut facet (the answer's, or the cached unfiltered search's) shows `facetCutNote` under it.
 -   **Breadcrumb.** `pages/search/SearchPage.tsx` ends the trail with `searchPageTitle(databaseId)` and adds only **Databases** before it on a database route; no step links to the page itself.
 -   **"About this count".** The table header opens it from a Cloudscape `Button variant="inline-icon" iconName="status-info"` named "About this count", so the keyboard reaches and opens it.
+
+### 8.12 Gaussian Splat Orientation
+
+A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
+tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
+splat-transform writes both rotate the splat entity 180 degrees about Z, and splat-transform labels the
+space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
+(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`), and its Reset Splat Transform restores that
+rotation rather than zero. For PLY-space data the display rotation belongs in the viewer, not in the
+pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
+would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
 ---
 

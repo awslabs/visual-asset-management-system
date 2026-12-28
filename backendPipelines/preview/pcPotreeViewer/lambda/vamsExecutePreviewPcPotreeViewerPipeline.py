@@ -25,6 +25,12 @@ s3_client = boto3.client('s3', config=retry_config)
 sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
+# Kept under the 256 characters abort_external_workflow sends as the task failure cause.
+NO_AUX_PREVIEW_LOCATION_MESSAGE = (
+    "The input file has no viewer data location: it was written by an earlier step of this "
+    "workflow and is not an asset file yet. Run the Potree viewer pipeline on it after the "
+    "workflow adds it to the asset.")
+
 
 def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, output_s3_asset_preview_path, output_s3_asset_metadata_path
                                         , inputOutput_s3_assetAuxiliary_files_path, input_metadata_s3_location, input_configuration_s3_location, external_task_token
@@ -153,6 +159,11 @@ def lambda_handler(event, context):
         # that declares none leaves it empty, so default to the "PotreeViewer" subfolder here to
         # keep the viewer path intact.
         inputOutputS3AssetAuxiliaryFilesPath = resolved['auxPreviewS3Path']
+        if resolved['manifestUsed'] and not inputOutputS3AssetAuxiliaryFilesPath:
+            # A file an earlier step of the same run wrote is not an asset file yet, so its manifest
+            # entry carries no auxPreviewPrefix and there is no viewer location to write to. Refuse it
+            # here with a message rather than fail later on the empty path in constructPipeline.
+            raise ValueError(NO_AUX_PREVIEW_LOCATION_MESSAGE)
         if not resolved.get('auxPreviewPipelineSuffix') and inputOutputS3AssetAuxiliaryFilesPath:
             inputOutputS3AssetAuxiliaryFilesPath = inputOutputS3AssetAuxiliaryFilesPath.rstrip('/') + "/PotreeViewer"
 

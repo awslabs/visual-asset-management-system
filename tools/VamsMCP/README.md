@@ -647,7 +647,10 @@ paginated request per hit, so its `size` is clamped to 25; use
 `search_assets(from_offset=...)` to page a larger result set.
 
 `list_buckets` hides disconnected buckets (registrations that left the configuration) unless
-`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `get_database` and
+`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. Each row carries
+`bucketRegion`, `bucketAccountId` for another account's bucket, and `isAccelerated`: `true` when
+S3 Transfer Acceleration is on for the bucket, and a row without the field is not accelerated (the
+`Accelerated` line of `vamscli database list-buckets`). `get_database` and
 `get_asset` return `bucketStatus` (`disconnected`: files and workflows answer 409), and `get_asset`
 also `bucketId` and `bucketName`.
 

@@ -294,6 +294,52 @@ class TestTokenOverrideViaStdin:
             assert result.exit_code != 0
             assert '--user-id' in result.output
 
+    def test_a_missing_user_id_is_refused_before_stdin_is_read(
+            self, cli_runner, generic_command_mocks):
+        """The refusal names the flag that was passed and leaves the piped token unread (#2608)."""
+        with generic_command_mocks('auth') as mocks:
+            with patch('vamscli.commands.auth.read_secret_from_stdin') as read_secret:
+                result = cli_runner.invoke(cli, [
+                    'auth', 'login', '--token-override-stdin', '--json-output',
+                ], input='vams_piped_token\n')
+
+            assert result.exit_code != 0
+            assert '--user-id is required when using --token-override-stdin' in result.output
+            read_secret.assert_not_called()
+            mocks['profile_manager'].save_override_token.assert_not_called()
+
+    def test_dash_u_with_a_token_override_says_it_is_the_username(
+            self, cli_runner, generic_command_mocks):
+        """`-u` is --username on `auth login`, unlike `auth set-override -u` (#2608)."""
+        with generic_command_mocks('auth') as mocks:
+            with patch('vamscli.commands.auth.read_secret_from_stdin') as read_secret:
+                result = cli_runner.invoke(cli, [
+                    'auth', 'login', '-u', 'user@example.com', '--token-override-stdin',
+                ], input='vams_piped_token\n')
+
+            assert result.exit_code != 0
+            assert '--user-id is required when using --token-override-stdin' in result.output
+            assert '-u is --username' in result.output
+            read_secret.assert_not_called()
+            mocks['profile_manager'].save_override_token.assert_not_called()
+
+    def test_a_username_beside_the_user_id_is_reported_as_ignored(
+            self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('auth') as mocks:
+            mocks['api_client'].call_login_profile.return_value = {'success': True}
+            mocks['api_client'].get_secure_config.return_value = {'enabled': []}
+
+            result = cli_runner.invoke(cli, [
+                'auth', 'login', '-u', 'someone@example.com',
+                '--user-id', 'test@example.com', '--token-override-stdin',
+            ], input='vams_piped_token\n')
+
+            assert result.exit_code == 0, result.output
+            assert '-u/--username is ignored with --token-override-stdin' in result.output
+            mocks['profile_manager'].save_override_token.assert_called_once_with(
+                'vams_piped_token', 'test@example.com', None
+            )
+
     def test_an_empty_stdin_token_is_rejected(self, cli_runner, generic_command_mocks):
         """An empty pipe must not be saved as an override token that then 401s on every call."""
         with generic_command_mocks('auth') as mocks:

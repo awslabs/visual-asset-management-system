@@ -22,6 +22,10 @@ ALLOWED_PILLOW_FORMATS = ("PNG", "JPEG", "MPO")
 MIN_EDGE_PIXELS = 256
 # Guards against a decompression-bomb style input before any model sees it
 MAX_EDGE_PIXELS = 16384
+# Total pixel cap, read from the header before any pixel is decoded. The edge limit alone admits 16384 x 16384
+# (268 MP, about 800 MB decoded as RGB). The same value is spelled out in the TRELLIS.2 driver script, which
+# runs in the upstream interpreter and cannot import this module (tests/test_input_image_formats.py holds it).
+MAX_TOTAL_PIXELS = 100_000_000
 
 BACKGROUND_REMOVAL_BACKENDS = ("none", "rembg", "birefnet", "rmbg2", "sam")
 
@@ -161,6 +165,10 @@ def validate_image(image_path: str, asset_path: str = "") -> dict:
         raise PreprocessError(
             f"Input image is {info['width']}x{info['height']}; the longest edge must be at most "
             f"{MAX_EDGE_PIXELS} px")
+
+    if info["width"] * info["height"] > MAX_TOTAL_PIXELS:
+        raise PreprocessError(
+            f"Input image is {info['width']}x{info['height']}; it may hold at most {MAX_TOTAL_PIXELS} pixels")
 
     logger.info(f"Input image validated: {info}")
     return info

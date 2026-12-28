@@ -127,6 +127,14 @@ from backend.backend.common.workflows import executionLocks as el  # noqa: E402
 DMOD = "backend.backend.handlers.workflows.sfn.workflowTriggerDispatch"
 
 
+@pytest.fixture(autouse=True)
+def _no_event_source_check():
+    """These envelopes carry no source; the source check has its own suite. Other test modules set
+    the prefix env var before this module is imported, so pin the check off here."""
+    with patch.object(wd, "_event_source_prefix", ""):
+        yield
+
+
 @pytest.mark.unit
 class TestDispatcher:
     def test_iter_uploaded_objects_eventbridge_detail_in_sqs(self):

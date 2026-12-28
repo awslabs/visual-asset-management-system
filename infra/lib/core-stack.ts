@@ -38,6 +38,7 @@ import { CustomBuilderNestedStack } from "./nestedStacks/custom/customBuilder-ne
 import { IamRoleTransform } from "./aspects/iam-role-transform.aspect";
 import { LogRetentionAspect } from "./aspects/log-retention.aspect";
 import { LambdaVpcEniPermissionsAspect } from "./aspects/lambda-vpc-eni-permissions.aspect";
+import { StateMachineRoleSourceAccountInjector } from "./aspects/state-machine-role-source-account";
 import * as s3AssetBuckets from "./helper/s3AssetBuckets";
 import { Aspects } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
@@ -79,6 +80,10 @@ export class CoreVAMSStack extends cdk.Stack {
 
     constructor(scope: Construct, id: string, props: EnvProps) {
         super(scope, id, { ...props, crossRegionReferences: true });
+
+        // Every state machine role built by CDK keeps aws:SourceAccount beside its wildcard aws:SourceArn.
+        // Registered before any construct is built: it acts when each role is constructed.
+        cdk.PropertyInjectors.of(this).add(new StateMachineRoleSourceAccountInjector());
 
         //Add tags to stack with cdk.json "environment" settings (if defined)
         //Modify roles with cdk.json "aws" settings (if defined)

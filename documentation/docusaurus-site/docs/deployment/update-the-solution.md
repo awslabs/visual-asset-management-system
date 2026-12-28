@@ -99,23 +99,28 @@ npx cdk diff
 
 :::
 
-:::warning[Default roles and constraints are overwritten on every deployment]
+:::warning[Default roles and constraints are rewritten when the seed content changes]
 The seeded authorization defaults are an exception to the "unchanged resources are left untouched" rule
-above. Every deployment — in-place or A/B — writes them back to Amazon DynamoDB, replacing each record in
-full and re-creating any that were deleted. This is intentional: read-only role constraints are added and
-adjusted between releases, and re-seeding is how an existing deployment receives those changes without a
-migration step.
+above. When a release or a configuration change changes the seed content, such as enabling an add-on that
+adds constraints or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
+defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
+that were deleted. This is intentional: read-only role constraints are added and adjusted between
+releases, and rewriting is how an existing deployment receives those changes without a migration step. A
+redeploy that leaves the seed content unchanged does not rewrite them again.
 
-The records rewritten on every deployment are:
+After upgrading or changing such configuration, re-check any edits made to the seeded `admin` and `basicReadOnly` roles and to the
+default constraints.
+
+The records rewritten are:
 
 -   The `admin` and `basicReadOnly` role definitions, including their `mfaRequired` setting.
 -   The `admin` role assignments for `app.adminUserId` and the reserved `SYSTEM_USER` identity.
 -   Every default constraint — those with an id beginning `initial_admin_` or `initial_basicro_`.
 -   The user records for `app.adminUserId` (with `app.adminEmailAddress`) and `SYSTEM_USER`.
 
-Because each record is replaced in full, **any hand-edit to a default role, one of its constraints, or a
-seeded user record is lost on the next deployment**, including attributes added to it and an
-`mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
+Because each record is replaced in full, **a hand-edit to a default role, one of its constraints, or a
+seeded user record can be replaced when a release or a configuration change changes the seed**, including removed grants,
+attributes added to it, and an `mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
 its own constraints rather than by editing a default one; roles, user-role assignments, and constraints
 created through the web interface, the API, or the CLI are not touched by a deployment. See
 [Permissions model](../concepts/permissions-model.md) for the constraint structure.
@@ -267,7 +272,7 @@ Use A/B deployment when the update involves changes that cannot be safely applie
 
 8. **Switch DNS.** Update DNS records to point to Stack B endpoints.
 
-9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md).
+9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md). Stack B keeps using Stack A's asset subscription topics, and its copied workflows keep using Stack A's state machines; saving a workflow in Stack B updates its state machine in place with Stack B's role. Run the uninstall's [workflow state machines and asset subscription topics](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics) step while Stack B is deployed: it leaves in place every state machine and topic that Stack B's tables record. When Stack B is in another Region, the step cannot read Stack B's tables, and it does not need to: Stack B's grants cover only its own Region, so Stack B does not use Stack A's topics or state machines. Stack B's own uninstall later selects only resources in Stack B's Region, so it leaves Stack A's in place.
 
 :::warning[ALB deployment consideration]
 When using the ALB configuration, the web application S3 bucket is named after the domain. This creates a naming conflict during A/B deployment. You must delete the web app bucket from Stack A before deploying Stack B with the same domain, then restore the bucket contents after deployment.
@@ -676,7 +681,7 @@ only control available, and in v2.6 it is an administrator grant: the `database-
 seeded default administrator role carry it, while the `database-user`, `database-readonly`, and
 `global-readonly` templates and the seeded `basicReadOnly` role do not.
 
-The seeded default constraints are rewritten on every deployment, so the `basicReadOnly` role loses the
+The seeded default constraints are rewritten when a release or a configuration change changes them, so the `basicReadOnly` role loses the
 grant when the update runs. **Constraints already stored in the deployment are not reconciled**: a role
 authored by hand or from an earlier copy of a template keeps its `/buckets` grant until that constraint
 is re-authored or the updated template is re-imported. Nothing reports the difference, so review the
@@ -863,6 +868,10 @@ A deployment with a provisioned Amazon OpenSearch Service domain no longer adds 
 A deployment that serves the web application through the Application Load Balancer (`app.useAlb.enabled`) in AWS GovCloud (US) or the AWS European Sovereign Cloud updates its HTTPS listener in place to a TLS 1.2 and TLS 1.3 security policy: the FIPS policy `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09` in AWS GovCloud (US), whether or not `app.useFips` is set, and `ELBSecurityPolicy-TLS13-1-2-2021-06` in the AWS European Sovereign Cloud. The listener is not replaced, but AWS CloudFormation lists this update as "Some interruptions": a load balancer handling a high volume of traffic can drop connections briefly, so deploy in a low-traffic window. After the update, a client or integration that supports only TLS 1.1 or TLS 1.0 can no longer connect to the web application, and in AWS GovCloud (US) neither can one that offers no TLS 1.3 AES-GCM cipher or TLS 1.2 ECDHE AES-GCM cipher. Earlier releases set no security policy on this listener in these two partitions, so an existing deployment's listener runs the Elastic Load Balancing default, `ELBSecurityPolicy-2016-08`. That policy also accepts TLS 1.1 and TLS 1.0, the TLS 1.2 ciphers with RSA key exchange (`AES128-GCM-SHA256`, `AES256-GCM-SHA384`, `AES128-SHA256`, `AES256-SHA256`, `AES128-SHA` and `AES256-SHA`) and the ECDHE AES-CBC ciphers with SHA-1 (`ECDHE-ECDSA-AES128-SHA`, `ECDHE-RSA-AES128-SHA`, `ECDHE-ECDSA-AES256-SHA` and `ECDHE-RSA-AES256-SHA`). Neither new policy accepts any of them, so after the update a client that offers only RSA key exchange, or only the SHA-1 ECDHE AES-CBC ciphers, can no longer connect either.
 
 In AWS GovCloud (US), the policy accepts six ciphers: `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` for TLS 1.3, and `ECDHE-ECDSA-AES128-GCM-SHA256`, `ECDHE-RSA-AES128-GCM-SHA256`, `ECDHE-ECDSA-AES256-GCM-SHA384` and `ECDHE-RSA-AES256-GCM-SHA384` for TLS 1.2. Compared with the non-restricted FIPS policy `ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04`, it does not accept the four TLS 1.2 AES-CBC ciphers `ECDHE-ECDSA-AES128-SHA256`, `ECDHE-RSA-AES128-SHA256`, `ECDHE-ECDSA-AES256-SHA384` and `ECDHE-RSA-AES256-SHA384`. A TLS 1.2 client that offers ECDHE with AES-CBC but not with AES-GCM can no longer connect. This includes the Windows 7 and Windows Server 2008 R2 TLS stack (Schannel, used for example by Internet Explorer 11) when the listener certificate has an RSA key, because Schannel on those versions offers ECDHE with an RSA certificate only with AES-CBC. Current browsers, operating systems and AWS SDKs offer the AES-GCM ciphers. A client that does not support post-quantum key exchange still connects: the policy offers hybrid post-quantum key exchange only on TLS 1.3 and also accepts the classical `secp256r1`, `secp384r1` and `secp521r1` groups. A client must offer one of these FIPS-approved key exchange groups (`secp256r1` or `secp384r1`, for example) or one of the policy's hybrid groups; a client that offers only X25519 for key exchange cannot connect. To see which ciphers current clients use before you update, read the `ssl_cipher` field of the load balancer's access logs, which VAMS writes to the web app access logs bucket under `web-app-access-log-alb-logs/`. See [Application Load Balancer Listener TLS](../architecture/security.md#application-load-balancer-listener-tls).
+
+### v2.7.1 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com
+
+The Isaac Lab training, NVIDIA Cosmos (Cosmos 3, Predict 2.5, Reason and Transfer) and GR00T container builds install their pinned security updates (glibc in all of them, shadow in Isaac Lab and Cosmos) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for these images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys any of these pipelines, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
 
 ### v2.7.0 and later: compliance roles built from pre-release templates
 
@@ -1491,6 +1500,24 @@ The notes in this section apply only to a stack deployed from a `development` bu
 -   **The compliance schema listing pages once its index is built.** The stack gains the `LatestVersionIndex` global secondary index on its compliance schema table in place, and AWS CloudFormation completes the update while Amazon DynamoDB still builds it. Until the index is active, `GET /compliance/schemas` answers every schema in one response with no `NextToken`, as the earlier build did. Schemas saved by the earlier build carry no latest-version marker: the first schema listing after the update marks the latest version of each, once (conditional writes on the rows missing the marker, at most about 10 seconds per listing; a listing that runs out of time leaves the rest to the next), and records that it ran. If the stack ran a build with this index, then an earlier pre-release build, then this one again, the schemas the earlier build saved are left out of the listing or listed at an older version (evaluations still use their latest version) until each is saved again, for example with `vamscli compliance schema update -n <name> -d <its database, or GLOBAL>`, which writes a new version and supersedes an exception granted against the previous one. To see whether the index is active: `aws dynamodb describe-table --table-name <ComplianceSchemaStorageTable> --query "Table.GlobalSecondaryIndexes[?IndexName=='LatestVersionIndex'].IndexStatus"` (`ACTIVE` when done).
 -   **The execution list can answer `500` for a few seconds.** A stack whose execution service already had the managed table-read policy may see the execution list answer `500` for several seconds while the update replaces that policy.
 -   **Configuration keys of earlier builds.** An `app.largeFileIngestion` block and an `app.pipelines.useZipDownloads.retentionDays` key deploy unchanged and are ignored; remove them. A block under `app.zipDownloads` is refused at deploy with a message naming `app.pipelines.useZipDownloads`: move it, with the same keys, under `app.pipelines`. `app.pipelines.usePreview3dThumbnail.mediaPreviews` is refused with a message naming `app.pipelines.useMediaPreviews`: move it there.
+
+### v2.7.0 to v2.7.1
+
+v2.7.1 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update). A v2.6 deployment that updates straight to v2.7.1 follows [v2.6 to v2.7](#v26-to-v27) and runs that migration, as for v2.7.0.
+
+Review the items below before you deploy; the [revision history](../additional/revisions.md#271) lists every behavior change of the release.
+
+-   **Amazon EventBridge rules on the workflow queues.** Only the VAMS rule for each queue, in the deployment's own account, can deliver to the file-upload workflow trigger buffer and, with vector search on, to the vector indexer queue. A rule you added that targets either queue, or a rule in another account, stops delivering after the update. Point such a rule at a target of its own before you deploy.
+-   **Pre-created IAM roles.** A deployment with `app.iamRoleConfig.useCustomVamsStackRoles` keeps the statements of its existing roles, which go on working. The release's removal of unused Amazon SNS grants and its narrower OpenSearch service-linked role grant reach those roles only when you regenerate the role set, as [Upgrading with pre-created roles](#upgrading-with-pre-created-roles) describes.
+-   **Encoded `..` in file keys and paths.** A file key or path with a percent-encoded `..` path segment, such as `%2e%2e`, or a value percent-encoded more than three levels deep is refused with `400`, and so is a workflow launch whose output base path extension, once its tags are filled in, has such a segment. Send keys and paths decoded and without `..` segments. Two dots inside a name, such as `a..b.txt`, are accepted.
+-   **Asset version reverts start upload triggers.** A revert starts each matching `fileUpload` workflow for every file it copies forward, also when a workflow wrote the version being restored. Review the upload triggers of GPU and Amazon Bedrock pipelines before you revert a large version. A file whose user metadata, with the keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit is skipped and listed in the response's `skippedFiles`.
+-   **Unknown-key error text.** The `400` for an unknown key in a pipeline, workflow or template request lists the allowed keys as `allow, exclude` instead of as a Python tuple. Update a script that parses that text.
+-   **vamscli download error text.** A download that Amazon S3 refuses is reported as `Download of <file> failed: Amazon S3 answered HTTP <status> (<code>)`. Update a script that matched `Download failed with status`.
+-   **Guardrail alarm.** With the SYSTEM GenAI metadata pipeline, the metric filter `{ $.event = "guardrail_intervention" }` also counts the video windows the Amazon Bedrock guardrail blocks. Review the threshold of an alarm on it.
+-   **Image to 3D input size.** An input image of more than 100,000,000 pixels, or one whose framed image would be larger, is refused before the model loads. Resize such an image before you run the pipeline.
+-   **Bucket sync folder names.** A new top-level folder whose name is longer than 255 bytes in UTF-8 no longer becomes an asset, so files written there belong to no asset. Copy them to a folder with a shorter name to import them.
+-   **Isaac Lab, NVIDIA Cosmos and GR00T image builds.** These builds reach `snapshot.ubuntu.com`; see [v2.7.1 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com](#v271-and-later-isaac-lab-nvidia-cosmos-and-gr00t-image-builds-reach-snapshotubuntucom).
+-   **PlayCanvas Gaussian Splat Viewer.** A splat whose data is +Y up, which v2.7.0 showed upright in this viewer, opens upside down; Flip X with Flip Y shows it as v2.7.0 did.
 
 ## Breaking changes checklist
 

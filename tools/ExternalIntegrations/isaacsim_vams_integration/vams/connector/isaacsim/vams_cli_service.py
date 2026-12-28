@@ -14,11 +14,12 @@ import fnmatch
 import json
 import logging
 import os
+import re
 import subprocess
 import shutil
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .storage_adapter.cli_version import MIN_CLI_VERSION, parse_version, version_problem
 
@@ -30,6 +31,14 @@ _MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 
 # How many failed file keys a transfer-failure message names before it summarizes the rest.
 _MAX_NAMED_TRANSFER_FAILURES = 5
+# The longest failure reason a transfer-failure message carries for one file.
+_MAX_TRANSFER_REASON_CHARS = 200
+# The start of an Amazon S3 XML error response, and a URL with its query string (group 1 is the URL
+# without it).
+_S3_ERROR_RESPONSE = re.compile(r"<\?xml|<Error\b", re.IGNORECASE)
+_URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#]\S*")
+# How much of a command's stdout and of its stderr the DEBUG log carries.
+_MAX_DEBUG_OUTPUT_CHARS = 500
 
 # The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
 _BUNDLED_CA_FILE = os.path.normpath(
@@ -144,32 +153,70 @@ def _is_open_allow_list(allow: Optional[List[str]]) -> bool:
     return not patterns or all(p in _MATCH_EVERYTHING_PATTERNS for p in patterns)
 
 
-def _failed_transfer_keys(payload: Dict[str, Any]) -> List[str]:
-    """The relative keys a transfer report says failed.
+def _transfer_reason(value: Any) -> Optional[str]:
+    """A reported failure reason as one bounded line, or None when the report gives none.
 
-    ``assets download`` reports them as ``failed_downloads`` entries carrying ``relative_key``;
-    ``file upload`` reports them as a per-sequence ``failed_files`` list of relative keys under
-    ``sequence_results`` (its top-level ``failed_files`` is a count, not a list).
+    vamscli releases before 2.7.1 report a refused download as ``Download failed with status <n>: <S3
+    error response>``, and the S3 response of an ``ExpiredToken`` refusal quotes the session token. The
+    reason keeps what comes before the response (``<?xml`` or ``<Error``) and drops the query string of
+    any URL, so neither a token nor a URL signature reaches the message, which the callers show and log.
+    The DEBUG lines of ``_execute_command`` make the same cut (``_debug_output``)."""
+    if not isinstance(value, str):
+        return None
+    text = _S3_ERROR_RESPONSE.split(" ".join(value.split()), 1)[0]
+    text = _URL_QUERY.sub(r"\1", text).rstrip(" :")
+    if not text:
+        return None
+    if len(text) > _MAX_TRANSFER_REASON_CHARS:
+        text = text[:_MAX_TRANSFER_REASON_CHARS - 3] + "..."
+    return text
+
+
+def _debug_output(text: Optional[str]) -> str:
+    """A command's stdout or stderr as the DEBUG log carries it: cut at the start of an Amazon S3
+    error response, with the query string of every URL dropped, then bounded. The cut runs on the
+    whole text before it is bounded, so a response or a query string that starts within the bound
+    is removed too."""
+    if not text:
+        return ""
+    text = _URL_QUERY.sub(r"\1", _S3_ERROR_RESPONSE.split(text, 1)[0])
+    return text[:_MAX_DEBUG_OUTPUT_CHARS]
+
+
+def _failed_transfer_entries(payload: Dict[str, Any]) -> List[Tuple[str, Optional[str]]]:
+    """The relative keys a transfer report says failed, each with the reason it gives.
+
+    ``assets download`` reports them as ``failed_downloads`` entries carrying ``relative_key`` and
+    ``error``; ``file upload`` reports them as a per-sequence ``failed_files`` list of relative keys
+    under ``sequence_results`` (its top-level ``failed_files`` is a count, not a list), with each
+    file's reason in the sequence's ``failed_file_errors`` and the whole sequence's in its ``error``.
     """
-    keys: List[str] = []
+    entries: List[Tuple[str, Optional[str]]] = []
     for entry in payload.get("failed_downloads") or []:
         if isinstance(entry, dict):
-            keys.append(entry.get("relative_key") or entry.get("local_path") or "?")
+            entries.append((entry.get("relative_key") or entry.get("local_path") or "?",
+                            _transfer_reason(entry.get("error"))))
         else:
-            keys.append(str(entry))
+            entries.append((str(entry), None))
     for sequence in payload.get("sequence_results") or []:
         if not isinstance(sequence, dict):
             continue
+        recorded = {entry.get("relative_key"): entry.get("error")
+                    for entry in sequence.get("failed_file_errors") or []
+                    if isinstance(entry, dict)}
         for entry in sequence.get("failed_files") or []:
-            keys.append(entry if isinstance(entry, str) else str(entry))
-    return keys
+            key = entry if isinstance(entry, str) else str(entry)
+            entries.append((key, _transfer_reason(recorded.get(key))
+                            or _transfer_reason(sequence.get("error"))))
+    return entries
 
 
 def _describe_transfer_failure(payload: Dict[str, Any]) -> str:
     """A one-line summary of a transfer report, distinguishing a partial from a total failure."""
     total = payload.get("total_files") or 0
     successful = payload.get("successful_files") or 0
-    keys = _failed_transfer_keys(payload)
+    entries = _failed_transfer_entries(payload)
+    keys = [f"{key}: {reason}" if reason else key for key, reason in entries]
     failed_count = payload.get("failed_files")
     if not isinstance(failed_count, int):
         failed_count = len(keys)
@@ -594,8 +641,8 @@ class VamsCliService:
             )
 
         logger.debug("Exit code: %d", result.returncode)
-        logger.debug("stdout: %s", result.stdout[:500] if result.stdout else "")
-        logger.debug("stderr: %s", result.stderr[:500] if result.stderr else "")
+        logger.debug("stdout: %s", _debug_output(result.stdout))
+        logger.debug("stderr: %s", _debug_output(result.stderr))
 
         if result.returncode != 0:
             error_msg, error_type = self._try_parse_error(result.stdout)

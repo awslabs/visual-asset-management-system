@@ -289,12 +289,16 @@ The bucket is auto-named, so a retained copy does **not** block a redeploy. See
 You must accept the NVIDIA GR00T model license on HuggingFace before using this pipeline. The pipeline will fail to download the model if the license has not been accepted.
 :::
 
+:::warning[License Notice]
+The `nvidia/GR00T-N1.5-3B` base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE), not the NVIDIA Open Model License of the Cosmos Predict, Reason and Transfer models. Section 3.3 of the license limits the model and any derivative works of it, including the checkpoints this pipeline fine-tunes from it, to non-commercial use, which the license defines as research or evaluation purposes only. Section 3.1 allows the model to be redistributed only under the same license and with a complete copy of it. Refer to your legal team before enabling this pipeline. See the `NOTICE.md` file at the repository root for details.
+:::
+
 -   **HuggingFace Account** -- Create an account at [huggingface.co](https://huggingface.co/).
 -   **Accept License** -- Visit the model page and accept the license terms:
 
-    | Model                                                               | Purpose                    | License                   | HuggingFace URL                                     |
-    | ------------------------------------------------------------------- | -------------------------- | ------------------------- | --------------------------------------------------- |
-    | [nvidia/GR00T-N1.5-3B](https://huggingface.co/nvidia/GR00T-N1.5-3B) | Base model for fine-tuning | NVIDIA Open Model License | [Link](https://huggingface.co/nvidia/GR00T-N1.5-3B) |
+    | Model                                                               | Purpose                    | License                                                                         | HuggingFace URL                                     |
+    | ------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------- |
+    | [nvidia/GR00T-N1.5-3B](https://huggingface.co/nvidia/GR00T-N1.5-3B) | Base model for fine-tuning | [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE) | [Link](https://huggingface.co/nvidia/GR00T-N1.5-3B) |
 
 -   **HuggingFace Token** -- Generate a Read access token from your HuggingFace account settings. Store it in AWS Secrets Manager yourself (a plain-text secret whose value is the token) and set `huggingFaceTokenSecretArn` to the secret's complete ARN. This is the recommended setup: VAMS creates no secret and writes nothing to yours, the token never enters the config file or the CDK assets bucket, and a token you rotate stays in place across deployments. The secret must be in the deployment Region; replicate it there to use a token held in another Region.
     For a test deployment you can put the token value in `huggingFaceToken` instead (set exactly one of the two). VAMS then creates the secret and fills it during deployment, but the value passes through synthesis: anyone allowed `lambda:GetFunction` on the function that fills the secret can read it, it stays in the CDK assets bucket after you rotate it, and `cdk synth` prints a warning.
