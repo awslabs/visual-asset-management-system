@@ -58,6 +58,8 @@ export interface TransferFile {
     changed?: boolean;
     /** A hash of the first and last MiB at selection (see fingerprint.ts). Never file bytes. Absent on items stored before it existed. */
     fingerprint?: string;
+    /** The server's notices for the file (#1528): it is stored, and VAMS does not index or auto-process it. */
+    notices?: { code: string; segment?: string }[];
 }
 
 export interface TransferItem {

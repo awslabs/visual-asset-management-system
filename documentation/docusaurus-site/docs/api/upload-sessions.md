@@ -120,7 +120,7 @@ A session upload writes the audit actions `uploadSessionCreate`, `uploadSessionF
 
 ## Paths
 
-Registered paths follow the same rules as the one-shot upload, with one stricter rule: a path under `temp-uploads/` (the staging folder) is refused with `reservedPath`. The one-shot upload route accepts such a path. No session route changes how a one-shot upload behaves.
+Registered paths follow the same rules as the one-shot upload. A folder named like VAMS system data (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces`) is allowed below the asset, as the one-shot upload allows it. The file is registered with `notices: [{"code": "reservedFolderNotIndexed", "segment": "pipeline"}]` on its register result and on its row in `GET /uploads/sessions/{uploadId}/files`. Files under such folders are stored, but the search indexers, bucket sync and workflow triggers skip them. A file whose final key would land under a VAMS system prefix at the bucket root (`temp-uploads/`, `previews/`, `pipelines/`, `vams.preparedDownloads/`, below the bucket's base prefix) is refused with `reservedPath`, at registration and again when it is moved. No session route changes how a one-shot upload behaves.
 
 ## Compatibility
 

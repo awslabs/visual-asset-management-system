@@ -27,7 +27,6 @@ from typing import Dict, Optional
 from botocore.exceptions import ClientError
 
 from common import uploadSessions as us
-from common.uploadSessionChecks import reserved_segment
 
 # A claim older than this is taken over. The finaliser's own timeout is 5 minutes.
 MOVE_LEASE_SECONDS = 6 * 60
@@ -38,7 +37,7 @@ MOVE_FAILURE_MESSAGES = {
     "blockedFileType": "The file type is not allowed.",
     "previewExtension": "The preview file type is not allowed.",
     "extensionNotAllowed": "The database does not accept this file type.",
-    "reservedPath": "The file path is not allowed.",
+    "reservedPath": "The file path is reserved for system data.",
     "invalidPath": "The file path is not allowed.",
     "sharedLocation": "The file path is not allowed.",
     "nestedAssetPath": "The file path is not allowed.",
@@ -55,12 +54,9 @@ MOVE_FAILURE_MESSAGES = {
 
 
 def failure_message(code: str, item: Optional[dict] = None) -> str:
-    """The generic message of a failure code. A reserved folder name in the path is named (the folder the user
-    chose, never the key or the file name) so the person knows what to rename."""
-    if code == "reservedPath":
-        segment = reserved_segment((item or {}).get("relativeKey", ""))
-        if segment:
-            return f"The folder name '{segment}' is reserved for system data. Rename the folder or upload without it."
+    """The generic message of a failure code. ``item`` is accepted for callers that pass the file; no key or
+    file name is ever put in the message. A reserved folder name below the asset is not a failure (#1528):
+    the file is stored and carries a notice instead."""
     return MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])
 
 
