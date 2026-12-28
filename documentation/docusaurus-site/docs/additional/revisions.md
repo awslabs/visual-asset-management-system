@@ -177,6 +177,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **CLI tests keep profiles in a temporary folder** — The CLI test suite points the VAMS CLI configuration folder at each test's temporary directory, so a test run no longer writes a `test` profile into the runner's own configuration folder or overwrites a real profile of that name (issue #3174).
 -   **GR00T configuration values checked before use** — The NVIDIA GR00T fine-tuning pipeline checks each evaluation and fine-tune configuration value against its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names) before it passes the value to the training and evaluation scripts, and fails the run with a message that names the field. The `dataConfig` list in the pipeline documentation now names the data configurations the pipeline supports. (PR #3205)
 -   **CLI workflow examples use `GLOBAL`** — The `vamscli workflow create --help` and `vamscli workflow execute --help` examples, and the workflow examples in the CLI documentation, spell the `GLOBAL` database ID in capitals, as the API requires, instead of `global`, which it refuses with a 400. (issue #3177)
+-   **Group abort reports only the runs it stopped** — A member of an execution group that finished on its own before the group abort reached it is reported `skipped-terminal`, not `aborted`, and the group abort's audit record counts only the members the call stopped (issue #1970).
 
 **Other changes:**
 

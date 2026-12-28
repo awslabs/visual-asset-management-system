@@ -511,7 +511,8 @@ class TestAbortGroup:
             return (execution_id != "e3000000000000000000000000000003", "")
         with patch(f"{MOD}._executions_in_group", return_value=executions), \
              patch(f"{MOD}.authorize_abort", side_effect=_authz), \
-             patch(f"{MOD}.abort_execution", return_value={"statusCode": 200}):
+             patch(f"{MOD}.abort_execution",
+                   return_value={"statusCode": 200, "body": json.dumps({"message": "Execution aborted"})}):
             resp = le.abort_group({}, "g1")
         assert resp["statusCode"] == 200
         message = json.loads(resp["body"])["message"]

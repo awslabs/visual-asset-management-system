@@ -1378,7 +1378,7 @@ A single-execution abort may include a `warnings` array when a best-effort inner
 }
 ```
 
-When `groupId` is supplied, every active execution in the group is aborted and the response reports each member's outcome. If a member's sub-process abort is incomplete, the group abort response also includes a top-level `warnings` array; each warning is prefixed with that member's execution id (issue #445). When a member registered a sub-process of a type VAMS cannot stop, the response also includes a top-level `notAbortable` array: that member's own `notAbortable` entries, each with an added `executionId` naming the member. Both arrays are absent when every member stopped cleanly:
+When `groupId` is supplied, every active execution in the group is aborted and the response reports each member's outcome: `aborted` for a member the call stopped, `skipped-terminal` for a member that had already finished, including one that finished on its own before its abort reached it, and `error` for a member whose abort failed. If a member's sub-process abort is incomplete, the group abort response also includes a top-level `warnings` array; each warning is prefixed with that member's execution id (issue #445). When a member registered a sub-process of a type VAMS cannot stop, the response also includes a top-level `notAbortable` array: that member's own `notAbortable` entries, each with an added `executionId` naming the member. Both arrays are absent when every member stopped cleanly:
 
 ```json
 {
