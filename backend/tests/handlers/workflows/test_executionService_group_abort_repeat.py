@@ -97,6 +97,7 @@ class TestARepeatedGroupAbortStaysBounded:
     def test_the_query_leaves_finished_rows_out_and_counts_them(self):
         table = FakeGroupTable(_group())
         _run_until_done(table)
+        assert table.calls
         assert all("FilterExpression" in call for call in table.calls)
 
     def test_a_cut_answer_counts_what_is_left(self):
