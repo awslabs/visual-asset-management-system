@@ -31,6 +31,8 @@ export interface FakeServer {
     api: SessionApi;
     calls: string[];
     sent: { url: string; size: number }[];
+    /** The body of every create call. */
+    createBodies: any[];
     status: string;
     failNext: Record<string, any[]>;
     /** Answers a batch complete call with per-file results instead of `completed` for each. */
@@ -69,6 +71,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
     const server: FakeServer = {
         calls: [],
         sent: [],
+        createBodies: [],
         status: "OPEN",
         failNext: {},
         fileStates: {},
@@ -83,7 +86,8 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         if (queue && queue.length) throw queue.shift();
     };
     server.api = {
-        create: async () => {
+        create: async (body: any) => {
+            server.createBodies.push(body);
             await hit("create");
             return {
                 sessionId: "s1",
