@@ -165,6 +165,24 @@ export const TRANSFERS_PAGE_COPY = {
         "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
 } as const;
 
+/** The upload forms' "how files are added" option group (#1528, owner UAT). */
+export const COMPLETION_MODE_COPY = {
+    legend: "How files are added",
+    holdUntilComplete: {
+        label: "Use an upload session (recommended)",
+        help: `Files are added to the ${Synonyms.asset} together when every file has uploaded. Nothing changes in the ${Synonyms.asset} until then.`,
+    },
+    autoMove: {
+        label: `Add each file to the ${Synonyms.asset} as it finishes`,
+        help: `Each file appears in the ${Synonyms.asset} as soon as it has uploaded, while the rest are still sending.`,
+    },
+} as const;
+
+/** The action row above an upload form's file list: the count and size of the selection. */
+export function selectionSummary(count: number, bytes: string): string {
+    return `${count} ${count === 1 ? "file" : "files"}, ${bytes}`;
+}
+
 /** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
 export const PANEL_COPY = {
     title: "Transfers",

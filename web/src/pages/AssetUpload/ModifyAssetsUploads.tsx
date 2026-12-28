@@ -23,7 +23,11 @@ import Synonyms from "../../synonyms";
 import { Link } from "@cloudscape-design/components";
 import { FileUpload } from "./components";
 import DragDropFileUpload from "../../components/form/DragDropFileUpload";
+import UploadActionBar from "../../features/transfers/components/UploadActionBar";
+import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
+import { selectionSummary } from "../../transfers/copy";
 import UploadPreview, {
+    formatBytes,
     ExistingCheckState,
     blockingReason,
 } from "../../components/form/UploadPreview";
@@ -518,22 +522,6 @@ export default function ModifyAssetsUploadsPage() {
         </Alert>
     );
 
-    const formActions = (
-        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-            {uploadDisabled && uploadBlockedReason && (
-                <Box color="text-status-error" fontSize="body-s">
-                    {uploadBlockedReason}
-                </Box>
-            )}
-            <Button variant="link" onClick={handleViewAsset}>
-                Cancel
-            </Button>
-            <Button variant="primary" onClick={startUpload} disabled={uploadDisabled}>
-                Finalize and Upload
-            </Button>
-        </SpaceBetween>
-    );
-
     return (
         <Box padding={{ top: "xs", horizontal: "l", bottom: "l" }}>
             <SpaceBetween size="xs" direction="vertical">
@@ -574,7 +562,7 @@ export default function ModifyAssetsUploadsPage() {
                         />
                     </SpaceBetween>
                 ) : (
-                    <Form header={pageHeader} actions={formActions}>
+                    <Form header={pageHeader}>
                         <SpaceBetween direction="vertical" size="l">
                             <Container header={<Header variant="h2">Select files</Header>}>
                                 {/* Two columns when the container is wide enough, one below. */}
@@ -616,6 +604,7 @@ export default function ModifyAssetsUploadsPage() {
                                                 applySelection([...roots, ...added], folderNameMode)
                                             }
                                         />
+                                        <CompletionModeChoice />
                                     </SpaceBetween>
 
                                     <SpaceBetween direction="vertical" size="m">
@@ -638,6 +627,18 @@ export default function ModifyAssetsUploadsPage() {
                                 </Grid>
                             </Container>
 
+                            {/* The actions sit above the list, so they never move down as files are added. */}
+                            <UploadActionBar
+                                summary={selectionSummary(
+                                    planned.length,
+                                    formatBytes(planned.reduce((n, p) => n + p.size, 0))
+                                )}
+                                onCancel={handleViewAsset}
+                                primaryLabel="Finalize and Upload"
+                                onPrimary={startUpload}
+                                primaryDisabled={uploadDisabled}
+                                blockedReason={uploadBlockedReason}
+                            />
                             {/* Every file's final asset path, before the upload starts */}
                             {planned.length > 0 && (
                                 <UploadPreview

@@ -25,6 +25,9 @@ export const ORPHAN_HANDLE_MS = 10 * 60_000;
 export const UPLOAD_INCOMPLETE_DISMISSED_KEY = "vams.uploadIncomplete.dismissed";
 export const UPLOAD_INCOMPLETE_MAX_DISMISSED = 100;
 
+/** Per-user key of the last "how files are added" choice of the upload forms (#1528, owner UAT). */
+export const UPLOAD_COMPLETION_MODE_KEY = "vams.uploadCompletionMode";
+
 /**
  * How long the create of an upload session may keep trying when the server answers 429, 503 or a
  * transient error: at most 3 calls and about 10 seconds of waiting, Retry-After included (#2998).

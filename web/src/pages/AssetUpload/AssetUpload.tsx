@@ -56,7 +56,10 @@ import { MetadataContainer } from "../../components/metadataV2";
 import Synonyms from "../../synonyms";
 import onSubmit, { onUploadRetry, UploadExecutionProps } from "./onSubmit";
 import DragDropFileUpload from "../../components/form/DragDropFileUpload";
-import UploadPreview, { blockingReason } from "../../components/form/UploadPreview";
+import UploadPreview, { blockingReason, formatBytes } from "../../components/form/UploadPreview";
+import UploadActionBar from "../../features/transfers/components/UploadActionBar";
+import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
+import { selectionSummary } from "../../transfers/copy";
 import {
     FolderNameMode,
     UploadRoot,
@@ -1117,10 +1120,15 @@ export const AssetFileInfo = ({
     setFileUploadTableItems,
     setValid,
     showErrors,
+    onCancel,
+    onNext,
 }: {
     setFileUploadTableItems: (fileUploadTableItems: FileUploadTableItem[]) => void;
     setValid: (v: boolean) => void;
     showErrors: boolean;
+    /** The wizard's Cancel and Next, repeated in the action row above the file list. */
+    onCancel?: () => void;
+    onNext?: () => void;
 }) => {
     const assetDetailContext = useContext(AssetDetailContext) as AssetDetailContextType;
     const { assetDetailState, assetDetailDispatch } = assetDetailContext;
@@ -1299,7 +1307,25 @@ export const AssetFileInfo = ({
                             data-testid="preview-file"
                         />
                     </Grid>
+                    <Box padding={{ top: "m" }}>
+                        <CompletionModeChoice />
+                    </Box>
                 </Container>
+
+                {/* The actions sit above the list, so they never move down as files are added. */}
+                {onCancel && onNext && (
+                    <UploadActionBar
+                        summary={selectionSummary(
+                            planned.length,
+                            formatBytes(planned.reduce((n, p) => n + p.size, 0))
+                        )}
+                        onCancel={onCancel}
+                        primaryLabel="Next"
+                        onPrimary={onNext}
+                        primaryDisabled={!!pathErrorReason}
+                        blockedReason={pathErrorReason}
+                    />
+                )}
 
                 {/* Every file's final asset path, before the upload starts */}
                 {planned.length > 0 && (
@@ -1755,6 +1781,11 @@ const UploadForm = () => {
                                         setValidSteps(newValidSteps);
                                     }}
                                     showErrors={showErrorsForPage >= 3}
+                                    onCancel={() => setCancelVisible(true)}
+                                    onNext={() => {
+                                        setShowErrorsForPage(3);
+                                        if (validSteps[3] !== false) setActiveStepIndex(4);
+                                    }}
                                 />
                             ),
                             isOptional: true,
