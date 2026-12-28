@@ -539,7 +539,9 @@ def test_a1_more_than_a_thousand_other_objects_stay_bounded_and_give_no_no_live_
     del world.s3.objects[f"{A}/x.csv"]
     body = _body(_run(_a1()))
     assert body["noTableReason"] is None
-    assert len([1 for name, _ in world.s3.calls if name == "list_objects_v2"]) <= svc.ROOT_LISTING_CALL_CAP
+    # The folder was listed (at least once), and no more often than the cap allows.
+    listings = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
+    assert 1 <= len(listings) <= svc.ROOT_LISTING_CALL_CAP
 
 
 def test_a1_says_data_files_in_folders_were_skipped(world):
