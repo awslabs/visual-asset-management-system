@@ -101,20 +101,18 @@ class TestCleanupAsset:
         assert _row(tables, usage.asset_key(DB, OTHER)) is not None
         assert _row(tables, usage.file_key(DB, OTHER, "/keep.bin")) is not None
 
-    def test_takes_the_assets_counts_off_the_database_row(self, tables):
+    def test_the_database_keeps_the_assets_download_upload_and_workflow_counts_as_history(self, tables):
         _seed(tables)
+        before = _row(tables, usage.database_key(DB))
         cleanup.cleanup_asset(DB, ASSET)
-        database = _row(tables, usage.database_key(DB))
-        assert (int(database["dlCount"]), int(database["dlFileCount"]), int(database["ulCount"]),
-                int(database["wfCount"])) == (3, 3, 0, 0)
+        assert _row(tables, usage.database_key(DB)) == before
+        # only the favorite roll-up moves: one event per page, netting to minus the removed favorites
+        assert sum(delta for _db, _asset, delta in ROLLUPS) == 1  # the adds of the seed net with the removals
 
-    def test_a_database_row_smaller_than_the_asset_goes_to_zero_not_below(self, tables):
+    def test_a_database_row_is_never_created_or_changed_by_the_cleanup(self, tables):
         _put_metrics(tables, usage.asset_key(DB, ASSET), dlCount=9, ulCount=4)
-        _put_metrics(tables, usage.database_key(DB), dlCount=2)
         cleanup.cleanup_asset(DB, ASSET)
-        database = _row(tables, usage.database_key(DB))
-        assert int(database["dlCount"]) == 0
-        assert "ulCount" not in database  # never created by a subtraction
+        assert _row(tables, usage.database_key(DB)) is None
 
     def test_an_asset_with_nothing_to_clean_does_nothing(self, tables):
         assert cleanup.cleanup_asset(DB, "asset9") == {"favoritesRemoved": 0, "counterRowsDeleted": 0}
@@ -146,7 +144,7 @@ class TestCleanupAsset:
         assert result["favoritesRemoved"] == 20
         assert _fav_rows(tables, "db1#asset1") == []
         assert sum(delta for _db, _asset, delta in ROLLUPS) == 1
-        assert int(_row(tables, usage.database_key(DB))["dlCount"]) == 3
+        assert int(_row(tables, usage.database_key(DB))["dlCount"]) == 10  # history, unchanged
 
     def test_the_deadline_ends_the_run_between_writes(self, tables):
         _seed(tables, users=3)
@@ -171,11 +169,43 @@ class TestCleanupAsset:
         cleanup.cleanup_asset(DB, ASSET)
         assert _fav_rows(tables) == [] and _total(tables, "alice") == 0
 
-    def test_the_rollup_attributes_are_the_registry_counters_without_favorites(self):
-        names = set(cleanup._database_rollup_attributes())
-        assert {"dlCount", "dlFileCount", "dlViewerCount", "dlViewerFileCount", "ulCount", "wfCount"} <= names
-        assert "favCount" not in names
-        assert not any(n.startswith("last") for n in names)
+    def test_a_large_asset_with_many_file_rows_and_favorites_is_cleaned_completely(self, tables, monkeypatch):
+        """10,000 file rows and 400 favorites, cleaned through runs cut short by the deadline, as the
+        consumer does on redelivery; the totals of the run match a single uninterrupted cleanup."""
+        _seed(tables, users=400, files=0)
+        with _metrics(tables).batch_writer() as batch:
+            for index in range(10000):
+                pk, sk = usage.file_key(DB, ASSET, f"/big/f{index:05d}.bin")
+                batch.put_item(Item={"pk": pk, "sk": sk, "dlCount": 1})
+        calls = {"n": 0}
+        real = cleanup._check
+
+        def cut_every_so_often(deadline):
+            calls["n"] += 1
+            if calls["n"] % 150 == 0:
+                raise cleanup.OutOfTime()
+            return real(deadline)
+
+        monkeypatch.setattr(cleanup, "_check", cut_every_so_often)
+        runs, removed, rows = 0, 0, 0
+        while True:
+            runs += 1
+            assert runs < 50
+            try:
+                result = cleanup.cleanup_asset(DB, ASSET)
+            except cleanup.OutOfTime:
+                continue
+            removed, rows = result["favoritesRemoved"], result["counterRowsDeleted"]
+            break
+        assert runs > 1
+        assert _fav_rows(tables, "db1#asset1") == []
+        assert all(_total(tables, f"user{i:02d}") == (1 if i == 0 else 0) for i in range(400))
+        leftovers = _metrics(tables).query(
+            KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "A#db1#asset1"})["Items"]
+        assert leftovers == [] and rows >= 1
+        # every removed favorite was rolled up exactly once across all the runs
+        assert sum(delta for _db, _asset, delta in ROLLUPS) == 1  # 401 adds, 400 removals, each once
+        assert int(_row(tables, usage.database_key(DB))["dlCount"]) == 10
 
 
 @pytest.mark.unit

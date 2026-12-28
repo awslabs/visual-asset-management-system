@@ -12,11 +12,10 @@ archived):
      change together, so the per-user cap stays exact however often the cleanup is retried. The database
      roll-up is one event per page (`record_favorite_rollup`, delta minus the rows the page removed), not
      one per row;
-  2. the asset's counter rows in the usage metrics table: every file row, then the asset row. The asset
-     row is deleted with `ReturnValues=ALL_OLD`, and only the call that deleted it subtracts its counts
-     from the database row (clamped at zero), so a retry never subtracts twice. If the cleanup stops
-     between the delete and the subtraction, the database counters stay too high until the reconcile
-     tool recomputes them from the asset rows; they never go negative.
+  2. the asset's counter rows in the usage metrics table: every file row, then the asset row. The database
+     row's download, upload and workflow totals are history and keep what the asset contributed (owner
+     ruling 2026-12-28, the same rule as for a file delete); only its favorite count drops, through the
+     roll-up of step 1, because those favorites no longer exist.
 
 Safe to repeat: every step is conditional or idempotent, and a run that finds nothing does nothing. The cost
 is bounded by the asset's own favorites and file rows, never by the deployment's size. `deadline` (a
@@ -32,21 +31,18 @@ reads the asset table; an id created again before that read keeps the old rows (
 
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import ClientError
 
 from common.favorites import (
-    COUNT_ATTRIBUTE,
     dynamodb_resource,
     favorites_table,
     metrics_table_name,
     remove_favorite,
     scope_key,
 )
-from common.usageMetrics import asset_key, database_key, record_favorite_rollup
-from common.usageMetricsRegistry import ENTITY_ASSET, ENTITY_DATABASE, USAGE_METRICS
+from common.usageMetrics import asset_key, record_favorite_rollup
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -120,57 +116,9 @@ def remove_all_favorites(database_id: str, asset_id: str, deadline: Optional[flo
             query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
-def _database_rollup_attributes() -> List[str]:
-    """Counter attributes an asset row and the database row both carry, except `favCount` (removed with
-    each favorite)."""
-    names = []
-    for metric in USAGE_METRICS:
-        if metric.carries(ENTITY_ASSET) and metric.carries(ENTITY_DATABASE):
-            if metric.count_attr != COUNT_ATTRIBUTE:
-                names.append(metric.count_attr)
-            for extra in metric.extra_counters:
-                if ENTITY_ASSET in extra.entities and ENTITY_DATABASE in extra.entities:
-                    names.append(metric.extra_attr(extra))
-    return names
-
-
-def _subtract(table, key: Dict[str, str], attribute: str, amount: int) -> None:
-    """Subtract `amount` from one counter, never below zero: the conditional subtraction, else (the counter
-    is smaller than the amount, which only drift causes) set it to zero."""
-    names = {"#a": attribute}
-    try:
-        table.update_item(
-            Key=key, UpdateExpression="ADD #a :minus", ConditionExpression="#a >= :n",
-            ExpressionAttributeNames=names, ExpressionAttributeValues={":minus": -amount, ":n": amount})
-        return
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-            raise
-    try:
-        table.update_item(
-            Key=key, UpdateExpression="SET #a = :zero", ConditionExpression="attribute_exists(#a)",
-            ExpressionAttributeNames=names, ExpressionAttributeValues={":zero": 0})
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-            raise
-
-
-def subtract_from_database(database_id: str, old_asset_row: Dict[str, Any]) -> None:
-    """Take a deleted asset row's counts off the database row."""
-    pk, sk = database_key(database_id)
-    table = _metrics_table()
-    for attribute in _database_rollup_attributes():
-        try:
-            amount = int(old_asset_row.get(attribute, 0) or 0)
-        except (TypeError, ValueError):
-            amount = 0
-        if amount > 0:
-            _subtract(table, {"pk": pk, "sk": sk}, attribute, amount)
-
-
 def remove_asset_counters(database_id: str, asset_id: str, deadline: Optional[float] = None) -> int:
-    """Delete the asset's file rows and asset row from the usage metrics table, then roll the asset row's
-    counts off the database row. Returns the number of rows this run deleted."""
+    """Delete the asset's file rows and asset row from the usage metrics table. The database row keeps the
+    asset's download, upload and workflow counts as history. Returns the number of rows this run deleted."""
     pk, asset_sk = asset_key(database_id, asset_id)
     table = _metrics_table()
     deleted = 0
@@ -194,7 +142,6 @@ def remove_asset_counters(database_id: str, asset_id: str, deadline: Optional[fl
     old = table.delete_item(Key={"pk": pk, "sk": asset_sk}, ReturnValues="ALL_OLD").get("Attributes")
     if old:
         deleted += 1
-        subtract_from_database(database_id, old)
     return deleted
 
 
