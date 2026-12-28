@@ -207,14 +207,21 @@ def _decrement(table_name: str, key: Dict[str, Any], attribute: str) -> Dict[str
 
 
 def build_remove_transaction(user_id: str, database_id: str, asset_id: str,
-                             skip: Iterable[int] = ()) -> Tuple[List[Dict[str, Any]], List[int]]:
+                             skip: Iterable[int] = (),
+                             added_on_or_before: Optional[str] = None) -> Tuple[List[Dict[str, Any]], List[int]]:
     """The items of a remove and, for each, its index in the full three-item shape (items in `skip` are
-    left out: a counter that is already zero)."""
+    left out: a counter that is already zero). With `added_on_or_before` (an event time) the favorite is
+    removed only if it was added at or before that time: the cleanup of a deleted asset uses it so it never
+    removes a favorite of an asset created again with the same id."""
     sort_key = favorite_sort_key(database_id, asset_id)
+    delete = {"TableName": favorites_table_name(),
+              "Key": _typed({"userId": user_id, "fav": sort_key}),
+              "ConditionExpression": "attribute_exists(fav)"}
+    if added_on_or_before:
+        delete["ConditionExpression"] = "attribute_exists(fav) AND addedAt <= :cut"
+        delete["ExpressionAttributeValues"] = _typed({":cut": added_on_or_before})
     full = [
-        {"Delete": {"TableName": favorites_table_name(),
-                    "Key": _typed({"userId": user_id, "fav": sort_key}),
-                    "ConditionExpression": "attribute_exists(fav)"}},
+        {"Delete": delete},
         _decrement(favorites_table_name(), _counter_key(user_id), COUNTER_ATTRIBUTE),
         _decrement(metrics_table_name(), _metric_key(asset_key(database_id, asset_id)), COUNT_ATTRIBUTE),
     ]
@@ -280,7 +287,7 @@ def add_favorite(user_id: str, database_id: str, asset_id: str, cap: Optional[in
 
 
 def remove_favorite(user_id: str, database_id: str, asset_id: str, rollup: bool = True,
-                    count_asset: bool = True) -> bool:
+                    count_asset: bool = True, added_on_or_before: Optional[str] = None) -> bool:
     """Remove the favorite. Returns True when this call removed it, False when there was none. A counter
     that is already zero for a row that exists is left alone (never below zero) and the row is removed.
     `rollup=False` leaves the database roll-up event to the caller (the cleanup sends one per page).
@@ -289,7 +296,7 @@ def remove_favorite(user_id: str, database_id: str, asset_id: str, rollup: bool 
     that one hot row, so they can run side by side."""
     skip: Set[int] = set() if count_asset else {2}
     for attempt in range(TRANSACTION_ATTEMPTS + 3):
-        items, indexes = build_remove_transaction(user_id, database_id, asset_id, skip)
+        items, indexes = build_remove_transaction(user_id, database_id, asset_id, skip, added_on_or_before)
         try:
             _transact(items)
             if rollup:

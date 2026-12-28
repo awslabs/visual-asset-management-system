@@ -408,6 +408,33 @@ class TestFavoriteRollup:
         assert result == {"batchItemFailures": []}
         assert _item(table, "D#db1", "#D")["favCount"] == 1
 
+    def test_a_removal_that_reaches_a_row_without_the_favorites_never_goes_negative(self, table):
+        # a database created again with a deleted one's id: the old asset's later delete rolls up minus 3
+        _call(_record("m1", self._fav("e1", -3)))
+        assert _item(table, "D#db1", "#D")["favCount"] == 0
+        _call(_record("m2", self._fav("e2", 2)))
+        assert _item(table, "D#db1", "#D")["favCount"] == 2
+        _call(_record("m3", self._fav("e3", -5)))
+        assert _item(table, "D#db1", "#D")["favCount"] == 0
+
+    def test_a_failed_floor_does_not_fail_the_record(self, table, monkeypatch):
+        real = agg.dynamodb
+        calls = []
+
+        class Wrapper:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def update_item(self, **kwargs):
+                calls.append(kwargs.get("ConditionExpression"))
+                if kwargs.get("ConditionExpression") == "#c < :zero":
+                    raise RuntimeError("down")
+                return real.update_item(**kwargs)
+
+        monkeypatch.setattr(agg, "dynamodb", Wrapper())
+        assert _call(_record("m1", self._fav("e1", -1))) == {"batchItemFailures": []}
+        assert "#c < :zero" in calls
+
     def test_the_rollup_sets_no_last_time_or_actor(self, table):
         _call(_record("m1", self._fav("e1", 1)))
         row = _item(table, "D#db1", "#D")
