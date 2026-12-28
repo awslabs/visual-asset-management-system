@@ -61,7 +61,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
--   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build; a disabled Cosmos 3 block no longer builds its image (issue #3171)
+-   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build (issue #3171)
 -   **File names with two dots work in the file routes** — File keys and paths refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms; names such as `a..b.txt`, `..hidden` and `dir..x/file.txt` are accepted by the download, file information, copy, move, archive and delete routes. A workflow launch refuses an output base path extension whose filled-in value has a percent-encoded `..` segment. (PR #2685)
 -   **Tighter path segment check** — The `..` path segment check on file keys and paths is tightened, and a percent-encoded `..` segment or a value percent-encoded more than three levels deep is refused with a message that names it. (PR #2710)
 -   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
