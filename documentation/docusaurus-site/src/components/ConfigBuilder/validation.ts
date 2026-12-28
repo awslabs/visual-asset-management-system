@@ -458,9 +458,9 @@ function anyCosmos3ModelEnabled(cfg: ConfigShape): boolean {
 }
 
 // The Cosmos 2.x model keys deprecated in v2.8.0 with their replacements, mirroring
-// COSMOS2_DEPRECATED_MODEL_KEYS and enabledDeprecatedCosmos2Keys in infra/config/config.ts: the Cosmos
-// nested stack exists when either Cosmos family is enabled, builds a Predict model only when
-// useNvidiaCosmos is enabled, and builds the Transfer and Reason models on their own flags.
+// COSMOS2_DEPRECATED_MODEL_KEYS and enabledDeprecatedCosmos2Keys in infra/config/config.ts: each key
+// deploys only with useNvidiaCosmos.enabled and its own enabled flag (the family gate, #3171), so with
+// the family off no key warns.
 const COSMOS2_DEPRECATED_MODEL_KEYS: ReadonlyArray<{ key: string; replacement: string }> = [
     {
         key: "modelsPredict.text2world2B_v2",
@@ -490,11 +490,7 @@ const COSMOS2_DEPRECATED_MODEL_KEYS: ReadonlyArray<{ key: string; replacement: s
 
 function cosmos2DeprecatedKeyDeployed(cfg: ConfigShape, key: string): boolean {
     const p = "app.pipelines.useNvidiaCosmos";
-    const familyOn = !!g(cfg, `${p}.enabled`);
-    if (!familyOn && !g(cfg, "app.pipelines.useNvidiaCosmos3.enabled")) return false;
-    return (
-        g(cfg, `${p}.${key}.enabled`) === true && (!key.startsWith("modelsPredict.") || familyOn)
-    );
+    return g(cfg, `${p}.enabled`) === true && g(cfg, `${p}.${key}.enabled`) === true;
 }
 
 /** True if any Image to 3D model is enabled (config.ts:1122-1127). */

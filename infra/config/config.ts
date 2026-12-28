@@ -1042,29 +1042,20 @@ export function cosmos2DeprecationMessage(key: string, replacement: string): str
 
 /**
  * The deprecated Cosmos 2.x model keys whose pipeline a configuration deploys, with their replacements.
- * Mirrors the Cosmos nested stack: it exists when either Cosmos family is enabled, builds a Predict
- * model only when useNvidiaCosmos is enabled, and builds the Transfer and Reason models on their own
- * flags.
+ * Mirrors the Cosmos nested stack's family gate (#3171): each key deploys only with
+ * `useNvidiaCosmos.enabled` and its own `enabled` flag, so with the family off no key warns, whatever
+ * its model flag says and whether or not Cosmos 3 builds the nested stack.
  */
 export function enabledDeprecatedCosmos2Keys(
-    pipelines:
-        | {
-              useNvidiaCosmos?: { enabled?: boolean };
-              useNvidiaCosmos3?: { enabled?: boolean };
-          }
-        | undefined
+    pipelines: { useNvidiaCosmos?: { enabled?: boolean } } | undefined
 ): Array<{ key: string; replacement: string }> {
     const cosmos: any = pipelines?.useNvidiaCosmos;
-    if (!cosmos || !(cosmos.enabled === true || pipelines?.useNvidiaCosmos3?.enabled === true)) {
+    if (!cosmos || cosmos.enabled !== true) {
         return [];
     }
     const at = (path: string): any =>
         path.split(".").reduce<any>((node, part) => node?.[part], cosmos);
-    return COSMOS2_DEPRECATED_MODEL_KEYS.filter(
-        (entry) =>
-            at(`${entry.key}.enabled`) === true &&
-            (!entry.key.startsWith("modelsPredict.") || cosmos.enabled === true)
-    );
+    return COSMOS2_DEPRECATED_MODEL_KEYS.filter((entry) => at(`${entry.key}.enabled`) === true);
 }
 
 /** One embedding model family the backend's embedding adapter serves. */

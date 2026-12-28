@@ -10,7 +10,9 @@
  *   their lists; `nano16B` and `nanoReason16B` share the Nano environment the same way, which leaves the
  *   Nano pool exactly as it was while only `nano16B` is enabled.
  * - Every enabled Cosmos Predict 2.5, Transfer 2.5 or Reason 2 key carries one synth warning naming the
- *   key, v2.8.0, v2.9.0 and its replacement; with none enabled there is none.
+ *   key, v2.8.0, v2.9.0 and its replacement; with none enabled there is none, and with
+ *   `useNvidiaCosmos.enabled` off there is none either, because the family gate (#3171) then deploys
+ *   no Cosmos 2.x model even when Cosmos 3 builds the nested stack.
  * - getConfig() rejects an empty shared pool, a type too small for the job, and an empty list, and fills
  *   in the new keys, disabled, for a configuration written before they existed.
  *
@@ -231,6 +233,53 @@ describe("Cosmos 2.x deprecation warning", () => {
     test("the shipped commercial template carries none", () => {
         expect(deprecations(synthTemplate("commercial"))).toEqual([]);
     });
+
+    test("with the family off and Cosmos 3 on, enabled Transfer and Reason keys do not warn", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                cosmos3(["edge4B"])(c);
+                cosmos2([
+                    "modelsReason.reason2B",
+                    "modelsReason.reason8B",
+                    "modelsTransfer.transfer2B",
+                ])(c);
+                c.app.pipelines.useNvidiaCosmos.enabled = false;
+            },
+            mutateKey: "cosmos2-family-off-keys-on-cosmos3-on",
+        });
+        expect(deprecations(synth)).toEqual([]);
+        // The family gate builds none of them: no Cosmos 2.x Batch job definition is emitted.
+        expect(
+            synth
+                .ofType("AWS::Batch::JobDefinition")
+                .filter((e) => /CosmosReason|CosmosTransfer|CosmosPredict/.test(e.logicalId))
+        ).toEqual([]);
+    });
+});
+
+describe("enabledDeprecatedCosmos2Keys follows the family gate", () => {
+    const keysOn = (familyOn: boolean, cosmos3On: boolean) => ({
+        useNvidiaCosmos: {
+            enabled: familyOn,
+            modelsPredict: { text2world2B_v2: { enabled: true } },
+            modelsTransfer: { transfer2B: { enabled: true } },
+            modelsReason: { reason2B: { enabled: true }, reason8B: { enabled: false } },
+        },
+        useNvidiaCosmos3: { enabled: cosmos3On },
+    });
+
+    test("[control] family on: every enabled key, Predict included", () => {
+        expect(Config.enabledDeprecatedCosmos2Keys(keysOn(true, false)).map((e) => e.key)).toEqual([
+            "modelsPredict.text2world2B_v2",
+            "modelsTransfer.transfer2B",
+            "modelsReason.reason2B",
+        ]);
+    });
+
+    test("family off: none, with or without Cosmos 3", () => {
+        expect(Config.enabledDeprecatedCosmos2Keys(keysOn(false, true))).toEqual([]);
+        expect(Config.enabledDeprecatedCosmos2Keys(keysOn(false, false))).toEqual([]);
+    });
 });
 
 describe("getConfig: the Edge tier, the reasoning keys and the deprecation", () => {
@@ -345,6 +394,18 @@ describe("getConfig: the Edge tier, the reasoning keys and the deprecation", () 
             warn.mock.calls.filter((call) => String(call[0]).includes("is deprecated in v2.8.0"))
         ).toEqual([]);
     });
+
+    test("family off with Cosmos 3 on: an enabled Reason key gives no deprecation warning", () => {
+        resolve((c) => {
+            omni({ edge4B: true })(c);
+            const cosmos = c.app.pipelines.useNvidiaCosmos;
+            cosmos.enabled = false;
+            cosmos.modelsReason.reason2B.enabled = true;
+        })();
+        expect(
+            warn.mock.calls.filter((call) => String(call[0]).includes("is deprecated in v2.8.0"))
+        ).toEqual([]);
+    });
 });
 
 describe("ConfigBuilder validation.ts mirrors the rules", () => {
@@ -411,6 +472,15 @@ describe("ConfigBuilder validation.ts mirrors the rules", () => {
             "cosmos2-deprecated-reason2b",
             "cosmos2-deprecated-transfer2b",
         ]);
+    });
+
+    test("family off with Cosmos 3 on: an enabled Reason key raises no deprecation rule", () => {
+        const ids = builder((c) => {
+            c.app.pipelines.useNvidiaCosmos.enabled = false;
+            c.app.pipelines.useNvidiaCosmos.modelsReason.reason2B.enabled = true;
+            c.app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.enabled = true;
+        });
+        expect(ids.filter((id) => id.startsWith("cosmos2-deprecated-"))).toEqual([]);
     });
 
     test("the ConfigBuilder key list matches config.ts", () => {
