@@ -1573,7 +1573,7 @@ What every built-in emits (the `register_sub_execution` helper in each `openPipe
     write through the `awslogs` driver to a VAMS-owned,
     KMS-encrypted `/aws/vendedlogs/Pipelines/<Name><hash>` group, and
     register **that** group;
-    the **GPU** Batch pipelines (NVIDIA Cosmos, GR00T, Isaac Lab, Splat Toolbox) set no log configuration,
+    the **GPU** Batch pipelines (NVIDIA Cosmos, FoundationFlow, GR00T, Isaac Lab, Splat Toolbox) set no log configuration,
     so theirs is AWS Batch's default `/aws/batch/job`. In both families the stream is
     `<jobDefinitionName>/default/<ecs-task-id>` — the Fargate construct sets `awslogs-stream-prefix` to the
     physical (hashed) job definition name, the same string the producer's derived `*_JOB_DEFINITION_NAME`
