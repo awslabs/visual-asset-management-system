@@ -134,12 +134,12 @@ describe("TransferPanel", () => {
     it("enables Resume and Cancel only from the API flags", async () => {
         mockSnapshot = buildSnapshot([item("failed", { canResume: false, canAbort: false })]);
         render(<TransferPanel open onClose={() => undefined} />);
-        const resume = screen.getByRole("button", { name: "Resume" });
+        const resume = screen.getByRole("button", { name: "Retry failed files" });
         expect(isDisabled(resume)).toBe(true);
         fireEvent.click(resume);
         expect(mockEngine.resume).not.toHaveBeenCalled();
         await openMenu();
-        const cancel = screen.getByRole("menuitem", { name: "Cancel" });
+        const cancel = screen.getByRole("menuitem", { name: "Abort upload session" });
         expect(isDisabled(cancel)).toBe(true);
         await userEvent.click(cancel);
         expect(mockEngine.cancel).not.toHaveBeenCalled();
@@ -154,6 +154,9 @@ describe("TransferPanel", () => {
         expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
         await openMenu();
         await userEvent.click(screen.getByRole("menuitem", { name: "Cancel" }));
+        // Cancelling ends the session, so it asks first.
+        expect(mockEngine.cancel).not.toHaveBeenCalled();
+        await userEvent.click(await screen.findByRole("button", { name: "Abort upload" }));
         expect(mockEngine.cancel).toHaveBeenCalledWith("i-paused");
     });
 
@@ -188,7 +191,7 @@ describe("TransferPanel", () => {
         const expected: Record<string, string[]> = {
             active: ["Cancel"],
             needsFiles: ["Choose a folder", "Cancel"],
-            failed: ["Finish with the files that landed", "Cancel"],
+            failed: ["Abort upload session", "Dismiss"],
         };
         for (const [state, labels] of Object.entries(expected)) {
             mockSnapshot = buildSnapshot([item(state as TransferState)]);
@@ -204,14 +207,74 @@ describe("TransferPanel", () => {
         expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
     });
 
-    it("runs Finish with the files that landed from the menu", async () => {
+    it("offers Retry failed files and Submit with the failed files left out on a failed row", async () => {
+        mockSnapshot = buildSnapshot([item("failed")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await userEvent.click(screen.getByRole("button", { name: "Retry failed files" }));
+        expect(mockEngine.resume).toHaveBeenCalledWith("i-failed");
+        await userEvent.click(
+            screen.getByRole("button", { name: "Submit with the failed files left out" })
+        );
+        const dialog = await screen.findByTestId("end-upload-dialog");
+        expect(dialog.textContent).toContain("adds each file");
+        expect(dialog.textContent).toContain("This cannot be undone.");
+        expect(mockEngine.finishWithoutFailed).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+        expect(mockEngine.finishWithoutFailed).toHaveBeenCalledWith("i-failed");
+    });
+
+    it("hides Submit when the API does not allow resuming", () => {
+        mockSnapshot = buildSnapshot([item("failed", { canResume: false })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(
+            screen.queryByRole("button", { name: "Submit with the failed files left out" })
+        ).toBeNull();
+    });
+
+    it("asks before aborting the session and says what is discarded", async () => {
+        mockSnapshot = buildSnapshot([item("failed", { completionMode: "holdUntilComplete" })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Abort upload session" }));
+        const dialog = await screen.findByTestId("end-upload-dialog");
+        expect(dialog.textContent).toContain("Nothing has been added");
+        expect(mockEngine.cancel).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("button", { name: "Abort upload" }));
+        expect(mockEngine.cancel).toHaveBeenCalledWith("i-failed");
+    });
+
+    it("says Dismiss only hides the row, and keeps the session when kept", async () => {
         mockSnapshot = buildSnapshot([item("failed")]);
         render(<TransferPanel open onClose={() => undefined} />);
         await openMenu();
-        await userEvent.click(
-            screen.getByRole("menuitem", { name: "Finish with the files that landed" })
+        await userEvent.click(screen.getByRole("menuitem", { name: "Dismiss" }));
+        const dialog = await screen.findByTestId("end-upload-dialog");
+        expect(dialog.textContent).toContain("only hides the row");
+        await userEvent.click(screen.getByRole("button", { name: "Keep the upload" }));
+        expect(mockEngine.dismiss).not.toHaveBeenCalled();
+    });
+
+    it("opens the full list of failed files from the row", async () => {
+        const files = Array.from({ length: 5 }, (_, index) => ({
+            relativeKey: `/dir/f${index}.bin`,
+            sizeBytes: 1,
+            lastModified: 1,
+            state: "failed" as const,
+            partsDone: 0,
+            bytesDone: 0,
+            error: index === 4 ? "This file path is too long." : "Failed",
+        }));
+        mockSnapshot = buildSnapshot([item("failed", { files })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByText("and 2 more")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Show all 5 failed files" }));
+        expect(await screen.findByTestId("failed-files-dialog")).toBeInTheDocument();
+        expect(screen.getByTestId("failed-files-count").textContent).toBe("5 files");
+        await userEvent.type(
+            screen.getByRole("textbox", { name: "Search failed files" }),
+            "too long"
         );
-        expect(mockEngine.finishWithoutFailed).toHaveBeenCalledWith("i-failed");
+        expect(screen.getByTestId("failed-files-count").textContent).toBe("1 of 5 files");
     });
 
     it("closes on Escape and has a polite live region", () => {
