@@ -21,7 +21,7 @@ export HF_XET_DISABLE=1
 # job may be downloading into it right now, so only files older than any live job are removed. That age
 # comes from the job definition (HF_CACHE_STALE_MINUTES, derived from the Batch attempt duration); without
 # a whole number of minutes nothing is removed.
-HF_CACHE=${HF_HOME:-/mnt/efs/cosmos-models/hf_cache}
+HF_CACHE=${HF_HOME:-/mnt/efs/foundationflow-models/hf_cache}
 STALE_MINUTES=${HF_CACHE_STALE_MINUTES:-}
 if [ -d "$HF_CACHE" ] && [[ "$STALE_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
     find "$HF_CACHE" -name "*.incomplete" -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true

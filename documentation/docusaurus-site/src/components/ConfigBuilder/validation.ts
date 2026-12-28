@@ -105,7 +105,6 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
             ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
             ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
-            ["useNvidiaCosmos", "modelsSceneFlow.foundationFlowV1", ["g6", "g5", "g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
@@ -117,6 +116,12 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
         switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
         sizedFor,
     })),
+    // One model, so the block is the tier: its shipped lists are drawn from G6, G5 and G6e.
+    {
+        block: "useNvidiaFoundationFlow",
+        switches: ["useNvidiaFoundationFlow.enabled"],
+        sizedFor: ["g6", "g5", "g6e"],
+    },
 ];
 const GPU_PARTITION_LABELS: Record<string, string> = {
     aws: "commercial partition",
@@ -437,8 +442,7 @@ function anyCosmosModelEnabled(cfg: ConfigShape): boolean {
         !!g(cfg, `${p}.modelsPredict.video2world14B_v2.enabled`) ||
         !!g(cfg, `${p}.modelsTransfer.transfer2B.enabled`) ||
         !!g(cfg, `${p}.modelsReason.reason2B.enabled`) ||
-        !!g(cfg, `${p}.modelsReason.reason8B.enabled`) ||
-        !!g(cfg, `${p}.modelsSceneFlow.foundationFlowV1.enabled`)
+        !!g(cfg, `${p}.modelsReason.reason8B.enabled`)
     );
 }
 
@@ -450,13 +454,11 @@ const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
     p3: "NVIDIA V100 (Volta)",
     p3dn: "NVIDIA V100 (Volta)",
 };
-const FOUNDATIONFLOW = "app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1";
+const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
 
-/** True when FoundationFlow is enabled and its block is on (config.ts validateFoundationFlowConfig). */
+/** True when FoundationFlow is enabled (config.ts validateFoundationFlowConfig). */
 function foundationFlowEnabled(cfg: ConfigShape): boolean {
-    return (
-        !!g(cfg, "app.pipelines.useNvidiaCosmos.enabled") && !!g(cfg, `${FOUNDATIONFLOW}.enabled`)
-    );
+    return !!g(cfg, `${FOUNDATIONFLOW}.enabled`);
 }
 
 /** FoundationFlow's instanceTypes entries on a family it does not support. */
@@ -758,7 +760,8 @@ function usesPrivateSubnetPipeline(cfg: ConfigShape): boolean {
         !!g(cfg, "app.pipelines.useIsaacLabTraining.enabled") ||
         !!g(cfg, "app.pipelines.useNvidiaCosmos.enabled") ||
         !!g(cfg, "app.pipelines.useNvidiaCosmos3.enabled") ||
-        !!g(cfg, "app.pipelines.useNvidiaGr00t.enabled")
+        !!g(cfg, "app.pipelines.useNvidiaGr00t.enabled") ||
+        !!g(cfg, "app.pipelines.useNvidiaFoundationFlow.enabled")
     );
 }
 
@@ -1160,6 +1163,12 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         label: "pipelines.useNvidiaGr00t",
         fieldPaths: ["app.pipelines.useNvidiaGr00t.enabled"],
         appliesWhen: (c) => !!g(c, "app.pipelines.useNvidiaGr00t.enabled"),
+    },
+    {
+        id: "vpc-required-nvidia-foundationflow",
+        label: "pipelines.useNvidiaFoundationFlow",
+        fieldPaths: ["app.pipelines.useNvidiaFoundationFlow.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.useNvidiaFoundationFlow.enabled"),
     },
     {
         id: "vpc-required-image-to-3d",
@@ -1788,7 +1797,7 @@ const CORE_RULES: Rule[] = [
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos.enabled") && !anyCosmosModelEnabled(c),
         message:
-            "useNvidiaCosmos is enabled but no model is enabled. Enable at least one model in modelsPredict, modelsTransfer, modelsReason, or modelsSceneFlow.",
+            "useNvidiaCosmos is enabled but no model is enabled. Enable at least one model in modelsPredict, modelsTransfer, or modelsReason.",
     },
     {
         id: "cosmos-hf-token",
@@ -1924,7 +1933,7 @@ const CORE_RULES: Rule[] = [
             foundationFlowEnabled(c) &&
             g(c, `${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`) !== true,
         message:
-            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 is enabled, but acceptNvidiaNonCommercialLicense is not true. FoundationFlow code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Read both licences, then set acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use complies, or set the model's enabled flag to false.",
+            "useNvidiaFoundationFlow is enabled, but useNvidiaFoundationFlow.acceptNvidiaNonCommercialLicense is not true. FoundationFlow code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Read both licences, then set useNvidiaFoundationFlow.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use complies, or set useNvidiaFoundationFlow.enabled to false.",
     },
     {
         id: "foundationflow-instancetypes",
@@ -1940,7 +1949,7 @@ const CORE_RULES: Rule[] = [
             );
         },
         message:
-            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.instanceTypes must be a non-empty list of EC2 instance type names (for example g6.2xlarge).",
+            "useNvidiaFoundationFlow.instanceTypes must be a non-empty list of EC2 instance type names (for example g6.2xlarge).",
     },
     {
         id: "foundationflow-instancetypes-gpu-architecture",
@@ -1949,7 +1958,7 @@ const CORE_RULES: Rule[] = [
         appliesWhen: (c) =>
             foundationFlowEnabled(c) && foundationFlowUnsupportedTypes(c).length > 0,
         message:
-            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.instanceTypes includes a g4dn (NVIDIA T4, Turing), p3 or p3dn (NVIDIA V100, Volta) instance type, which FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 type (for example g6.2xlarge).",
+            "useNvidiaFoundationFlow.instanceTypes includes a g4dn (NVIDIA T4, Turing), p3 or p3dn (NVIDIA V100, Volta) instance type, which FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 type (for example g6.2xlarge).",
     },
     {
         id: "foundationflow-maxvcpus",
@@ -1964,8 +1973,52 @@ const CORE_RULES: Rule[] = [
             );
         },
         message:
-            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1.maxVCpus must be a positive whole number (the default is 32).",
+            "useNvidiaFoundationFlow.maxVCpus must be a positive whole number (the default is 32).",
     },
+    {
+        id: "foundationflow-hf-token",
+        severity: "error",
+        fieldPaths: [
+            `${FOUNDATIONFLOW}.huggingFaceToken`,
+            `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        ],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceToken`)) &&
+            isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`)),
+        message:
+            "useNvidiaFoundationFlow requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "foundationflow-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            `${FOUNDATIONFLOW}.huggingFaceToken`,
+            `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        ],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            !isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceToken`)) &&
+            !isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`)),
+        message:
+            "useNvidiaFoundationFlow sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "foundationflow-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`],
+        appliesWhen: (c) => {
+            const arn = g(c, `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`);
+            return (
+                foundationFlowEnabled(c) &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaFoundationFlow.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
+    },
+    hfTokenLiteralWarnRule("foundationflow", "useNvidiaFoundationFlow"),
     {
         id: "foundationflow-restricted-partition-licence-terms",
         severity: "warning",
@@ -1976,7 +2029,7 @@ const CORE_RULES: Rule[] = [
             return partition === "aws-us-gov" || partition === "aws-eusc";
         },
         message:
-            "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 is enabled in the AWS GovCloud (US) or AWS European Sovereign Cloud partition. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use that is subject to the International Traffic in Arms Regulations (ITAR) and military, warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload is outside those terms before you run the pipeline.",
+            "useNvidiaFoundationFlow is enabled in the AWS GovCloud (US) or AWS European Sovereign Cloud partition. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use that is subject to the International Traffic in Arms Regulations (ITAR) and military, warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload is outside those terms before you run the pipeline.",
     },
 
     // ----- NVIDIA Gr00t (config.ts: "Gr00t Fine-Tuning validation") -----

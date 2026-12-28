@@ -4,14 +4,15 @@
  */
 
 /**
- * NVIDIA FoundationFlow configuration (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`).
+ * NVIDIA FoundationFlow configuration (`app.pipelines.useNvidiaFoundationFlow`).
  *
- * - A config written before the model existed has no `modelsSceneFlow` group: getConfig() adds it with
- *   the model off, so the deployment is unchanged.
- * - The model alone satisfies the "at least one model" rule of the Cosmos block.
+ * - A config written before the block existed has none: getConfig() adds it with the pipeline off, so the
+ *   deployment is unchanged; a partial block gets the keys it leaves out.
+ * - The block stands alone: it needs no `useNvidiaCosmos` setting, and the Cosmos block knows no
+ *   FoundationFlow model.
  * - Enabling it requires `acceptNvidiaNonCommercialLicense: true` (non-commercial NVIDIA License and the
- *   DINOv3 License), a non-empty list of instance type names, no Turing or Volta family, and a positive
- *   whole maxVCpus; a type VAMS does not know warns.
+ *   DINOv3 License), a Hugging Face token (literal or secret ARN), a VPC, a non-empty list of instance type
+ *   names, no Turing or Volta family, and a positive whole maxVCpus; a type VAMS does not know warns.
  * - GovCloud and the EU Sovereign Cloud warn about the DINOv3 trade-control terms and default to G6 types.
  *
  * getConfig() reads config/config.json from disk, so the file is served from a mocked fs.readFileSync, as
@@ -56,23 +57,33 @@ const base = (template: any, region: string) => {
     return config;
 };
 
-/** The commercial template with only FoundationFlow on in the Cosmos block. */
-const foundationFlowOnly = (
-    mutate?: (model: any, config: any) => void,
+/** The template with FoundationFlow on and the Cosmos block left as the template ships it (off). */
+const foundationFlowOn = (
+    mutate?: (block: any, config: any) => void,
     template = commercialTemplate
 ) => {
     const config = base(template, template === govcloudTemplate ? "us-gov-west-1" : "us-east-1");
-    const cosmos = config.app.pipelines.useNvidiaCosmos;
-    cosmos.enabled = true;
-    cosmos.huggingFaceTokenSecretArn = config.env.region.startsWith("us-gov")
+    const block = config.app.pipelines.useNvidiaFoundationFlow;
+    block.enabled = true;
+    block.acceptNvidiaNonCommercialLicense = true;
+    block.huggingFaceTokenSecretArn = config.env.region.startsWith("us-gov")
         ? "arn:aws-us-gov:secretsmanager:us-gov-west-1:123456789012:secret:hf-token-AbCdEf"
         : "arn:aws:secretsmanager:us-east-1:123456789012:secret:hf-token-AbCdEf";
-    const model = cosmos.modelsSceneFlow.foundationFlowV1;
-    model.enabled = true;
-    model.acceptNvidiaNonCommercialLicense = true;
-    mutate?.(model, config);
+    mutate?.(block, config);
     serveConfig(config);
     return () => Config.getConfig(newTestApp());
+};
+
+const DEFAULT_BLOCK = {
+    enabled: false,
+    acceptNvidiaNonCommercialLicense: false,
+    huggingFaceToken: "",
+    huggingFaceTokenSecretArn: "",
+    useCodeBuild: false,
+    autoRegisterWithVAMS: true,
+    autoTriggerOnFileExtensionsUpload: "",
+    instanceTypes: ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
+    maxVCpus: 32,
 };
 
 describe("NVIDIA FoundationFlow configuration", () => {
@@ -89,59 +100,66 @@ describe("NVIDIA FoundationFlow configuration", () => {
 
     const warnings = () => warnSpy.mock.calls.map((call) => String(call[0]));
 
-    it("adds the group with the model off to a config written before it existed", () => {
-        const config = base(commercialTemplate, "us-east-1");
-        delete config.app.pipelines.useNvidiaCosmos.modelsSceneFlow;
-        serveConfig(config);
-        const resolved = Config.getConfig(newTestApp());
-        expect(resolved.app.pipelines.useNvidiaCosmos.modelsSceneFlow).toEqual({
-            foundationFlowV1: {
-                enabled: false,
-                acceptNvidiaNonCommercialLicense: false,
-                autoRegisterWithVAMS: true,
-                autoTriggerOnFileExtensionsUpload: "",
-                instanceTypes: ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
-                maxVCpus: 32,
-            },
-        });
-    });
-
-    it("fills the keys a partial group leaves out", () => {
-        const config = base(commercialTemplate, "us-east-1");
-        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow = {
-            foundationFlowV1: { enabled: false },
-        };
-        serveConfig(config);
-        const model = Config.getConfig(newTestApp()).app.pipelines.useNvidiaCosmos.modelsSceneFlow!
-            .foundationFlowV1;
-        expect(model.instanceTypes).toEqual(["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"]);
-        expect(model.maxVCpus).toBe(32);
-        expect(model.autoRegisterWithVAMS).toBe(true);
-        expect(model.acceptNvidiaNonCommercialLicense).toBe(false);
-    });
-
-    it("accepts the block with FoundationFlow as its only model", () => {
-        expect(foundationFlowOnly()).not.toThrow();
-    });
-
-    it("names modelsSceneFlow when no model of the block is enabled", () => {
-        expect(foundationFlowOnly((model) => (model.enabled = false))).toThrow(
-            /modelsPredict, modelsTransfer, modelsReason, or modelsSceneFlow/
+    it("ships off in the commercial template with the defaults getConfig() fills in", () => {
+        expect((commercialTemplate as any).app.pipelines.useNvidiaFoundationFlow).toEqual(
+            DEFAULT_BLOCK
         );
     });
 
+    it("adds the block with the pipeline off to a config written before it existed", () => {
+        const config = base(commercialTemplate, "us-east-1");
+        delete config.app.pipelines.useNvidiaFoundationFlow;
+        serveConfig(config);
+        const resolved = Config.getConfig(newTestApp());
+        expect(resolved.app.pipelines.useNvidiaFoundationFlow).toEqual(DEFAULT_BLOCK);
+    });
+
+    it("fills the keys a partial block leaves out", () => {
+        const config = base(commercialTemplate, "us-east-1");
+        config.app.pipelines.useNvidiaFoundationFlow = { enabled: false };
+        serveConfig(config);
+        const block = Config.getConfig(newTestApp()).app.pipelines.useNvidiaFoundationFlow;
+        expect(block).toEqual(DEFAULT_BLOCK);
+    });
+
+    it("leaves the Cosmos block without any FoundationFlow key", () => {
+        const config = base(commercialTemplate, "us-east-1");
+        serveConfig(config);
+        const cosmos = Config.getConfig(newTestApp()).app.pipelines.useNvidiaCosmos as any;
+        expect(
+            Object.keys(cosmos)
+                .filter((k) => k.startsWith("models"))
+                .sort()
+        ).toEqual(["modelsPredict", "modelsReason", "modelsTransfer"]);
+    });
+
+    it("deploys with the Cosmos block entirely off", () => {
+        const resolved = foundationFlowOn((_block, config) => {
+            expect(config.app.pipelines.useNvidiaCosmos.enabled).toBe(false);
+        })();
+        expect(resolved.app.pipelines.useNvidiaFoundationFlow.enabled).toBe(true);
+    });
+
+    it("requires a VPC", () => {
+        expect(
+            foundationFlowOn((_block, config) => (config.app.useGlobalVpc.enabled = false))
+        ).toThrow(/require a VPC: .*pipelines\.useNvidiaFoundationFlow/);
+    });
+
     it.each([false, undefined, "true"])(
-        "refuses the model without the licence acknowledgement (%p)",
+        "refuses the pipeline without the licence acknowledgement (%p)",
         (value) => {
             expect(
-                foundationFlowOnly((model) => (model.acceptNvidiaNonCommercialLicense = value))
-            ).toThrow(/non-commercial research or evaluation use only.*DINOv3 License/s);
+                foundationFlowOn((block) => (block.acceptNvidiaNonCommercialLicense = value))
+            ).toThrow(
+                /useNvidiaFoundationFlow\.acceptNvidiaNonCommercialLicense is not true.*non-commercial research or evaluation use only.*DINOv3 License/s
+            );
         }
     );
 
     it.each([[[]], [[42]], [[""]], ["g6.2xlarge"]])("refuses instanceTypes %p", (instanceTypes) => {
-        expect(foundationFlowOnly((model) => (model.instanceTypes = instanceTypes))).toThrow(
-            /instanceTypes must be a non-empty list/
+        expect(foundationFlowOn((block) => (block.instanceTypes = instanceTypes))).toThrow(
+            /useNvidiaFoundationFlow\.instanceTypes must be a non-empty list/
         );
     });
 
@@ -150,60 +168,83 @@ describe("NVIDIA FoundationFlow configuration", () => {
         ["p3.2xlarge", /NVIDIA V100 \(Volta\)/],
         ["p3dn.24xlarge", /NVIDIA V100 \(Volta\)/],
     ])("refuses %s, a GPU FoundationFlow does not support", (type, message) => {
-        expect(foundationFlowOnly((model) => (model.instanceTypes = ["g6.2xlarge", type]))).toThrow(
+        expect(foundationFlowOn((block) => (block.instanceTypes = ["g6.2xlarge", type]))).toThrow(
             message
         );
     });
 
     it("warns for a type whose GPU count VAMS cannot verify", () => {
-        expect(foundationFlowOnly((model) => (model.instanceTypes = ["g7.2xlarge"]))).not.toThrow();
+        expect(foundationFlowOn((block) => (block.instanceTypes = ["g7.2xlarge"]))).not.toThrow();
         expect(warnings().some((w) => /g7\.2xlarge, whose GPU count/.test(w))).toBe(true);
     });
 
     it.each([0, -1, 1.5, "32"])("refuses maxVCpus %p", (value) => {
-        expect(foundationFlowOnly((model) => (model.maxVCpus = value))).toThrow(
-            /maxVCpus must be a positive whole number/
+        expect(foundationFlowOn((block) => (block.maxVCpus = value))).toThrow(
+            /useNvidiaFoundationFlow\.maxVCpus must be a positive whole number/
         );
     });
 
-    it("checks nothing while the block is off, whatever the model flag says", () => {
+    it("checks nothing while the pipeline is off", () => {
         expect(
-            foundationFlowOnly((model, config) => {
-                config.app.pipelines.useNvidiaCosmos.enabled = false;
-                model.acceptNvidiaNonCommercialLicense = false;
-                model.instanceTypes = [];
+            foundationFlowOn((block) => {
+                block.enabled = false;
+                block.acceptNvidiaNonCommercialLicense = false;
+                block.instanceTypes = [];
+                block.huggingFaceTokenSecretArn = "";
             })
         ).not.toThrow();
     });
 
-    it("still requires the block's Hugging Face token", () => {
+    it("requires its own Hugging Face token, whatever the Cosmos block holds", () => {
         expect(
-            foundationFlowOnly((_model, config) => {
-                config.app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn = "";
-                config.app.pipelines.useNvidiaCosmos.huggingFaceToken = "";
+            foundationFlowOn((block, config) => {
+                block.huggingFaceTokenSecretArn = "";
+                block.huggingFaceToken = "";
+                config.app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn =
+                    "arn:aws:secretsmanager:us-east-1:123456789012:secret:hf-token-AbCdEf";
             })
-        ).toThrow(/useNvidiaCosmos/);
+        ).toThrow(/useNvidiaFoundationFlow requires a HuggingFace token/);
+    });
+
+    it("refuses both token sources, and warns for the literal", () => {
+        expect(foundationFlowOn((block) => (block.huggingFaceToken = "hf_example"))).toThrow(
+            /useNvidiaFoundationFlow sets both huggingFaceToken and huggingFaceTokenSecretArn/
+        );
+        expect(
+            foundationFlowOn((block) => {
+                block.huggingFaceTokenSecretArn = "";
+                block.huggingFaceToken = "hf_example";
+            })
+        ).not.toThrow();
+        expect(
+            warnings().some((w) =>
+                /useNvidiaFoundationFlow\.huggingFaceToken holds the HuggingFace token value/.test(
+                    w
+                )
+            )
+        ).toBe(true);
     });
 
     it("does not warn about the DINOv3 terms in the commercial partition", () => {
-        foundationFlowOnly()();
+        foundationFlowOn()();
         expect(warnings().some((w) => /DINOv3 License bars/.test(w))).toBe(false);
     });
 
     it("warns about the DINOv3 trade-control terms in GovCloud and defaults to G6 there", () => {
         const config = base(govcloudTemplate, "us-gov-west-1");
-        delete config.app.pipelines.useNvidiaCosmos.modelsSceneFlow;
+        delete config.app.pipelines.useNvidiaFoundationFlow;
         serveConfig(config);
         expect(
-            Config.getConfig(newTestApp()).app.pipelines.useNvidiaCosmos.modelsSceneFlow!
-                .foundationFlowV1.instanceTypes
+            Config.getConfig(newTestApp()).app.pipelines.useNvidiaFoundationFlow.instanceTypes
         ).toEqual(["g6.2xlarge", "g6.4xlarge"]);
 
-        foundationFlowOnly(undefined, govcloudTemplate)();
+        foundationFlowOn(undefined, govcloudTemplate)();
         expect(
             warnings().some(
                 (w) =>
-                    /AWS GovCloud \(US\) partition/.test(w) &&
+                    /^Configuration Warning: useNvidiaFoundationFlow is enabled in the AWS GovCloud \(US\) partition/.test(
+                        w
+                    ) &&
                     /DINOv3 License bars use that is subject to the International Traffic in Arms Regulations/.test(
                         w
                     )

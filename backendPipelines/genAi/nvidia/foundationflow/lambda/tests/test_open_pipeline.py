@@ -130,7 +130,7 @@ class TestFiveFiles:
 
 def test_the_module_default_extensions_match_the_construct_and_the_bundle():
     repo = os.path.abspath(os.path.join(LAMBDA_DIR, "..", "..", "..", "..", ".."))
-    construct = open(os.path.join(repo, "infra/lib/nestedStacks/pipelines/genAi/nvidia/cosmos/constructs/"
+    construct = open(os.path.join(repo, "infra/lib/nestedStacks/pipelines/genAi/nvidia/foundationflow/constructs/"
                                         "foundationFlow-construct.ts")).read()
     defaults = '".zip,.png,.jpg,.jpeg,.npy,.txt,.json"'
     assert f"FOUNDATIONFLOW_ALLOWED_INPUT_EXTENSIONS = {defaults}" in construct

@@ -35,18 +35,6 @@ import { ADDON_PIPELINES } from "../support/addonPipelines";
 const REPO = path.join(__dirname, "..", "..", "..");
 const PIPELINES = path.join(REPO, "backendPipelines");
 const BUILDERS = path.join(REPO, "infra", "lib", "nestedStacks", "pipelines");
-// A pipeline whose functions another pipeline's nested stack builds: its own lambda builder file, so the
-// pairing still checks that pipeline's grants and not its host's.
-const HOSTED_PIPELINE_BUILDERS: Record<string, string> = {
-    "genAi/nvidia/foundationflow": path.join(
-        BUILDERS,
-        "genAi",
-        "nvidia",
-        "cosmos",
-        "lambdaBuilder",
-        "foundationFlowFunctions.ts"
-    ),
-};
 /** Add-on pipelines' builder directories, by their `backendPipelines` path, which theirs do not mirror. */
 const ADDON_PIPELINE_BUILDERS: Record<string, string> = Object.fromEntries(
     ADDON_PIPELINES.map((p) => [p.backendPipelinesPath, p.dir])
@@ -244,9 +232,7 @@ export function buildTemplatedFunction(scope) {
         const missing: string[] = [];
         for (const [pipeline, stems] of reporting) {
             const addonBuilderDir = ADDON_PIPELINE_BUILDERS[pipeline];
-            const hostedBuilder = HOSTED_PIPELINE_BUILDERS[pipeline];
             const owningBuilders = builderFiles.filter((file) => {
-                if (hostedBuilder !== undefined) return file === hostedBuilder;
                 if (addonBuilderDir !== undefined)
                     return file.startsWith(addonBuilderDir + path.sep);
                 const rel = path

@@ -69,7 +69,7 @@ root/
 │   │   │   │   ├── predict/   # NVIDIA Cosmos Predict (Text2World, Video2World)
 │   │   │   │   ├── reason/    # NVIDIA Cosmos Reason (video captioning)
 │   │   │   │   └── transfer/  # NVIDIA Cosmos Transfer (control-signal video restyle)
-│   │   │   ├── foundationflow/ # NVIDIA FoundationFlow scene flow (built by the Cosmos nested stack)
+│   │   │   ├── foundationflow/ # NVIDIA FoundationFlow scene flow (its own nested stack, useNvidiaFoundationFlow)
 │   │   │   └── gr00t/         # NVIDIA GR00T N1.5 fine-tuning
 │   │   ├── cadStepAgent/      # GenAI CAD STEP agent (Strands; AgentCore Runtime or Batch Fargate); evaluation/ = its quality harness
 │   │   ├── imageTo3d/         # Image to 3D (Stable3DGen default, SAM 3D, TRELLIS.2, TripoSR, Step1X-3D, Hunyuan3D-2, Blender agent)

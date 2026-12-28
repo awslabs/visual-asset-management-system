@@ -918,7 +918,6 @@ export const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
             ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
             ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
-            ["useNvidiaCosmos", "modelsSceneFlow.foundationFlowV1", ["g6", "g5", "g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
@@ -930,6 +929,12 @@ export const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
         switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
         sizedFor,
     })),
+    // One model, so the block is the tier: its shipped lists are drawn from G6, G5 and G6e.
+    {
+        block: "useNvidiaFoundationFlow",
+        switches: ["useNvidiaFoundationFlow.enabled"],
+        sizedFor: ["g6", "g5", "g6e"],
+    },
 ];
 
 /** Strings a CDK context value or environment variable may use to mean true. */
@@ -992,13 +997,13 @@ export function defaultFoundationFlowInstanceTypes(partition: string | undefined
 }
 
 /**
- * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1`)
- * when it is enabled: the licence acknowledgement, the instance types (non-empty, strings, one GPU or more,
- * no Turing or Volta family) and maxVCpus. Warns in the AWS GovCloud (US) and AWS European Sovereign Cloud
+ * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaFoundationFlow`) when it is enabled: the
+ * licence acknowledgement, the instance types (non-empty, strings, one GPU or more, no Turing or Volta
+ * family), maxVCpus and the upload trigger. Warns in the AWS GovCloud (US) and AWS European Sovereign Cloud
  * partitions, where the DINOv3 License's trade-control terms need the operator's attention.
  */
 export function validateFoundationFlowConfig(model: unknown, partition: string): void {
-    const path = "useNvidiaCosmos.modelsSceneFlow.foundationFlowV1";
+    const path = "useNvidiaFoundationFlow";
     const m = (model ?? {}) as Record<string, unknown>;
     if (m.acceptNvidiaNonCommercialLicense !== true) {
         throw new Error(
@@ -1007,7 +1012,7 @@ export function validateFoundationFlowConfig(model: unknown, partition: string):
                 "non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 " +
                 "weights under the DINOv3 License. Read both licences, then set " +
                 `${path}.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use ` +
-                "complies, or set the model's enabled flag to false."
+                `complies, or set ${path}.enabled to false.`
         );
     }
     const instanceTypes = m.instanceTypes;
@@ -3127,40 +3132,6 @@ export function getConfig(app: cdk.App): Config {
     if (config.app.pipelines.useNvidiaCosmos.enabled == undefined) {
         config.app.pipelines.useNvidiaCosmos.enabled = false;
     }
-    // FoundationFlow arrived after the rest of the block, so a config written before it has no
-    // modelsSceneFlow group: it is added with the model off, and missing keys get their defaults.
-    if (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow == undefined) {
-        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow = {
-            foundationFlowV1: {
-                enabled: false,
-                acceptNvidiaNonCommercialLicense: false,
-                autoRegisterWithVAMS: true,
-                autoTriggerOnFileExtensionsUpload: "",
-                instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
-                maxVCpus: 32,
-            },
-        };
-    } else if (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 == undefined) {
-        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1 = {
-            enabled: false,
-            acceptNvidiaNonCommercialLicense: false,
-            autoRegisterWithVAMS: true,
-            autoTriggerOnFileExtensionsUpload: "",
-            instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
-            maxVCpus: 32,
-        };
-    } else {
-        const foundationFlow =
-            config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1;
-        if (foundationFlow.enabled == undefined) foundationFlow.enabled = false;
-        if (foundationFlow.acceptNvidiaNonCommercialLicense == undefined)
-            foundationFlow.acceptNvidiaNonCommercialLicense = false;
-        if (foundationFlow.autoTriggerOnFileExtensionsUpload == undefined)
-            foundationFlow.autoTriggerOnFileExtensionsUpload = "";
-        if (foundationFlow.instanceTypes == undefined)
-            foundationFlow.instanceTypes = defaultFoundationFlowInstanceTypes(config.env.partition);
-        if (foundationFlow.maxVCpus == undefined) foundationFlow.maxVCpus = 32;
-    }
 
     // Cosmos 3 (omni) defaults
     if (config.app.pipelines.useNvidiaCosmos3 == undefined) {
@@ -3240,6 +3211,32 @@ export function getConfig(app: cdk.App): Config {
     }
     if (config.app.pipelines.useNvidiaGr00t.enabled == undefined) {
         config.app.pipelines.useNvidiaGr00t.enabled = false;
+    }
+
+    // NVIDIA FoundationFlow defaults. A config written before the block existed has none: it is added
+    // with the pipeline off, and a partial block gets the keys it leaves out.
+    const foundationFlowDefaults =
+        (): ConfigPublic["app"]["pipelines"]["useNvidiaFoundationFlow"] => ({
+            enabled: false,
+            acceptNvidiaNonCommercialLicense: false,
+            huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
+            useCodeBuild: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
+            maxVCpus: 32,
+        });
+    if (config.app.pipelines.useNvidiaFoundationFlow == undefined) {
+        config.app.pipelines.useNvidiaFoundationFlow = foundationFlowDefaults();
+    } else {
+        const foundationFlow = config.app.pipelines.useNvidiaFoundationFlow as unknown as Record<
+            string,
+            unknown
+        >;
+        for (const [key, value] of Object.entries(foundationFlowDefaults())) {
+            if (foundationFlow[key] == undefined) foundationFlow[key] = value;
+        }
     }
 
     // Image to 3D defaults
@@ -3549,14 +3546,12 @@ export function getConfig(app: cdk.App): Config {
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsReason?.reason2B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsReason?.reason8B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsTransfer?.transfer2B);
-    defaultAutoRegisterFlags(
-        config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1
-    );
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.nano16B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.super64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superText2Image64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superImage2Video64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaGr00t.modelsFinetune?.gr00tN1_5_3B);
+    defaultAutoRegisterFlags(config.app.pipelines.useNvidiaFoundationFlow);
     defaultAutoRegisterFlags(config.app.pipelines.useImageTo3d);
 
     //The upload trigger ships with the VamsSchemaRegistration custom resource, which is created only
@@ -4055,6 +4050,7 @@ export function getConfig(app: cdk.App): Config {
             "useNvidiaCosmos",
             "useNvidiaCosmos3",
             "useNvidiaGr00t",
+            "useNvidiaFoundationFlow",
             "useGenAiVideoSopBom",
             "useImageTo3d",
         ];
@@ -4215,6 +4211,8 @@ export function getConfig(app: cdk.App): Config {
         vpcRequiringFeatures.push("pipelines.useNvidiaCosmos3");
     if (config.app.pipelines.useNvidiaGr00t.enabled)
         vpcRequiringFeatures.push("pipelines.useNvidiaGr00t");
+    if (config.app.pipelines.useNvidiaFoundationFlow.enabled)
+        vpcRequiringFeatures.push("pipelines.useNvidiaFoundationFlow");
     if (config.app.pipelines.useImageTo3d?.enabled)
         vpcRequiringFeatures.push("pipelines.useImageTo3d");
     if (config.app.pipelines.useConversionCoordinateTransform.enabled)
@@ -4254,14 +4252,12 @@ export function getConfig(app: cdk.App): Config {
             cosmosModels.video2world14B_v2.enabled ||
             (cosmosTransferModels?.transfer2B?.enabled ?? false) ||
             (cosmosReasonModels?.reason2B?.enabled ?? false) ||
-            (cosmosReasonModels?.reason8B?.enabled ?? false) ||
-            (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1?.enabled ??
-                false);
+            (cosmosReasonModels?.reason8B?.enabled ?? false);
 
         if (!anyModelEnabled) {
             throw new Error(
                 "Configuration Error: useNvidiaCosmos is enabled but no model types are enabled. " +
-                    "Enable at least one model in useNvidiaCosmos.modelsPredict, modelsTransfer, modelsReason, or modelsSceneFlow."
+                    "Enable at least one model in useNvidiaCosmos.modelsPredict, modelsTransfer, or modelsReason."
             );
         }
 
@@ -4270,13 +4266,6 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useNvidiaCosmos,
             true
         );
-
-        if (config.app.pipelines.useNvidiaCosmos.modelsSceneFlow?.foundationFlowV1?.enabled) {
-            validateFoundationFlowConfig(
-                config.app.pipelines.useNvidiaCosmos.modelsSceneFlow.foundationFlowV1,
-                config.env.partition ?? ""
-            );
-        }
 
         if (
             cosmosModels.text2world2B_v2.enabled &&
@@ -4514,6 +4503,20 @@ export function getConfig(app: cdk.App): Config {
                     `g6e.4xlarge), unless you have checked that your fine-tune settings fit.`
             );
         }
+    }
+
+    // NVIDIA FoundationFlow validation: the licence acknowledgement, the instance types and maxVCpus, and
+    // the Hugging Face token its checkpoint download needs (the model is gated on Hugging Face).
+    if (config.app.pipelines.useNvidiaFoundationFlow.enabled) {
+        validateFoundationFlowConfig(
+            config.app.pipelines.useNvidiaFoundationFlow,
+            config.env.partition ?? ""
+        );
+        validateHuggingFaceTokenSource(
+            "useNvidiaFoundationFlow",
+            config.app.pipelines.useNvidiaFoundationFlow,
+            true
+        );
     }
 
     // Image to 3D validation
@@ -5277,6 +5280,7 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useNvidiaCosmos.enabled ||
             config.app.pipelines.useNvidiaCosmos3?.enabled ||
             config.app.pipelines.useNvidiaGr00t.enabled ||
+            config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
             config.app.pipelines.useImageTo3d?.enabled
         ) {
             if (
@@ -7870,22 +7874,6 @@ export interface ConfigPublic {
                         maxVCpus: number;
                     };
                 };
-                /**
-                 * NVIDIA FoundationFlow scene flow (an NVIDIA Isaac research model, not a Cosmos model). It
-                 * shares this block's token, image build and model cache. Its code and weights are licensed
-                 * for non-commercial research or evaluation use only, so enabling it requires
-                 * `acceptNvidiaNonCommercialLicense: true`.
-                 */
-                modelsSceneFlow?: {
-                    foundationFlowV1: {
-                        enabled: boolean;
-                        acceptNvidiaNonCommercialLicense: boolean;
-                        autoRegisterWithVAMS: boolean;
-                        autoTriggerOnFileExtensionsUpload: string;
-                        instanceTypes: string[];
-                        maxVCpus: number;
-                    };
-                };
             };
             useNvidiaCosmos3: {
                 enabled: boolean;
@@ -7941,6 +7929,23 @@ export interface ConfigPublic {
                         maxVCpus: number;
                     };
                 };
+            };
+            /**
+             * NVIDIA FoundationFlow scene flow, an NVIDIA Isaac research model (not a Cosmos model) in its
+             * own nested stack. Its code and weights are licensed for non-commercial research or evaluation
+             * use only, so enabling it requires `acceptNvidiaNonCommercialLicense: true`.
+             */
+            useNvidiaFoundationFlow: {
+                enabled: boolean;
+                acceptNvidiaNonCommercialLicense: boolean;
+                huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
+                useCodeBuild: boolean;
+                autoRegisterWithVAMS: boolean;
+                autoTriggerOnFileExtensionsUpload: string;
+                instanceTypes: string[];
+                maxVCpus: number;
             };
             useImageTo3d: {
                 enabled: boolean;

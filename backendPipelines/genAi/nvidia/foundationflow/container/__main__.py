@@ -40,9 +40,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 INPUT_DIR = Path("/tmp/input")  # nosec B108 - the job's own scratch folder in its container
 EXTRACT_DIR = Path("/tmp/extracted")  # nosec B108
 OUTPUT_DIR = Path("/tmp/output")  # nosec B108
-# The shared EFS file system is mounted at one path by every pipeline of the Cosmos nested stack, so the
-# cache directory names this pipeline, from its S3 prefix.
-HF_CACHE_BASE = f"/mnt/efs/cosmos-models/hf_cache/{S3_HF_CACHE_PREFIX.split('/')[0]}"
+# The pipeline's EFS file system, mounted on each Batch instance; the cache directory names this pipeline,
+# from its S3 prefix.
+HF_CACHE_BASE = f"/mnt/efs/foundationflow-models/hf_cache/{S3_HF_CACHE_PREFIX.split('/')[0]}"
 UPSTREAM_COMMIT_FILE = Path("/opt/foundationflow/VAMS_UPSTREAM_COMMIT")
 _MISSING_VERSION_MARKERS = ("NoSuchVersion", "NoSuchKey", "(404)", "(405)", "MethodNotAllowed")
 

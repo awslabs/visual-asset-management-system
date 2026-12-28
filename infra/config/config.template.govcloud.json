@@ -335,16 +335,6 @@
                         "instanceTypes": ["g6e.12xlarge", "g6e.24xlarge"],
                         "maxVCpus": 192
                     }
-                },
-                "modelsSceneFlow": {
-                    "foundationFlowV1": {
-                        "enabled": false,
-                        "acceptNvidiaNonCommercialLicense": false,
-                        "autoRegisterWithVAMS": true,
-                        "autoTriggerOnFileExtensionsUpload": "",
-                        "instanceTypes": ["g6.2xlarge", "g6.4xlarge"],
-                        "maxVCpus": 32
-                    }
                 }
             },
             "useNvidiaCosmos3": {
@@ -399,6 +389,17 @@
                         "maxVCpus": 192
                     }
                 }
+            },
+            "useNvidiaFoundationFlow": {
+                "enabled": false,
+                "acceptNvidiaNonCommercialLicense": false,
+                "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
+                "useCodeBuild": false,
+                "autoRegisterWithVAMS": true,
+                "autoTriggerOnFileExtensionsUpload": "",
+                "instanceTypes": ["g6.2xlarge", "g6.4xlarge"],
+                "maxVCpus": 32
             },
             "useImageTo3d": {
                 "enabled": false,

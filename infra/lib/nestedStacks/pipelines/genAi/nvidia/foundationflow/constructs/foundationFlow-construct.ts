@@ -74,7 +74,7 @@ export interface FoundationFlowConstructProps extends cdk.StackProps {
     pipelineSecurityGroups: ec2.ISecurityGroup[];
     lambdaCommonBaseLayer: LayerVersion;
     importGlobalPipelineWorkflowV2FunctionName: string;
-    // From the Cosmos common construct:
+    // From the FoundationFlow common construct:
     modelCacheBucket: s3.Bucket;
     efsFileSystem: efs.FileSystem;
     efsSecurityGroup: ec2.SecurityGroup;
@@ -88,10 +88,10 @@ export interface FoundationFlowConstructProps extends cdk.StackProps {
  * Creates the resources of the NVIDIA FoundationFlow scene-flow pipeline: dense metric 3D motion
  * between two RGB-D frames, run on a frame-pair or sequence bundle stored in an asset.
  * FoundationFlow is an NVIDIA Isaac research model under the NVIDIA License (non-commercial research
- * or evaluation use only), not a Cosmos model. It lives in the Cosmos nested stack because it shares
- * that stack's model cache bucket, EFS file system, Hugging Face token and image build.
+ * or evaluation use only). Its nested stack (`foundationFlowBuilder-nestedStack.ts`) gives it its own
+ * model cache bucket, EFS file system and image build.
  *
- * Creates its own Batch compute environment (scales to zero, one GPU per job), job definition, state
+ * Creates its Batch compute environment (scales to zero, one GPU per job), job definition, state
  * machine and Lambda functions.
  */
 export class FoundationFlowConstruct extends Construct {
@@ -101,8 +101,7 @@ export class FoundationFlowConstruct extends Construct {
         super(parent, name);
 
         const region = Stack.of(this).region;
-        const cosmosConfig = props.config.app.pipelines.useNvidiaCosmos;
-        const modelConfig = cosmosConfig.modelsSceneFlow!.foundationFlowV1;
+        const modelConfig = props.config.app.pipelines.useNvidiaFoundationFlow;
         const modelKey = "foundationFlowV1";
 
         const modelCacheBucket = props.modelCacheBucket;
@@ -114,19 +113,19 @@ export class FoundationFlowConstruct extends Construct {
          * value or part of the template. The token's account must also have accepted the
          * nvidia/FoundationFlow licence gate on Hugging Face.
          */
-        const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaCosmos", {
+        const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaFoundationFlow", {
             secretId: "FoundationFlowHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "FoundationFlowHfTokenSecretPopulate",
             description:
                 "HuggingFace API token for downloading the NVIDIA FoundationFlow checkpoint",
-            literalToken: cosmosConfig.huggingFaceToken,
-            secretArn: cosmosConfig.huggingFaceTokenSecretArn,
+            literalToken: modelConfig.huggingFaceToken,
+            secretArn: modelConfig.huggingFaceTokenSecretArn,
             kmsKeyArn: props.storageResources.encryption.kmsKey?.keyArn,
         });
         const hfTokenSecret = hfToken.secret;
 
         /**
-         * Container image: the CodeBuild-built image when useNvidiaCosmos.useCodeBuild is on,
+         * Container image: the CodeBuild-built image when useNvidiaFoundationFlow.useCodeBuild is on,
          * otherwise a DockerImageAsset built by the deploying host.
          */
         let containerImage: DockerImageAsset | undefined;
@@ -292,10 +291,10 @@ Content-Type: text/x-shellscript; charset="us-ascii"
 
 #!/bin/bash
 yum install -y amazon-efs-utils
-mkdir -p /mnt/efs/cosmos-models
-mount -t efs -o tls ${sharedEfs.fileSystemId}:/ /mnt/efs/cosmos-models
-echo "${sharedEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >> /etc/fstab
-chown -R 10000:10000 /mnt/efs/cosmos-models
+mkdir -p /mnt/efs/foundationflow-models
+mount -t efs -o tls ${sharedEfs.fileSystemId}:/ /mnt/efs/foundationflow-models
+echo "${sharedEfs.fileSystemId}:/ /mnt/efs/foundationflow-models efs _netdev,tls 0 0" >> /etc/fstab
+chown -R 10000:10000 /mnt/efs/foundationflow-models
 
 --==MYBOUNDARY==--
 `;
@@ -339,13 +338,13 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 state: "ENABLED",
                 // No serviceRole (the Batch service-linked role), a progressive allocation strategy,
                 // updateToLatestImageVersion and replaceComputeEnvironment false: together they let
-                // CloudFormation update this environment in place, as the Cosmos peers do.
+                // CloudFormation update this environment in place, as the other GPU pipelines do.
                 replaceComputeEnvironment: false,
                 computeResources: {
                     type: "EC2",
                     allocationStrategy: "BEST_FIT_PROGRESSIVE",
                     updateToLatestImageVersion: true,
-                    // Always scales to zero: useWarmInstances applies to Cosmos Predict only.
+                    // Always scales to zero: the block has no warm-instance option.
                     minvCpus: 0,
                     maxvCpus: modelConfig.maxVCpus * 2,
                     desiredvCpus: 0,
@@ -411,13 +410,16 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 secrets: [{ name: "HF_TOKEN", valueFrom: hfTokenSecret.secretArn }],
                 mountPoints: [
                     {
-                        sourceVolume: "cosmos-models",
-                        containerPath: "/mnt/efs/cosmos-models",
+                        sourceVolume: "foundationflow-models",
+                        containerPath: "/mnt/efs/foundationflow-models",
                         readOnly: false,
                     },
                 ],
                 volumes: [
-                    { name: "cosmos-models", host: { sourcePath: "/mnt/efs/cosmos-models" } },
+                    {
+                        name: "foundationflow-models",
+                        host: { sourcePath: "/mnt/efs/foundationflow-models" },
+                    },
                 ],
             },
             retryStrategy: { attempts: 1 },
@@ -514,7 +516,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                     generateUniqueNameHash(
                         props.config.env.coreStackName,
                         props.config.env.account,
-                        `FoundationFlow-${modelKey}-StateMachineLogGroup`,
+                        `FoundationFlowStack-${modelKey}-StateMachineLogGroup`,
                         10
                     ),
                 encryptionKey: props.storageResources.encryption.kmsKey,

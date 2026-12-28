@@ -698,6 +698,7 @@ export class VPCBuilderNestedStack extends NestedStack {
                 props.config.app.pipelines.useNvidiaCosmos.enabled ||
                 props.config.app.pipelines.useNvidiaCosmos3?.enabled ||
                 props.config.app.pipelines.useNvidiaGr00t.enabled ||
+                props.config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
                 (props.config.app.pipelines.useGenAiCadStepAgent?.enabled &&
                     props.config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
                 props.config.app.pipelines.useImageTo3d?.enabled ||
@@ -731,11 +732,12 @@ export class VPCBuilderNestedStack extends NestedStack {
                     securityGroups: [vpceSecurityGroup],
                 });
 
-                // Create VPC endpoint for EFS (Cosmos Predict pipeline)
+                // Create VPC endpoint for EFS (the GPU pipelines' model caches)
                 if (
                     props.config.app.pipelines.useNvidiaCosmos.enabled ||
                     props.config.app.pipelines.useNvidiaCosmos3?.enabled ||
                     props.config.app.pipelines.useNvidiaGr00t.enabled ||
+                    props.config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
                     props.config.app.pipelines.useImageTo3d?.enabled
                 ) {
                     new ec2.InterfaceVpcEndpoint(this, "EFSEndpoint", {
@@ -824,6 +826,7 @@ export class VPCBuilderNestedStack extends NestedStack {
                 props.config.app.pipelines.useNvidiaCosmos.enabled ||
                 props.config.app.pipelines.useNvidiaCosmos3?.enabled ||
                 props.config.app.pipelines.useNvidiaGr00t.enabled ||
+                props.config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
                 (props.config.app.pipelines.useGenAiCadStepAgent?.enabled &&
                     props.config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
                 props.config.app.pipelines.useImageTo3d?.enabled;

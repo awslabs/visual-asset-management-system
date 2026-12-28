@@ -4,41 +4,41 @@
  */
 
 /**
- * The NVIDIA FoundationFlow pipeline in the Cosmos nested stack.
+ * The NVIDIA FoundationFlow pipeline in its own nested stack (`app.pipelines.useNvidiaFoundationFlow`).
  *
- * - With FoundationFlow the only model of `useNvidiaCosmos`, the nested stack holds the FoundationFlow
- *   construct and no Cosmos Predict resources: no idle Predict compute environment, and
- *   useWarmInstances (Predict only) starts nothing. Its own compute environment scales to zero.
- * - Its job definition reserves one GPU, 4 vCPUs and 16 GiB, is not privileged, and takes the token
- *   from Secrets Manager; its Batch security group allows HTTPS and NFS out and nothing else.
- * - The CodeBuild group is built only with `useCodeBuild`, and its repository follows the CMK.
- * - A configuration with FoundationFlow off synthesizes the same resources whether the
- *   `modelsSceneFlow` group is written or left out (a config from before the model existed), and a
- *   Predict, Transfer or Reason deployment keeps its Predict resources.
+ * - With the block on and the Cosmos block entirely off, the FoundationFlow nested stack holds the whole
+ *   pipeline: its own model cache bucket and EFS file system, its compute environment (scales to zero) and
+ *   state machine; no Cosmos nested stack is built.
+ * - Its job definition reserves one GPU, 4 vCPUs and 16 GiB, is not privileged, and takes the token from
+ *   Secrets Manager; its Batch security group allows HTTPS and NFS out and nothing else.
+ * - The CodeBuild image build is created only with `useCodeBuild`, and its repository follows the CMK.
+ * - With the block off the app has no FoundationFlow resource, and a Cosmos deployment synthesizes the same
+ *   resources whether or not the block is written (a config from before the block existed).
+ * - With both on, the Cosmos nested stack has no FoundationFlow resource.
  */
 
 import { synthTemplate, SynthResult, Resource } from "../support/templateSynth";
 
 const TOKEN_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:hf-token-AbCdEf";
+const FF_STACK = /FoundationFlowBuilderNestedStack/;
+const COSMOS_STACK = /CosmosBuilderNestedStack/;
 
-const cosmosBase = (c: any) => {
+const foundationFlowOn = (c: any) => {
+    c.app.useGlobalVpc.enabled = true;
+    Object.assign(c.app.pipelines.useNvidiaFoundationFlow, {
+        enabled: true,
+        acceptNvidiaNonCommercialLicense: true,
+        huggingFaceTokenSecretArn: TOKEN_ARN,
+        useCodeBuild: true,
+    });
+};
+
+const predictAndTransfer = (c: any) => {
     c.app.useGlobalVpc.enabled = true;
     const cosmos = c.app.pipelines.useNvidiaCosmos;
     cosmos.enabled = true;
     cosmos.huggingFaceTokenSecretArn = TOKEN_ARN;
     cosmos.useCodeBuild = true;
-    return cosmos;
-};
-
-const foundationFlowOnly = (c: any) => {
-    const cosmos = cosmosBase(c);
-    cosmos.useWarmInstances = true;
-    cosmos.modelsSceneFlow.foundationFlowV1.enabled = true;
-    cosmos.modelsSceneFlow.foundationFlowV1.acceptNvidiaNonCommercialLicense = true;
-};
-
-const predictAndTransfer = (c: any) => {
-    const cosmos = cosmosBase(c);
     cosmos.modelsPredict.text2world2B_v2.enabled = true;
     cosmos.modelsTransfer.transfer2B.enabled = true;
 };
@@ -46,26 +46,46 @@ const predictAndTransfer = (c: any) => {
 const ids = (s: SynthResult, pattern: RegExp) =>
     s.resources.filter((r) => pattern.test(r.logicalId)).map((r) => `${r.type} ${r.logicalId}`);
 
+const inStack = (s: SynthResult, stack: RegExp): Resource[] =>
+    s.resources.filter((r) => stack.test(r.stack));
+
 const computeEnvironments = (s: SynthResult, pattern: RegExp): Resource[] =>
     s.ofType("AWS::Batch::ComputeEnvironment").filter((r) => pattern.test(r.logicalId));
 
-describe("NVIDIA FoundationFlow as the only model of useNvidiaCosmos", () => {
+describe("NVIDIA FoundationFlow with the Cosmos block off", () => {
     let s: SynthResult;
     beforeAll(() => {
         s = synthTemplate("commercial", {
-            mutate: foundationFlowOnly,
-            mutateKey: "ff-only-codebuild-warm",
+            mutate: foundationFlowOn,
+            mutateKey: "ff-own-stack-codebuild",
         });
     });
 
-    it("creates the FoundationFlow construct and no Cosmos Predict resources", () => {
-        expect(computeEnvironments(s, /FoundationFlowGpuComputeEnv/)).toHaveLength(1);
-        expect(ids(s, /CosmosPredict/)).toEqual([]);
-        expect(computeEnvironments(s, /Cosmos/)).toEqual([]);
+    it("builds the FoundationFlow nested stack and no Cosmos nested stack", () => {
+        expect(inStack(s, FF_STACK).length).toBeGreaterThan(0);
+        expect(inStack(s, COSMOS_STACK)).toEqual([]);
+        expect(ids(s, /Cosmos/)).toEqual([]);
     });
 
-    it("scales its compute environment to zero even with useWarmInstances on", () => {
+    it("gives the pipeline its own model cache bucket and EFS file system", () => {
+        const stackResources = inStack(s, FF_STACK);
+        const buckets = stackResources.filter(
+            (r) =>
+                r.type === "AWS::S3::Bucket" && /FoundationFlowModelCacheBucket/.test(r.logicalId)
+        );
+        expect(buckets).toHaveLength(1);
+        expect(buckets[0].raw.DeletionPolicy).toBe("Retain");
+        expect(
+            stackResources.filter(
+                (r) =>
+                    r.type === "AWS::EFS::FileSystem" && /FoundationFlowModelEfs/.test(r.logicalId)
+            )
+        ).toHaveLength(1);
+    });
+
+    it("scales its compute environment to zero", () => {
         const [env] = computeEnvironments(s, /FoundationFlowGpuComputeEnv/);
+        expect(env.stack).toMatch(FF_STACK);
         const compute = env.properties.ComputeResources;
         expect(compute.MinvCpus).toBe(0);
         expect(compute.MaxvCpus).toBe(64);
@@ -89,6 +109,13 @@ describe("NVIDIA FoundationFlow as the only model of useNvidiaCosmos", () => {
         const env = Object.fromEntries(container.Environment.map((e: any) => [e.Name, e.Value]));
         expect(env.MODEL_TYPE).toBe("foundationflow");
         expect(env.HF_CACHE_STALE_MINUTES).toBeDefined();
+        expect(container.MountPoints).toEqual([
+            {
+                SourceVolume: "foundationflow-models",
+                ContainerPath: "/mnt/efs/foundationflow-models",
+                ReadOnly: false,
+            },
+        ]);
     });
 
     it("allows its Batch instances HTTPS and NFS out, nothing else", () => {
@@ -110,13 +137,12 @@ describe("NVIDIA FoundationFlow as the only model of useNvidiaCosmos", () => {
     });
 
     it("builds its image in CodeBuild into its own repository", () => {
-        expect(ids(s, /CosmosCodeBuildEcrRepofoundationflow/)).toHaveLength(1);
+        expect(ids(s, /FoundationFlowCodeBuildEcrRepofoundationflow/)).toHaveLength(1);
         expect(
             s
                 .ofType("AWS::CodeBuild::Project")
-                .filter((r) => /CodeBuildfoundationflow/.test(r.logicalId))
+                .filter((r) => /FoundationFlowCodeBuildCodeBuildfoundationflow/.test(r.logicalId))
         ).toHaveLength(1);
-        expect(ids(s, /CosmosCodeBuildEcrRepo(predictv2|reason|transfer)/)).toEqual([]);
     });
 
     it("registers the pipeline, its workflow and its three templates", () => {
@@ -134,10 +160,10 @@ describe("NVIDIA FoundationFlow with the local Docker build", () => {
     it("builds no CodeBuild project for it", () => {
         const s = synthTemplate("commercial", {
             mutate: (c) => {
-                foundationFlowOnly(c);
-                c.app.pipelines.useNvidiaCosmos.useCodeBuild = false;
+                foundationFlowOn(c);
+                c.app.pipelines.useNvidiaFoundationFlow.useCodeBuild = false;
             },
-            mutateKey: "ff-only-local-docker",
+            mutateKey: "ff-own-stack-local-docker",
         });
         expect(computeEnvironments(s, /FoundationFlowGpuComputeEnv/)).toHaveLength(1);
         expect(
@@ -146,18 +172,24 @@ describe("NVIDIA FoundationFlow with the local Docker build", () => {
     });
 });
 
-describe("Cosmos deployments without FoundationFlow", () => {
-    it("synthesize the same resources whether modelsSceneFlow is written or left out", () => {
+describe("NVIDIA FoundationFlow off", () => {
+    it("adds no FoundationFlow resource to the shipped template", () => {
+        const s = synthTemplate("commercial");
+        expect(ids(s, /FoundationFlow/)).toEqual([]);
+        expect(s.resources.filter((r) => FF_STACK.test(r.stack))).toEqual([]);
+    });
+
+    it("leaves a Cosmos deployment the same whether or not the block is written", () => {
         const written = synthTemplate("commercial", {
             mutate: predictAndTransfer,
-            mutateKey: "predict-transfer-sceneflow-written",
+            mutateKey: "predict-transfer-ff-block-written",
         });
         const omitted = synthTemplate("commercial", {
             mutate: (c) => {
                 predictAndTransfer(c);
-                delete c.app.pipelines.useNvidiaCosmos.modelsSceneFlow;
+                delete c.app.pipelines.useNvidiaFoundationFlow;
             },
-            mutateKey: "predict-transfer-sceneflow-omitted",
+            mutateKey: "predict-transfer-ff-block-omitted",
         });
         const shape = (r: SynthResult) =>
             r.resources.map((x) => `${x.stack} ${x.type} ${x.logicalId}`).sort();
@@ -165,15 +197,23 @@ describe("Cosmos deployments without FoundationFlow", () => {
         expect(ids(written, /FoundationFlow/)).toEqual([]);
         expect(computeEnvironments(written, /CosmosPredictGpuComputeEnv/)).toHaveLength(1);
     });
+});
 
-    it("keep the Predict resources of a Reason-only block", () => {
+describe("NVIDIA FoundationFlow and Cosmos together", () => {
+    it("keep their resources in their own nested stacks", () => {
         const s = synthTemplate("commercial", {
             mutate: (c) => {
-                cosmosBase(c).modelsReason.reason2B.enabled = true;
+                predictAndTransfer(c);
+                foundationFlowOn(c);
             },
-            mutateKey: "reason-only",
+            mutateKey: "predict-transfer-and-ff",
         });
+        expect(inStack(s, COSMOS_STACK).filter((r) => /FoundationFlow/i.test(r.logicalId))).toEqual(
+            []
+        );
+        expect(computeEnvironments(s, /FoundationFlowGpuComputeEnv/).map((r) => r.stack)).toEqual([
+            expect.stringMatching(FF_STACK),
+        ]);
         expect(computeEnvironments(s, /CosmosPredictGpuComputeEnv/)).toHaveLength(1);
-        expect(ids(s, /FoundationFlow/)).toEqual([]);
     });
 });

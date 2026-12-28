@@ -10,7 +10,7 @@ evaluation use only; the frozen DINOv3 weights inside it under the DINOv3 Licens
 the container downloads the file at run time with the operator's token, at a pinned revision, and refuses
 it unless its SHA-256 equals the value pinned here.
 
-Caching, on the EFS file system the Cosmos pipelines share (one directory per pipeline):
+Caching, on the pipeline's own EFS file system:
 1. The pinned file on EFS with the pinned SHA-256 -> used directly, no Hugging Face call
 2. Otherwise the S3 backup under ``foundationflow/hf_cache`` in the model cache bucket -> restored to EFS
 3. Otherwise downloaded from Hugging Face at the pinned revision
@@ -38,7 +38,7 @@ PINNED_REVISION = "099f320679a3a64c8564d6ceaf056211493aadd2"
 PINNED_CHECKPOINT_SHA256 = "6e07176e01a659e5598d3b6a465dab65d247c2810aee8187c4d238a3d73f6389"
 CHECKPOINT_SIZE_BYTES = 1268619147
 
-# S3 prefix for the cache backup (separate from the Cosmos pipelines' prefixes)
+# S3 prefix for the cache backup in the pipeline's model cache bucket
 S3_HF_CACHE_PREFIX = "foundationflow/hf_cache"
 
 # The file kinds that mean a repository's weights are really present. A snapshot directory exists as soon

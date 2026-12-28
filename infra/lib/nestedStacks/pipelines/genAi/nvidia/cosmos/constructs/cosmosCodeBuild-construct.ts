@@ -30,7 +30,7 @@ export interface CosmosCodeBuildConstructProps extends cdk.StackProps {
     vpc: ec2.IVpc;
     pipelineSubnets: ec2.ISubnet[];
     pipelineSecurityGroups: ec2.ISecurityGroup[];
-    /** Build the Predict/Reason/Transfer/FoundationFlow repos (useNvidiaCosmos.useCodeBuild). */
+    /** Build the Predict/Reason/Transfer repos (useNvidiaCosmos.useCodeBuild). */
     buildCosmosRepos: boolean;
     /** Build the Cosmos3 omni repo (useNvidiaCosmos3.useCodeBuild). */
     buildCosmos3Repos: boolean;
@@ -51,8 +51,7 @@ export interface PipelineEcrRepo {
  * This avoids local Docker builds of 35GB+ GPU images, which are extremely slow.
  *
  * A group is built only when its own family opted into CodeBuild (`buildCosmosRepos` for
- * predictV2/reason/transfer/foundationflow, `buildCosmos3Repos` for cosmos3) AND one of its models
- * is enabled.
+ * predictV2/reason/transfer, `buildCosmos3Repos` for cosmos3) AND one of its models is enabled.
  * For each such group this construct creates:
  * - An ECR repository for the container image
  * - An S3 asset upload of the container source directory
@@ -64,7 +63,6 @@ export class CosmosCodeBuildConstruct extends Construct {
     public reasonRepo?: PipelineEcrRepo;
     public transferRepo?: PipelineEcrRepo;
     public cosmos3Repo?: PipelineEcrRepo;
-    public foundationFlowRepo?: PipelineEcrRepo;
 
     constructor(parent: Construct, name: string, props: CosmosCodeBuildConstructProps) {
         super(parent, name);
@@ -375,29 +373,6 @@ export class CosmosCodeBuildConstruct extends Construct {
                 value: this.cosmos3Repo.codeBuildProjectName,
                 description:
                     "CodeBuild project name for Cosmos 3 container. Check build status, then run the pipeline once it prints SUCCEEDED: aws codebuild batch-get-builds --ids \"$(aws codebuild list-builds-for-project --project-name <value> --no-paginate --query 'ids[0]' --output text)\" --query 'builds[0].buildStatus' --output text",
-            });
-        }
-
-        /**
-         * Conditional creation: foundationflow
-         * Enabled if NVIDIA FoundationFlow (modelsSceneFlow.foundationFlowV1) is enabled. The image
-         * compiles a CUDA kernel and installs PyTorch; it is far smaller than the Cosmos images, and
-         * the LARGE compute type every group shares builds it with room to spare.
-         */
-        const foundationFlowEnabled =
-            props.buildCosmosRepos &&
-            !!cosmosConfig.enabled &&
-            !!cosmosConfig.modelsSceneFlow?.foundationFlowV1?.enabled;
-
-        if (foundationFlowEnabled) {
-            this.foundationFlowRepo = createPipelineBuild(
-                "foundationflow",
-                "../../../../../../../../backendPipelines/genAi/nvidia/foundationflow/container"
-            );
-            new cdk.CfnOutput(this, "FoundationFlowCodeBuildProject", {
-                value: this.foundationFlowRepo.codeBuildProjectName,
-                description:
-                    "CodeBuild project name for the NVIDIA FoundationFlow container. Check build status, then run the pipeline once it prints SUCCEEDED: aws codebuild batch-get-builds --ids \"$(aws codebuild list-builds-for-project --project-name <value> --no-paginate --query 'ids[0]' --output text)\" --query 'builds[0].buildStatus' --output text",
             });
         }
     }

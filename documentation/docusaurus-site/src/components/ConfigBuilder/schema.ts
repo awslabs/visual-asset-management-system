@@ -179,6 +179,7 @@ function makeModelFields(
 const COSMOS = "app.pipelines.useNvidiaCosmos";
 const COSMOS3 = "app.pipelines.useNvidiaCosmos3";
 const GR00T = "app.pipelines.useNvidiaGr00t";
+const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
 const IMAGETO3D = "app.pipelines.useImageTo3d";
 
 const cosmosModelFields: FieldMeta[] = [
@@ -203,19 +204,6 @@ const cosmosModelFields: FieldMeta[] = [
     ...makeModelFields(`${COSMOS}.modelsReason.reason8B`, "Cosmos Reason 8B", {
         hasAutoTrigger: true,
     }),
-    // NVIDIA FoundationFlow (an NVIDIA Isaac research model, not a Cosmos model) shares this block's
-    // token, image build and model cache.
-    ...makeModelFields(`${COSMOS}.modelsSceneFlow.foundationFlowV1`, "FoundationFlow scene flow", {
-        hasAutoTrigger: true,
-    }),
-    {
-        path: `${COSMOS}.modelsSceneFlow.foundationFlowV1.acceptNvidiaNonCommercialLicense`,
-        label: "FoundationFlow scene flow — accept the NVIDIA non-commercial licence",
-        input: "boolean",
-        section: "pipelines-gpu",
-        advanced: true,
-        help: "Required to enable FoundationFlow. Its code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Set to true only where this deployment's use complies with both.",
-    },
 ];
 
 const cosmos3ModelFields: FieldMeta[] = [
@@ -2179,11 +2167,11 @@ const CORE_FIELDS: FieldMeta[] = [
     // NVIDIA Cosmos shared settings + models
     {
         path: `${COSMOS}.enabled`,
-        label: "NVIDIA Cosmos and FoundationFlow",
+        label: "NVIDIA Cosmos",
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "NVIDIA physical-AI GPU models that share one model cache, token and image build: the Cosmos world foundation models (Predict/Reason/Transfer) and FoundationFlow scene flow (an NVIDIA Isaac research model under its own non-commercial licence). Requires VPC + GPU + internet.",
+        help: "World foundation models (Predict/Reason/Transfer). Requires VPC + GPU + internet.",
     },
     {
         path: `${COSMOS}.huggingFaceToken`,
@@ -2291,6 +2279,87 @@ const CORE_FIELDS: FieldMeta[] = [
         ...f,
         visibleWhen: (c: ConfigShape) => !!getByPath(c, `${GR00T}.enabled`),
     })),
+
+    // NVIDIA FoundationFlow scene flow (an NVIDIA Isaac research model, its own nested stack)
+    {
+        path: `${FOUNDATIONFLOW}.enabled`,
+        label: "NVIDIA FoundationFlow scene flow",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Dense metric 3D scene flow between two RGB-D frames (an NVIDIA Isaac research model, non-commercial licence). Requires VPC + GPU + internet.",
+    },
+    {
+        path: `${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`,
+        label: "FoundationFlow — accept the NVIDIA non-commercial licence",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Required to enable FoundationFlow. Its code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Set to true only where this deployment's use complies with both.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.huggingFaceToken`,
+        label: "FoundationFlow — HuggingFace token",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. The token's account must have accepted the nvidia/FoundationFlow licence gate.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        label: "FoundationFlow — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.useCodeBuild`,
+        label: "FoundationFlow — build via CodeBuild",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.autoRegisterWithVAMS`,
+        label: "FoundationFlow — auto-register with VAMS",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.autoTriggerOnFileExtensionsUpload`,
+        label: "FoundationFlow — auto-trigger file extensions",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        placeholder: ".zip",
+        help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.instanceTypes`,
+        label: "FoundationFlow — instance types",
+        input: "string-array",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Must be non-empty when FoundationFlow is enabled: one GPU or more, NVIDIA Ampere, Ada Lovelace or Hopper (no g4dn, p3 or p3dn).",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.maxVCpus`,
+        label: "FoundationFlow — max vCPUs",
+        input: "number",
+        section: "pipelines-gpu",
+        advanced: true,
+        min: 1,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
 
     // NVIDIA Cosmos 3 shared settings + models
     {

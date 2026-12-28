@@ -119,7 +119,7 @@ infra/
                                            # securitygroup-gateway-pipeline, vamsSchemaRegistration
         conversion/{3dBasic,coordinateTransform,cogConvert}/
         preview/{pcPotreeViewer,3dThumbnail}/
-        3dRecon/splatToolbox/  genAi/{cadStepAgent,imageTo3d,videoSopBom,nvidia/{cosmos,gr00t}}/
+        3dRecon/splatToolbox/  genAi/{cadStepAgent,imageTo3d,videoSopBom,nvidia/{cosmos,foundationflow,gr00t}}/
         system/genAiMetadata/               # SYSTEM GenAI metadata pipeline (ids in infra/common/systemPipelines.ts);
                                             # constructs/systemGenAiGuardrail-construct.ts creates its Bedrock guardrail
         multi/{modelOps,rapidPipeline,rapidPipelineEKS}/  simulation/isaacLabTraining/
