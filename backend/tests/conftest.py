@@ -91,11 +91,9 @@ sys.modules['handlers.auth'].AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist
 # The claims key request_to_claims sets when the custom claims check raised (pinned to the real
 # module's value in tests/handlers/auth/test_init.py).
 sys.modules['handlers.auth'].CLAIMS_CHECK_FAILED = "claimsCheckFailed"
-# handlers/auth/routes.py holds the probe-marked denial batch (`_DenialAuditBatch`) that other handlers
-# import where they use it (the audit search's hidden groups, the advisory permissions of the bucket
-# answers). `handlers.auth` is a stand-in, so that import would find no module: this entry loads the real
-# routes.py by path on its first attribute read, so those handlers run the shipped batch. A test that needs
-# its own double replaces the entry (monkeypatch.setitem), as tests/handlers/audit does.
+# `handlers.auth` is a stand-in, so `import handlers.auth.routes` would find no module: this entry loads the
+# real routes.py by path on its first attribute read. (The probe-marked denial batch that the audit search and
+# the bucket answers use is common/denialAuditBatch.py, loaded below.)
 import importlib.util as _routes_importlib_util
 import types as _routes_types
 
@@ -735,6 +733,19 @@ _loc_module = _importlib_util.module_from_spec(_loc_spec)
 sys.modules['common.largeObjectCopy'] = _loc_module
 _loc_spec.loader.exec_module(_loc_module)
 sys.modules['common'].largeObjectCopy = _loc_module
+
+# denialAuditBatch is the probe-marked denial batch of the permission-check endpoints and of the advisory
+# decisions of the bucket answers and the audit search. Load the REAL module by path, after customLogging
+# and resourceNames (its log group resolver), and bind it on the `common` MagicMock too, so every handler
+# that imports it runs the shipped batch; a test that needs its own double patches the importing module.
+_dab_spec = _importlib_util.spec_from_file_location(
+    'common.denialAuditBatch',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'denialAuditBatch.py')
+)
+_dab_module = _importlib_util.module_from_spec(_dab_spec)
+sys.modules['common.denialAuditBatch'] = _dab_module
+_dab_spec.loader.exec_module(_dab_module)
+sys.modules['common'].denialAuditBatch = _dab_module
 
 # notificationRecipients is the subscriber check sendEmail and the compliance notifications make
 # before they publish. Load the REAL module by path, after customLogging, commentSubscriptionKeys,

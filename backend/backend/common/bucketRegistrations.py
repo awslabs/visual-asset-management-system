@@ -239,41 +239,107 @@ def delete_action(row: Optional[Dict[str, Any]]) -> Optional[str]:
 
 
 # The endpoints whose answers carry the advisory `permissions` of a registration. A refusal found there was
-# not attempted by the caller, so it is written as a probe-marked denial (`[probe: <endpoint>]`, the
-# batch of handlers/auth/routes.py `_DenialAuditBatch`), not as an ordinary one; the server sets the marker.
+# not attempted by the caller, so it is written as a probe-marked denial (`[probe: <endpoint>]`, the batch of
+# common/denialAuditBatch.py `DenialAuditBatch`), not as an ordinary one; the server sets the marker.
 PROBE_ENDPOINT_BUCKETS = "GET /buckets"
 PROBE_ENDPOINT_BUCKET = "GET /buckets/{bucketId}"
 PROBE_ENDPOINT_BUCKET_REGISTER = "POST /buckets/register"
 PROBE_ENDPOINT_BUCKET_UPDATE = "PUT /buckets/{bucketId}"
 
+# The Tier 1 probe of `PUT` and `DELETE /buckets/{bucketId}`, as the route listing (GET /auth/routes/api/allowed)
+# probes a route: the template with its `{bucketId}` segment replaced by the probe segment of
+# handlers/auth/routes.py (`API_ROUTE_PROBE_SEGMENT`; tests pin the two together).
+BUCKET_ROUTE_TEMPLATE = "/buckets/{bucketId}"
+BUCKET_ROUTE_PROBE_PATH = "/buckets/vams:any"
+# The summary record of an answer's refused advisory decisions names at most this many ids per refused check and
+# counts them all, so it does not grow with the rows of a page.
+ADVISORY_SUMMARY_MAX_IDS = 10
+ADVISORY_SUMMARY_ACTION = "advisorySummary"
+ADVISORY_SUMMARY_OBJECT_TYPE = "bucketAnswer"
+
+
+class AdvisoryDecisions:
+    """The advisory decisions of one bucket answer (a page of `GET /buckets`, or one `{bucketId}` answer): the
+    caller's Tier 1 decision of each run-time route an action stands for, decided once per answer, and the Tier 2
+    decisions of its rows, all made without the enforcer's own audit write (`service_object`).
+
+    The caller did not attempt any of them, so their refusals are not written one per row: `flush()` writes at
+    most one probe-marked summary record for the answer (`summary()`), whatever the number of rows. An action
+    whose route Tier 1 refuses is answered false on every row with no Tier 2 decision."""
+
+    def __init__(self, batch: Any, enforcer: Any):
+        self._batch = batch
+        self._enforcer = enforcer
+        self._routes: Dict[str, bool] = {}
+        self._refused: Dict[str, Dict[str, Any]] = {}
+
+    def route_allows(self, method: str) -> bool:
+        """Whether Tier 1 allows `method` on `/buckets/{bucketId}` (probed once per answer)."""
+        if method not in self._routes:
+            self._routes[method] = self._enforcer.service_object.enforce(
+                {"object__type": "api", "route__path": BUCKET_ROUTE_PROBE_PATH}, method) is True
+        return self._routes[method]
+
+    def enforce(self, obj: Dict[str, Any], act: str) -> bool:
+        """The Tier 2 decision of `act` on `obj`, a refusal kept for the summary."""
+        allowed = self._enforcer.service_object.enforce(obj, act) is True
+        if not allowed:
+            key = f"{obj.get('object__type')} {act}"
+            entry = self._refused.setdefault(key, {"count": 0, "ids": []})
+            entry["count"] += 1
+            object_id = str(obj.get("bucketId") or obj.get("databaseId") or "")
+            if object_id and object_id not in entry["ids"] and len(entry["ids"]) < ADVISORY_SUMMARY_MAX_IDS:
+                entry["ids"].append(object_id)
+        return allowed
+
+    def summary(self) -> Optional[Dict[str, Any]]:
+        """The object of the answer's summary record, or None when nothing was refused: `routesRefused` (the
+        methods of `/buckets/{bucketId}` Tier 1 refused, so no row was decided for them) and `refused` (per
+        refused check, `<object type> <action>`: how many rows or ids, and up to `ADVISORY_SUMMARY_MAX_IDS` ids)."""
+        routes_refused = sorted(method for method, allowed in self._routes.items() if not allowed)
+        if not routes_refused and not self._refused:
+            return None
+        return {"object__type": ADVISORY_SUMMARY_OBJECT_TYPE,
+                "routesRefused": [f"{method} {BUCKET_ROUTE_TEMPLATE}" for method in routes_refused],
+                "refused": {key: {"count": entry["count"], "ids": list(entry["ids"])}
+                            for key, entry in sorted(self._refused.items())}}
+
+    def flush(self) -> None:
+        """Write the summary record, if any, as one probe-marked denial of the answering endpoint."""
+        summary = self.summary()
+        self._routes, self._refused = {}, {}
+        if summary is not None:
+            self._batch.add_denial(summary, ADVISORY_SUMMARY_ACTION)
+        self._batch.flush()
+
 
 def advisory_permission_batch(claims_and_roles: Dict[str, Any], enforcer: Any, probe_endpoint: str) -> Any:
-    """The decider for `bucket_row_permissions`: a `_DenialAuditBatch` on the caller's enforcer for
-    `probe_endpoint`, which decides without the enforcer's own audit write and keeps each refusal for one
-    probe-marked batch. Call its `flush()` once the answer is built (in a `finally`). None without an
-    enforcer (`bucket_row_permissions` then denies every action)."""
+    """The decider for `bucket_row_permissions` and `database_reader`: the `AdvisoryDecisions` of one answer on
+    the caller's enforcer, writing through a `DenialAuditBatch` for `probe_endpoint`. Call its `flush()` once the
+    answer is built (in a `finally`). None without an enforcer (`bucket_row_permissions` then denies every
+    action)."""
     if enforcer is None:
         return None
-    # Imported here: the batch lives with the permission-check endpoints of the auth routes handler, as for
-    # the audit search's hidden-group probe (handlers/audit/auditLogService.authorized_group_keys).
-    from handlers.auth.routes import _DenialAuditBatch
-    return _DenialAuditBatch(claims_and_roles or {}, enforcer, probe_endpoint)
+    # Imported here: this module is pure and loads before the audit writer the batch uses.
+    from common.denialAuditBatch import DenialAuditBatch
+    return AdvisoryDecisions(DenialAuditBatch(claims_and_roles or {}, enforcer, probe_endpoint), enforcer)
 
 
 def bucket_row_permissions(enforcer: Any, row: Optional[Dict[str, Any]], routes_enabled: bool) -> Dict[str, bool]:
     """The caller's allowed actions on one registration, computed server-side so a client shows only the
     controls the API would accept: `update`, `validate` and `accessPolicy` (the routes' Tier 2 `bucket` PUT) and
-    `delete` (`bucket` DELETE), decided on the row as the routes decide it. Deny by default: all false for a
+    `delete` (`bucket` DELETE), decided on the row as the routes decide it, each only when Tier 1 allows the
+    route (`PUT` / `DELETE /buckets/{bucketId}`, decided once per answer). Deny by default: all false for a
     configuration row (the routes refuse it), without the run-time routes (`routes_enabled` false) and
     without an enforcer. Advisory: each route still decides its own call, on every row of the location
-    and on the row's state. `enforcer` is the decider from `advisory_permission_batch`, so each refusal is a
-    probe-marked denial of the answering endpoint, written with the others when the batch is flushed."""
+    and on the row's state. `enforcer` is the `AdvisoryDecisions` from `advisory_permission_batch`, so the
+    refusals are summarized in one probe-marked record of the answering endpoint when it is flushed."""
     denied = {"update": False, "validate": False, "accessPolicy": False, "delete": False}
     if not routes_enabled or enforcer is None or registration_source(row) != SOURCE_RUNTIME:
         return denied
     obj = bucket_authorization_object(row)
-    may_put = enforcer.enforce(obj, "PUT") is True
-    may_delete = enforcer.enforce(obj, "DELETE") is True
+    may_put = enforcer.route_allows("PUT") and enforcer.enforce(obj, "PUT") is True
+    may_delete = enforcer.route_allows("DELETE") and enforcer.enforce(obj, "DELETE") is True
     return {"update": may_put, "validate": may_put, "accessPolicy": may_put, "delete": may_delete}
 
 
@@ -508,8 +574,8 @@ def with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
 def database_reader(decider: Any) -> Callable[[Optional[str]], bool]:
     """Whether the caller may read (`database` GET) a database id, decided once per id for one answer (a page of
     `GET /buckets`, or one `{bucketId}` answer). `decider` is the advisory batch of the answer
-    (`advisory_permission_batch`), so a refusal is a probe-marked denial written with the row permissions'
-    refusals, not an ordinary one. The object is the id alone (as `common.dynamodb.database_authorization_object`
+    (`advisory_permission_batch`), so a refusal is counted in the answer's one probe-marked summary record with the
+    row permissions' refusals, not written as an ordinary denial. The object is the id alone (as `common.dynamodb.database_authorization_object`
     builds it for an id with no record), so no database row is read and nothing tells whether it exists. Deny by
     default: without a decider every id is refused."""
     decided: Dict[str, bool] = {}

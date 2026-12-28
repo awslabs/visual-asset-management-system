@@ -428,8 +428,8 @@ def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer, claims_and_roles: Dic
             probe_endpoint: str) -> BucketDetailModel:
     """A registration answer: the listing fields, the latest validation and the caller's allowed actions
     on it (these routes exist only with run-time registration on). The allowed actions are advisory
-    decisions the caller did not attempt, so their refusals are written as one batch of probe-marked
-    denials of `probe_endpoint`, not as ordinary denials; the route's own decisions stay ordinary."""
+    decisions the caller did not attempt, so their refusals are written as one probe-marked summary record
+    of `probe_endpoint`, not as ordinary denials; the route's own decisions stay ordinary."""
     advisory = advisory_permission_batch(claims_and_roles, enforcer, probe_endpoint)
     try:
         permissions = bucket_row_permissions(advisory, row, True)

@@ -24,7 +24,7 @@ import pytest
 from backend.backend.handlers.buckets import bucketService as service
 from backend.backend.common.bucketRegistrations import validation_settings_hash
 from backend.tests.handlers.buckets._world import (
-    RuleEnforcer, allow_all, bucket_row, event, probe_denial_writes, probe_record_check, world, DEPLOYMENT_ACCOUNT,
+    RuleEnforcer, allow_all, bucket_row, event, probe_denial_writes, probe_summary, world, DEPLOYMENT_ACCOUNT,
     USER_ID)
 
 STATIC_ID = "11111111-1111-4111-8111-111111111111"
@@ -580,9 +580,9 @@ class TestValidate:
 @pytest.mark.unit
 class TestAdvisoryRefusalsAreProbeDenials:
     """The `permissions` of a registration answer are advisory: the caller did not attempt the PUT or
-    DELETE they decide, so a refusal is decided without the enforcer's own audit write and written, with the
-    answer's other refusals, as one batch of denials marked with the answering endpoint. The route's own
-    decisions, and a PUT or DELETE the caller sends, stay ordinary denials."""
+    DELETE they decide, so a refusal is decided without the enforcer's own audit write and summarized, with the
+    answer's other refusals, in one record marked with the answering endpoint. The route's own decisions, and a
+    PUT or DELETE the caller sends, stay ordinary denials."""
 
     @staticmethod
     def _read_only():
@@ -606,11 +606,13 @@ class TestAdvisoryRefusalsAreProbeDenials:
                                        "delete": False}
         # Not an ordinary refusal: the route's own decisions (Tier 1, GET on the row) were allowed.
         assert enforcer.denials() == []
-        assert [(c[0], c[1], c[3]) for c in enforcer.unaudited] == [("bucket", "PUT", False),
+        assert [(c[0], c[1], c[3]) for c in enforcer.unaudited] == [("api", "PUT", True), ("bucket", "PUT", False),
+                                                                    ("api", "DELETE", True),
                                                                     ("bucket", "DELETE", False)]
-        assert len(writes) == 1
-        assert sorted(probe_record_check(record) for record in writes[0]) == [
-            ("GET /buckets/{bucketId}", "DELETE", RUNTIME_ID), ("GET /buckets/{bucketId}", "PUT", RUNTIME_ID)]
+        endpoint, summary = probe_summary(writes)
+        assert endpoint == "GET /buckets/{bucketId}"
+        assert summary["refused"] == {"bucket DELETE": {"count": 1, "ids": [RUNTIME_ID]},
+                                      "bucket PUT": {"count": 1, "ids": [RUNTIME_ID]}}
 
     def test_an_allowed_check_writes_nothing(self):
         enforcer = RuleEnforcer(allow_all())
@@ -640,5 +642,6 @@ class TestAdvisoryRefusalsAreProbeDenials:
             status, body = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body={"description": "new"}))
         assert status == 200 and body["bucket"]["permissions"]["update"] is True
         assert enforcer.denials() == []
-        assert [probe_record_check(record) for batch in writes for record in batch] == [
-            ("PUT /buckets/{bucketId}", "DELETE", RUNTIME_ID)]
+        endpoint, summary = probe_summary(writes)
+        assert endpoint == "PUT /buckets/{bucketId}"
+        assert summary["refused"] == {"bucket DELETE": {"count": 1, "ids": [RUNTIME_ID]}}

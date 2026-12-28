@@ -9,7 +9,7 @@ The enforcer stands in for `CasbinEnforcer`: Tier 1 (`enforceAPI`) and Tier 2 (`
 from the test's rules and record every call, so a test can show which check refused a request. The
 production enforcer writes the authorization audit record inside those two calls. Its `service_object`
 decides by the same rules without that record, as the production one does; the probe-marked batch of the
-advisory `permissions` (`handlers/auth/routes._DenialAuditBatch`) decides through it, and those decisions
+advisory `permissions` (`common/denialAuditBatch.DenialAuditBatch`) decides through it, and those decisions
 are recorded apart, in `unaudited`.
 """
 
@@ -41,6 +41,10 @@ class RuleEnforcer:
 
     def decide(self, obj, action) -> bool:
         rule = self.rules.get((obj.get("object__type"), action))
+        if rule is None and obj.get("object__type") == "api":
+            # A Tier 1 probe of a route (the advisory permissions' route decisions): `api` unless a test
+            # states a rule for it.
+            return self.api
         return bool(rule and rule(obj))
 
     def enforceAPI(self, event):
@@ -71,12 +75,12 @@ class _UnauditedDecisions:
 
 @contextlib.contextmanager
 def probe_denial_writes():
-    """Records what the probe-marked denial batch (handlers/auth/routes.py `_DenialAuditBatch`) writes:
+    """Records what the probe-marked denial batch (common/denialAuditBatch.py `DenialAuditBatch`) writes:
     yields a list that gains one list of records per write. The batch's log group resolves to a test name
     and its CloudWatch writer is replaced; the records are formatted as the batch formats them."""
-    from handlers.auth.routes import _DenialAuditBatch
+    from common.denialAuditBatch import DenialAuditBatch
     writes: List[List[str]] = []
-    batch_globals = _DenialAuditBatch.flush.__globals__
+    batch_globals = DenialAuditBatch.flush.__globals__
 
     def write(log_group_name, messages, audit_event):
         writes.append(list(messages))
@@ -86,11 +90,20 @@ def probe_denial_writes():
         yield writes
 
 
-def probe_record_check(record: str) -> Tuple[str, str, str]:
-    """(probe endpoint, refused action, bucketId) of one probe-marked record."""
+def probe_record(record: str) -> Tuple[str, str, Dict[str, Any]]:
+    """(probe endpoint, action, object) of one probe-marked record."""
     endpoint = record.split("[probe: ", 1)[1].split("]", 1)[0]
     payload = json.loads(record.split("[probe: ", 1)[1].split("] ", 1)[1])
-    return endpoint, payload["action"], payload["obj"]["bucketId"]
+    return endpoint, payload["action"], payload["obj"]
+
+
+def probe_summary(writes: List[List[str]]) -> Tuple[str, Dict[str, Any]]:
+    """(probe endpoint, summary object) of the one advisory summary record an answer writes: asserts the
+    answer wrote exactly one record, in one write, and that it is the summary."""
+    assert len(writes) == 1 and len(writes[0]) == 1, writes
+    endpoint, action, obj = probe_record(writes[0][0])
+    assert action == "advisorySummary" and obj["object__type"] == "bucketAnswer", (action, obj)
+    return endpoint, obj
 
 
 def allow_all() -> Dict[Tuple[str, str], Callable[[Dict[str, Any]], bool]]:
@@ -139,9 +152,11 @@ def world(service, enforcer: RuleEnforcer, regions: Tuple[str, ...] = (), max_co
         for active in patches:
             active.start()
         try:
-            def call(request_event):
+            def call(request_event, allow_5xx=False):
+                """(status, body) of the handler's answer; a 5xx fails the test unless it asks for one."""
                 response = service.lambda_handler(request_event, MagicMock())
-                assert response["statusCode"] < 500, response
+                if not allow_5xx:
+                    assert response["statusCode"] < 500, response
                 return response["statusCode"], json.loads(response["body"])
 
             yield call, doubles, audit
