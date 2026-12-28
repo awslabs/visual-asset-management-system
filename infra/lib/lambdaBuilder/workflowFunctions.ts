@@ -1018,7 +1018,7 @@ export function buildExecuteWorkflowV2Function(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     metadataServiceFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1213,7 +1213,7 @@ export function buildInterimPipelineTrackingFunction(
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Reads original input files + output-files folder, and writes the next pipeline's
     // resolved input manifest into the asset bucket execution input folder.
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);

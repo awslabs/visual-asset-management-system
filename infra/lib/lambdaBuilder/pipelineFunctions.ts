@@ -274,7 +274,7 @@ export function buildPipelineTemplateServiceFunction(
     globalLambdaEnvironmentsAndPermissions(fun, config);
     // Read/write all asset buckets (includes the default bucket) for template body + tag-schema
     // S3 offload/rehydration under pipelines/.
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     grantExternalAssetBucketKmsKeys(fun);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);

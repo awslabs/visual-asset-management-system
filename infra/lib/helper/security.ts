@@ -1339,15 +1339,16 @@ export function grantReadPermissionsToAllAssetBuckets(lambdaFunction: lambda.Fun
  * On the buckets registered at run time the grant follows least privilege instead (#1735): the role
  * gets the read tag only, unless `runtimeBucketAccess` is "readWrite". Pass "readWrite" only for a
  * function that writes asset locations (uploads, file operations, the large object copy, bucket sync,
- * the output step); a pipeline function that writes only its run area in the default bucket keeps the
- * default, because a run-time bucket is never the default bucket. The set of writers is pinned by
+ * the output step); a pipeline function that writes only its run area in the default bucket passes
+ * "read", because a run-time bucket is never the default bucket. The argument has no default, so every
+ * caller states the access it needs. The set of writers is pinned by
  * `test/security/runtimeBucketAccessTags.test.ts`.
  * @param lambdaFunction The lambda function to grant permissions to
  * @param runtimeBucketAccess The access tag(s) its role gets with app.assetBuckets.runtimeRegistration on
  */
 export function grantReadWritePermissionsToAllAssetBuckets(
     lambdaFunction: lambda.Function,
-    runtimeBucketAccess: RuntimeBucketAccess = "read"
+    runtimeBucketAccess: RuntimeBucketAccess
 ): void {
     const bucketRecords = s3AssetBuckets.getS3AssetBucketRecords();
 
