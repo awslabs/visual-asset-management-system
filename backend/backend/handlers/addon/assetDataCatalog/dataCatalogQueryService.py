@@ -1323,20 +1323,14 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         if used >= MAX_BYTES_SCANNED_PER_USER_PER_HOUR:
             return _budget_refusal(now)
     query_id = uuid.uuid4().hex
-<<<<<<< ours
-    deadline.check()
-    # Before a slot is taken or a record written: a session that cannot be had leaves nothing behind.
-    start_client = _scoped_athena(grants, query_id, deadline)
-||||||| base
-    deadline.check()
-=======
     try:
         deadline.check()
     except UpstreamUnavailable:
         # The plan used up the request's time before any slot was taken: nothing is held or started, so the
         # caller is told to try again (429 with Retry-After) instead of a generic 503.
         return _concurrency_refusal()
->>>>>>> theirs
+    # Before a slot is taken or a record written: a session that cannot be had leaves nothing behind.
+    start_client = _scoped_athena(grants, query_id, deadline)
 
     def acquire() -> slots.Lease:
         return slots.acquire_slots(
