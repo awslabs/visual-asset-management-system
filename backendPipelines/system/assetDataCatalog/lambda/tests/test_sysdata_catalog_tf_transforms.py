@@ -206,7 +206,17 @@ def test_the_table_limit_leaves_the_derived_tables_out_and_says_so():
     asset._inference.MAX_TABLES = 3
     result = asset.put("/bag/a.mcap", mcap_of(tf_recording())).infer()
     assert [t["name"] for t in result.document["tables"]] == ["imu", "tf", "tf_static"]
-    assert {entry["reason"] for entry in result.skipped} == {"tableLimit"}
+    # The dropped derived tables are counted once each; no file of the topic is listed as skipped.
+    assert result.skipped == [{"moreSkipped": 2, "reason": "tableLimit"}]
+    assert not any("relativeFileKey" in entry for entry in result.skipped)
+
+
+def test_a_topic_whose_derived_table_does_not_fit_keeps_its_files_catalogued():
+    asset = FakeAsset()
+    asset._inference.MAX_TABLES = 4        # imu, tf, tf_static and room for one derived table only
+    result = asset.put("/bag/a.mcap", mcap_of(tf_recording())).infer()
+    assert [t["name"] for t in result.document["tables"]] == ["imu", "tf", "tf_static", "tf_transforms"]
+    assert result.skipped == [{"moreSkipped": 1, "reason": "tableLimit"}]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -424,3 +434,22 @@ def test_a_cut_message_is_counted_in_the_topic_health_statistics(world):
     by_topic = {entry["topic"]: entry for entry in stats["topics"]}
     assert by_topic["/tf"]["transforms_truncated_count"] == 1
     assert "transforms_truncated_count" not in by_topic["/imu"]
+
+
+def test_non_finite_numbers_are_null_and_the_stamp_is_bounded_to_64_bits():
+    module = load_local("catalogTransforms")
+    nan, inf = float("nan"), float("inf")
+    item = {"header": {"stamp": {"sec": 2 ** 40, "nanosec": 0}, "frame_id": "a"}, "child_frame_id": "b",
+            "transform": {"translation": {"x": nan, "y": inf, "z": 1.5},
+                          "rotation": {"x": -inf, "y": 0.0, "z": 0.0, "w": 1.0}}}
+    rows, _ = module.transform_rows({"transforms": [item], "log_time_ns": 1}, "/tf")
+    row = list(rows)[0]
+    assert row["translation_x"] is None and row["translation_y"] is None and row["translation_z"] == 1.5
+    assert row["rotation_x"] is None and row["rotation_w"] == 1.0
+    assert row["header_stamp_ns"] is None            # 2**40 s overflows int64 nanoseconds
+    item["header"]["stamp"]["sec"] = 2 ** 33         # 8.6e18 ns, still inside int64
+    row = list(module.transform_rows({"transforms": [item]}, "/tf")[0])[0]
+    assert row["header_stamp_ns"] == 2 ** 33 * 1_000_000_000
+    item["header"]["stamp"]["sec"] = 2 ** 34         # 1.7e19 ns, above int64
+    row = list(module.transform_rows({"transforms": [item]}, "/tf")[0])[0]
+    assert row["header_stamp_ns"] is None

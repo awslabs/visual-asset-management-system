@@ -16,6 +16,7 @@ UTF-8 checks), as every string column does. Everything else the extractor bounds
 part sizes) applies to these rows too: each row is charged to the item's decoded-bytes budget.
 """
 
+import math
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 DERIVE_KEY = "derive"
@@ -106,7 +107,8 @@ def _integer(value: Any) -> Optional[int]:
 def _number(value: Any) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _stamp_ns(header: Any) -> Optional[int]:
