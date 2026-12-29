@@ -37,6 +37,7 @@ import {
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
     addIamNagSuppressions,
+    tagRuntimeBucketAccess,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -231,6 +232,7 @@ export class FoundationFlowConstruct extends Construct {
 
         // External asset bucket customer managed keys (no-op when none are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * Batch compute environment: single-GPU instances, scaled to zero between jobs.

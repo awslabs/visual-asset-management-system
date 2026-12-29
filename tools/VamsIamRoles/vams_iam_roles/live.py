@@ -135,7 +135,8 @@ def desired_roles(plan: dict, account: str, partition: str) -> list[Desired]:
                 name=role["name"],
                 path=role["path"],
                 trust=role["trust"],
-                tags={**dict(options.get("tags") or {}), OWNER_TAG_KEY: owner_tag_value(plan)},
+                # The plan's tags, the role's own (the run-time bucket access tags, #1735) and the owner tag.
+                tags={**dict(options.get("tags") or {}), **dict(role.get("tags") or {}), OWNER_TAG_KEY: owner_tag_value(plan)},
                 boundary=options.get("permissionsBoundary") or "",
                 managed=sorted(role["managedPolicyArns"]),
                 inline=dict(role.get("inline") or {}),
@@ -306,12 +307,13 @@ def guarded_trust(doc: Any, account: str, partition: str, verify: Callable[[str]
     return compact_json(doc)
 
 
-def execute(iam: Any, desired: Desired, change: Change, account: str, partition: str, verify: Callable[[str], bool] | None, tags_for_create: list) -> None:
+def execute(iam: Any, desired: Desired, change: Change, account: str, partition: str, verify: Callable[[str], bool] | None) -> None:
     name = desired.name
     kind = change.kind
     if kind == "create-role":
         body = guarded_trust(desired.trust, account, partition, verify)
-        args: dict = {"RoleName": name, "Path": "/", "AssumeRolePolicyDocument": body, "Tags": tags_for_create, "Description": "Pre-created VAMS role"}
+        tags = [{"Key": k, "Value": v} for k, v in sorted(desired.tags.items())]
+        args: dict = {"RoleName": name, "Path": "/", "AssumeRolePolicyDocument": body, "Tags": tags, "Description": "Pre-created VAMS role"}
         if desired.boundary:
             args["PermissionsBoundary"] = desired.boundary
         iam.create_role(**args)

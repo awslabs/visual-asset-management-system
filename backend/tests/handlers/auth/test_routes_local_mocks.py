@@ -27,6 +27,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("AUDIT_LOG_AUTHORIZATION", "test-auditAuthorization")
 
 from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
+from common import denialAuditBatch as batch_module  # noqa: E402
 
 DEPLOYMENT_PREFIX = "/vams-test-baseStack/resourceNames"
 
@@ -79,7 +80,7 @@ def _allowed_routes(response):
 @pytest.fixture
 def offline_audit_writer():
     """Keep the batched denial flush from reaching CloudWatch."""
-    with patch.object(routes_module.auditLogging, '_write_batch_to_cloudwatch',
+    with patch.object(batch_module.auditLogging, '_write_batch_to_cloudwatch',
                       MagicMock(), create=True) as writer:
         yield writer
 
