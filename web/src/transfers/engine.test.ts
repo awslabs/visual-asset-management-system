@@ -92,23 +92,6 @@ describe("TransferEngine hand-over", () => {
     });
 });
 
-describe("TransferEngine notices (#1528)", () => {
-    it("keeps the server's notice on a file stored in a folder named like system data", async () => {
-        const server = fakeServer();
-        const { engine, store } = buildEngine(server);
-        await engine.enqueue({
-            ...target,
-            files: [fileSource("src/pipeline/run.py", 10), fileSource("src/main.py", 10)],
-        });
-        await until(() => itemOf(store).state === "succeeded", "succeeded");
-        const files = itemOf(store).files;
-        expect(files.find((f: any) => f.relativeKey === "src/pipeline/run.py").notices).toEqual([
-            { code: "reservedFolderNotIndexed", segment: "pipeline" },
-        ]);
-        expect(files.find((f: any) => f.relativeKey === "src/main.py").notices).toBeUndefined();
-    });
-});
-
 describe("TransferEngine completion mode", () => {
     // The second file's only part is held until the test lets it go.
     const holdSecond = () => {

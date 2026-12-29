@@ -393,7 +393,6 @@ export class TransferEngine {
                     file.partSizeBytes = row.partSizeBytes;
                 }
                 applyServerFileState(file, row.state);
-                if (row.notices?.length) file.notices = row.notices;
             }
             token = page.nextToken;
         } while (token);
@@ -1048,7 +1047,6 @@ export class TransferEngine {
         if (!file || !result) return;
         if (result.status === "registered" || result.status === "exists") {
             file.fileId = result.fileId;
-            if (result.notices?.length) file.notices = result.notices;
             file.partCount = result.partCount;
             file.partSizeBytes = result.partSizeBytes;
             const state = (result.state ?? "PENDING").toUpperCase();

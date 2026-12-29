@@ -27,7 +27,7 @@ const QUIET =
 export const ShowAllFailedButton: React.FC<{
     count: number;
     onClick: () => void;
-    /** Another label for the same list (the reserved-folder notice). */
+    /** Another label for the same list. */
     label?: string;
     testId?: string;
 }> = ({ count, onClick, label, testId = "failed-files-show-all" }) => (
@@ -50,10 +50,8 @@ const FailedFilesDialog: React.FC<{
     open: boolean;
     onOpenChange: (open: boolean) => void;
     entries: FailedFileEntry[];
-    /** The dialog's title; the failed-files title when absent. The same list shows notices too. */
+    /** The dialog's title; the failed-files title when absent. */
     title?: string;
-    /** `info` for notices (stored files), so their reasons do not read as errors. */
-    tone?: "error" | "info";
     /** The download's base file name, without extension. */
     fileBaseName?: string;
 }> = ({
@@ -62,7 +60,6 @@ const FailedFilesDialog: React.FC<{
     entries,
     fileBaseName = "failed-files",
     title = FAILED_FILES_COPY.title,
-    tone = "error",
 }) => {
     const [filter, setFilter] = useState("");
     const [copyNote, setCopyNote] = useState("");
@@ -169,9 +166,7 @@ const FailedFilesDialog: React.FC<{
                                     {entry.path}
                                 </span>
                                 <span
-                                    className={`truncate text-xs ${
-                                        tone === "info" ? "text-text-secondary" : "text-vams-error"
-                                    }`}
+                                    className="truncate text-xs text-vams-error"
                                     title={entry.reason}
                                 >
                                     {entry.reason}
