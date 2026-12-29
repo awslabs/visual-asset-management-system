@@ -181,7 +181,25 @@ def test_a_cleared_conflict_removes_the_failure_reason(enable):
     enable.script.listing = [page(ROOT + "raw/x.csv")]
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     record = enable.record()
-    assert "failureReason" not in record and record["generation"] == 1
+    assert "failureReason" not in record and "failureDetail" not in record and record["generation"] == 1
+
+
+def test_a_conflict_records_the_named_items_as_the_failure_detail(enable):
+    keys = tuple(f"f{n}.txt" for n in range(5))
+    enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict", keys[0], keys, 3)
+    assert enable.module.reconcile_asset("db1", "a1") == "preflightFailed"
+    detail = enable.record()["failureDetail"]
+    assert "catalog/f0.txt" in detail and "catalog/f4.txt" in detail and "and 3 more" in detail
+    # The same refusal again leaves the record as it is; another refusal replaces the text.
+    enable.module.reconcile_asset("db1", "a1")
+    assert enable.record()["failureDetail"] == detail
+    enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict", "x.txt", ("x.txt",), 0)
+    enable.module.reconcile_asset("db1", "a1")
+    assert "catalog/x.txt" in enable.record()["failureDetail"] and "f0.txt" not in enable.record()["failureDetail"]
+    enable.module.run_preflight.return_value = PreflightResult(True, None)
+    enable.script.listing = [page(ROOT + "raw/x.csv")]
+    enable.module.reconcile_asset("db1", "a1")
+    assert "failureDetail" not in enable.record()
 
 
 def test_preflight_validator_is_the_backend_schema_parser(enable):

@@ -13,7 +13,9 @@ Nothing here is written before the checks that precede it pass. The one write ah
 absent ``ASSET`` record as ``enabling`` (a direct execute before the reconciler ran). The last step appends this run
 to ``openRuns``; that append fails with ``OpenRunsFull``, which is raised and not recorded.
 
-The reason codes echo no key, no value and no table name: a cause is a fixed sentence.
+The reason codes echo no key, no value and no table name: a cause is a fixed sentence. The one exception is the
+folder-conflict detail (``failureDetail``), which names at most five paths of the asset's own ``catalog/`` folder,
+cut and stripped of control characters, and is stored beside the reason.
 """
 
 import os
@@ -60,6 +62,14 @@ CAUSE_NOT_VERSIONED = ("This asset's bucket does not have S3 versioning enabled,
                      "Contact your administrator.")
 CAUSE_TEMPLATE_VALUE = "The Data Catalog system template holds an invalid value. Contact your administrator."
 CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schema.json."
+
+
+def folder_conflict_cause(preflight) -> str:
+    """The failure text of a refused ``catalog/`` folder: it names the offending paths (up to five, then a count) and
+    says what to do."""
+    return dataCatalogPreflight.describe_conflict(preflight) or CAUSE_PREFLIGHT
+
+
 CAUSE_BUCKET_KEY = "The asset's bucket is not configured for Data Catalog. Contact your administrator."
 CAUSE_ID_NOT_SUPPORTED = "This asset's id cannot be used by Data Catalog."
 CAUSE_NO_FOLDER_LOCATION = "The asset has no folder location."
@@ -233,7 +243,7 @@ def lambda_handler(state, context=None):
             else:
                 raise
         if preflight is not None and not preflight.ok:
-            return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_PREFLIGHT)
+            return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, folder_conflict_cause(preflight))
 
     if key_unconfigured:
         return _fail(state, ERROR_BUCKET_KEY_NOT_CONFIGURED, CAUSE_BUCKET_KEY)

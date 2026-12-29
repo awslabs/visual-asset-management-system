@@ -94,7 +94,7 @@ def commit_asset_record(state_table: Any, database_id: str, asset_id: str, gener
 # The ASSET attributes the guarded update sets or removes (and so the only ones an undo may write back).
 UNDO_ATTRIBUTES = frozenset({"state", "lastCatalogExecutionId", "lastCatalogGeneration", "lastCatalogCompletedAt",
                              "dateModified", "schemaHash", "schemaSource", "schemaVersionId", "failureReason",
-                             "failedFilesUncounted", "coverageCheckDue", "pendingWholeAssetRunId",
+                             "failureDetail", "failedFilesUncounted", "coverageCheckDue", "pendingWholeAssetRunId",
                              "pendingWholeAssetReason", "pendingSince", "plannedAt", "pendingReprocessRunId",
                              "pendingReprocessSince", "pendingLaunchSentAt", "nextWholeAssetRunId",
                              "nextWholeAssetReason", "nextSince", "nextLaunchSentAt"})
