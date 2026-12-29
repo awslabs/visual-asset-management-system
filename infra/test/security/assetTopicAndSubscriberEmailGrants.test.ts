@@ -83,14 +83,27 @@ describe.each(TEMPLATES)("%s: the SNS actions of the asset topic functions", (na
     const s = synthTemplate(name);
     const sorted = (actions: string[]) => [...new Set(actions)].sort();
 
-    test("the subscription service: create, subscribe, list, unsubscribe and delete", () => {
+    test("the subscription service: create, tag, subscribe, list, unsubscribe and delete", () => {
         expect(sorted(snsActions(s, SUBSCRIPTION_HANDLER))).toEqual([
             "sns:CreateTopic",
             "sns:DeleteTopic",
             "sns:ListSubscriptionsByTopic",
             "sns:Subscribe",
+            "sns:TagResource",
             "sns:Unsubscribe",
         ]);
+    });
+
+    test("the subscription service tags only this deployment's asset topics and names its stack", () => {
+        const fn = lambdaByHandler(s, SUBSCRIPTION_HANDLER);
+        const tagging = statementsOf(s, fn).filter((st) =>
+            actionsOf(st).includes("sns:TagResource")
+        );
+        expect(tagging).toHaveLength(1);
+        for (const resource of resourcesOf(tagging[0])) {
+            expect(resource).toContain(":AssetTopic*");
+        }
+        expect(fn.properties.Environment?.Variables?.VAMS_STACK_NAME).toBeTruthy();
     });
 
     test("the unsubscribe function: list, unsubscribe and delete", () => {
