@@ -266,7 +266,7 @@ def apply_revive(database_id: str, asset_id: str, path: str, at: str) -> bool:
     """A file was written at `path` at time `at`. Clears the archive flag of the row there (a row never
     flagged is left alone, and a newer archive or unarchive wins by the `archAt` guard, so a late message
     cannot undo a later archive). If the path holds a redirect marker of an earlier move, the marker is
-    deleted (only when it is not newer than the write), so counts of the new file stay at this path. The
+    cleared (only when it is not newer than the write), so counts of the new file stay at this path. The
     marker is found from the failed flag update (`ReturnValuesOnConditionCheckFailure`), so the usual case
     costs one call. Raises on a failed write (the aggregator redelivers the message)."""
     pk, sk = file_key(database_id, asset_id, path)
@@ -288,7 +288,11 @@ def apply_revive(database_id: str, asset_id: str, path: str, at: str) -> bool:
         old = _plain_item(error.response.get("Item"))
     if is_redirect_row(old):
         try:
-            table.delete_item(Key={"pk": pk, "sk": sk},
+            # The aggregator role has no DeleteItem (least privilege): clear the marker attributes with a
+            # conditional UpdateItem instead. The row stays as an empty file row that new counts fill.
+            table.update_item(Key={"pk": pk, "sk": sk},
+                              UpdateExpression=f"REMOVE {MOVED_TO_ATTRIBUTE}, {MOVED_AT_ATTRIBUTE}, "
+                                               f"{EXPIRES_AT_ATTRIBUTE}",
                               ConditionExpression=f"attribute_exists({MOVED_TO_ATTRIBUTE}) AND "
                                                   f"{MOVED_AT_ATTRIBUTE} <= :t",
                               ExpressionAttributeValues={":t": at})

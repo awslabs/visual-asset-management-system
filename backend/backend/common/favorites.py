@@ -103,7 +103,8 @@ def entity_user(sort_key: str, user_id: str) -> str:
 
 
 def parse_asset_sort_key(sort_key: str) -> Optional[Tuple[str, str]]:
-    """(databaseId, assetId) of an asset favorite's sort key, or None for any other key. Ids hold no `#`."""
+    """(databaseId, assetId) of an asset favorite's sort key, or None for any other key. A database id holds no
+    `#`, so the first `#` ends it; the asset id is the rest and may itself contain or end in `#`."""
     if not isinstance(sort_key, str) or not sort_key.startswith(ASSET_PREFIX):
         return None
     # A database id holds no `#`, so the first `#` ends it. An asset id is not a database id: it may hold
