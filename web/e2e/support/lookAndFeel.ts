@@ -235,7 +235,13 @@ export async function expectNoBackgroundSeam(page: Page, shellTestId: string): P
         // Sample just above the app's footer bar when there is one: on the real app the last
         // pixels of the window are the footer, not the page surface.
         const footer = document.querySelector("footer") as HTMLElement | null;
-        const y = (footer ? footer.getBoundingClientRect().top : window.innerHeight) - 2;
+        // A page taller than the window has its footer below the fold; a point below the window has no
+        // element, so the point is kept inside the window.
+        const y =
+            Math.min(
+                footer ? footer.getBoundingClientRect().top : window.innerHeight,
+                window.innerHeight
+            ) - 2;
         return {
             shell: paint(shell),
             edge: paint(document.elementFromPoint(window.innerWidth - 8, y)),
