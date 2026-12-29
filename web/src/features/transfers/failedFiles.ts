@@ -3,12 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-    NOTICE_RESERVED_FOLDER,
-    PANEL_COPY,
-    RESERVED_FOLDER_COPY,
-    displayPath,
-} from "../../transfers/copy";
+import { PANEL_COPY, displayPath } from "../../transfers/copy";
 import type { TransferItem } from "../../transfers/types";
 
 /** One file an upload could not add, with the reason the user reads. */
@@ -25,27 +20,6 @@ export function failedFilesOf(item: TransferItem): FailedFileEntry[] {
             path: displayPath(file.relativeKey),
             reason: file.error || PANEL_COPY.failedFallback,
         }));
-}
-
-/** The files of an item stored in folders named like system data, with the folder as the reason (#1528). */
-export function reservedFolderFilesOf(item: TransferItem): FailedFileEntry[] {
-    return item.files.flatMap((file) =>
-        (file.notices ?? [])
-            .filter((notice) => notice.code === NOTICE_RESERVED_FOLDER)
-            .map((notice) => ({
-                path: displayPath(file.relativeKey),
-                reason: RESERVED_FOLDER_COPY.reason(notice.segment ?? ""),
-            }))
-    );
-}
-
-/** The folder names of those files, one per file. */
-export function reservedFolderSegmentsOf(item: TransferItem): string[] {
-    return item.files.flatMap((file) =>
-        (file.notices ?? [])
-            .filter((notice) => notice.code === NOTICE_RESERVED_FOLDER)
-            .map((notice) => notice.segment ?? "")
-    );
 }
 
 /** The entries whose path or reason holds the search text, ignoring case. */

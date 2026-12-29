@@ -12,8 +12,6 @@ import {
     EndingAction,
     FAILED_ACTIONS_COPY,
     HANDLE_COPY,
-    RESERVED_FOLDER_COPY,
-    reservedFolderNotice,
     PANEL_COPY,
     STATE_COPY,
     assetDisplayName,
@@ -31,7 +29,7 @@ import type { TransferAction } from "./TransferActions";
 import TransferRow from "./TransferRow";
 import EndUploadDialog from "./EndUploadDialog";
 import FailedFilesDialog, { ShowAllFailedButton } from "./FailedFilesDialog";
-import { failedFilesOf, reservedFolderFilesOf, reservedFolderSegmentsOf } from "../failedFiles";
+import { failedFilesOf } from "../failedFiles";
 
 const RUNNING_LIKE = ["preparing", "active", "retrying", "offline", "queued"];
 const INDETERMINATE = ["preparing", "finalizing"];
@@ -190,8 +188,6 @@ const UploadRow: React.FC<{
 
     const [ending, setEnding] = useState<EndingAction | null>(null);
     const [allFailedOpen, setAllFailedOpen] = useState(false);
-    const [reservedOpen, setReservedOpen] = useState(false);
-    const reservedSegments = reservedFolderSegmentsOf(item);
 
     /** The confirmed ending action, run through the engine. A refusal shows on the row afterwards. */
     const runEnding = async (action: EndingAction) => {
@@ -313,16 +309,6 @@ const UploadRow: React.FC<{
                             entries={failedFilesOf(item)}
                         />
                     )}
-                    {reservedSegments.length > 0 && (
-                        <FailedFilesDialog
-                            open={reservedOpen}
-                            onOpenChange={setReservedOpen}
-                            entries={reservedFolderFilesOf(item)}
-                            title={RESERVED_FOLDER_COPY.title}
-                            fileBaseName="reserved-folder-files"
-                            tone="info"
-                        />
-                    )}
                 </>
             }
         >
@@ -360,21 +346,6 @@ const UploadRow: React.FC<{
                     {saved.note}
                 </p>
             ) : null}
-            {/* Stored files the server said are not indexed or auto-processed (#1528): information, not an error. */}
-            {reservedSegments.length > 0 && (
-                <div
-                    className="flex flex-col gap-1 text-xs text-text-secondary"
-                    data-testid="transfer-reserved-notice"
-                >
-                    <p className="m-0 break-words">{reservedFolderNotice(reservedSegments)}</p>
-                    <ShowAllFailedButton
-                        count={reservedSegments.length}
-                        onClick={() => setReservedOpen(true)}
-                        label={RESERVED_FOLDER_COPY.showAll(reservedSegments.length)}
-                        testId="reserved-files-show-all"
-                    />
-                </div>
-            )}
         </TransferRow>
     );
 };

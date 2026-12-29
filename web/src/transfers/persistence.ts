@@ -24,7 +24,6 @@ export interface PersistedFile {
     state: TransferFile["state"];
     changed?: boolean;
     fingerprint?: string;
-    notices?: { code: string; segment?: string }[];
 }
 
 export interface PersistedItem {
@@ -68,10 +67,6 @@ export function toPersisted(item: TransferItem): PersistedItem {
             state: file.state,
             changed: file.changed,
             fingerprint: file.fingerprint,
-            notices: file.notices?.map((notice) => ({
-                code: notice.code,
-                segment: notice.segment,
-            })),
         })),
     };
 }
