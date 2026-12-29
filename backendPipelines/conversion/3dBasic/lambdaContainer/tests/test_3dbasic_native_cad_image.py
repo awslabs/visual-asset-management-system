@@ -139,9 +139,12 @@ class TestTheConverterWheel:
         assert all("/opt/cad-venv/bin/pip" in i for i in installs), installs
 
     def test_the_main_interpreter_installs_only_the_hashed_requirements_export(self):
+        # Two installs by hash into the main interpreter: the container's requirements.txt, then the AWS SDK's
+        # requirements from native_cad_deps (see TestTheSdkRequirements).
         plain = [i for i in _cad_stage() if i.startswith("RUN python -m pip install")]
-        assert len(plain) == 1
-        assert "--require-hashes" in plain[0] and "-r requirements.txt" in plain[0]
+        assert len(plain) == 2
+        assert all("--require-hashes" in line for line in plain)
+        assert "-r requirements.txt" in plain[0] and "-r requirements-native-cad.txt" in plain[1]
 
 
 @pytest.mark.unit
@@ -177,11 +180,55 @@ class TestTheRuntimeUser:
         user = users[-1][len("USER "):].split(":", 1)[0]
         assert user not in ("root", "0"), users
 
-    def test_the_entrypoint_is_the_placeholder_until_the_worker_is_routed(self):
+    def test_the_entrypoint_is_the_native_cad_worker(self):
         entry = [i for i in _cad_stage() if i.startswith("ENTRYPOINT ")]
-        assert len(entry) == 1
-        assert "not routed to this image yet" in entry[0]
-        assert "batch_entry" not in entry[0]
+        assert entry == ['ENTRYPOINT ["python", "-u", "native_cad_entry.py"]']
+
+    def test_the_autocad_and_revit_switch_is_not_a_build_argument(self):
+        # A build argument would change the CodeBuild image tag; the switch is environment of the job
+        # definition (ENABLE_AUTOCAD_REVIT_INPUT, set by CDK).
+        assert not [i for i in _cad_stage() if "AUTOCAD_REVIT" in i and i.startswith(("ARG", "ENV"))]
+
+
+@pytest.mark.unit
+class TestTheSdkRequirements:
+    """The AWS SDK of the stage is its own project and lock (``native_cad_deps``), exported with hashes, and the
+    lock of the Lambda and standard Batch images does not know it."""
+
+    def _group_closure(self):
+        import tomllib
+        base = DOCKERFILE.parent / "native_cad_deps"
+        with open(base / "uv.lock", "rb") as handle:
+            packages = {p["name"]: p for p in tomllib.load(handle)["package"]}
+        with open(base / "pyproject.toml", "rb") as handle:
+            project = tomllib.load(handle)["project"]["name"]
+        todo = [d["name"] for d in packages[project]["dependencies"]]
+        seen = set()
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            todo.extend(d["name"] for d in packages[name].get("dependencies", []))
+        return {name: packages[name]["version"] for name in seen}
+
+    def test_the_file_is_the_lock_export_of_the_group(self):
+        text = (DOCKERFILE.parent / "native_cad_deps" / "requirements.txt").read_text(encoding="utf-8")
+        assert "uv export --frozen --no-emit-project --no-dev --no-annotate -o requirements.txt" in text.splitlines()[1]
+        pins = dict(re.findall(r"(?m)^([A-Za-z0-9._-]+)==([^\s;]+)", text))
+        assert pins == self._group_closure()
+        assert {"boto3", "botocore", "s3transfer", "urllib3"} <= set(pins)
+
+    def test_every_pin_has_a_hash_and_the_stage_installs_it_by_hash(self):
+        text = (DOCKERFILE.parent / "native_cad_deps" / "requirements.txt").read_text(encoding="utf-8")
+        blocks = [b for b in re.split(r"(?m)^(?=[A-Za-z0-9])", text) if b.strip() and not b.startswith("#")]
+        assert blocks and all(re.search(r"--hash=sha256:[0-9a-f]{64}", block) for block in blocks)
+        install = [i for i in _cad_stage() if i.startswith("RUN python -m pip install")]
+        assert len(install) == 2
+        assert "-r requirements.txt" in install[0] and "-r requirements-native-cad.txt" in install[1]
+        for line in install:
+            assert "--require-hashes" in line and "--no-deps" in line and "--only-binary=:all:" in line
+        assert "COPY native_cad_deps/requirements.txt ./requirements-native-cad.txt" in _cad_stage()
 
 
 BUNDLED_LIBPYTHON = ("libpython3.12.so", "libpython3.12.so.1.0", "libpython3.so")

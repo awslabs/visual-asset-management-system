@@ -37,7 +37,7 @@ from common.s3MetadataKeys import (
 )
 from common.batchItemFailures import batch_item_identifier, with_batch_item_failures
 from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of, read_asset_row
-from common.indexerEvents import stamped_bucket_id
+from common.indexerEvents import UnreadableMessages, stamped_bucket_id
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
 from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
@@ -63,6 +63,8 @@ dynamodb = boto3.resource("dynamodb", config=retry_config)
 s3_client = region_routing_s3_client()
 lambda_client = boto3.client("lambda", config=invoke_config)
 logger = safeLogger(service_name="WorkflowTriggerDispatch")
+# The Consumer dimension of the count of the bodies this function cannot read.
+UNREADABLE_CONSUMER = "workflowTriggerDispatch"
 sqs_client = boto3.client("sqs", config=retry_config)
 
 TRIGGER_TYPE_FILE_UPLOAD = "fileUpload"
@@ -120,18 +122,32 @@ _event_source_prefix = os.environ.get("ORCHESTRATION_EVENT_SOURCE_PREFIX", "")
 _own_account_id = ""
 
 
-def _is_trusted_envelope(envelope):
-    """True when an EventBridge envelope came from this deployment's file-upload rule."""
+def _is_trusted_envelope(envelope, log=True):
+    """True when an EventBridge envelope came from this deployment's file-upload rule. A refused one is
+    logged unless `log` is false."""
     if not _event_source_prefix:
         return True
     source = envelope.get("source")
     if not isinstance(source, str) or not source.startswith(_event_source_prefix + "."):
-        logger.warning("Ignoring an event whose source is not this deployment's trigger source")
+        if log:
+            logger.warning("Ignoring an event whose source is not this deployment's trigger source")
         return False
     if _own_account_id and envelope.get("account") != _own_account_id:
-        logger.warning("Ignoring an event whose account is not this account")
+        if log:
+            logger.warning("Ignoring an event whose account is not this account")
         return False
     return True
+
+
+def _is_refused_envelope(record):
+    """Whether an SQS record's body is an EventBridge envelope `_is_trusted_envelope` refuses (and has
+    logged): such a message is not counted again as unreadable."""
+    body = record.get("body") if isinstance(record, dict) else None
+    try:
+        body = json.loads(body) if isinstance(body, str) else body
+    except (TypeError, ValueError):
+        return False
+    return isinstance(body, dict) and "detail" in body and not _is_trusted_envelope(body, log=False)
 
 _excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 _excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
@@ -683,7 +699,7 @@ def _iter_stamped_uploaded_objects(event):
                 try:
                     body = json.loads(body)
                 except json.JSONDecodeError:
-                    logger.info("Skipping non-JSON SQS record body")
+                    # Noted as unreadable by the handler (no object).
                     continue
             yield from _from_message(body if isinstance(body, dict) else {})
     elif "detail" in event:
@@ -725,6 +741,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         logger.info("No fileUpload triggers configured; nothing to dispatch")
         return success(body={"message": "No fileUpload triggers configured", "workflowsLaunched": 0})
 
+    unreadable = UnreadableMessages(UNREADABLE_CONSUMER, logger)
     try:
         total_launched = 0
         files_seen = 0
@@ -746,6 +763,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     raise
                 failures.append({"itemIdentifier": identifier})
         for message_record, objects in _uploaded_objects_by_message(event):
+            if not objects and message_record is not None and not _is_refused_envelope(message_record):
+                # A body this function cannot read: logged once with its shape and counted.
+                unreadable.note("SQS body", message_record.get("body") if isinstance(message_record, dict)
+                                else message_record)
             # Every file of a message is resolved before any of its workflows launch, so a message
             # retried because one registration could not be read launches nothing twice.
             pending = []
@@ -794,12 +815,14 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             logger.warning("fileUpload dispatch found no recognizable uploaded object in the event")
         logger.info(f"fileUpload dispatch: {files_seen} file(s), {total_launched} workflow(s) launched "
                     f"({_counters.summary()})")
+        unreadable.report()
         return with_batch_item_failures(
             success(body={"message": "File-upload triggers dispatched",
                           "filesProcessed": files_seen, "workflowsLaunched": total_launched}),
             event, failures)
     except Exception as e:
         logger.exception(f"Internal error in workflow trigger dispatch; failing the batch: {e}")
+        unreadable.report()
         raise
     finally:
         # Written whether the batch completed or raised, so a failing invocation still reports what it
