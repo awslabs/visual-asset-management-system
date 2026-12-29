@@ -46,6 +46,7 @@ import {
     grantReadWritePermissionsToAllAssetBuckets,
     grantReadPermissionsToAllAssetBuckets,
     grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { NagSuppressions } from "cdk-nag";
@@ -1017,7 +1018,7 @@ export function buildExecuteWorkflowV2Function(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     metadataServiceFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1129,7 +1130,7 @@ export function buildProcessWorkflowExecutionOutputFunction(
         })
     );
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1212,7 +1213,7 @@ export function buildInterimPipelineTrackingFunction(
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Reads original input files + output-files folder, and writes the next pipeline's
     // resolved input manifest into the asset bucket execution input folder.
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1917,6 +1918,10 @@ export function buildWorkflowRole(
     // (no-op when no external keys are configured)
     grantExternalAssetBucketKmsKeys(role);
 
+    // The state machines read the asset's files and write the run area in the default bucket: read only on
+    // a bucket registered at run time.
+    tagRuntimeBucketAccess(role, "read", config);
+
     return role;
 }
 
@@ -2070,6 +2075,9 @@ export function buildWorkflowServiceV2Function(
             effect: iam.Effect.ALLOW,
             actions: [
                 "states:CreateStateMachine",
+                // A new state machine is tagged VAMS:createdBy and VAMS:stack, best effort, so it can
+                // be found after the stack is deleted
+                "states:TagResource",
                 "states:DescribeStateMachine",
                 "states:UpdateStateMachine",
                 "states:PublishStateMachineVersion",

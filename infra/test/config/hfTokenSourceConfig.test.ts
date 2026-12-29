@@ -51,7 +51,7 @@ const enable = (key: string, token: string, arn: string) => (c: any) => {
     if ("useCodeBuild" in p) p.useCodeBuild = true;
     if (key === "useNvidiaCosmos") p.modelsPredict.text2world2B_v2.enabled = true;
     if (key === "useNvidiaCosmos3") p.modelsOmni.nano16B.enabled = true;
-    if (key === "useNvidiaGr00t") p.modelsFinetune.gr00tN1_5_3B.enabled = true;
+    if (key === "useNvidiaGr00t") p.modelsFinetune.gr00tN1_7_3B.enabled = true;
 };
 
 describe.each(["useNvidiaCosmos", "useNvidiaCosmos3", "useNvidiaGr00t", "useImageTo3d"])(
