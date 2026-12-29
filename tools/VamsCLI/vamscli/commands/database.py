@@ -813,12 +813,12 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
     if max_items and not auto_paginate:
         output_status("Warning: --max-items only applies with --auto-paginate. Ignoring --max-items.", json_output)
         max_items = None
-    
+
     # The paging and the text view are shared with `vamscli bucket list` (utils/bucket_registrations.py);
     # maxItems is a CLI-side bound and never sent.
     result = collect_bucket_listing(
         api_client, listing_params(show_disconnected=show_disconnected, show_inactive=show_inactive),
         page_size, max_items, starting_token, auto_paginate, json_output)
-        
+
     output_result(result, json_output, cli_formatter=format_bucket_listing)
     return result
