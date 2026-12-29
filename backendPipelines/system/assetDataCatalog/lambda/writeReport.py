@@ -29,6 +29,7 @@ import executionLogKeys
 import executionStatus
 import manifestHelper
 import outputsManifest
+from catalogConstants import ERROR_CATALOG_FOLDER_CONFLICT
 from customLogging.logger import safeLogger
 
 logger = safeLogger(service="WriteReport")
@@ -116,7 +117,9 @@ def lambda_handler(state, context=None):
         status = executionStatus.failed_status(outcome.get("error"), outcome.get("cause") or "")
         s3.put_object(Bucket=results_bucket, Key=results_key + executionStatus.STATUS_FILENAME,
                       Body=json.dumps(status, separators=(",", ":")).encode("utf-8"), ContentType="application/json")
-        catalogState.set_failure_reason(state_table, state["databaseId"], state["assetId"], status["error"])
+        catalogState.set_failure_reason(
+            state_table, state["databaseId"], state["assetId"], status["error"],
+            detail=status.get("cause") if status["error"] == ERROR_CATALOG_FOLDER_CONFLICT else None)
     logger.info("Report written", outcome=report["outcome"], writes=len(report["writes"]),
                 skipped=len(report["skipped"]), manifestOmitted=omitted)
     return dict(state, report={"outcome": report["outcome"],

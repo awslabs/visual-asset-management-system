@@ -10,8 +10,12 @@ One Lambda, four operations on one asset, all inside the asset's ``catalog/`` fo
   folders in ``TABLE#.supersededLocations`` and the archived files' folders in ``FILE#.retainedLocations``, and send
   the delayed ``deleteSuperseded`` message. Level-triggered: it works from the ``FILE#`` rows, not from the keys the
   caller names, so a retry after another commit converges.
+  A table none of whose parts belongs to a live file is not rebuilt empty: it is dropped (its Glue table and its
+  ``TABLE#`` row are removed, after the guarded commit) and each of its run folders is recorded in a ``DROPPED#`` row
+  for the same delayed cleanup. The next run that catalogs a file of the table registers it again.
 * ``deleteSuperseded``: delete the superseded run folders that are past the grace, by ``VersionId``, and remove the
-  deleted entries from the ``TABLE#`` row by ``location``. Takes no lease, so a commit may append while it runs.
+  deleted entries from the ``TABLE#`` row by ``location``; the same for the folders of the ``DROPPED#`` rows (never a
+  folder a ``TABLE#`` row names as its Location). Takes no lease, so a commit may append while it runs.
 * ``deleteRunFolder``: delete a run folder no ``TABLE#`` row names (an abandoned run), after pointing Glue away from it.
 * ``restoreFileIndex``: copy the newest catalog-stamped version of the ``file_index`` part into a new run folder and
   swap the partition to it; with no such version, record a whole-asset reconcile run.
@@ -94,6 +98,10 @@ _RUN_KEY = re.compile(r"^[0-9a-f]{12}$")
 _DELETABLE_FOLDER = re.compile(r"^catalog/tables/[a-z][a-z0-9_]{0,62}/[0-9a-f]{12}/$")
 _TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _ID_MAX = 256
+
+# The record of a run folder of a dropped table: ``DROPPED#{table}#{12 hex}`` with ``table``, ``location`` and
+# ``supersededAt``. It lives until ``deleteSuperseded`` has deleted the folder.
+DROPPED_PREFIX = "DROPPED#"
 
 _LIVE_STATES = (STATE_ENABLING, STATE_ENABLED)
 _NOT_LIVE_STATES = (STATE_DEREGISTERING, STATE_DEREGISTERED)
@@ -419,6 +427,8 @@ class _Plan:
         # table -> (previous relative folder or None, new relative folder)
         self.moves: Dict[str, Tuple[Optional[str], str]] = {}
         self.swapped: List[str] = []
+        # table -> (its run folder, the superseded entries its row held): tables with no live file, dropped after the commit
+        self.drops: Dict[str, Tuple[str, List[Dict[str, Any]]]] = {}
         self.retained: List[Tuple[str, Dict[str, str]]] = []  # (FILE# recordKey, {table: replaced folder})
 
 
@@ -469,6 +479,7 @@ def _guarded(ctx: _Ctx, operation: str, build: Any) -> Dict[str, str]:
                 raise
             if committed:
                 _write_rows(ctx, plan, swap_time)
+                _apply_drops(ctx, plan, swap_time)
                 return _result(operation, OUTCOME_COMMITTED, ctx.run_key)
             _rollback(ctx, plan)
         raise glueRegistration.GuardFailed("", "commit")
@@ -518,11 +529,66 @@ def _archived_retention(ctx: _Ctx, payload: Dict[str, Any], rebuilt: Dict[str, s
     return retained
 
 
+def _live_table_names(ctx: _Ctx) -> Set[str]:
+    """The tables a ``current`` ``FILE#`` row names: a table with a live file is never dropped."""
+    names: Set[str] = set()
+    for row in guardedCommit.query_records(ctx.state, ctx.db, ctx.asset, "FILE#"):
+        if row.get("state", "current") == "current" and isinstance(row.get("tableNames"), list):
+            names.update(n for n in row["tableNames"] if isinstance(n, str))
+    return names
+
+
+def _holds_no_live_part(parts: List[Dict[str, Any]], current: Set[str]) -> bool:
+    """True when the folder holds no part of a live file: it has no part, or every part names a source file that
+    is no longer ``current``. A part whose name carries no source file is not known to be dead: the table stays."""
+    for part in parts:
+        source = compaction.part_source_key(part["Key"])
+        if source is None or source in current:
+            return False
+    return True
+
+
+def _dropped_key(table: str, location: str) -> str:
+    return f"{DROPPED_PREFIX}{table}#{location.rstrip('/').rsplit('/', 1)[-1]}"
+
+
+def _apply_drops(ctx: _Ctx, plan: _Plan, swap_time: int) -> None:
+    """After the guarded commit: for each dropped table, record its folders for the delayed cleanup, delete the Glue
+    table and then its ``TABLE#`` row. Each step is repeatable: a crash between them leaves a row the next prune
+    plans the drop for again (the table still holds no live part), and a ``DROPPED#`` record for a folder a ``TABLE#``
+    row still names is never deleted by ``deleteSuperseded``."""
+    for table, (folder, entries) in plan.drops.items():
+        folders = [(e["location"], int(e["supersededAt"])) for e in entries if e.get("location") != folder]
+        folders.append((folder, int(swap_time)))
+        for location, at in folders:
+            try:
+                ctx.state.update_item(
+                    Key=_row_key(ctx, _dropped_key(table, location)),
+                    UpdateExpression="SET #t = :table, #l = :location, supersededAt = :at",
+                    ConditionExpression="attribute_not_exists(recordKey)",
+                    ExpressionAttributeNames={"#t": "table", "#l": "location"},
+                    ExpressionAttributeValues={":table": table, ":location": location, ":at": at})
+            except ClientError as error:
+                if not _condition_failed(error):
+                    raise
+        glueRegistration.delete_table(ctx.glue, ctx.glue_db, ctx.glue_name(table))
+        try:
+            ctx.state.delete_item(Key=_row_key(ctx, f"TABLE#{table}"),
+                                  ConditionExpression="#l = :folder",
+                                  ExpressionAttributeNames={"#l": "location"},
+                                  ExpressionAttributeValues={":folder": folder})
+        except ClientError as error:
+            if not _condition_failed(error):
+                raise
+            logger.warning("A table row changed before the prune dropped it; it was left")
+
+
 def _remove_files(ctx: _Ctx) -> Dict[str, str]:
     payload = ctx.payload
 
     def build(record: Dict[str, Any]) -> Optional[_Plan]:
         current = catalogCommit.current_source_keys(ctx.state, ctx.db, ctx.asset)
+        live_tables = _live_table_names(ctx)
         rows = _read_table_rows(ctx)
         plan = _Plan()
         stopped_early = False
@@ -541,6 +607,10 @@ def _remove_files(ctx: _Ctx) -> Dict[str, str]:
                 if previous is None:
                     continue
                 parts = _current_parts(ctx, ctx.root + previous)
+                if table not in live_tables and _holds_no_live_part(parts, current):
+                    entries, _ = _entries(rows[table], table)
+                    plan.drops[table] = (previous, entries)
+                    continue
                 if not any(compaction.part_source_key(p["Key"]) not in current
                            for p in parts if compaction.part_source_key(p["Key"]) is not None):
                     continue
@@ -551,9 +621,10 @@ def _remove_files(ctx: _Ctx) -> Dict[str, str]:
                 plan.moves[table] = (previous, new)
             if not stopped_early:
                 _rebuild_index(ctx, rows, current, plan)
-            if not plan.moves:
+            if not plan.moves and not plan.drops:
                 return None
             rebuilt = {t: previous for t, (previous, _) in plan.moves.items() if previous}
+            rebuilt.update({t: folder for t, (folder, _) in plan.drops.items()})
             plan.retained = _archived_retention(ctx, payload, rebuilt)
             return plan
         except Exception:
@@ -715,7 +786,36 @@ def _delete_superseded(ctx: _Ctx) -> Dict[str, str]:
         if gone:
             _remove_entries(ctx, table, row, gone)
             changed = True
+    if _delete_dropped(ctx, due_before, _read_table_rows(ctx)):
+        changed = True
     return _result(operation, OUTCOME_COMMITTED if changed else OUTCOME_NO_CHANGE)
+
+
+def _delete_dropped(ctx: _Ctx, due_before: int, rows: Dict[str, Dict[str, Any]]) -> bool:
+    """Delete the run folders of the ``DROPPED#`` records past the grace, then the records. A folder a ``TABLE#`` row
+    names as its Location (the table was registered over it again, or the drop did not finish) is not deleted and its
+    record is removed. A record that is not a run folder of its table is ignored."""
+    changed = False
+    for record in list(guardedCommit.query_records(ctx.state, ctx.db, ctx.asset, DROPPED_PREFIX)):
+        table, location, at = record.get("table"), record.get("location"), record.get("supersededAt")
+        if (not isinstance(table, str) or not _TABLE_NAME.fullmatch(table) or not isinstance(location, str)
+                or not _run_folder_pattern(table).fullmatch(location) or isinstance(at, (bool, str)) or at is None
+                or record.get(catalogState.SORT_ATTRIBUTE) != _dropped_key(table, location)):
+            logger.warning("A dropped-table record that is not a run folder of its table was ignored")
+            continue
+        if int(at) > due_before:
+            continue
+        left = ctx.time_left_ms()
+        if left is not None and left < TIME_RESERVE_MILLISECONDS:
+            break
+        if _owned_location(rows.get(table), table) != location:
+            _, foreign = _delete_folder(ctx, ctx.root + location)
+            if foreign:
+                logger.warning("A dropped table's folder holds objects the catalog did not stamp; they were left",
+                               foreignObjects=foreign)
+        ctx.state.delete_item(Key=_row_key(ctx, record[catalogState.SORT_ATTRIBUTE]))
+        changed = True
+    return changed
 
 
 # ---------------------------------------------------------------------------------------------------------------
