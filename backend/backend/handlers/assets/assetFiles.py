@@ -72,7 +72,7 @@ from common.apiRoutes import (
 from common.validators import validate, exceeds_s3_object_key_limit, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.dynamodb import validate_pagination_info, query_all_items, get_asset_record, asset_authorization_object
-from common.usageMetrics import file_key
+from common.usageMetrics import file_key, is_redirect_row
 from common.usageMetricsLifecycle import delete_file_rows, rekey_file_rows, set_archived, sweep_prefix
 from models.usageMetrics import FILE_OP_ARCHIVE, FILE_OP_DELETE
 from common.usageMetricsRead import batch_get_rows, serialize_entity_metrics
@@ -5987,7 +5987,9 @@ def attach_file_metrics(response, database_id, asset_id, claims_and_roles, show_
         keys = {item.relativePath: file_key(database_id, asset_id, item.relativePath) for item in files}
         rows = batch_get_rows(keys.values())
         for item in files:
-            item.metrics = serialize_entity_metrics(rows.get(keys[item.relativePath]), ENTITY_FILE,
+            row = rows.get(keys[item.relativePath])
+            # A redirect marker (a file moved away from this path) is not this file's row: reads zero.
+            item.metrics = serialize_entity_metrics(None if is_redirect_row(row) else row, ENTITY_FILE,
                                                     include_actors=actors)
     except Exception as error:
         logger.warning(f"Usage metrics not attached to the file list ({type(error).__name__})")

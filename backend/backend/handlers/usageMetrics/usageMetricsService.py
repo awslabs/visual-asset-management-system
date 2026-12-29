@@ -36,7 +36,7 @@ from common.pagingToken import (
     read_token,
 )
 from common.resourceNames import ResourceKeys, get_table_name
-from common.usageMetrics import asset_key, usage_metrics_enabled
+from common.usageMetrics import asset_key, is_redirect_row, usage_metrics_enabled
 from common.usageMetricsRead import metrics_table, serialize_entity_metrics
 from common.usageMetricsRegistry import ENTITY_ASSET, ENTITY_FILE
 from common.validators import validate
@@ -165,7 +165,7 @@ def get_file_metrics(event, enforcer, database_id, asset_id, query):
                 or not str(start_key.get("sk", "")).startswith(FILE_ROW_PREFIX):
             raise InvalidPagingTokenError()
         query_kwargs["ExclusiveStartKey"] = {"pk": start_key["pk"], "sk": start_key["sk"]}
-    # Rows of archived files are left out (the flag is set by the file archive and removed by the
+    # Rows of archived files and the redirect markers of moved files are left out (the flag is set by the file archive and removed by the
     # unarchive). The filter runs after the read, so a page is refilled from the next rows, a few
     # reads at most; a page that is still short carries a token for the rest.
     wanted = query_kwargs["Limit"]
@@ -175,7 +175,7 @@ def get_file_metrics(event, enforcer, database_id, asset_id, query):
         response = metrics_table().query(**query_kwargs)
         left_out = 0
         for row in response.get("Items", []):
-            if row.get("archived"):
+            if row.get("archived") or is_redirect_row(row):
                 left_out += 1
             else:
                 rows.append(row)
