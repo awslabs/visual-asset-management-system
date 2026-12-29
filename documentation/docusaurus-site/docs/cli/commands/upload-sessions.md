@@ -156,10 +156,6 @@ Failure text in the local state and on the console has URL query strings and `X-
 
 ---
 
-### Notices
-
-A file in a folder named like VAMS system data (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces`) is uploaded like any other file and counts as successful. The result then carries `notices`, one entry per such file: `{"relative_key": "/src/pipeline/run.py", "code": "reservedFolderNotIndexed", "segment": "pipeline"}`. The text summary prints a **Notices** block: how many files are in folders with those names, that they are stored but are not indexed, searchable or started by workflow triggers automatically, and up to 20 of their paths. Without such files the result has no `notices` field. `notices` is additive and does not change the exit code.
-
 ## Limits, retries and rates
 
 The server's limits come from the profile (`uploadSessionLimits`, read at sign-in) and from the create-session response, so the CLI follows a deployment's settings without a new release: files per register call, part URLs per call, and the client request rate (5 calls a second by default). A `409` answer with `code` `RETRY`, a `429` and a `503` are tried again after the time the API asks for.

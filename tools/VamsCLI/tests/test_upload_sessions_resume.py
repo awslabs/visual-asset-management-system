@@ -516,30 +516,11 @@ def test_the_summary_text_names_the_status_and_reason():
     assert format_resume_lines({"upload_session_id": "s1", "session_status": "COMPLETED"}) == []
 
 
-def test_a_file_in_a_folder_named_like_system_data_is_stored_with_its_notice(env):
-    """#1528 Option B: the result carries the server's notices additively; the upload succeeds."""
+def test_a_file_in_a_folder_named_like_system_data_is_an_ordinary_file(env):
+    """#1528: inside an asset any folder name is asset data; the result carries no notices."""
     api, profile, root = env
     _write(root, "src/pipeline/run.py", 100)
     _write(root, "src/main.py", 100, 2)
     result = _uploader(api, profile).upload_new(_infos(root, ["src/pipeline/run.py", "src/main.py"]), "db1", "a1", root)
     assert result["overall_success"] is True
-    assert result["notices"] == [{"relative_key": "/src/pipeline/run.py", "code": "reservedFolderNotIndexed",
-                                  "segment": "pipeline"}]
-
-
-def test_an_upload_without_reserved_folders_has_no_notices_key(env):
-    api, profile, root = env
-    _write(root, "a.bin", 10)
-    result = _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
     assert "notices" not in result
-
-
-def test_the_text_output_summarises_the_notices_by_folder():
-    from vamscli.commands.file import NOTICE_PATHS_SHOWN, format_notice_lines
-    notices = [{"relative_key": f"/p/pipeline/{i}.py", "code": "reservedFolderNotIndexed", "segment": "pipeline"}
-               for i in range(NOTICE_PATHS_SHOWN + 2)]
-    lines = format_notice_lines(notices)
-    assert lines[0].strip() == "Notices:"
-    assert f"{NOTICE_PATHS_SHOWN + 2} files are in folders named pipeline (reserved for system data)" in lines[1]
-    assert lines[-1].strip().startswith("... and 2 more")
-    assert format_notice_lines([]) == []
