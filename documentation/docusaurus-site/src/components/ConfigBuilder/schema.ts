@@ -405,6 +405,33 @@ const CORE_FIELDS: FieldMeta[] = [
         visibleWhen: (c) => !!getByPath(c, "app.assetBuckets.createNewBucket"),
     },
     {
+        path: "app.assetBuckets.runtimeRegistration.enabled",
+        label: "Register buckets at run time",
+        input: "boolean",
+        section: "essentials",
+        advanced: true,
+        help: "Lets administrators register, change and remove asset buckets of this account through the API (/buckets/register and /buckets/{bucketId}) without a redeploy. A registration starts pending and answers no lookups until it passes validation and is enabled. Buckets in the configuration stay read-only to these routes. Default off.",
+    },
+    {
+        path: "app.assetBuckets.runtimeRegistration.regions",
+        label: "Run-time bucket Regions",
+        input: "string-array",
+        section: "essentials",
+        advanced: true,
+        help: "Regions other than the deployment Region where a bucket registered at run time may be. Leave empty for the deployment Region only. Not available in AWS GovCloud (US) or the AWS European Sovereign Cloud yet.",
+        visibleWhen: (c) => getByPath(c, "app.assetBuckets.runtimeRegistration.enabled") === true,
+    },
+    {
+        path: "app.assetBuckets.runtimeRegistration.maxBuckets",
+        label: "Run-time buckets: most registrations",
+        input: "number",
+        section: "essentials",
+        advanced: true,
+        min: 1,
+        help: "The most buckets that can be registered at run time, deleted ones not counted. Default 25, at most 250.",
+        visibleWhen: (c) => getByPath(c, "app.assetBuckets.runtimeRegistration.enabled") === true,
+    },
+    {
         path: "app.assetBuckets.presignedUrlNetworkRestrictions",
         label: "Presigned URL network restrictions",
         input: "presigned-url-restrictions",
@@ -2228,7 +2255,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "GR00T-N1.5-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
+        help: "GR00T-N1.7-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
     },
     {
         path: `${GR00T}.huggingFaceToken`,
@@ -2236,7 +2263,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Must have access to nvidia/GR00T-N1.5-3B.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Its account must have accepted the gated nvidia/Cosmos-Reason2-2B licence (the GR00T N1.7 backbone).",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2273,7 +2300,7 @@ const CORE_FIELDS: FieldMeta[] = [
         min: 0,
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
-    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_5_3B`, "Gr00t N1.5 3B", {
+    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_7_3B`, "Gr00t N1.7 3B", {
         hasAutoTrigger: false,
     }).map((f) => ({
         ...f,

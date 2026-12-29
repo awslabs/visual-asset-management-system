@@ -782,152 +782,31 @@ ignore:
     - { vulnerability: GHSA-wrfc-pvp9-mr9g, package: { name: transformers, version: "4.35.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/triposr/uv.lock" }, reason: "python-audit-allowlist PYSEC-2024-228; reviewBy 2027-02-28; #1726 #1864" }
     - { vulnerability: GHSA-xrqw-3rrv-vx5w, package: { name: transformers, version: "4.35.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/triposr/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-3929; reviewBy 2027-02-28; #1726 #1864" }
 
-    # ==== backendPipelines/genAi/nvidia/gr00t/container/uv.lock ====
+    # ==== backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock ====
 
-    # filelock 4.1.0 (1 High)
-    # reason: filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release
-    #   (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide.
-    #   Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry
-    #   is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-v4x8-3wr5-3wq8, package: { name: filelock, version: "4.1.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112940; reviewBy 2027-02-28; #1816" }
+    # flash-attn 2.8.3
+    # reason: flash-attn 2.8.3 is the release Isaac-GR00T N1.7 pins and the one the image installs as the prebuilt
+    #   wheel for torch 2.9, CUDA 12, CPython 3.12 and the C++11 ABI; the advisory names no fixed release.
+    # reviewBy: 2027-02-28. Tracking: #3170.
+    - { vulnerability: GHSA-7g5w-pq96-8c5w, package: { name: flash-attn, version: "2.8.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2477; reviewBy 2027-02-28; #3170" }
 
-    # flash-attn 2.8.3 (1 High)
-    # reason: flash-attn 2.8.3 is the release the image installs as a prebuilt wheel for torch 2.8, CUDA
-    #   12, CPython 3.10 and the C++11 ABI, the combination #1812 chose. flash-attn 2.8.3.post2 exists on
-    #   PyPI but as a source archive only, and the advisory names no fixed release. The audit checks the
-    #   wheel by its name and version because pip-audit cannot read a URL requirement. Tracked in #1816
-    #   (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with
-    #   that change.
-    # reviewBy: 2027-02-28. Tracking: #1812, #1816.
-    - { vulnerability: GHSA-7g5w-pq96-8c5w, package: { name: flash-attn, version: "2.8.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2477; reviewBy 2027-02-28; #1812 #1816" }
+    # torch 2.9.1+cu128
+    # reason: torch 2.9.1 is the newest patch release of the torch 2.9 line Isaac-GR00T N1.7 pins and the prebuilt
+    #   flash-attn 2.8.3 wheel is built for; the fixed release (2.10.0) has flash-attn 2.8.3 wheels for CUDA 13 only.
+    # reviewBy: 2027-02-28. Tracking: #3170.
+    - { vulnerability: GHSA-63cw-57p8-fm3p, package: { name: torch, version: "2.9.1+cu128", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-1856/PYSEC-2026-2286; reviewBy 2027-02-28; #3170" }
 
-    # pillow 12.3.0 (11 Critical, 50 High)
-    # reason: pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release
-    #   (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide.
-    #   Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry
-    #   is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: CVE-2026-112390, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112390; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112391, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112391; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112392, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4326; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112393, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112393; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112394, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4327; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112395, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112395; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112396, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4328; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112397, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4329; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112398, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4330; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112399, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112399; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112400, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112400; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112401, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112401; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112402, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4331; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112403, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4332; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112404, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112404; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112405, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4333; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112406, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112406; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112891, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112891; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112892, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112892; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112893, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112893; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112894, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112894; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112895, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112895; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112896, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4334; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112900, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112900; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112901, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4335; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-112902, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4363; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-128066, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128066; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-128067, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128067; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-96639, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4339; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-96640, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96640; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-96644, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4343; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: CVE-2026-96778, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96778; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-22hg-r758-rrw9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112390; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-27h8-gf7j-v5hc, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4326; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-332p-7hrc-92wf, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112393; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-3j72-p6qg-6xp7, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4341; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-58r4-6rv3-gfh8, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4329; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-5x8w-8jj5-q52h, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4330; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-5xm2-6676-qcp9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112399; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-65qm-jvmh-6pqg, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112400; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-78g4-xqwv-q3g8, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist GHSA-78g4-xqwv-q3g8; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-7mwm-ghpf-9vrm, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4331; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-8g5g-8vmr-9782, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4332; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-9v9v-9qvf-h2hj, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4343; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-c6hw-5grf-ff96, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112404; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-cp9v-662q-vvx9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4333; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-f2g6-542v-9j58, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112406; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-g4qv-2jxx-769h, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4342; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-g7cr-3p24-7wf7, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96778; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-g842-9rc4-69pw, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4338; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-gg2r-wvfm-q9rx, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112892; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-j4m9-6w36-pw47, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112893; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-jg86-v3jv-hrpm, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112894; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-mrfp-p49p-3hf2, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96640; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-p4wg-p73j-c528, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112895; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-pchr-8j38-3x4p, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4334; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-q45j-58j2-45rg, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112897; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-v9pv-5gc8-w2m6, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4339; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-w889-685w-c8fh, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112900; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-xcvg-w56q-r89m, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128067; reviewBy 2027-02-28; #1816" }
-    - { vulnerability: GHSA-xvh5-g6gv-559v, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4363; reviewBy 2027-02-28; #1816" }
-
-    # torch 2.8.0 (1 High)
-    # reason: torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel
-    #   for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.10.0) would need a
-    #   flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T
-    #   commit and a Python 3.11+ base); the entry is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-63cw-57p8-fm3p, package: { name: torch, version: "2.8.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-1856/PYSEC-2026-2286; reviewBy 2027-02-28; #1816" }
-
-    # transformers 4.51.3
-    # reason: transformers is held at 4.51.3 because the GR00T model code imports names that transformers
-    #   4.52 and later removed. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve`
-    #   command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Tracked in
-    #   #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is
-    #   removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1816" }
-
-    # transformers 4.51.3 (1 High)
-    # reason: transformers is held at 4.51.3 because the GR00T model code imports names that
-    #   transformers 4.52 and later removed (transformers.image_utils.VideoInput,
-    #   image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53
-    #   trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image
-    #   to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-x9r9-c232-4q39, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4174; reviewBy 2027-02-28; #1816" }
-
-    # transformers 4.51.3 (1 High)
-    # reason: transformers is held at 4.51.3: the fixed release (5.10.0) is newer than 4.51.3 and the
-    #   GR00T model code imports names that transformers 4.52 and later removed
-    #   (transformers.image_utils.VideoInput,
-    #   image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53
-    #   trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer
-    #   import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the
-    #   entry is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-xrqw-3rrv-vx5w, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-3929; reviewBy 2027-02-28; #1816" }
-
-    # transformers 4.51.3 (1 High)
-    # reason: transformers is held at 4.51.3: the fixed release (5.3.0) is newer than 4.51.3 and the
-    #   GR00T model code imports names that transformers 4.52 and later removed
-    #   (transformers.image_utils.VideoInput,
-    #   image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53
-    #   trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer
-    #   import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the
-    #   entry is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-29pf-2h5f-8g72, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2289; reviewBy 2027-02-28; #1816" }
-
-    # transformers 4.51.3 (1 High)
-    # reason: transformers is held at 4.51.3: the fixed release (5.5.0) is newer than 4.51.3 and the
-    #   GR00T model code imports names that transformers 4.52 and later removed
-    #   (transformers.image_utils.VideoInput,
-    #   image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53
-    #   trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer
-    #   import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the
-    #   entry is removed with that change.
-    # reviewBy: 2027-02-28. Tracking: #1816.
-    - { vulnerability: GHSA-fgcw-684q-jj6r, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2290; reviewBy 2027-02-28; #1816" }
+    # transformers 4.57.3
+    # reason: transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone
+    #   and processor code; the fixed releases are in the transformers 5 line, whose model, processor and Trainer APIs
+    #   that code does not use, or the advisory names none. GHSA-p9cj-vqc4-6qf6 affects only `transformers serve`,
+    #   which VAMS does not run. The entries are removed when Isaac-GR00T moves to transformers 5 and the image follows.
+    # reviewBy: 2027-02-28. Tracking: #3170.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-x9r9-c232-4q39, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4174; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-xrqw-3rrv-vx5w, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-3929; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-29pf-2h5f-8g72, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2289; reviewBy 2027-02-28; #3170" }
+    - { vulnerability: GHSA-fgcw-684q-jj6r, package: { name: transformers, version: "4.57.3", location: "/backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2290; reviewBy 2027-02-28; #3170" }
 
     # ==== backendPipelines/simulation/isaacLabTraining/container/uv.lock ====
 

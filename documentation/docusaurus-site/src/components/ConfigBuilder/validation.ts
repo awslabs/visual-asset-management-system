@@ -109,7 +109,7 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
             ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
-            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", ["g6e"]],
+            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
         ] as const
     ).map(([pipeline, tier, sizedFor]) => ({
         block: `${pipeline}.${tier}`,
@@ -715,21 +715,34 @@ function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
     return types === undefined ? undefined : Array.isArray(types) ? types : [];
 }
 
-// The families in GPU_COUNT_BY_INSTANCE_TYPE whose GPU has 24 GB of memory or less, mirroring
-// GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES in infra/config/config.ts. The default GR00T fine-tune runs
-// out of memory at step 0 on them. A family outside that table (g6f, gr6f) is not checked.
-const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES = ["g4dn", "g5", "g6", "gr6", "p3"];
+// The families a GR00T N1.7 fine-tune cannot run on (an NVIDIA GPU older than Ampere, or under 40 GB), mirroring
+// GR00T_N1_7_UNSUITED_GPU_FAMILIES in infra/config/config.ts, which refuses them.
+const GR00T_N1_7_UNSUITED_GPU_FAMILIES = [
+    "g3",
+    "g4ad",
+    "g4dn",
+    "g5",
+    "g5g",
+    "g6",
+    "g6f",
+    "gr6",
+    "gr6f",
+    "p2",
+    "p3",
+    "p3dn",
+];
 
-/** The enabled GR00T model's instanceTypes entries whose GPU is too small for the default fine-tune. */
-function gr00tUndersizedGpuInstanceTypes(cfg: ConfigShape): string[] {
-    const modelPath = "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B";
+/** The GR00T fine-tune models, config.ts "Gr00t Fine-Tuning validation". */
+const GR00T_MODEL_KEYS = ["gr00tN1_7_3B"];
+
+/** The enabled GR00T model's instanceTypes entries whose GPU GR00T N1.7 cannot run on. */
+function gr00tUnsuitedGpuInstanceTypes(cfg: ConfigShape, key: string): string[] {
+    const modelPath = `app.pipelines.useNvidiaGr00t.modelsFinetune.${key}`;
     if (!g(cfg, `${modelPath}.enabled`)) return [];
     const types = g(cfg, `${modelPath}.instanceTypes`);
     if (!Array.isArray(types)) return [];
     return types.filter(
-        (t) =>
-            typeof t === "string" &&
-            GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.includes(t.split(".")[0])
+        (t) => typeof t === "string" && GR00T_N1_7_UNSUITED_GPU_FAMILIES.includes(t.split(".")[0])
     );
 }
 
@@ -877,6 +890,17 @@ export function s3taIpRangeRuleApplies(
 
 /** Region-name shape accepted for bucketRegion (config.ts: `AWS_REGION_NAME_PATTERN`, copied verbatim). */
 const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
+
+/** config.ts getConfig(): the Regions of app.assetBuckets.runtimeRegistration.regions other than the
+ * deployment Region, with run-time registration on (#1735). */
+function runtimeBucketOtherRegions(cfg: ConfigShape): string[] {
+    if (g(cfg, "app.assetBuckets.runtimeRegistration.enabled") !== true) return [];
+    const regions = g(cfg, "app.assetBuckets.runtimeRegistration.regions");
+    const region = g(cfg, "env.region");
+    return Array.isArray(regions)
+        ? regions.filter((r) => typeof r === "string" && String(r) !== String(region))
+        : [];
+}
 
 /**
  * External asset bucket entries whose bucketRegion is set and differs from env.region (config.ts:
@@ -1341,6 +1365,96 @@ const AUDIT_SEARCH_RULES: Rule[] = [
     },
 ];
 
+// config.ts validateRuntimeBucketRegistration (app.assetBuckets.runtimeRegistration, #1735).
+const RUNTIME_BUCKETS_PATH = "app.assetBuckets.runtimeRegistration";
+
+function runtimeBucketRegions(c: ConfigShape): unknown {
+    return g(c, `${RUNTIME_BUCKETS_PATH}.regions`);
+}
+
+function runtimeBucketRegionList(c: ConfigShape): string[] {
+    const regions = runtimeBucketRegions(c);
+    return Array.isArray(regions) ? regions.filter((r): r is string => typeof r === "string") : [];
+}
+
+const RUNTIME_BUCKET_RULES: Rule[] = [
+    {
+        id: "runtime-buckets-enabled-boolean",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.enabled`],
+        appliesWhen: (c) => {
+            const value = g(c, `${RUNTIME_BUCKETS_PATH}.enabled`);
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.enabled must be a boolean (true or false, not a string).`,
+    },
+    {
+        id: "runtime-buckets-max-in-range",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.maxBuckets`],
+        appliesWhen: (c) => outOfRange(g(c, `${RUNTIME_BUCKETS_PATH}.maxBuckets`), 1, 250),
+        message: `${RUNTIME_BUCKETS_PATH}.maxBuckets must be an integer from 1 to 250. Leave it out for the default (25).`,
+    },
+    {
+        id: "runtime-buckets-regions-list",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegions(c);
+            if (regions === undefined || regions === null) return false;
+            return !Array.isArray(regions) || regions.some((r) => typeof r !== "string");
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be a list of AWS Region names, for example ["us-west-2"].`,
+    },
+    {
+        id: "runtime-buckets-regions-valid",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegionList(c);
+            const region = g(c, "env.region");
+            const deploymentPartition = isUnset(region)
+                ? undefined
+                : partitionForRegionName(region);
+            return regions.some(
+                (entry, index) =>
+                    !AWS_REGION_NAME_PATTERN.test(entry) ||
+                    regions.indexOf(entry) !== index ||
+                    entry === region ||
+                    (deploymentPartition !== undefined &&
+                        partitionForRegionName(entry) !== deploymentPartition)
+            );
+        },
+        message: `Each ${RUNTIME_BUCKETS_PATH}.regions entry must be a Region name of the deployment's partition, listed once, and not the deployment Region (which is always allowed).`,
+    },
+    {
+        id: "runtime-buckets-regions-restricted-partition",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`, "env.region"],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                (partition === "aws-us-gov" || partition === "aws-eusc") &&
+                runtimeBucketRegionList(c).length > 0
+            );
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be empty in AWS GovCloud (US) and the AWS European Sovereign Cloud. Buckets registered at run time stay in the deployment Region there until other Regions are validated.`,
+    },
+    {
+        id: "runtime-buckets-custom-roles-need-tags",
+        severity: "warning",
+        fieldPaths: [
+            `${RUNTIME_BUCKETS_PATH}.enabled`,
+            "app.iamRoleConfig.useCustomVamsStackRoles",
+        ],
+        appliesWhen: (c) =>
+            g(c, `${RUNTIME_BUCKETS_PATH}.enabled`) === true &&
+            g(c, "app.iamRoleConfig.useCustomVamsStackRoles") === true,
+        message:
+            "Pre-created VAMS roles must carry vams:stackname and the access tags vams:assetBucketsRead and vams:assetBucketsWrite that the synth lists for each role in cdk.out/vams-iam-role-bundle.json, or they cannot reach buckets registered at run time; vams-iam-roles plan and apply set them. Check a role with: aws iam list-role-tags --role-name <role name>. See the external bucket guide.",
+    },
+];
+
 const CORE_RULES: Rule[] = [
     // ----- Restricted-partition flag agreement
     // (config.ts: "app.govCloud.enabled is the restricted-partition switch") -----
@@ -1519,6 +1633,7 @@ const CORE_RULES: Rule[] = [
             "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
     },
     ...AUDIT_SEARCH_RULES,
+    ...RUNTIME_BUCKET_RULES,
     {
         id: "audit-search-enabled-boolean",
         severity: "error",
@@ -2090,9 +2205,12 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.pipelines.useNvidiaGr00t.enabled"],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            !g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled"),
+            !GR00T_MODEL_KEYS.some((k) =>
+                g(c, `app.pipelines.useNvidiaGr00t.modelsFinetune.${k}.enabled`)
+            ),
         message:
-            "useNvidiaGr00t is enabled but no model is enabled. Enable at least one model in modelsFinetune.",
+            "useNvidiaGr00t is enabled but no model types are enabled. " +
+            "Enable useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.",
     },
     {
         id: "gr00t-hf-token",
@@ -2138,30 +2256,65 @@ const CORE_RULES: Rule[] = [
             "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     hfTokenLiteralWarnRule("gr00t", "useNvidiaGr00t"),
+    ...GR00T_MODEL_KEYS.flatMap((key) => [
+        {
+            id: `gr00t-instancetypes-${key}`,
+            severity: "error" as const,
+            fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
+            appliesWhen: (c: ConfigShape) =>
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                modelInstanceTypesEmpty(c, `app.pipelines.useNvidiaGr00t.modelsFinetune.${key}`),
+            message: `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes must be a non-empty array.`,
+        },
+        {
+            id: `gr00t-instancetypes-gpu-memory-${key}`,
+            severity: "error" as const,
+            fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
+            appliesWhen: (c: ConfigShape) =>
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                gr00tUnsuitedGpuInstanceTypes(c, key).length > 0,
+            message:
+                `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type GR00T N1.7 ` +
+                `cannot run on (${GR00T_N1_7_UNSUITED_GPU_FAMILIES.join(
+                    ", "
+                )}). GR00T N1.7 fine-tuning ` +
+                "needs one NVIDIA GPU of the Ampere generation or newer with 40 GB of memory or more. " +
+                "Use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 (H100) types where the Region offers them.",
+        },
+    ]),
     {
-        id: "gr00t-instancetypes",
+        id: "gr00t-n1-7-maxvcpus",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes"],
-        appliesWhen: (c) =>
-            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            modelInstanceTypesEmpty(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B"),
+        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useNvidiaGr00t.enabled")) return false;
+            if (!g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled"))
+                return false;
+            const v = g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus");
+            return typeof v !== "number" || !(v > 0);
+        },
         message:
-            "useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes must be a non-empty array.",
+            "useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus must be a number greater than 0.",
     },
     {
-        id: "gr00t-instancetypes-gpu-memory",
-        severity: "warning",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes"],
+        // config.ts GR00T_N1_5_REMOVED_ERROR. Only an N1.5 block whose enabled is exactly true, under an enabled
+        // useNvidiaGr00t, fails; getConfig() drops any other N1.5 block, so it passes here too.
+        id: "gr00t-n1-5-removed",
+        severity: "error",
+        // The N1.5 key has no form field; the error shows on the N1.7 switch that replaces it.
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled",
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled",
+        ],
         appliesWhen: (c) =>
-            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            gr00tUndersizedGpuInstanceTypes(c).length > 0,
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") === true &&
+            g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled") === true,
         message:
-            "useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes includes an instance type whose " +
-            "GPU has 24 GB of memory or less " +
-            `(${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.join(", ")}). ` +
-            "Each fine-tune job uses one GPU, and the default fine-tune (loraRank 0, projector and " +
-            "diffusion model tuned) runs out of GPU memory at step 0 on a 24 GB GPU. Use GPUs with " +
-            "48 GB (for example g6e.4xlarge), unless you have checked that your fine-tune settings fit.",
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled, and it is not a supported " +
+            "configuration option: VAMS v2.8.0 replaced GR00T N1.5 fine-tuning with GR00T N1.7. Enable " +
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B instead, and set gr00tN1_5_3B.enabled to " +
+            "false or remove the block. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune your " +
+            "datasets again on N1.7 (see NVIDIA GR00T fine-tuning, Upgrading from GR00T N1.5).",
     },
 
     // ----- RapidPipeline EKS cluster version (config.ts: "RapidPipeline EKS cluster version") -----
@@ -2796,6 +2949,7 @@ const CORE_RULES: Rule[] = [
         id: "cross-region-bucket-isolated-lambdas-no-endpoint",
         severity: "warning",
         fieldPaths: [
+            "app.assetBuckets.runtimeRegistration.regions",
             "app.useGlobalVpc.useForAllLambdas",
             "app.useGlobalVpc.addCrossRegionS3Endpoints",
             "app.openSearch.useProvisioned.enabled",
@@ -2807,9 +2961,9 @@ const CORE_RULES: Rule[] = [
             !!g(c, "app.useGlobalVpc.enabled") &&
             searchLambdasInVpc(c) &&
             g(c, "app.useGlobalVpc.addCrossRegionS3Endpoints") === false &&
-            crossRegionExternalBuckets(c).length > 0,
+            (crossRegionExternalBuckets(c).length > 0 || runtimeBucketOtherRegions(c).length > 0),
         message:
-            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
+            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region, or app.assetBuckets.runtimeRegistration.regions lets a bucket be registered at run time in another Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
     },
     {
         id: "externalbucket-account-id-format",
