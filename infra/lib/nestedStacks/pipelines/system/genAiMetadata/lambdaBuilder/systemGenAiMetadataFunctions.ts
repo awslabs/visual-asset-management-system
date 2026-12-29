@@ -429,7 +429,7 @@ export function buildConstructPipelineFunction(
         },
     });
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     assetAuxiliaryBucket.grantReadWrite(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -471,7 +471,7 @@ export function buildGenerateMetadataFunction(
         },
     });
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     assetAuxiliaryBucket.grantReadWrite(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -523,7 +523,7 @@ export function buildGenerateEmbeddingFunction(
 
     // Reads the analysis step's .metadata.json from the run's output prefix and appends the
     // content-chunk count row to it, so the asset buckets are read-write like generateMetadata's.
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     assetAuxiliaryBucket.grantReadWrite(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -598,7 +598,7 @@ function grantImageFunction(
     config: Config.Config,
     kmsKey?: kms.IKey
 ): void {
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     assetAuxiliaryBucket.grantReadWrite(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);

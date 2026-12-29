@@ -110,7 +110,7 @@ describe("estimateSubnetAddresses: documented example profiles", () => {
             },
             useNvidiaGr00t: {
                 enabled: true,
-                modelsFinetune: { gr00tN1_5_3B: model() },
+                modelsFinetune: { gr00tN1_7_3B: model() },
             },
             useImageTo3d: {
                 enabled: true,
@@ -209,6 +209,36 @@ describe("estimateSubnetAddresses: single options and switches", () => {
         const c = config({}, {}, { useSplatToolbox: E });
         expect(estimateSubnetAddresses(c).private).toEqual({ low: 2 + 1, high: 6 });
         expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 3);
+    });
+
+    it("counts the FoundationFlow environment and its functions in the private subnets", () => {
+        const ff = (maxVCpus: number) => ({
+            useNvidiaFoundationFlow: { enabled: true, maxVCpus },
+        });
+        // 8 instances per zone, 1 EFS mount target, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).private.low).toBe(8 + 1 + 1);
+        expect(estimateSubnetAddresses(config({}, {}, ff(64))).private.low).toBe(16 + 1 + 1);
+        // AWS Batch, Amazon ECR API, Amazon ECR Docker and Amazon EFS endpoints in the isolated subnets
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).isolated.low).toBe(9 + 3 + 1);
+        // with useForAllLambdas: the shared pairing and 2 for the pipeline
+        const all = config({ useForAllLambdas: true }, {}, ff(32));
+        expect(estimateSubnetAddresses(all).private.low).toBe(8 + 1 + 1 + 1 + 2);
+    });
+
+    it("counts FoundationFlow's own file system next to the Cosmos one", () => {
+        const both = config(
+            {},
+            {},
+            {
+                useNvidiaFoundationFlow: { enabled: true, maxVCpus: 32 },
+                useNvidiaCosmos: {
+                    enabled: true,
+                    modelsReason: { reason2B: { enabled: true, maxVCpus: 192 } },
+                },
+            }
+        );
+        // FoundationFlow 8 + Cosmos Reason 4 instances, 2 EFS mount targets, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(both).private.low).toBe(8 + 4 + 2 + 1);
     });
 
     it("always gives the high-end as twice the low-end", () => {

@@ -17,7 +17,7 @@ and the container cannot run". But both evaluation pipelines resolve a blank che
 * `isaacLabTraining/lambda/openPipeline.py` documents a three-tier priority — `checkpointPath`, then
   an operator-supplied `policyS3Uri`, then **auto-discovery of the newest `.pt` in the asset** — and
   returns an empty string only when discovery finds nothing.
-* `gr00t/container/__main__.py::resolve_checkpoint_folder` lists the asset's `gr00tOutput_*` folders
+* `gr00t/containerN1.7/__main__.py::resolve_checkpoint_folder` lists the asset's `gr00tOutput_*` folders
   and returns the newest when `requested` is blank. Its own template says so: "Leave Checkpoint folder
   blank to evaluate the most recent gr00tOutput_* folder, which is what an evaluation run straight
   after a fine-tuning run wants."
@@ -49,17 +49,18 @@ _PIPELINES_DIR = os.path.join(_REPO_ROOT, "backendPipelines")
 
 
 def _template_files():
-    """Every vamsSchema template bundle, at any nesting depth.
+    """Every vamsSchema* template bundle, at any nesting depth.
 
     Walked rather than globbed: the Isaac Lab bundles sit under `vamsSchema/evaluation/templates/` and
     `vamsSchema/training/templates/`, one level deeper than every other pipeline, so a
     `vamsSchema/templates/*.json` glob silently matches none of them. The same class of miss (a glob
-    validating 0 of 29 templates) has already happened once in this tree.
+    validating 0 of 29 templates) has already happened once in this tree. A pipeline folder may name its
+    bundle `vamsSchema<suffix>` (gr00t/vamsSchemaN1.7), so any part starting with `vamsSchema` counts.
     """
     found = []
     for dirpath, _dirnames, filenames in os.walk(_PIPELINES_DIR):
         parts = dirpath.split(os.sep)
-        if "vamsSchema" not in parts or "templates" not in parts:
+        if not any(part.startswith("vamsSchema") for part in parts) or "templates" not in parts:
             continue
         for name in filenames:
             if name.endswith(".json"):
@@ -86,9 +87,9 @@ def _checkpoint_tags(schema):
 
 
 def _pipeline_root(template_path):
-    """The pipeline directory a template bundle belongs to (the parent of its `vamsSchema`)."""
+    """The pipeline directory a template bundle belongs to (the parent of its `vamsSchema*`)."""
     parts = template_path.split(os.sep)
-    return os.sep.join(parts[: parts.index("vamsSchema")])
+    return os.sep.join(parts[: next(i for i, part in enumerate(parts) if part.startswith("vamsSchema"))])
 
 
 # Markers that a pipeline resolves a blank checkpoint itself. Each is a real resolver in the tree:
@@ -194,7 +195,7 @@ class TestEvaluationCheckpointTagMatchesItsPipeline:
         instructions and the tag agree, in the direction that was actually wrong.
         """
         expectations = {
-            "gr00t-evaluate-default": "CHECKPOINT_FOLDER",
+            "gr00t-n1-7-evaluate-default": "CHECKPOINT_FOLDER",
             "isaaclab-evaluation-cartpole": "CHECKPOINT_PATH",
         }
         seen = {}
