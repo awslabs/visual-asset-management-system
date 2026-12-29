@@ -32,10 +32,13 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * functions), Download as Zip and, on the commercial partition only, the Deadline Cloud execution type
  * (each adds Lambdas to ApiBuilder2).
  * Commercial also runs the worst cell with a 20-character `app.baseStackName` (30 characters with the Region),
- * and the NVIDIA Cosmos cell: every Cosmos and Cosmos 3 model (they share one nested stack), image builds on
- * CodeBuild (larger than a local build), a customer managed key and the global VPC, at the longest base name a
- * us-east-1 deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
- * about 80% of the limit, with the Cosmos IAM suppressions written on IAM resources only (#2229).
+ * and the NVIDIA GPU cell: every Cosmos and Cosmos 3 model (they share one nested stack) and NVIDIA
+ * FoundationFlow (its own nested stack, with its licence acknowledgement), image builds on CodeBuild (larger
+ * than a local build), a customer managed key and the global VPC, at the longest base name a us-east-1
+ * deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
+ * 797,465 bytes (79.7% of the limit), with the Cosmos IAM suppressions written on IAM resources only
+ * (#2229). FoundationFlow's own nested template is 131,175 bytes; inside the Cosmos one it would add about
+ * 115,000 bytes and leave too little room under the limit for further Cosmos models.
  *
  * NOT GUARDED: `useGlobalVpc.useForAllLambdas`. That option puts a VpcConfig block and a security group
  * on EVERY function and makes ApiBuilder2 the largest template by far (651,446 bytes, 65.1% of the
@@ -47,7 +50,7 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * raising the metadata they stamp on each resource, before a deploy is refused. STANDARD_THRESHOLD_BYTES
  * (940,000) and LONG_NAME_THRESHOLD_BYTES (960,000) sit 6% and 4% below the limit. A template over it fails here, in the pull request that crossed it, with the table
  * printed below. The remedy is to build the new functions in a new nested stack (ApiBuilder3NestedStack and
- * ApiBuilder4NestedStack already exist, `infra/CLAUDE.md` "API Stack Ceilings"), not to raise the number. For the Cosmos cell,
+ * ApiBuilder4NestedStack already exist, `infra/CLAUDE.md` "API Stack Ceilings"), not to raise the number. For the NVIDIA GPU cell,
  * check first that no suppression is stamped on resources cdk-nag does not read, then split the stack.
  */
 jest.setTimeout(900_000);
@@ -59,8 +62,8 @@ const CFN_HARD_LIMIT_BYTES = 1_000_000;
  * Guarded cells at the reference stack name must stay under STANDARD_THRESHOLD_BYTES (6% below the
  * limit): measured at 635,450 bytes in the largest (commercial worst, ApiBuilder2), so about
  * 300,000 bytes of room. The long-base-name cell stays under LONG_NAME_THRESHOLD_BYTES (4% below):
- * measured at 673,768 bytes, about 286,000 bytes of room. The Cosmos cell, also at a long base name, has
- * the same bound and sits at about 80% of the limit.
+ * measured at 673,768 bytes, about 286,000 bytes of room. The NVIDIA GPU cell, also at a long base name,
+ * has the same bound; its Cosmos template sits at 79.7% of the limit.
  */
 const STANDARD_THRESHOLD_BYTES = 940_000;
 const LONG_NAME_THRESHOLD_BYTES = 960_000;
@@ -119,8 +122,9 @@ const LONGEST_BASE_NAME = "abcdefghijklmnopqrstuvwxyz0123";
 
 /**
  * Every NVIDIA Cosmos model (Predict, Transfer, Reason) and every Cosmos 3 model, which all build in the
- * one Cosmos nested stack, with image builds on CodeBuild, a customer managed key and the global VPC
- * (Cosmos requires it). The largest pipeline template (#2229).
+ * one Cosmos nested stack, and NVIDIA FoundationFlow in its own nested stack, with image builds on
+ * CodeBuild, a customer managed key and the global VPC (each requires it). The Cosmos template is the
+ * largest pipeline template (#2229).
  */
 const COSMOS_EVERY_MODEL = (c: any): void => {
     c.app.useKmsCmkEncryption.enabled = true;
@@ -141,6 +145,13 @@ const COSMOS_EVERY_MODEL = (c: any): void => {
             for (const model of Object.values(p[block]) as any[]) model.enabled = true;
         }
     }
+    Object.assign(c.app.pipelines.useNvidiaFoundationFlow, {
+        enabled: true,
+        acceptNvidiaNonCommercialLicense: true,
+        useCodeBuild: true,
+        huggingFaceToken: "",
+        huggingFaceTokenSecretArn: tokenSecretArn,
+    });
 };
 
 /** Deprecated and unguarded: customer managed key and every function in the VPC (the sandbox cell that first hit the limit). */
@@ -154,7 +165,7 @@ const ALL_LAMBDAS_IN_VPC = (c: any): void => {
 const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 
 const COSMOS_CELL: Cell = {
-    name: "commercial Cosmos every model (KMS, VPC), 30-character base name",
+    name: "commercial NVIDIA Cosmos and FoundationFlow every model (KMS, VPC), 30-character base name",
     template: "commercial",
     threshold: LONG_NAME_THRESHOLD_BYTES,
     baseName: LONGEST_BASE_NAME,
@@ -280,7 +291,7 @@ describe("template size guard: no template nears the CloudFormation body limit",
     });
 });
 
-describe("the Cosmos cell builds every model at the longest deployable base name", () => {
+describe("the NVIDIA GPU cell builds every model at the longest deployable base name", () => {
     // The same synth as the guarded cell above (in-memory cache), so these cost no extra synth.
     const s = (): SynthResult => synthCell(COSMOS_CELL);
 
@@ -301,6 +312,29 @@ describe("the Cosmos cell builds every model at the longest deployable base name
             result.templates[key].Resources as Record<string, any>
         ).filter((r: any) => r.Type === "AWS::StepFunctions::StateMachine");
         expect(machines).toHaveLength(11);
+    });
+
+    test("FoundationFlow is built in its own nested stack, with nothing of it in the Cosmos one", () => {
+        const result = s();
+        const resourcesOf = (construct: string) =>
+            Object.entries(
+                result.templates[nestedTemplateKeyFor(result, construct)].Resources as Record<
+                    string,
+                    any
+                >
+            );
+        const foundationFlow = resourcesOf("FoundationFlowBuilderNestedStack");
+        expect(
+            foundationFlow.filter(([, r]) => r.Type === "AWS::StepFunctions::StateMachine")
+        ).toHaveLength(1);
+        expect(
+            foundationFlow.filter(([, r]) => r.Type === "AWS::Batch::ComputeEnvironment")
+        ).toHaveLength(1);
+        expect(
+            resourcesOf("CosmosBuilderNestedStack")
+                .map(([id]) => id)
+                .filter((id) => /foundationflow/i.test(id))
+        ).toEqual([]);
     });
 });
 
