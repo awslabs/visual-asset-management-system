@@ -56,7 +56,7 @@ If it fails, report the error output focusing on:
 
 #### 3. Lint Check
 
-Always run lint from the **repo root** (the root `package.json` scripts target `web/src`, `infra/lib`, `infra/bin`, and `infra/test`):
+Always run lint from the **repo root** (the root `package.json` scripts target `web/src`, `infra/lib`, `infra/bin`, `infra/test`, and the release automation CDK app's `lib`, `bin` and `test` under `tools/VamsReleaseAutomation/cicd/pipeline/`):
 
 ```bash
 npm run lint 2>&1
@@ -157,6 +157,17 @@ aws bedrock get-foundation-model-availability --model-id <bedrockModels.embeddin
 ```
 
 Report `agreementAvailability.status`, `authorizationStatus`, and `entitlementAvailability`. An Anthropic analysis model whose use-case form has not been submitted reports it as not entitled; the first uploads would then fail with `BedrockAccessDenied` (attributes still written). Report PASS only when both models are available or the feature is disabled.
+
+#### 10. Release Automation Checks
+
+Run these when the change touches `tools/VamsReleaseAutomation/`, its documentation pages under `documentation/docusaurus-site/docs/deployment/release-automation/` and `productionizing/`, `.kiro/steering/RELEASE_AUTOMATION_WORKFLOW.md` or `.claude/commands/release-automation.md`. Both run offline, with no AWS calls.
+
+```bash
+cd tools/VamsReleaseAutomation && pip install -e '.[dev]' && make check 2>&1
+cd tools/VamsReleaseAutomation/cicd/pipeline && npm ci --ignore-scripts && npm run typecheck && npm test 2>&1
+```
+
+`make check` runs the engine, guard, script, IAM and CI tests, then the parse, ledger-template, identical-copy, doc-command, agent-policy, FILES.md, link and neutrality checks; report each step that prints `FAILED`. The pipeline `npm test` includes the cdk-nag "no unsuppressed finding" test.
 
 ### Report Format
 
