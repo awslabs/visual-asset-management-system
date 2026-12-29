@@ -47,6 +47,11 @@ const answerOutputs = (keys: string[]) => {
         }
     );
 };
+// A PNG header declaring a 4 x 4 picture: the camera pane checks the declared size before it decodes.
+const TINY_PNG = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 4,
+    0, 0, 0, 4,
+]);
 const bytesResponse = (bytes: ArrayBuffer | Uint8Array) => {
     const copy = bytes instanceof Uint8Array ? bytes.slice().buffer : bytes;
     return {
@@ -71,7 +76,7 @@ const makeClock = () => createPlayheadClock({ initialRange: { start: T, end: T +
 describe("camera pane", () => {
     it("lists every page of outputs, then shows the frame at or before the playhead", async () => {
         answerOutputs([...FRAMES, `${DIR}/thumbnail.png`]);
-        mockFetchPresigned.mockResolvedValue(bytesResponse(new Uint8Array([1, 2, 3])));
+        mockFetchPresigned.mockResolvedValue(bytesResponse(TINY_PNG));
         const clock = makeClock();
         const onExtent = jest.fn();
         render(
@@ -102,7 +107,7 @@ describe("camera pane", () => {
 
     it("says so when the playhead moves back before the first frame", async () => {
         answerOutputs(FRAMES);
-        mockFetchPresigned.mockResolvedValue(bytesResponse(new Uint8Array([1])));
+        mockFetchPresigned.mockResolvedValue(bytesResponse(TINY_PNG));
         const clock = makeClock();
         render(
             <CameraPane
@@ -165,7 +170,7 @@ describe("camera pane", () => {
             frameName(T + BigInt(i + 1) * SECOND, i + 1)
         );
         answerOutputs(many);
-        mockFetchPresigned.mockImplementation(async () => bytesResponse(new Uint8Array([1])));
+        mockFetchPresigned.mockImplementation(async () => bytesResponse(TINY_PNG));
         jest.useFakeTimers();
         try {
             const clock = createPlayheadClock({
@@ -200,7 +205,7 @@ describe("camera pane", () => {
 
     it("starts at most one frame load per interval while the playhead jumps", async () => {
         answerOutputs(FRAMES);
-        mockFetchPresigned.mockResolvedValue(bytesResponse(new Uint8Array([1])));
+        mockFetchPresigned.mockResolvedValue(bytesResponse(TINY_PNG));
         jest.useFakeTimers();
         try {
             const clock = makeClock();
@@ -308,6 +313,53 @@ describe("point cloud pane", () => {
                 .join("|");
             expect(after).not.toBe(before);
         });
+    });
+
+    const drawnPoints = () =>
+        context.fillRect.mock.calls
+            .slice(-4)
+            .map((c: number[]) => `${c[0].toFixed(2)},${c[1].toFixed(2)}`)
+            .join("|");
+
+    it("turns the cloud with buttons and with a pointer drag, and shows a height legend", async () => {
+        // jsdom has no PointerEvent: a mouse event carries the coordinates the pane reads.
+        (window as any).PointerEvent = (window as any).PointerEvent ?? MouseEvent;
+        answerOutputs([cloudName(T + 1n * SECOND, 1)]);
+        mockFetchPresigned.mockResolvedValue(bytesResponse(lasBytes()));
+        const clock = makeClock();
+        render(
+            <PointCloudPane
+                clock={clock}
+                databaseId="db"
+                assetId="a1"
+                jobId="c1"
+                onExtent={jest.fn()}
+            />
+        );
+        await screen.findByTestId("playback-cloud-empty");
+        act(() => clock.seek(T + 2n * SECOND));
+        const canvas = await screen.findByTestId("playback-cloud-canvas");
+        await waitFor(() => expect(context.fillRect).toHaveBeenCalled());
+        expect(screen.getByTestId("playback-cloud-legend").textContent).toMatch(/low.*high/);
+        expect(canvas.getAttribute("role")).toBe("group");
+
+        let before = drawnPoints();
+        fireEvent.click(screen.getByLabelText("Turn the cloud right"));
+        await waitFor(() => expect(drawnPoints()).not.toBe(before));
+
+        before = drawnPoints();
+        fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100, pointerId: 1 });
+        fireEvent.pointerMove(canvas, { clientX: 160, clientY: 100, pointerId: 1 });
+        fireEvent.pointerUp(canvas, { pointerId: 1 });
+        await waitFor(() => expect(drawnPoints()).not.toBe(before));
+
+        before = drawnPoints();
+        fireEvent.pointerMove(canvas, { clientX: 220, clientY: 100, pointerId: 1 }); // no drag in progress
+        expect(drawnPoints()).toBe(before);
+
+        fireEvent.click(screen.getByTestId("playback-cloud-reset"));
+        fireEvent.click(screen.getByLabelText("Zoom in"));
+        fireEvent.wheel(canvas, { deltaY: -100 });
     });
 
     it("refuses a hostile file with a sentence and draws nothing", async () => {

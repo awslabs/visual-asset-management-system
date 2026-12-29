@@ -5,6 +5,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import {
     formatEpochNs,
@@ -30,6 +32,9 @@ import { useJobFileIndex } from "./useJobFileIndex";
 export const CLOUD_CACHE_CLOUDS = 4;
 /** A cloud load starts at most twice a second while the playhead moves. */
 export const CLOUD_MIN_INTERVAL_MS = 500;
+/** How far a pointer drag of one pixel turns the cloud. */
+export const DRAG_RADIANS_PER_PIXEL = Math.PI / 360;
+const KEY_STEP = Math.PI / 18;
 export const CANVAS_WIDTH = 480;
 export const CANVAS_HEIGHT = 320;
 
@@ -116,8 +121,29 @@ export default function PointCloudPane({
         }
     }, [projected]);
 
+    const change = (delta: Parameters<typeof moveView>[1]) =>
+        setView((current) => moveView(current, delta));
+    // Pointer and touch: dragging turns and tilts the cloud, the wheel zooms.
+    const drag = useRef<{ x: number; y: number } | null>(null);
+    const onPointerDown = (event: React.PointerEvent) => {
+        drag.current = { x: event.clientX, y: event.clientY };
+        (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    };
+    const onPointerMove = (event: React.PointerEvent) => {
+        if (!drag.current) return;
+        const dx = event.clientX - drag.current.x;
+        const dy = event.clientY - drag.current.y;
+        drag.current = { x: event.clientX, y: event.clientY };
+        change({ yaw: dx * DRAG_RADIANS_PER_PIXEL, pitch: dy * DRAG_RADIANS_PER_PIXEL });
+    };
+    const onPointerEnd = () => {
+        drag.current = null;
+    };
+    const onWheel = (event: React.WheelEvent) =>
+        change({ zoomFactor: event.deltaY < 0 ? 1.1 : 0.9 });
+
     const onKeyDown = (event: React.KeyboardEvent) => {
-        const step = Math.PI / 18;
+        const step = KEY_STEP;
         const changes: Record<string, Parameters<typeof moveView>[1]> = {
             ArrowLeft: { yaw: -step },
             ArrowRight: { yaw: step },
@@ -176,7 +202,16 @@ export default function PointCloudPane({
                                     frame!.time
                                 )}. ${describeCloud(cloud, cloud.count)} ${CLOUD_KEYS_HELP}`}
                                 onKeyDown={onKeyDown}
-                                style={{ maxWidth: "100%", background: "#111" }}
+                                onPointerDown={onPointerDown}
+                                onPointerMove={onPointerMove}
+                                onPointerUp={onPointerEnd}
+                                onPointerCancel={onPointerEnd}
+                                onWheel={onWheel}
+                                style={{
+                                    maxWidth: "100%",
+                                    background: "#111",
+                                    touchAction: "none",
+                                }}
                                 data-testid="playback-cloud-canvas"
                             />
                             <Box color="text-body-secondary" fontSize="body-s">
@@ -185,9 +220,71 @@ export default function PointCloudPane({
                                     cloud.count
                                 )}`}
                             </Box>
+                            <SpaceBetween size="xs" direction="horizontal">
+                                <Button
+                                    iconName="angle-left"
+                                    ariaLabel="Turn the cloud left"
+                                    onClick={() => change({ yaw: -KEY_STEP })}
+                                    data-testid="playback-cloud-left"
+                                />
+                                <Button
+                                    iconName="angle-right"
+                                    ariaLabel="Turn the cloud right"
+                                    onClick={() => change({ yaw: KEY_STEP })}
+                                    data-testid="playback-cloud-right"
+                                />
+                                <Button
+                                    iconName="angle-up"
+                                    ariaLabel="Tilt the cloud up"
+                                    onClick={() => change({ pitch: KEY_STEP })}
+                                    data-testid="playback-cloud-up"
+                                />
+                                <Button
+                                    iconName="angle-down"
+                                    ariaLabel="Tilt the cloud down"
+                                    onClick={() => change({ pitch: -KEY_STEP })}
+                                    data-testid="playback-cloud-down"
+                                />
+                                <Button
+                                    iconName="zoom-in"
+                                    ariaLabel="Zoom in"
+                                    onClick={() => change({ zoomFactor: 1.25 })}
+                                    data-testid="playback-cloud-zoom-in"
+                                />
+                                <Button
+                                    iconName="zoom-out"
+                                    ariaLabel="Zoom out"
+                                    onClick={() => change({ zoomFactor: 0.8 })}
+                                    data-testid="playback-cloud-zoom-out"
+                                />
+                                <Button
+                                    onClick={() => setView(DEFAULT_CLOUD_VIEW)}
+                                    data-testid="playback-cloud-reset"
+                                >
+                                    Reset view
+                                </Button>
+                            </SpaceBetween>
                             <Box color="text-body-secondary" fontSize="body-s">
-                                {CLOUD_KEYS_HELP}
+                                {CLOUD_KEYS_HELP} Drag on the picture to turn it and use the wheel
+                                to zoom.
                             </Box>
+                            <div
+                                data-testid="playback-cloud-legend"
+                                style={{ display: "flex", alignItems: "center", gap: 8 }}
+                            >
+                                <Box fontSize="body-s">Height: low</Box>
+                                <div
+                                    aria-hidden="true"
+                                    style={{
+                                        width: 120,
+                                        height: 10,
+                                        background: `linear-gradient(to right, ${heightColour(
+                                            0
+                                        )}, ${heightColour(0.5)}, ${heightColour(1)})`,
+                                    }}
+                                />
+                                <Box fontSize="body-s">high</Box>
+                            </div>
                         </>
                     )}
                 </>

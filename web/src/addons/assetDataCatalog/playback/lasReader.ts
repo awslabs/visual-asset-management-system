@@ -18,13 +18,16 @@ export const MAX_LAS_BYTES = 64 * 1024 * 1024;
 export const MAX_DRAWN_POINTS = 150_000;
 
 export interface LasPoints {
-    /** x, y, z of each kept point, in the file's coordinates. */
+    /** x, y, z of each kept point, relative to `origin` (file coordinates are `origin` plus these). */
     xyz: Float32Array;
     count: number;
     /** Points in the file. */
     total: number;
+    /** The bounds of the kept points, in the file's coordinates. */
     min: [number, number, number];
     max: [number, number, number];
+    /** The middle of the bounds, in the file's coordinates; absent means 0, 0, 0. */
+    origin?: [number, number, number];
 }
 
 /** The largest finite float32: the cloud is stored in a Float32Array. */
@@ -79,38 +82,47 @@ export function readLas(buffer: ArrayBuffer, maxPoints: number = MAX_DRAWN_POINT
 
     const limit = Math.max(1, Math.floor(maxPoints));
     const stride = Math.max(1, Math.ceil(total / limit));
-    const kept = Math.ceil(total / stride);
-    const xyz = new Float32Array(kept * 3);
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    let count = 0;
-    for (let index = 0; index < total; index += stride) {
+    // A coordinate a float32 cannot hold (above its range, or not finite) is not drawn.
+    const coordinates = (index: number): [number, number, number] | null => {
         const at = dataOffset + index * recordLength;
         const x = view.getInt32(at, true) * scale[0] + offset[0];
         const y = view.getInt32(at + 4, true) * scale[1] + offset[1];
         const z = view.getInt32(at + 8, true) * scale[2] + offset[2];
-        // A value above the float32 range would be stored as Infinity while min and max stay finite.
-        if (
-            !(
-                Math.abs(x) <= FLOAT32_MAX &&
-                Math.abs(y) <= FLOAT32_MAX &&
-                Math.abs(z) <= FLOAT32_MAX
-            )
-        )
-            continue;
-        const o = count * 3;
-        xyz[o] = x;
-        xyz[o + 1] = y;
-        xyz[o + 2] = z;
-        if (x < min[0]) min[0] = x;
-        if (y < min[1]) min[1] = y;
-        if (z < min[2]) min[2] = z;
-        if (x > max[0]) max[0] = x;
-        if (y > max[1]) max[1] = y;
-        if (z > max[2]) max[2] = z;
+        return Math.abs(x) <= FLOAT32_MAX &&
+            Math.abs(y) <= FLOAT32_MAX &&
+            Math.abs(z) <= FLOAT32_MAX
+            ? [x, y, z]
+            : null;
+    };
+    let count = 0;
+    for (let index = 0; index < total; index += stride) {
+        const point = coordinates(index);
+        if (!point) continue;
+        for (let axis = 0; axis < 3; axis++) {
+            if (point[axis] < min[axis]) min[axis] = point[axis];
+            if (point[axis] > max[axis]) max[axis] = point[axis];
+        }
         count += 1;
     }
-    return { xyz: xyz.subarray(0, count * 3), count, total, min, max };
+    // The points are stored relative to the middle of the cloud: a georeferenced cloud (millions of metres
+    // from the origin) would otherwise lose its fine detail in the float32 (about half a metre at 5e6 m).
+    const origin: [number, number, number] =
+        count > 0
+            ? [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+            : [0, 0, 0];
+    const xyz = new Float32Array(Math.max(count, 1) * 3);
+    let written = 0;
+    for (let index = 0; index < total && written < count; index += stride) {
+        const point = coordinates(index);
+        if (!point) continue;
+        xyz[written * 3] = point[0] - origin[0];
+        xyz[written * 3 + 1] = point[1] - origin[1];
+        xyz[written * 3 + 2] = point[2] - origin[2];
+        written += 1;
+    }
+    return { xyz: xyz.subarray(0, count * 3), count, total, min, max, origin };
 }
 
 /** The reasons above in words for the pane. */

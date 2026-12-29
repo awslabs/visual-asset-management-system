@@ -7,6 +7,7 @@ import React from "react";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Select from "@cloudscape-design/components/select";
+import Slider from "@cloudscape-design/components/slider";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import {
     formatEpochNs,
@@ -83,23 +84,23 @@ export default function PlaybackControls({
                 </Box>
             </SpaceBetween>
             {range && state ? (
-                <input
-                    type="range"
-                    min={0}
-                    max={SCRUB_STEPS}
-                    step={1}
-                    value={scrubPosition(state.time, range.start, range.end)}
-                    onChange={(event) =>
-                        clock.seek(
-                            scrubTime(Number(event.target.value), range.start, range.end),
-                            SCRUB_SOURCE
-                        )
-                    }
-                    aria-label="Playhead position"
-                    aria-valuetext={formatEpochNs(state.time)}
-                    style={{ width: "100%" }}
-                    data-testid="playback-scrub"
-                />
+                <div data-testid="playback-scrub">
+                    <Slider
+                        min={0}
+                        max={SCRUB_STEPS}
+                        step={1}
+                        value={scrubPosition(state.time, range.start, range.end)}
+                        onChange={({ detail }) =>
+                            clock.seek(
+                                scrubTime(detail.value, range.start, range.end),
+                                SCRUB_SOURCE
+                            )
+                        }
+                        ariaLabel="Playhead position"
+                        valueFormatter={() => formatEpochNs(state.time)}
+                        hideFillLine
+                    />
+                </div>
             ) : (
                 <Box color="text-body-secondary" data-testid="playback-no-range">
                     {NO_RANGE_TEXT}

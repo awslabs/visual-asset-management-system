@@ -65,9 +65,41 @@ export async function fetchJobFile(
     const declared = Number(response.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > limit)
         throw new Error("The file is too large to preview.");
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength > limit) throw new Error("The file is too large to preview.");
-    return buffer;
+    return readBounded(response, limit);
+}
+
+/**
+ * The body as bytes, counted as it arrives: a body with no declared length (chunked, or behind a proxy) is
+ * cancelled the moment it passes `limit`, so it is never held whole. A response without a stream is read in
+ * one piece and checked after.
+ */
+export async function readBounded(response: Response, limit: number): Promise<ArrayBuffer> {
+    const tooLarge = () => new Error("The file is too large to preview.");
+    const reader = response.body?.getReader?.();
+    if (!reader) {
+        const whole = await response.arrayBuffer();
+        if (whole.byteLength > limit) throw tooLarge();
+        return whole;
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+            await reader.cancel().catch(() => undefined);
+            throw tooLarge();
+        }
+        chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const chunk of chunks) {
+        out.set(chunk, at);
+        at += chunk.byteLength;
+    }
+    return out.buffer;
 }
 
 /** A small JSON file of a job, or null when it cannot be read or parsed (an optional file). */

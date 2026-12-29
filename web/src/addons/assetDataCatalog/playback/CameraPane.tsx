@@ -11,6 +11,7 @@ import {
     type PlayheadClock,
     type PlayheadRange,
 } from "../../../visualizerPlugin/core/playheadClock";
+import { frameWithinPixelLimit } from "./imageSize";
 import { fetchJobFile } from "./jobOutputs";
 import { extentOf } from "./playbackIndex";
 import { IndexNotes, IndexStatus, TopicSelect } from "./PaneParts";
@@ -24,6 +25,8 @@ export const CAMERA_MIN_INTERVAL_MS = 250;
 /** The largest image the pane reads. */
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 
+export const FRAME_TOO_LARGE_TEXT =
+    "This frame is too large, or is not a readable image, to preview here.";
 export const NO_FRAME_TEXT = "No camera frame at or before this time.";
 export const NO_CAMERA_FRAMES_TEXT = "This job wrote no camera frames.";
 
@@ -70,6 +73,8 @@ export default function CameraPane({
                 MAX_FRAME_BYTES,
                 signal
             );
+            if (!frameWithinPixelLimit(new Uint8Array(bytes)))
+                throw new Error(FRAME_TOO_LARGE_TEXT);
             return URL.createObjectURL(new Blob([bytes], { type: mimeOf(path) }));
         },
         release: (url) => URL.revokeObjectURL(url),

@@ -29,7 +29,11 @@ export function IndexStatus({
 }): JSX.Element | null {
     if (!jobId) return <Box color="text-body-secondary">{NO_JOB_TEXT}</Box>;
     if (state.phase === "loading" || state.phase === "idle")
-        return <StatusIndicator type="loading">Listing the job&apos;s files</StatusIndicator>;
+        return (
+            <LiveRegion>
+                <StatusIndicator type="loading">Listing the job&apos;s files</StatusIndicator>
+            </LiveRegion>
+        );
     if (state.phase === "failed")
         return (
             <StatusIndicator type="error">

@@ -135,7 +135,9 @@ describe("playback host", () => {
         renderHost(clock);
         expect(screen.getByTestId("playback-no-range")).toBeTruthy();
         expect(screen.getByTestId("playback-play").closest("button")?.disabled).toBe(true);
-        const scrub = await screen.findByTestId("playback-scrub");
+        const scrubBox = await screen.findByTestId("playback-scrub");
+        const scrub = scrubBox.querySelector("input[type=range]") as HTMLInputElement;
+        expect(scrub).toBeTruthy();
         expect(clock.getState().range).toEqual({ start: T + 1n * SECOND, end: T + 5n * SECOND });
         act(() => {
             fireEvent.change(scrub, { target: { value: String(SCRUB_STEPS / 2) } });

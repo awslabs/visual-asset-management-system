@@ -53,7 +53,9 @@ export function projectCloud(
     const out = new Float32Array(cloud.count * 3);
     if (cloud.count === 0 || width <= 0 || height <= 0)
         return { data: out.subarray(0, 0), count: 0 };
-    const centre = [0, 1, 2].map((i) => (cloud.min[i] + cloud.max[i]) / 2);
+    // `xyz` is relative to `origin`, so the middle of the cloud in those coordinates is the bounds' middle less it.
+    const origin = cloud.origin ?? [0, 0, 0];
+    const centre = [0, 1, 2].map((i) => (cloud.min[i] + cloud.max[i]) / 2 - origin[i]);
     const extent = Math.max(
         cloud.max[0] - cloud.min[0],
         cloud.max[1] - cloud.min[1],
@@ -79,7 +81,8 @@ export function projectCloud(
         if (!(screenX >= 0 && screenX < width && screenY >= 0 && screenY < height)) continue;
         out[kept * 3] = screenX;
         out[kept * 3 + 1] = screenY;
-        out[kept * 3 + 2] = zRange > 0 ? (cloud.xyz[i * 3 + 2] - cloud.min[2]) / zRange : 0.5;
+        out[kept * 3 + 2] =
+            zRange > 0 ? (cloud.xyz[i * 3 + 2] - (cloud.min[2] - origin[2])) / zRange : 0.5;
         kept += 1;
     }
     return { data: out.subarray(0, kept * 3), count: kept };

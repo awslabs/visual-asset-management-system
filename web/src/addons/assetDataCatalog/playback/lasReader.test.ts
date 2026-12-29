@@ -29,7 +29,9 @@ describe("LAS reader on files the point cloud job wrote", () => {
         expect(cloud.total).toBe(4);
         expect(cloud.count).toBe(4);
         LAS_POINTS.forEach((point, i) => {
-            point.forEach((value, axis) => expect(cloud.xyz[i * 3 + axis]).toBeCloseTo(value, 3));
+            point.forEach((value, axis) =>
+                expect(cloud.xyz[i * 3 + axis] + cloud.origin![axis]).toBeCloseTo(value, 3)
+            );
         });
         expect(cloud.min[0]).toBeCloseTo(-7.5, 3);
         expect(cloud.max[2]).toBeCloseTo(4, 3);
@@ -39,8 +41,8 @@ describe("LAS reader on files the point cloud job wrote", () => {
         const cloud = readLas(bytes(LAS_PLAIN_BASE64), 2);
         expect(cloud.count).toBe(2);
         expect(cloud.total).toBe(4);
-        expect(cloud.xyz[0]).toBeCloseTo(1.5, 3);
-        expect(cloud.xyz[3]).toBeCloseTo(0, 3);
+        expect(cloud.xyz[0] + cloud.origin![0]).toBeCloseTo(1.5, 3);
+        expect(cloud.xyz[3] + cloud.origin![0]).toBeCloseTo(0, 3);
     });
 });
 
@@ -96,5 +98,25 @@ describe("LAS reader on hostile input", () => {
         new DataView(huge.buffer).setFloat64(131, Number.MAX_VALUE, true);
         const cloud = readLas(huge.buffer);
         expect(cloud.count).toBeLessThan(cloud.total);
+    });
+});
+
+describe("LAS reader precision on georeferenced clouds", () => {
+    const good = () => new Uint8Array(bytes(LAS_PLAIN_BASE64));
+    it("keeps fine detail far from the origin by storing points relative to the cloud's middle", () => {
+        const far = good();
+        const view = new DataView(far.buffer);
+        view.setFloat64(155, 5_000_000, true); // x offset, as in a UTM zone
+        view.setFloat64(163, 5_000_000, true);
+        const cloud = readLas(far.buffer);
+        expect(cloud.origin![0]).toBeGreaterThan(4_999_000);
+        // Absolute float32 positions near 5e6 m are about half a metre apart; relative ones keep their detail.
+        const spread = Math.max(...Array.from(cloud.xyz).map(Math.abs));
+        expect(spread).toBeLessThan(100);
+        cloud.xyz.forEach((value, i) => {
+            const axis = i % 3;
+            expect(value + cloud.origin![axis]).toBeGreaterThanOrEqual(cloud.min[axis] - 1e-3);
+            expect(value + cloud.origin![axis]).toBeLessThanOrEqual(cloud.max[axis] + 1e-3);
+        });
     });
 });
