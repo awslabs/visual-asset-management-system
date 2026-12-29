@@ -147,6 +147,9 @@
                         "maxLength": 512
                     }
                 },
+                "derive": {
+                    "enum": ["tfTransforms"]
+                },
                 "csv": {
                     "type": "object",
                     "additionalProperties": false,
@@ -268,6 +271,22 @@
                     "then": {
                         "not": {
                             "required": ["definitionsSha256"]
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "required": ["derive"]
+                    },
+                    "then": {
+                        "required": ["topics"],
+                        "properties": {
+                            "format": {
+                                "enum": ["mcap", "bag", "db3"]
+                            },
+                            "topics": {
+                                "maxItems": 1
+                            }
                         }
                     }
                 }
