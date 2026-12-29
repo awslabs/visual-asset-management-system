@@ -55,7 +55,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Deprecations
 
--   **Pipelines** The NVIDIA Cosmos Predict 2.5, Cosmos Transfer 2.5 and Cosmos Reason 2 pipelines (`app.pipelines.useNvidiaCosmos.modelsPredict`, `modelsTransfer`, `modelsReason`) are deprecated, and their removal is planned for v2.9.0: NVIDIA moved their upstream code to limited maintenance and points users to Cosmos 3. They still deploy and run; `cdk synth`, `getConfig()` and the Configuration Builder warn once for each enabled key and name its Cosmos 3 replacement ([#3169](https://github.com/awslabs/visual-asset-management-system/issues/3169))
+-   **Pipelines** The NVIDIA Cosmos Predict 2.5, Cosmos Transfer 2.5 and Cosmos Reason 2 pipelines (`app.pipelines.useNvidiaCosmos.modelsPredict`, `modelsTransfer`, `modelsReason`) are deprecated, and their removal is planned for v2.9.0: NVIDIA moved their upstream code to limited maintenance and points users to Cosmos 3. With `useNvidiaCosmos.enabled` set to `true` they still deploy and run, and `cdk synth` and the Configuration Builder warn once for each enabled key and name its Cosmos 3 replacement; with it off none of them deploys ([#3169](https://github.com/awslabs/visual-asset-management-system/issues/3169))
     -   Note: the documentation's "Migrating from Cosmos 2.x to Cosmos 3" page maps each model to its replacement and lists the workflow, trigger and prompt changes.
 
 ### Bug Fixes

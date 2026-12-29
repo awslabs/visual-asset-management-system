@@ -2318,7 +2318,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Omnimodal world-model generation (Nano 16B, Super 64B). Requires VPC + GPU + internet.",
+        help: "Omnimodal world-model generation and reasoning (Edge 4B on one GPU, Nano 16B, Super 64B). Requires VPC + GPU + internet.",
     },
     {
         path: `${COSMOS3}.huggingFaceToken`,

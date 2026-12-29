@@ -91,7 +91,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Deprecated:**
 
--   **NVIDIA Cosmos Predict 2.5, Transfer 2.5 and Reason 2** — Deprecated in v2.8.0, removal planned for v2.9.0; they still deploy and run, and each enabled key prints a warning naming its Cosmos 3 replacement (issue #3169)
+-   **NVIDIA Cosmos Predict 2.5, Transfer 2.5 and Reason 2** — Deprecated in v2.8.0, removal planned for v2.9.0; with `useNvidiaCosmos.enabled` set to `true` they still deploy and run, and each enabled key prints a warning naming its Cosmos 3 replacement; with it off none of them deploys (issue #3169)
 
 **Key fixes:**
 

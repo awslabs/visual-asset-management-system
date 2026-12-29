@@ -5,12 +5,12 @@ title: Migrating from NVIDIA Cosmos 2.x to Cosmos 3
 
 # Migrating from NVIDIA Cosmos 2.x to Cosmos 3
 
-The NVIDIA Cosmos Predict 2.5, Cosmos Transfer 2.5 and Cosmos Reason 2 pipelines are deprecated in VAMS v2.8.0, and their removal is planned for v2.9.0. NVIDIA has moved the upstream Cosmos-Predict2.5, Cosmos-Transfer2.5 and Cosmos-Reason2 code to limited maintenance and points users to Cosmos 3. In v2.8.0 the deprecated pipelines still deploy and run as before; `cdk synth` and `cdk deploy` print one warning per enabled key, and the [Configuration Builder](../deployment/config-builder.mdx) shows the same warning.
+The NVIDIA Cosmos Predict 2.5, Cosmos Transfer 2.5 and Cosmos Reason 2 pipelines are deprecated in VAMS v2.8.0, and their removal is planned for v2.9.0. NVIDIA has moved the upstream Cosmos-Predict2.5, Cosmos-Transfer2.5 and Cosmos-Reason2 code to limited maintenance and points users to Cosmos 3. In v2.8.0, with `app.pipelines.useNvidiaCosmos.enabled` set to `true`, the deprecated pipelines still deploy and run as before; `cdk synth` and `cdk deploy` print one warning per enabled key, and the [Configuration Builder](../deployment/config-builder.mdx) shows the same warning.
 
 This page maps each deprecated pipeline to its [NVIDIA Cosmos 3](nvidia-cosmos-3.md) replacement and lists what a user or an operator changes.
 
 :::info[Who needs this]
-Deployments that enable any key under `app.pipelines.useNvidiaCosmos.modelsPredict`, `modelsTransfer` or `modelsReason`, and anyone whose workflows, upload triggers, scripts or role constraints name the pipeline or built-in workflow ids `nvidia-cosmos-predict2-*`, `nvidia-cosmos-transfer2-edge-2b` or `nvidia-cosmos-reason2-*` (each built-in workflow has its pipeline's id). A deployment that leaves `useNvidiaCosmos` off has nothing to change.
+Deployments that enable any key under `app.pipelines.useNvidiaCosmos.modelsPredict`, `modelsTransfer` or `modelsReason`, and anyone whose workflows, upload triggers, scripts or role constraints name the pipeline or built-in workflow ids `nvidia-cosmos-predict2-*`, `nvidia-cosmos-transfer2-edge-2b` or `nvidia-cosmos-reason2-*` (each built-in workflow has its pipeline's id). With `useNvidiaCosmos` off, v2.8.0 deploys none of these pipelines: the update removes a Transfer or Reason pipeline that an earlier release deployed from its model flag alone, and VAMS archives the pipelines and workflows it registered for them. Workflows, upload triggers and role constraints built on those pipelines keep naming them and stop working, so re-point them to the Cosmos 3 replacements in the [pipeline map](#pipeline-map), or set `useNvidiaCosmos.enabled` to `true` before the deploy.
 :::
 
 ## Pipeline map
