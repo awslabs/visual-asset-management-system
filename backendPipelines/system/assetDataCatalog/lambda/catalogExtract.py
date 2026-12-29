@@ -53,6 +53,7 @@ from botocore.exceptions import ClientError
 
 import catalogLayout
 import catalogTopicStats
+import catalogTransforms
 import dataCatalogKeys
 from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED,
                               REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
@@ -927,6 +928,8 @@ class _ContainerStats:
     # Per-topic health trackers (catalogTopicStats); None when the deployment switched the statistics off.
     trackers: Optional[Dict[str, catalogTopicStats.TopicTracker]] = field(
         default_factory=lambda: {} if catalogTopicStats.enabled() else None)
+    # Messages of a transform topic whose transforms were cut at catalogTransforms.TRANSFORMS_PER_MESSAGE_LIMIT.
+    transforms_truncated: Dict[str, int] = field(default_factory=dict)
 
     def observe(self, topic: str, log_time: int):
         if self.trackers is not None:
@@ -1586,6 +1589,9 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
             else:
                 reader = {"mcap": _read_mcap, "bag": _read_bag}[kind](path, size, tables, deadline, stats)
             for table, row, weight in reader:
+                if catalogTransforms.is_derived(table):
+                    _add_transform_rows(writers[table["name"]], table, row, base, stats, deadline)
+                    continue
                 writers[table["name"]].add(dict(row, **base), weight=weight)
             record_count = stats.messages
         else:
@@ -1680,6 +1686,23 @@ def _reuse(s3: Any, bucket: str, item: Dict[str, Any], run: Dict[str, Any], stam
     # Nothing is uploaded until every table's source parts were read, so a fallback writes over nothing.
     return [{"table": name, "rows": rows, "parts": _upload(s3, bucket, run, name, parts, stamp)}
             for name, rows, parts in finished]
+
+
+def _add_transform_rows(writer: "PartWriter", table: Dict[str, Any], row: Dict[str, Any], base: Dict[str, Any],
+                        stats: _ContainerStats, deadline: _Deadline) -> None:
+    """The rows of a derived transforms table for one message (``catalogTransforms``): one per transform, each
+    charged to the item's decoded-bytes budget; a message with more transforms than the bound counts as cut."""
+    topic = table["topics"][0]
+    rows, truncated = catalogTransforms.transform_rows(row, topic)
+    if truncated:
+        stats.transforms_truncated[topic] = stats.transforms_truncated.get(topic, 0) + 1
+        tracker = stats.trackers.get(topic) if stats.trackers is not None else None
+        if tracker is not None:
+            tracker.transforms_cut += 1
+    for derived in rows:
+        deadline.charge(catalogTransforms.ROW_WEIGHT_BYTES)
+        derived.update(base)
+        writer.add(derived, weight=catalogTransforms.ROW_WEIGHT_BYTES)
 
 
 def _list_parts(s3: Any, bucket: str, prefix: str) -> List[str]:
