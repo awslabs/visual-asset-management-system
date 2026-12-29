@@ -39,7 +39,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # Dockerfile -> (Ubuntu codename of its base, the dated snapshots the step reads, in sources order, and the pins:
 # source package, the shell variable its installed binary packages are selected into, the version each is
 # upgraded to). apt takes a version from the first entry that lists it.
-# The Ubuntu 24.04 images (Isaac Lab, GR00T, and the Cosmos images on their CUDA base) take the same two updates.
+# The Ubuntu 24.04 images (Isaac Lab, GR00T, the Cosmos images on their CUDA base and FoundationFlow's
+# runtime stage) take the same two updates.
 NOBLE_GLIBC_AND_SHADOW = (
     "noble",
     ("20261224T000000Z", "20261218T000000Z"),
@@ -52,6 +53,8 @@ PINNED = {
     "backendPipelines/genAi/nvidia/cosmos/predict/containerv2.5/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/reason/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/transfer/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    # The FoundationFlow image's runtime stage (its CUDA base image); the builder stage is discarded.
+    "backendPipelines/genAi/nvidia/foundationflow/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
 }
 
 SOURCES_FILE = "/tmp/vams-glibc-snapshot.list"

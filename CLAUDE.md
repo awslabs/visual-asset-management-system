@@ -10,7 +10,7 @@ VAMS is an AWS-native Visual Asset Management System for managing, visualizing, 
 -   **Python Lambda backend** (`backend/`) — Casbin ABAC/RBAC auth, DynamoDB, S3
 -   **CDK TypeScript infrastructure** (`infra/`) — the core nested stacks listed in `infra/lib/core-stack.ts` plus one per enabled pipeline and add-on, multi-partition support
 -   **Python CLI tool** (`tools/VamsCLI/`) — Click framework, profile-based config
--   **Processing pipelines** (`backendPipelines/`) — 3D conversion, coordinate transform, TIF to Cloud Optimized GeoTIFF (COG) conversion, SYSTEM GenAI metadata generation (Amazon Bedrock analysis, attributes, and vector-search embeddings for every uploaded file: dedicated extraction for the types it recognizes, a generic probe for the rest) and its asset summary (one description of a whole asset or folder from its files' descriptions), video SOP/BOM extraction, GenAI CAD STEP agent (Strands), Gaussian splatting, point cloud, SYSTEM 3D preview thumbnails, media previews (images, TGA/TIFF, video; `useMediaPreviews`), NVIDIA Cosmos Predict, NVIDIA Cosmos Reason, NVIDIA Cosmos Transfer, NVIDIA Cosmos 3 (omni), NVIDIA GR00T N1.7 fine-tuning, NVIDIA Isaac Lab training, image to 3D, the zipArchive system pipeline (Download as Zip), and more
+-   **Processing pipelines** (`backendPipelines/`) — 3D conversion, coordinate transform, TIF to Cloud Optimized GeoTIFF (COG) conversion, SYSTEM GenAI metadata generation (Amazon Bedrock analysis, attributes, and vector-search embeddings for every uploaded file: dedicated extraction for the types it recognizes, a generic probe for the rest) and its asset summary (one description of a whole asset or folder from its files' descriptions), video SOP/BOM extraction, GenAI CAD STEP agent (Strands), Gaussian splatting, point cloud, SYSTEM 3D preview thumbnails, media previews (images, TGA/TIFF, video; `useMediaPreviews`), NVIDIA Cosmos Predict, NVIDIA Cosmos Reason, NVIDIA Cosmos Transfer, NVIDIA Cosmos 3 (omni), NVIDIA FoundationFlow scene flow, NVIDIA GR00T N1.7 fine-tuning, NVIDIA Isaac Lab training, image to 3D, the zipArchive system pipeline (Download as Zip), and more
 -   **Add-ons** (`infra/lib/nestedStacks/addon/`, `backend/backend/handlers/addon/`) — optional, feature-gated integrations deployed from their own nested stacks: Garnet Framework, Physna Sync, EDH Workstations, Miris Spatial Streaming (see `documentation/docusaurus-site/docs/developer/addons-overview.md`)
 
 ### **Version Info**
@@ -69,6 +69,7 @@ root/
 │   │   │   │   ├── predict/   # NVIDIA Cosmos Predict (Text2World, Video2World)
 │   │   │   │   ├── reason/    # NVIDIA Cosmos Reason (video captioning)
 │   │   │   │   └── transfer/  # NVIDIA Cosmos Transfer (control-signal video restyle)
+│   │   │   ├── foundationflow/ # NVIDIA FoundationFlow scene flow (its own nested stack, useNvidiaFoundationFlow)
 │   │   │   └── gr00t/         # NVIDIA GR00T N1.7 fine-tuning: containerN1.7/ + vamsSchemaN1.7/
 │   │   ├── cadStepAgent/      # GenAI CAD STEP agent (Strands; AgentCore Runtime or Batch Fargate); evaluation/ = its quality harness
 │   │   ├── imageTo3d/         # Image to 3D (Stable3DGen default, SAM 3D, TRELLIS.2, TripoSR, Step1X-3D, Hunyuan3D-2, Blender agent)
