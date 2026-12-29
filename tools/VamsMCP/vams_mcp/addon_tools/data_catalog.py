@@ -68,9 +68,11 @@ def register(
     def get_asset_data_catalog_status(database_id: str, asset_id: str) -> Dict[str, Any]:
         """Use to see whether an asset's data catalog is built and current. Returns `catalogStatus`
         (notEnabled, building, ready, deregistered, failed), `failureReason`, the last build's
-        `lastCatalogCompletedAt` and the asset's `tables`. When the catalog is ready but only `file_index` exists
-        and data files sit directly at the asset root, `noTableReason` is `dataFilesAtAssetRoot` (with
-        `rootDataFileCount`): a root file never forms a table, so the files must move to a sub-folder. Read it before querying the asset and after
+        `lastCatalogCompletedAt` and the asset's `tables`. When the catalog is ready but only `file_index` exists,
+        `noTableReason` says why: `dataFilesAtAssetRoot` (with `rootDataFileCount`; a root file never forms a
+        table, so move the files to a folder under the asset), `dataFilesSkipped` (with `folderDataFileCount`; the
+        last run skipped them, and its catalog report says why) or `noLiveFiles` (no live file outside catalog/,
+        for example every file archived). Read it before querying the asset and after
         reprocess_asset_data_catalog to see whether the rebuild finished."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_asset_data_catalog_status(database_id, asset_id)
