@@ -9,6 +9,7 @@ import { Link, StatusIndicator } from "@cloudscape-design/components";
 import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
+import { PathValue } from "../../../features/buckets/components/BucketTable";
 
 /**
  * Creates a DatabaseListDefinition with optional callbacks and map thumbnail support.
@@ -232,6 +233,16 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             header: "Base Bucket Prefix",
             cellWrapper: BreakAnywhere,
             sortingField: "baseAssetsPrefix",
+        }),
+        // The folder layout of the database's bucket registration, as the API answers it (`bucketLayout`;
+        // null when the database has no bucket), shown as Bucket Management shows a layout: monospace,
+        // breaking after a `/` only.
+        new ColumnDefinition({
+            id: "bucketLayout",
+            header: "Bucket Layout",
+            cellWrapper: (props: any) =>
+                props.item?.bucketLayout ? <PathValue value={props.item.bucketLayout} /> : null,
+            sortingField: "bucketLayout",
         })
     );
 
@@ -246,6 +257,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         ...(capabilityRegistry.length > 0 ? ["allowedAssetCapabilities"] : []),
         "bucketName",
         "baseAssetsPrefix",
+        "bucketLayout",
     ];
 
     return new ListDefinition({
@@ -262,13 +274,14 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         deleteRoute: "database/{databaseId}",
         columnDefinitions,
         wrapLines: true,
-        // Eight columns do not fit a 1280 px page beside the navigation. The prefix is set once at
-        // create time and the bucket name already says where files live, so it starts hidden.
-        // The Allowed Capabilities column is offered with the registry but starts hidden too: with it
-        // the list is an eighth default column and no longer fits at 1280 px. It stays selectable in
-        // the table preferences.
+        // Seven columns fit a 1280 px page beside the navigation (the table wraps its cells and the long
+        // tokens break); nine are about 150 px too wide there. The bucket name, prefix and layout say
+        // where a database's files live, so they are shown; the two upload restrictions are settings of
+        // the database's edit form and start hidden. The Allowed Capabilities column is offered with the
+        // registry and starts hidden too. The column preferences show them.
         hiddenColumns: [
-            "baseAssetsPrefix",
+            "restrictMetadataOutsideSchemas",
+            "restrictFileUploadsToExtensions",
             ...(capabilityRegistry.length > 0 ? ["allowedAssetCapabilities"] : []),
         ],
     });

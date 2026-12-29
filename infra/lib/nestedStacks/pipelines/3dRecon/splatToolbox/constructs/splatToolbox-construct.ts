@@ -33,7 +33,10 @@ import {
     addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
-import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
+import {
+    grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
+} from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
     pipelineJobTags,
@@ -199,6 +202,7 @@ export class SplatToolboxConstruct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * AWS Batch Job Definition & Compute Env for Splat Toolbox Container
