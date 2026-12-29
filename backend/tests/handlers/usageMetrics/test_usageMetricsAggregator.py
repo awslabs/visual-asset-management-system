@@ -534,3 +534,129 @@ class TestFileOperationMessages:
         result = _call(_record("m1", _event("e1", paths=["/a.glb"])), _file_op_record("f1"))
         assert result == {"batchItemFailures": []}
         assert _item(lifecycle_table, "A#db1#ast1", "#A")["dlCount"] == 1 and _count_rows(lifecycle_table) == 0
+
+
+# ---------------------------------------------------------------------------
+# Redirect markers: a count queued for the old path of a moved file lands on the new path (#3103 D2)
+# ---------------------------------------------------------------------------
+
+def _row(table, path):
+    return _item(table, "A#db1#ast1", f"F#{path}")
+
+
+def _seed_file(table, path, count=3):
+    table.put_item(Item={"pk": "A#db1#ast1", "sk": f"F#{path}", "dlCount": count,
+                         "lastDlAt": "2026-12-25T09:00:00.000Z", "lastDlBy": "old"})
+
+
+@pytest.mark.unit
+class TestRedirectMarkers:
+    def test_a_download_applied_after_the_move_counts_on_the_new_path(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/moved/a.bin")])
+        assert _call(_record("m1", _event("e1", paths=["/a.bin"]))) == {"batchItemFailures": []}
+        assert _row(lifecycle_table, "/moved/a.bin")["dlCount"] == 4
+        assert _row(lifecycle_table, "/moved/a.bin")["lastDlBy"] == "u1"
+        old = _row(lifecycle_table, "/a.bin")
+        assert old["movedTo"] == "F#/moved/a.bin" and "dlCount" not in old
+        assert _item(lifecycle_table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+    def test_parallel_downloads_around_a_move_all_end_on_one_row(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/p.bin", count=1)
+        # five batches applied before the move, the move, then fifteen applied after it
+        for i in range(5):
+            _call(_record(f"b{i}", _event(f"b{i}", paths=["/p.bin"], time=f"2026-12-25T10:00:0{i}.000Z")))
+        life.rekey_file_rows("db1", "ast1", [("/p.bin", "/q.bin")])
+        for i in range(15):
+            _call(_record(f"a{i}", _event(f"a{i}", paths=["/p.bin"], time=f"2026-12-25T10:01:{i:02d}.000Z")))
+        assert _row(lifecycle_table, "/q.bin")["dlCount"] == 21
+        assert "dlCount" not in _row(lifecycle_table, "/p.bin")
+        assert _item(lifecycle_table, "A#db1#ast1", "#A")["dlCount"] == 20
+
+    def test_a_batch_with_old_and_new_paths_in_one_call(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        _call(_record("m1", _event("e1", paths=["/a.bin", "/b.bin", "/c.bin"])))
+        assert _row(lifecycle_table, "/b.bin")["dlCount"] == 5  # 3 + redirected + direct
+        assert _row(lifecycle_table, "/c.bin")["dlCount"] == 1
+
+    def test_a_chain_of_moves_is_followed(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        life.rekey_file_rows("db1", "ast1", [("/b.bin", "/c.bin")])
+        _call(_record("m1", _event("e1", paths=["/a.bin"])))
+        assert _row(lifecycle_table, "/c.bin")["dlCount"] == 4
+        assert "dlCount" not in _row(lifecycle_table, "/a.bin") and "dlCount" not in _row(lifecycle_table, "/b.bin")
+
+    def test_a_chain_past_the_hop_bound_is_dropped_without_failing_the_record(self, lifecycle_table):
+        names = [f"/h{i}.bin" for i in range(agg.MAX_REDIRECT_HOPS + 3)]
+        _seed_file(lifecycle_table, names[0])
+        for source, destination in zip(names, names[1:]):
+            life.rekey_file_rows("db1", "ast1", [(source, destination)])
+        assert _call(_record("m1", _event("e1", paths=[names[0]]))) == {"batchItemFailures": []}
+        assert _row(lifecycle_table, names[-1])["dlCount"] == 3  # not counted: the chain is too long
+        assert _item(lifecycle_table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+    def test_moving_back_clears_the_redirect(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        life.rekey_file_rows("db1", "ast1", [("/b.bin", "/a.bin")])
+        _call(_record("m1", _event("e1", paths=["/a.bin"])))
+        assert _row(lifecycle_table, "/a.bin")["dlCount"] == 4 and "movedTo" not in _row(lifecycle_table, "/a.bin")
+        # the marker now sits on /b.bin: a count queued for it goes back to /a.bin
+        _call(_record("m2", _event("e2", paths=["/b.bin"])))
+        assert _row(lifecycle_table, "/a.bin")["dlCount"] == 5
+
+    def test_a_file_without_a_row_at_the_move_gets_its_row_at_the_new_path(self, lifecycle_table):
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        _call(_record("m1", _event("e1", paths=["/a.bin"])))
+        assert _row(lifecycle_table, "/b.bin")["dlCount"] == 1
+        assert "dlCount" not in _row(lifecycle_table, "/a.bin")
+
+    def test_a_marker_past_its_ttl_that_is_still_stored_still_redirects(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        lifecycle_table.update_item(Key={"pk": "A#db1#ast1", "sk": "F#/a.bin"}, UpdateExpression="SET expiresAt = :e",
+                                    ExpressionAttributeValues={":e": 1})
+        _call(_record("m1", _event("e1", paths=["/a.bin"])))
+        assert _row(lifecycle_table, "/b.bin")["dlCount"] == 4
+
+    def test_a_marker_that_ttl_removed_lets_a_late_count_create_the_row_it_always_did(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        lifecycle_table.delete_item(Key={"pk": "A#db1#ast1", "sk": "F#/a.bin"})
+        _call(_record("m1", _event("e1", paths=["/a.bin"])))
+        assert _row(lifecycle_table, "/a.bin")["dlCount"] == 1  # left for the reconcile tool
+
+    def test_a_late_batch_still_keeps_last_actor_ordering_on_the_target(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        _call(_record("m1", _event("e1", paths=["/a.bin"], time="2026-12-25T08:00:00.000Z", user="early")))
+        target = _row(lifecycle_table, "/b.bin")
+        assert target["dlCount"] == 4 and target["lastDlBy"] == "old"  # older than the stored last
+
+    def test_a_failed_redirected_write_fails_the_record_only_through_the_asset_tiers(self, lifecycle_table):
+        _seed_file(lifecycle_table, "/a.bin")
+        life.rekey_file_rows("db1", "ast1", [("/a.bin", "/b.bin")])
+        real = agg.dynamodb.update_item
+
+        def fail_target(**kwargs):
+            if kwargs["Key"]["sk"]["S"] == "F#/b.bin":
+                raise _client_error()
+            return real(**kwargs)
+
+        with patch.object(agg.dynamodb, "update_item", side_effect=fail_target):
+            assert _call(_record("m1", _event("e1", paths=["/a.bin"]))) == {"batchItemFailures": []}
+        assert _item(lifecycle_table, "A#db1#ast1", "#A")["dlCount"] == 1  # a lost file row never recounts
+
+    def test_a_normal_file_key_still_costs_one_call(self, lifecycle_table):
+        real = agg.dynamodb.update_item
+        calls = []
+
+        def spy(**kwargs):
+            calls.append(kwargs["Key"]["sk"]["S"])
+            return real(**kwargs)
+
+        with patch.object(agg.dynamodb, "update_item", side_effect=spy):
+            _call(_record("m1", _event("e1", paths=["/a.bin"])))
+        assert calls.count("F#/a.bin") == 1

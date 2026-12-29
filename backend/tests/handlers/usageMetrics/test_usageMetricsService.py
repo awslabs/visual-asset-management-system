@@ -266,6 +266,15 @@ class TestFileMetrics:
         assert wired.table.query.call_count == 2
         assert wired.table.query.call_args.kwargs["ExclusiveStartKey"]["sk"] == "F#/old.glb"
 
+    def test_redirect_markers_of_moved_files_are_never_listed(self, wired):
+        marker = {"pk": "A#db1#asset1", "sk": "F#/old.glb", "movedTo": "F#/new.glb", "movedAt": "2026-12-26T00:00:00.000Z",
+                  "expiresAt": 1}
+        live = {"pk": "A#db1#asset1", "sk": "F#/new.glb", "dlCount": 3}
+        wired.table.query.return_value = {"Items": [marker, live]}
+        response, body = _call(wired, FILES)
+        assert response["statusCode"] == 200
+        assert [item["filePath"] for item in body["Items"]] == ["/new.glb"]
+
     def test_a_page_of_only_archived_rows_still_carries_the_token_for_the_rest(self, wired):
         archived = {"pk": "A#db1#asset1", "sk": "F#/old.glb", "archived": True}
         wired.table.query.return_value = {
