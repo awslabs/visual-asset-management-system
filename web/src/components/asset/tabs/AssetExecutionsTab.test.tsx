@@ -23,6 +23,7 @@ jest.mock("../../../features/orchestration/api/queries", () => ({
     // The execute modal reads the referenced pipelines' systemConfig to summarize what the selected
     // workflow accepts.
     useAllPipelines: jest.fn(() => ({ data: [] })),
+    usePipelineTemplateOverrides: jest.fn().mockReturnValue({}),
     useExecuteWorkflow: jest.fn(() => ({ mutateAsync: jest.fn() })),
     useAssetSearch: jest.fn(() => ({ data: { items: [], total: 0 }, isFetching: false })),
     useAssetFileSearch: jest.fn(() => ({ data: { items: [], total: 0 }, isFetching: false })),
