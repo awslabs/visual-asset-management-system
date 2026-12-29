@@ -41,7 +41,7 @@ import pyvista as pv
 from PIL import Image
 from .. import resources, scene_parts
 from ..utils.logging import get_logger
-from .scene_limits import MAX_SCENE_NODES, SceneLimit
+from .scene_limits import MAX_SCENE_NODES, SceneLimit, SceneLimitRefusal
 
 logger = get_logger()
 
@@ -698,9 +698,9 @@ def left_out_roots_unused(file_path, left_out):
 
 
 def _node_bound_error(max_nodes):
-    """The ValueError a walk raises once it passes the node bound. One wording for every walk, so a
+    """The SceneLimitRefusal a walk raises once it passes the node bound. One wording for every walk, so a
     stage that expands past the bound refuses with the same message wherever the bound is first met."""
-    return ValueError(
+    return SceneLimitRefusal(
         f"The USD stage expands to more than {max_nodes:,} prims "
         f"(instance proxies included) and is too large to preview. Reduce the depth or the "
         f"number of nested instanceable prims."

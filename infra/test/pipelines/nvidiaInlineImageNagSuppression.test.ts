@@ -132,6 +132,19 @@ describe("all NVIDIA pipelines with an inline container image pass cdk-nag", () 
         expect(taskDefinitions.size).toBe(5);
     });
 
+    test("the app synthesizes GR00T N1.7 only, with no GR00T N1.5 resource (#3201)", () => {
+        const gr00t = synth.resources.filter((r) => /^Gr00tFinetune/.test(r.logicalId));
+        // [control] the GR00T pipeline is in this synth.
+        expect(gr00t.some((r) => r.logicalId.startsWith("Gr00tFinetuneN17"))).toBe(true);
+        expect(
+            gr00t.filter((r) => !r.logicalId.startsWith("Gr00tFinetuneN17")).map((r) => r.logicalId)
+        ).toEqual([]);
+        const n15 = synth.resources.filter((r) =>
+            /gr00tN1_5_3B|nvidia-gr00t-finetune-n1-5-3b/.test(JSON.stringify(r.raw))
+        );
+        expect(n15.map((r) => `${r.stack}/${r.logicalId}`)).toEqual([]);
+    });
+
     test("cdk-nag reports no error anywhere in the app", () => {
         expect(errors.map((m) => `${m.path}: ${m.message.split("\n")[0]}`)).toEqual([]);
     });
