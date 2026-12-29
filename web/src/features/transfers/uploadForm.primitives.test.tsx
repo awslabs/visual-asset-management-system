@@ -7,7 +7,6 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import CompletionModeChoice from "./components/CompletionModeChoice";
 import UploadActionBar from "./components/UploadActionBar";
-import ReservedFolderNotice, { reservedFolderOf } from "./components/ReservedFolderNotice";
 import { readCompletionMode } from "../../transfers/completionPreference";
 
 let mockSessions = true;
@@ -74,36 +73,5 @@ describe("UploadActionBar", () => {
         expect(primary).toHaveAccessibleDescription("Two files have the same path.");
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(onCancel).toHaveBeenCalled();
-    });
-});
-
-describe("ReservedFolderNotice", () => {
-    it("finds a folder named like system data, never the file name", () => {
-        expect(reservedFolderOf("/src/pipeline/run.py")).toBe("pipeline");
-        expect(reservedFolderOf("/docs/pipeline")).toBeUndefined();
-        expect(reservedFolderOf("/a/b.txt")).toBeUndefined();
-    });
-
-    it("says how many files and which folders, and lists them", async () => {
-        render(
-            <ReservedFolderNotice
-                paths={[
-                    "/src/pipeline/a.py",
-                    "/src/pipeline/b.py",
-                    "/w/workspace/c.txt",
-                    "/ok.txt",
-                ]}
-            />
-        );
-        expect(screen.getByTestId("reserved-folder-notice").textContent).toContain(
-            "3 files are in folders named pipeline / workspace (reserved for system data)"
-        );
-        fireEvent.click(screen.getByRole("button", { name: "Show the 3 files" }));
-        expect((await screen.findByTestId("failed-files-count")).textContent).toBe("3 files");
-    });
-
-    it("shows nothing for an ordinary selection", () => {
-        const { container } = render(<ReservedFolderNotice paths={["/a.txt", "/b/c.txt"]} />);
-        expect(container).toBeEmptyDOMElement();
     });
 });

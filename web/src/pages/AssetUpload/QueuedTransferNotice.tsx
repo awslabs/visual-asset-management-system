@@ -7,12 +7,7 @@ import React, { useState } from "react";
 import FailedFilesDialog, {
     ShowAllFailedButton,
 } from "../../features/transfers/components/FailedFilesDialog";
-import {
-    failedFilesOf,
-    reservedFolderFilesOf,
-    reservedFolderSegmentsOf,
-} from "../../features/transfers/failedFiles";
-import { RESERVED_FOLDER_COPY, reservedFolderNotice } from "../../transfers/copy";
+import { failedFilesOf } from "../../features/transfers/failedFiles";
 import Alert from "@cloudscape-design/components/alert";
 import Synonyms from "../../synonyms";
 import { useTransferSnapshot } from "../../transfers";
@@ -31,34 +26,12 @@ const QueuedTransferNotice: React.FC<{
     const state = item?.state;
     const [listOpen, setListOpen] = useState(false);
     const failed = item?.state === "failed" && item.files ? failedFilesOf(item) : [];
-    const reservedSegments = item?.files ? reservedFolderSegmentsOf(item) : [];
-    const [reservedOpen, setReservedOpen] = useState(false);
-    // What the server said about stored files in folders named like system data (#1528).
-    const reservedNote = reservedSegments.length > 0 && item && (
-        <div className="orchestration-root" style={{ marginTop: 8 }}>
-            {reservedFolderNotice(reservedSegments)}{" "}
-            <ShowAllFailedButton
-                count={reservedSegments.length}
-                onClick={() => setReservedOpen(true)}
-                label={RESERVED_FOLDER_COPY.showAll(reservedSegments.length)}
-                testId="reserved-files-show-all"
-            />
-            <FailedFilesDialog
-                open={reservedOpen}
-                onOpenChange={setReservedOpen}
-                entries={reservedFolderFilesOf(item)}
-                title={RESERVED_FOLDER_COPY.title}
-                fileBaseName="reserved-folder-files"
-                tone="info"
-            />
-        </div>
-    );
     const files = fileCount === 1 ? "1 file" : `${fileCount} files`;
     const target = `${Synonyms.asset} ${assetLabel}`;
     if (state === "succeeded") {
         return (
             <Alert type="success" header="Upload complete">
-                {files} added to {target}.{reservedNote}
+                {files} added to {target}.
             </Alert>
         );
     }

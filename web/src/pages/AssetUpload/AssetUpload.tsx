@@ -58,7 +58,6 @@ import onSubmit, { onUploadRetry, UploadExecutionProps } from "./onSubmit";
 import DragDropFileUpload from "../../components/form/DragDropFileUpload";
 import UploadPreview, { blockingReason, formatBytes } from "../../components/form/UploadPreview";
 import UploadActionBar from "../../features/transfers/components/UploadActionBar";
-import ReservedFolderNotice from "../../features/transfers/components/ReservedFolderNotice";
 import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
 import { selectionSummary } from "../../transfers/copy";
 import {
@@ -1330,8 +1329,6 @@ export const AssetFileInfo = ({
                     </Box>
                 </Container>
 
-                {/* Files in folders named like system data are stored but not indexed (#1528). */}
-                <ReservedFolderNotice paths={planned.map((file) => file.finalPath)} />
                 {/* The actions sit above the list, so they never move down as files are added.
                     One wrapper holds both. */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>

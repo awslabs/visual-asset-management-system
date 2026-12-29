@@ -6,7 +6,6 @@
 // Test support for the transfer queue: a fake session API, a fake part sender and an engine wired to
 // them. Not imported by app code.
 
-import { RESERVED_FOLDER_NAMES } from "../common/constants/transfers";
 import { CrossTabCoordinator } from "./crossTab";
 import { TransferEngine } from "./engine";
 import { MemoryBackend, TransferPersistence } from "./persistence";
@@ -127,20 +126,12 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                         size: file.sizeBytes,
                         parts,
                     });
-                    // As the server does (#1528): a folder named like system data is stored, with a notice.
-                    const reserved = String(file.relativeKey)
-                        .split("/")
-                        .slice(0, -1)
-                        .find((segment) => RESERVED_FOLDER_NAMES.includes(segment));
                     return {
                         relativeKey: file.relativeKey,
                         fileId,
                         status: "registered" as const,
                         partCount: parts,
                         partSizeBytes: PART,
-                        ...(reserved
-                            ? { notices: [{ code: "reservedFolderNotIndexed", segment: reserved }] }
-                            : {}),
                     };
                 }),
             };

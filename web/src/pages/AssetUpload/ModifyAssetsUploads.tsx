@@ -24,7 +24,6 @@ import { Link } from "@cloudscape-design/components";
 import { FileUpload } from "./components";
 import DragDropFileUpload from "../../components/form/DragDropFileUpload";
 import UploadActionBar from "../../features/transfers/components/UploadActionBar";
-import ReservedFolderNotice from "../../features/transfers/components/ReservedFolderNotice";
 import { takeDrop } from "./pendingDrop";
 import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
 import { selectionSummary } from "../../transfers/copy";
@@ -630,8 +629,6 @@ export default function ModifyAssetsUploadsPage() {
                                 </Grid>
                             </Container>
 
-                            {/* Files in folders named like system data are stored but not indexed (#1528). */}
-                            <ReservedFolderNotice paths={planned.map((file) => file.finalPath)} />
                             {/* The actions sit above the list, so they never move down as files are added.
                                 One wrapper holds both. */}
                             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>

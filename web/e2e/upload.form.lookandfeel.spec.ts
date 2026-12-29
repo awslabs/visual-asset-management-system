@@ -19,7 +19,6 @@
  */
 import { expect, Page, test } from "@playwright/test";
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import {
     expectNoHorizontalOverflow,
@@ -131,48 +130,6 @@ test.describe("Add Files form function", () => {
         await addFiles(page, 2);
         await expect(upload).toBeEnabled();
     });
-});
-
-test.describe("Folders reserved for system data", () => {
-    let tree: string;
-    test.beforeAll(() => {
-        // A small tree made by the spec itself (no file from outside the repo), removed afterwards.
-        tree = fs.mkdtempSync(path.join(os.tmpdir(), "vams-reserved-"));
-        for (const rel of [
-            "src/pipeline/run.py",
-            "src/pipeline/steps.py",
-            "docs/preview/cover.png",
-            "src/main.py",
-        ]) {
-            fs.mkdirSync(path.join(tree, path.dirname(rel)), { recursive: true });
-            fs.writeFileSync(path.join(tree, rel), `content of ${rel}`);
-        }
-    });
-    test.afterAll(() => fs.rmSync(tree, { recursive: true, force: true }));
-
-    for (const theme of ["light", "dark"] as const) {
-        test(`the form says which files are in reserved folders, ${theme}`, async ({
-            page,
-        }, info) => {
-            await page.setViewportSize({ width: 1440, height: 900 });
-            await open(page, FORM, theme);
-            await page.getByTestId("upload-folder-input").setInputFiles(tree);
-            const notice = page.getByTestId("reserved-folder-notice");
-            await expect(notice).toContainText(
-                "3 files are in folders named pipeline / preview (reserved for system data)"
-            );
-            // A notice, not a refusal: the upload stays available.
-            await expect(
-                page
-                    .getByTestId("upload-action-bar")
-                    .getByRole("button", { name: "Finalize and Upload" })
-            ).toBeEnabled();
-            await expectNoSeriousA11yViolations(page, "[data-testid=reserved-folder-notice]");
-            await notice.getByTestId("reserved-files-show-all").click();
-            await expect(page.getByTestId("failed-files-count")).toHaveText("3 files");
-            await shot(page, `${info.project.name}-reserved-${theme}`);
-        });
-    }
 });
 
 test.describe("Drop on the File Manager", () => {
