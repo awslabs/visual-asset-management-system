@@ -135,7 +135,7 @@ const enableEveryCodeBuildPipeline = (c: any, cmkOn: boolean): string[] => {
     p.useNvidiaCosmos.modelsReason.reason2B.enabled = true;
     p.useNvidiaCosmos.modelsTransfer.transfer2B.enabled = true;
     p.useNvidiaCosmos3.modelsOmni.nano16B.enabled = true;
-    p.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
+    p.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
     // The restricted templates ship the Video SOP/BOM model id empty (the commercial inference
     // profiles do not exist there) and the construct requires one; a synth-only id with no
     // partition-specific prefix, as containerImageReferenceLength.test.ts supplies.
