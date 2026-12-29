@@ -29,3 +29,15 @@ def send_delete_superseded(sqs: Any, queue_url: str, database_id: str, asset_id:
     delay = max(0, min(SQS_MAX_DELAY_SECONDS, not_before - now))
     return sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(body, separators=(",", ":")),
                             DelaySeconds=delay)
+
+
+CONTINUE_KIND = "continueRun"
+
+
+def send_continue_run(sqs: Any, queue_url: str, database_id: str, asset_id: str, left_for_later: int) -> Dict[str, Any]:
+    """Ask the asset sync function to request the asset's next whole-asset run: this run planned only its item cap
+    and left ``left_for_later`` files. Sent only after a run that made progress, so the chain ends."""
+    if not queue_url:
+        raise ValueError("the asset sync queue URL is not set")
+    body = {"kind": CONTINUE_KIND, "databaseId": database_id, "assetId": asset_id, "leftForLaterRun": int(left_for_later)}
+    return sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(body, separators=(",", ":")))
