@@ -1,0 +1,53 @@
+{
+    "description": "Rule names of the run-time bucket ingest, by rule name base, kind and pair index. Both the CDK's runtimeBucketRuleNameFromBase (infra/test/storage/runtimeBucketIngest.test.ts) and the backend's rule_name (test_runtimeBucketRules.py) must give these names.",
+    "names": [
+        {
+            "ruleNameBase": "vams-prod-us-east-1",
+            "kind": "created",
+            "index": 0,
+            "name": "vams-prod-us-east-1-rtBucketsCreated-0"
+        },
+        {
+            "ruleNameBase": "vams-prod-us-east-1",
+            "kind": "deleted",
+            "index": 9,
+            "name": "vams-prod-us-east-1-rtBucketsDeleted-9"
+        },
+        {
+            "ruleNameBase": "vams-t1-commercial",
+            "kind": "created",
+            "index": 1,
+            "name": "vams-t1-commercial-rtBucketsCreated-1"
+        },
+        {
+            "ruleNameBase": "vams-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-us-east-1",
+            "kind": "created",
+            "index": 9,
+            "name": "vams-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-fbfae533-rtBucketsCreated-9"
+        },
+        {
+            "ruleNameBase": "vams-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-us-east-1",
+            "kind": "deleted",
+            "index": 0,
+            "name": "vams-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-fbfae533-rtBucketsDeleted-0"
+        },
+        {
+            "ruleNameBase": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "kind": "created",
+            "index": 3,
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-rtBucketsCreated-3"
+        },
+        {
+            "ruleNameBase": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "kind": "deleted",
+            "index": 3,
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-6643110c-rtBucketsDeleted-3"
+        },
+        {
+            "ruleNameBase": "vams-vamsassetsprod-ap-southeast-2",
+            "kind": "created",
+            "index": 9,
+            "name": "vams-vamsassetsprod-ap-southeast-2-rtBucketsCreated-9"
+        }
+    ]
+}
