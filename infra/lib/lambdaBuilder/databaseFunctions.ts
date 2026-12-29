@@ -91,6 +91,11 @@ export function buildDatabaseService(
             COMPLIANCE_JOB_DLQ_URL: storageResources.sqs.complianceJobDLQ.queueUrl,
         },
     });
+    // GET /buckets answers each row's allowed run-time route actions; without the switch those routes
+    // are not deployed and every action is answered as not allowed.
+    if (Config.isRuntimeBucketsEnabled(config)) {
+        fun.addEnvironment("RUNTIME_BUCKET_REGISTRATION_ENABLED", "true");
+    }
 
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     storageResources.dynamo.databaseStorageTable.grantReadWriteData(fun);

@@ -76,7 +76,7 @@ export function buildVamsExecute3dBasicConversionPipelineFunction(
         environment: { ENABLE_STEP_INPUT: enableStepInput ? "true" : "false" },
     });
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     assetAuxiliaryBucket.grantReadWrite(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);

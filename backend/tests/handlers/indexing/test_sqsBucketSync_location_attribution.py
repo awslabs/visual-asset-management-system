@@ -9,6 +9,7 @@ the answer as `vamsBinding`, and the history row of the event's own version reco
 and `resolvedBy`.
 """
 
+import hashlib
 import json
 import sys
 from unittest.mock import MagicMock
@@ -344,8 +345,7 @@ class TestDatabaseForAutoCreatedAssets:
         m.create_new_database = MagicMock(side_effect=lambda bucket_id, db_id: db_id)
         m.dynamodb = MagicMock()
         m.dynamodb.Table.return_value.get_item.return_value = {}
-        auto_db = m.get_or_create_database_for_bucket.__globals__["hashlib"].md5(
-            (BUCKET + ":root").encode()).hexdigest()[:8]
+        auto_db = hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]
         auto_db = f"default-db-{auto_db}"
 
         def choose(*assigned):
