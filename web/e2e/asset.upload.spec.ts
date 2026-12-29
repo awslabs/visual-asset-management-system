@@ -84,7 +84,8 @@ async function listedKeys(api: any, databaseId: string, assetId: string): Promis
 
 /** Follows View Asset after a finished upload and returns the id the API gave the new asset. */
 async function viewCreatedAsset(page: any, databaseId: string): Promise<string> {
-    await expect(page.getByText("Upload Complete")).toBeVisible({ timeout: 90_000 });
+    // The heading and a toast can both say it (the queued path shows both): either one will do.
+    await expect(page.getByText("Upload Complete").first()).toBeVisible({ timeout: 90_000 });
     await page.getByRole("button", { name: "View Asset" }).click();
     await expect(page).toHaveURL(new RegExp(`/databases/${databaseId}/assets/[^/]+$`), {
         timeout: 30_000,
