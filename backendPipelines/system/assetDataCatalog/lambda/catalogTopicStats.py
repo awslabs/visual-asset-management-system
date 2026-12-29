@@ -41,7 +41,7 @@ def enabled() -> bool:
 
 
 class TopicTracker:
-    __slots__ = ("count", "first", "last", "previous", "max_gap", "out_of_order", "clock_jumps")
+    __slots__ = ("count", "first", "last", "previous", "max_gap", "out_of_order", "clock_jumps", "transforms_cut")
 
     def __init__(self) -> None:
         self.count = 0
@@ -51,6 +51,8 @@ class TopicTracker:
         self.max_gap = 0
         self.out_of_order = 0
         self.clock_jumps = 0
+        # Messages of a transform topic whose transforms the derived table cut (catalogTransforms).
+        self.transforms_cut = 0
 
     def observe(self, time_ns: int) -> None:
         self.count += 1
@@ -71,9 +73,13 @@ class TopicTracker:
     def entry(self, topic: str) -> Dict[str, Any]:
         span = (self.last - self.first) if self.first is not None and self.last is not None else 0
         rate = round((self.count - 1) * 1_000_000_000 / span, 6) if self.count > 1 and span > 0 else None
-        return {"topic": topic, "message_count": self.count, "first_time_ns": self.first,
-                "last_time_ns": self.last, "max_gap_ns": self.max_gap, "out_of_order_count": self.out_of_order,
-                "clock_jump_count": self.clock_jumps, "rate_hz": rate}
+        entry = {"topic": topic, "message_count": self.count, "first_time_ns": self.first,
+                 "last_time_ns": self.last, "max_gap_ns": self.max_gap, "out_of_order_count": self.out_of_order,
+                 "clock_jump_count": self.clock_jumps, "rate_hz": rate}
+        if self.transforms_cut:
+            # Only on a transform topic with a cut message, so every other entry keeps its shape.
+            entry["transforms_truncated_count"] = self.transforms_cut
+        return entry
 
 
 def document(trackers: Dict[str, TopicTracker]) -> Optional[str]:
