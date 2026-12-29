@@ -170,9 +170,102 @@ describe("Bucket Management list", () => {
             "orchestration-page"
         );
         expect(
-            screen.getByRole("heading", { level: 1, name: "Bucket Management" })
+            screen.getByRole("heading", { level: 1, name: "Bucket Management (3)" })
         ).toBeInTheDocument();
         expect(screen.getByRole("table", { name: "Buckets" })).toBeInTheDocument();
+    });
+
+    it("shows the count in parentheses after the title, as the other list pages' headers do", async () => {
+        renderPage(ON);
+        await screen.findByText("scans");
+        // Inside the h1, as a Cloudscape Header counter is (the Databases page), so the heading's
+        // name carries it, in the Header counter's colour and weight.
+        const heading = screen.getByRole("heading", { level: 1 });
+        expect(heading).toHaveAccessibleName("Bucket Management (3)");
+        const counter = within(heading).getByTestId("bucket-counter");
+        expect(counter).toHaveTextContent("(3)");
+        expect(counter).toHaveClass("font-normal", "text-text-counter");
+        // The visible counter is not a live region; the count in words is a hidden polite status.
+        expect(heading.closest("[role='status'], [aria-live]")).toBeNull();
+        expect(within(heading).queryByRole("status")).toBeNull();
+        const announcement = screen.getByTestId("bucket-count-announcement");
+        expect(announcement).toHaveAttribute("role", "status");
+        expect(announcement).toHaveClass("sr-only");
+        expect(announcement).toHaveTextContent("3 buckets");
+        // The separate count line is gone, and no paging note shows without more pages.
+        expect(screen.queryByTestId("bucket-count")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("bucket-paging-note")).not.toBeInTheDocument();
+    });
+
+    it("shows no count while the first page loads, after a failed load or with no rows", async () => {
+        let answer: (value: unknown) => void = () => undefined;
+        api.fetchBucketRegistrations.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const { unmount } = renderPage(ON);
+        expect(await screen.findByTestId("bucket-loading")).toBeInTheDocument();
+        expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Bucket Management");
+        expect(screen.queryByTestId("bucket-counter")).not.toBeInTheDocument();
+        expect(screen.getByTestId("bucket-count-announcement")).toHaveTextContent("");
+        await act(async () => answer([true, { Items: [], NextToken: null }]));
+        expect(await screen.findByTestId("bucket-empty")).toBeInTheDocument();
+        expect(screen.queryByTestId("bucket-counter")).not.toBeInTheDocument();
+        expect(screen.getByTestId("bucket-count-announcement")).toHaveTextContent("");
+        unmount();
+
+        api.fetchBucketRegistrations.mockResolvedValue([false, "Not Authorized", 403]);
+        renderPage(ON);
+        expect(await screen.findByTestId("bucket-load-error")).toBeInTheDocument();
+        expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Bucket Management");
+        expect(screen.queryByTestId("bucket-counter")).not.toBeInTheDocument();
+        expect(screen.getByTestId("bucket-count-announcement")).toHaveTextContent("");
+    });
+
+    it("counts the matches over the loaded rows, with + while more pages remain", async () => {
+        // Answered by the token, so a failed step leaves no queued answer for the next test.
+        api.fetchBucketRegistrations.mockImplementation(
+            async ({ startingToken }: { startingToken?: string }) =>
+                startingToken
+                    ? [true, { Items: [DISABLED_ROW], NextToken: null }]
+                    : [true, { Items: [STATIC_ROW, PENDING_ROW], NextToken: "token-2" }]
+        );
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        const heading = () => screen.getByRole("heading", { level: 1 });
+        expect(heading()).toHaveAccessibleName("Bucket Management (2+)");
+        await user.type(screen.getByRole("textbox", { name: "Search buckets" }), "scan");
+        expect(heading()).toHaveAccessibleName("Bucket Management (1/2+)");
+        expect(screen.getByTestId("bucket-count-announcement")).toHaveTextContent(
+            "1 of 2 buckets match (more to load)"
+        );
+        // The note that the search, filters and sorting cover the loaded rows sits by Load more.
+        const loadMore = screen.getByRole("button", { name: "Load more" });
+        expect(loadMore.parentElement).toContainElement(screen.getByTestId("bucket-paging-note"));
+        await user.clear(screen.getByRole("textbox", { name: "Search buckets" }));
+        await user.click(loadMore);
+        await screen.findByText("photos");
+        expect(heading()).toHaveAccessibleName("Bucket Management (3)");
+        expect(screen.queryByTestId("bucket-paging-note")).not.toBeInTheDocument();
+    });
+
+    it("announces the count in words when a search or a filter changes it", async () => {
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        const announcement = screen.getByTestId("bucket-count-announcement");
+        expect(announcement).toHaveTextContent("3 buckets");
+        await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "static");
+        // The same polite status element, with the new count in it.
+        expect(screen.getByTestId("bucket-count-announcement")).toBe(announcement);
+        expect(announcement).toHaveTextContent("1 of 3 buckets match");
+        expect(screen.getByTestId("bucket-counter")).toHaveTextContent("(1/3)");
+        await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "");
+        expect(announcement).toHaveTextContent("3 buckets");
+        expect(screen.getByTestId("bucket-counter")).toHaveTextContent("(3)");
     });
 
     it("is read-only without the switch, says why in one line and makes no run-time call", async () => {
@@ -402,7 +495,10 @@ describe("Bucket Management list", () => {
         await user.type(screen.getByRole("textbox", { name: "Search buckets" }), "photo");
         expect(screen.queryByText("scans")).not.toBeInTheDocument();
         expect(screen.getByText("photos")).toBeInTheDocument();
-        expect(screen.getByTestId("bucket-count")).toHaveTextContent("1 of 3 buckets match");
+        expect(screen.getByTestId("bucket-counter")).toHaveTextContent("(1/3)");
+        expect(screen.getByTestId("bucket-count-announcement")).toHaveTextContent(
+            "1 of 3 buckets match"
+        );
         await user.clear(screen.getByRole("textbox", { name: "Search buckets" }));
         await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "static");
         expect(screen.getByText("vams-assets")).toBeInTheDocument();
@@ -421,7 +517,10 @@ describe("Bucket Management list", () => {
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        expect(screen.getByTestId("bucket-count")).toHaveTextContent("1 bucket (more to load)");
+        expect(screen.getByTestId("bucket-counter")).toHaveTextContent("(1+)");
+        expect(screen.getByTestId("bucket-count-announcement")).toHaveTextContent(
+            "1 bucket (more to load)"
+        );
         expect(screen.getByTestId("bucket-paging-note")).toHaveTextContent(
             "cover the buckets loaded so far"
         );

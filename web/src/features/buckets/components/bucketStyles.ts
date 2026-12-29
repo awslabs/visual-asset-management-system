@@ -44,6 +44,12 @@ export const cardBody = "space-y-4 p-4";
 export const sectionTitle = "text-sm font-semibold text-text-primary";
 export const sectionDescription = "mt-0.5 text-xs text-text-secondary";
 
+/**
+ * The count after the page title: the title's size, in the colour and normal weight of a Cloudscape
+ * Header counter (the Databases page), whose token `--vams-text-counter` aliases in theme.css.
+ */
+export const titleCounter = "font-normal text-text-counter";
+
 /** The page description under the title, and the small secondary lines of a cell. */
 export const pageDescription = "text-sm text-text-secondary";
 export const cellSecondary = "text-xs text-text-secondary";

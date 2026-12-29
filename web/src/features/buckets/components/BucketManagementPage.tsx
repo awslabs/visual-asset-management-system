@@ -59,7 +59,7 @@ import {
     ValidateBucketDialog,
 } from "./BucketDialogs";
 import RegisterBucketWizard from "./RegisterBucketWizard";
-import { filterRowClasses, linkButton, pageDescription } from "./bucketStyles";
+import { filterRowClasses, linkButton, pageDescription, titleCounter } from "./bucketStyles";
 
 type OpenDialog = { kind: BucketActionId; bucket: BucketRegistration };
 
@@ -224,6 +224,14 @@ const BucketManagementPage: React.FC = () => {
     // rows on the page, the refresh button showing it is busy, so a dialog that reloads as it closes
     // can return focus to the row's actions button, and the list does not jump.
     const firstLoad = loading && rows.length === 0;
+    // The count after the title: none while the first page loads, after a failed load, or with no rows.
+    const countShown = !firstLoad && !loadError && rows.length > 0;
+    const counter = countShown
+        ? PAGE_TEXT.counter(filtered.length, rows.length, filtersActive, more)
+        : null;
+    const countAnnouncement = countShown
+        ? PAGE_TEXT.countAnnouncement(filtered.length, rows.length, filtersActive, more)
+        : "";
 
     const onAction = useCallback((kind: BucketActionId, bucket: BucketRegistration) => {
         setDialog({ kind, bucket });
@@ -288,8 +296,25 @@ const BucketManagementPage: React.FC = () => {
         >
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1">
-                    <h1 className="text-text-primary">{BUCKET_MANAGEMENT_TITLE}</h1>
+                    {/* The counter sits inside the heading, as a Cloudscape Header's does (the
+                        Databases page), so the heading's name carries it, in the Header counter's
+                        colour (theme.css aliases its token) and normal weight. */}
+                    <h1 className="text-text-primary">
+                        {BUCKET_MANAGEMENT_TITLE}
+                        {counter && (
+                            <span className={titleCounter} data-testid="bucket-counter">
+                                {" "}
+                                {counter}
+                            </span>
+                        )}
+                    </h1>
                     <p className={pageDescription}>{PAGE_TEXT.description()}</p>
+                    {/* The count in words for screen readers, which the visible counter is not:
+                        a polite status present from the start, so a change of the search or a
+                        filter is announced. */}
+                    <p role="status" className="sr-only" data-testid="bucket-count-announcement">
+                        {countAnnouncement}
+                    </p>
                 </div>
                 {registerShown &&
                     (routes.loading ? (
@@ -375,23 +400,6 @@ const BucketManagementPage: React.FC = () => {
                 </div>
             )}
 
-            {!firstLoad && !loadError && rows.length > 0 && (
-                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <p
-                        role="status"
-                        className="text-sm text-text-secondary"
-                        data-testid="bucket-count"
-                    >
-                        {PAGE_TEXT.count(filtered.length, rows.length, filtersActive, more)}
-                    </p>
-                    {more && (
-                        <p className="text-xs text-text-secondary" data-testid="bucket-paging-note">
-                            {PAGE_TEXT.filtersCoverLoaded}
-                        </p>
-                    )}
-                </div>
-            )}
-
             {firstLoad ? (
                 <StatePanel testId="bucket-loading" status>
                     <span className="inline-flex items-center gap-2">
@@ -431,9 +439,10 @@ const BucketManagementPage: React.FC = () => {
                 />
             )}
 
-            {/* Outside the rows branch: a page whose rows the filters all hide still loads more. */}
+            {/* Outside the rows branch: a page whose rows the filters all hide still loads more. The
+                note that the search, filters and sorting cover the loaded rows sits beside it. */}
             {!loading && more && (
-                <div className="flex justify-center">
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
                     <LoadMoreButton
                         onClick={() => void loadPage(nextToken)}
                         busy={loadingMore}
@@ -443,6 +452,9 @@ const BucketManagementPage: React.FC = () => {
                     >
                         {PAGE_TEXT.loadMore}
                     </LoadMoreButton>
+                    <p className="text-xs text-text-secondary" data-testid="bucket-paging-note">
+                        {PAGE_TEXT.filtersCoverLoaded}
+                    </p>
                 </div>
             )}
 

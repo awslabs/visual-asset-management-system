@@ -50,6 +50,7 @@ module.exports = {
                 "text-secondary": "var(--vams-text-secondary)",
                 "text-heading": "var(--vams-text-heading)",
                 "text-disabled": "var(--vams-text-disabled)",
+                "text-counter": "var(--vams-text-counter)",
                 "border-default": "var(--vams-border-default)",
                 "border-input": "var(--vams-border-input)",
                 "border-selected": "var(--vams-border-selected)",

@@ -170,14 +170,22 @@ async function checkPage(page: Page, who: string): Promise<void> {
     const rows = await listedRows(page);
     const routes: AllowedApiRoute[] = (await allowedApiRoutes(page)) ?? [];
 
-    // The list: every row the API answered (the first 20), or the empty state.
+    // The list: every row the API answered (the first 20), or the empty state. The count of the first
+    // page follows the title in parentheses, `+` while more pages remain, as on the other list pages;
+    // none without rows.
+    const counter = page.getByTestId("bucket-counter");
     if (rows.length === 0) {
         await expect(page.getByTestId("bucket-empty")).toContainText(EMPTY);
+        await expect(counter).toHaveCount(0);
     } else {
         const list = page.getByTestId("bucket-table");
         for (const row of rows.slice(0, 20)) {
             await expect(list.getByText(row.bucketName, { exact: true }).first()).toBeVisible();
         }
+        await expect(counter).toHaveText(new RegExp(`^\\s*\\(${rows.length}\\+?\\)$`));
+        await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
+            new RegExp(`^${HEADING} \\(${rows.length}\\+?\\)$`)
+        );
     }
 
     // The switch state.

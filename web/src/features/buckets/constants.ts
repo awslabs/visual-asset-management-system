@@ -381,7 +381,15 @@ export const PAGE_TEXT = {
     noMatchLoadMore: "Load more to keep looking.",
     tableLabel: "Buckets",
     cardListLabel: "Buckets",
-    count: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
+    // The counter after the page title, as a Cloudscape Header counter shows it on the other list
+    // pages: `(14)`, `(3/14)` while a search or filter is active, and `+` after the loaded number
+    // while more pages remain (the Audit Logs and asset history lists).
+    counter: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
+        const total = `${loaded}${more ? "+" : ""}`;
+        return filtered ? `(${shown}/${total})` : `(${total})`;
+    },
+    // The same count in words, for the polite status screen readers hear when it changes.
+    countAnnouncement: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
         const noun = (n: number) => (n === 1 ? "bucket" : "buckets");
         const base = filtered
             ? `${shown} of ${loaded} ${noun(loaded)} match`
