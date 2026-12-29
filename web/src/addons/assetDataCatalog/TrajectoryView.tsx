@@ -30,16 +30,19 @@ import { ASSET_QUERY_DENIED_MESSAGE, DATA_CATALOG_API_ROUTES } from "./constants
 import type { DataCatalogScope } from "./DataCatalogPanel";
 import {
     findPositionSources,
-    listTransformTables,
+    needsTransformReprocess,
     TRANSFORM_LIST_TEXT,
     trajectoryTables,
 } from "./trajectoryColumns";
-import { buildTrajectory, readFrames } from "./trajectoryModel";
+import { buildTrajectory, readFrames, readPairs } from "./trajectoryModel";
 import {
     buildFramesRequest,
+    buildPairsRequest,
     buildTrajectoryRequest,
     frameCondition,
+    MAX_FRAME_PAIRS,
     MAX_FRAMES,
+    pairCondition,
 } from "./trajectoryRequest";
 import { RUN_CANCELLED, runAssetQuery } from "./trajectoryRunner";
 
@@ -50,7 +53,15 @@ export const TRAJECTORY_FRAME_TEXT =
 export const TRAJECTORY_ASSET_ONLY_TEXT =
     "A path is one recording, so it is read from one asset. Open an asset's Data Catalog tab.";
 
-type Phase = "idle" | "running" | "needsFrame" | "done" | "failed";
+export const TRAJECTORY_PAIR_TEXT =
+    "A transform is drawn for one direct edge: choose the fixed frame and the moving frame. Frames are not chained.";
+export const noDirectEdgeText = (parent: string, child: string): string =>
+    `No transform from ${parent || "(no name)"} to ${
+        child || "(no name)"
+    } is recorded directly in this table. Only a direct parent-child edge is drawn; a path through other frames is not computed.`;
+
+type Phase = "idle" | "running" | "needsFrame" | "needsPair" | "done" | "failed";
+type Pair = { parent: string; child: string; rows: number };
 
 export interface TrajectoryViewProps {
     scope: DataCatalogScope;
@@ -69,12 +80,15 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const { loading, failed, can } = useAllowedRoutes({ databaseId: scope.databaseId, assetId });
     const candidates = useMemo(() => trajectoryTables(tables), [tables]);
-    const transformTables = useMemo(() => listTransformTables(tables), [tables]);
+    const reprocessNote = useMemo(() => needsTransformReprocess(tables), [tables]);
     const [tableName, setTableName] = useState(candidates[0]?.table.table ?? "");
     const [phase, setPhase] = useState<Phase>("idle");
     const [message, setMessage] = useState("");
     const [frames, setFrames] = useState<{ name: string; rows: number }[]>([]);
     const [frame, setFrame] = useState("");
+    const [pairs, setPairs] = useState<Pair[]>([]);
+    const [fixedFrame, setFixedFrame] = useState("");
+    const [movingFrame, setMovingFrame] = useState("");
     const [notes, setNotes] = useState<string[]>([]);
     const controller = useRef<AbortController | null>(null);
 
@@ -108,7 +122,7 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
         setMessage(text);
     };
 
-    const load = async (chosenFrame?: string) => {
+    const load = async (chosenFrame?: string, chosenPair?: { parent: string; child: string }) => {
         if (!entry) return;
         controller.current?.abort();
         const own = new AbortController();
@@ -118,7 +132,36 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
         setMessage("Reading the frames");
         setNotes([]);
         let useFrame = chosenFrame ?? "";
-        const framesRequest = buildFramesRequest(source);
+        let usePair = chosenPair;
+        const pairsRequest = source.kind === "transform" ? buildPairsRequest(source) : undefined;
+        if (pairsRequest && !usePair) {
+            const found = await runAssetQuery(
+                scope.databaseId,
+                scope.assetId,
+                pairsRequest,
+                own.signal
+            );
+            if (own.signal.aborted) return;
+            if (!found.ok) return fail(found.message);
+            const read = readPairs(found.value);
+            if (read.length > MAX_FRAME_PAIRS) {
+                return fail(
+                    `This table holds more than ${MAX_FRAME_PAIRS} frame pairs, so it is not one recording.`
+                );
+            }
+            if (read.length === 0) return fail("The table has no rows.");
+            if (read.length > 1) {
+                setPairs(read);
+                setFixedFrame(read[0].parent);
+                setMovingFrame(read[0].child);
+                setPhase("needsPair");
+                setMessage(TRAJECTORY_PAIR_TEXT);
+                return;
+            }
+            usePair = { parent: read[0].parent, child: read[0].child };
+        }
+        if (usePair) useFrame = usePair.parent;
+        const framesRequest = source.kind === "pose" ? buildFramesRequest(source) : undefined;
         if (framesRequest && !useFrame) {
             const found = await runAssetQuery(
                 scope.databaseId,
@@ -145,6 +188,7 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
             useFrame = read[0].name;
         }
         setFrames([]);
+        setPairs([]);
         setMessage("Reading the time span");
         const axis: TimeAxis = source.timeIsTimestamp
             ? { kind: "timestamp" }
@@ -152,7 +196,11 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
         const extentRequest = buildExtentRequest(
             source.table,
             source.timeRef,
-            useFrame ? frameCondition(source, useFrame) : undefined
+            usePair
+                ? pairCondition(source, usePair.parent, usePair.child)
+                : useFrame
+                ? frameCondition(source, useFrame)
+                : undefined
         );
         const extent = await runAssetQuery(
             scope.databaseId,
@@ -171,13 +219,16 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
             fromMs: window.from,
             toMs: window.to,
             frame: useFrame || undefined,
+            pair: usePair,
         });
         const rows = await runAssetQuery(scope.databaseId, scope.assetId, request, own.signal);
         if (own.signal.aborted) return;
         if (!rows.ok) return fail(rows.message);
         const built = buildTrajectory(rows.value, layout, {
-            id: `${scope.databaseId}/${scope.assetId}/${source.table}`,
-            label: source.table,
+            id: `${scope.databaseId}/${scope.assetId}/${source.table}${
+                usePair ? `/${usePair.parent}/${usePair.child}` : ""
+            }`,
+            label: usePair ? `${source.table} (${usePair.child || "(no name)"})` : source.table,
             frameId: useFrame,
             bucketNs: BigInt(Math.max(1, Math.round(widthMs))) * BigInt(1_000_000),
             truncated: rows.value.truncated || rows.value.warnings.includes("truncated:rows"),
@@ -199,6 +250,9 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
     };
 
     const busy = phase === "running";
+    const parents = Array.from(new Set(pairs.map((p) => p.parent)));
+    const children = Array.from(new Set(pairs.map((p) => p.child)));
+    const chosenPair = pairs.find((p) => p.parent === fixedFrame && p.child === movingFrame);
     const runDisabled = !entry || busy || permissionReason !== undefined;
 
     return (
@@ -210,7 +264,7 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
                 (Three.js scene viewer), in the frame it was recorded in, with coordinates in
                 metres.
             </Box>
-            {transformTables.length > 0 && (
+            {reprocessNote && (
                 <Alert type="info" data-testid="trajectory-transform-note">
                     {TRANSFORM_LIST_TEXT}
                 </Alert>
@@ -240,7 +294,9 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
                             Position: {entry.source.positionPath}
                             {entry.source.quaternion ? " with orientation" : ""}; time:{" "}
                             {entry.source.timePath}
-                            {entry.source.frame
+                            {entry.source.kind === "transform"
+                                ? "; frames from each transform (one direct edge)"
+                                : entry.source.frame
                                 ? "; frame from the header"
                                 : "; frame not recorded"}
                         </Box>
@@ -265,8 +321,70 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
                             />
                         </FormField>
                     )}
+                    {phase === "needsPair" && (
+                        <SpaceBetween size="s">
+                            <Box>{TRAJECTORY_PAIR_TEXT}</Box>
+                            <SpaceBetween size="s" direction="horizontal">
+                                <FormField label="Fixed frame">
+                                    <Select
+                                        selectedOption={opt(fixedFrame, fixedFrame || "(no name)")}
+                                        onChange={({ detail }) =>
+                                            setFixedFrame(detail.selectedOption.value ?? "")
+                                        }
+                                        options={parents.map((name) =>
+                                            opt(name, name || "(no name)")
+                                        )}
+                                        ariaLabel="Fixed frame"
+                                        data-testid="trajectory-fixed-frame"
+                                    />
+                                </FormField>
+                                <FormField label="Moving frame">
+                                    <Select
+                                        selectedOption={opt(
+                                            movingFrame,
+                                            movingFrame || "(no name)"
+                                        )}
+                                        onChange={({ detail }) =>
+                                            setMovingFrame(detail.selectedOption.value ?? "")
+                                        }
+                                        options={children.map((name) =>
+                                            opt(name, name || "(no name)")
+                                        )}
+                                        ariaLabel="Moving frame"
+                                        data-testid="trajectory-moving-frame"
+                                    />
+                                </FormField>
+                            </SpaceBetween>
+                            {chosenPair ? (
+                                <Box color="text-body-secondary">
+                                    {chosenPair.rows} transforms of {movingFrame || "(no name)"} in{" "}
+                                    {fixedFrame || "(no name)"}.
+                                </Box>
+                            ) : (
+                                <Box color="text-status-warning" data-testid="trajectory-no-edge">
+                                    {noDirectEdgeText(fixedFrame, movingFrame)}
+                                </Box>
+                            )}
+                        </SpaceBetween>
+                    )}
                     <SpaceBetween size="xs" direction="horizontal" alignItems="center">
-                        {phase === "needsFrame" ? (
+                        {phase === "needsPair" ? (
+                            <Button
+                                variant="primary"
+                                onClick={() =>
+                                    void load(undefined, { parent: fixedFrame, child: movingFrame })
+                                }
+                                disabled={!chosenPair}
+                                disabledReason={
+                                    chosenPair
+                                        ? undefined
+                                        : noDirectEdgeText(fixedFrame, movingFrame)
+                                }
+                                data-testid="trajectory-load-pair"
+                            >
+                                Load this edge
+                            </Button>
+                        ) : phase === "needsFrame" ? (
                             <Button
                                 variant="primary"
                                 onClick={() => void load(frame)}
@@ -315,7 +433,9 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
                                 {message}
                             </Box>
                         )}
-                        {phase === "needsFrame" && <span>{message}</span>}
+                        {(phase === "needsFrame" || phase === "needsPair") && (
+                            <span>{message}</span>
+                        )}
                     </LiveRegion>
                 </SpaceBetween>
             )}

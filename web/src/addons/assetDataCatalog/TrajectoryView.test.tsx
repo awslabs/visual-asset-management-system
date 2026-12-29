@@ -5,7 +5,9 @@
 
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import fixture from "./testdata/trajectoryFixture.json";
+import transformFixture from "./testdata/transformFixture.json";
 import type { DataCatalogSchemaTable } from "./api/assetDataCatalogAPIService";
 import {
     getTrajectory,
@@ -56,7 +58,11 @@ const allow = (denied = false) =>
 
 /** What each query of the run answers, by the shape of its request. */
 function answer(
-    options: { frames?: unknown[][]; path?: { columns: unknown[]; rows: unknown[][] } } = {}
+    options: {
+        frames?: unknown[][];
+        pairs?: unknown[][];
+        path?: { columns: unknown[]; rows: unknown[][] };
+    } = {}
 ) {
     const results = new Map<string, unknown>();
     let counter = 0;
@@ -64,7 +70,12 @@ function answer(
         const id = `q${++counter}`;
         const select = body.select as { as: string }[];
         const aliases = select.map((s) => s.as);
-        if (aliases.includes("frame_name")) {
+        if (aliases.includes("parent_frame")) {
+            results.set(id, {
+                columns: transformFixture.pairsResult.columns,
+                rows: options.pairs ?? transformFixture.pairsResult.rows,
+            });
+        } else if (aliases.includes("frame_name")) {
             results.set(id, {
                 columns: fixture.framesResult.columns,
                 rows: options.frames ?? fixture.framesResult.rows,
@@ -96,11 +107,11 @@ beforeEach(() => {
 });
 
 describe("TrajectoryView", () => {
-    it("says why there is nothing to draw, and names tf tables it cannot read", () => {
+    it("says why there is nothing to draw, and asks to reprocess an older catalog with a tf list table", () => {
         render(<TrajectoryView scope={scope} tables={[tables[1]]} />);
         expect(screen.getByTestId("trajectory-not-set")).toHaveTextContent(TRAJECTORY_NOT_SET_TEXT);
         expect(screen.getByTestId("trajectory-transform-note")).toHaveTextContent(
-            /list inside each message/
+            /reprocess the asset/
         );
     });
 
@@ -283,5 +294,71 @@ describe("runAssetQuery", () => {
         });
         expect(run.ok).toBe(false);
         expect(mockResults).not.toHaveBeenCalled();
+    });
+});
+
+describe("TrajectoryView on a derived transforms table", () => {
+    const tfTables = [transformFixture.table as DataCatalogSchemaTable];
+    const click = (id: string) => {
+        const element = screen.getByTestId(id);
+        fireEvent.click(element.querySelector("button") ?? element);
+    };
+
+    it("asks for the fixed and moving frame, and loads that direct edge only", async () => {
+        answer({ path: transformFixture.pathResult });
+        render(<TrajectoryView scope={scope} tables={tfTables} />);
+        expect(screen.getByTestId("trajectory-source")).toHaveTextContent("one direct edge");
+        click("trajectory-load");
+        await screen.findByTestId("trajectory-fixed-frame");
+        expect(getTrajectory()).toBeNull();
+        expect(screen.getByText(/2000 transforms of base_link in odom/)).toBeInTheDocument();
+        click("trajectory-load-pair");
+        await waitFor(() => expect(getTrajectory()).not.toBeNull());
+        const path = getTrajectory()!;
+        expect(path.frameId).toBe("odom");
+        expect(path.timesNs.length).toBe(1000);
+        const body = mockStart.mock.calls[2][2];
+        expect(JSON.stringify(body.where)).toContain("base_link");
+        expect(JSON.stringify(body.where)).toContain("child_frame_id");
+    });
+
+    it("says plainly when the chosen pair has no direct edge, and does not load", async () => {
+        answer({ path: transformFixture.pathResult });
+        render(<TrajectoryView scope={scope} tables={tfTables} />);
+        click("trajectory-load");
+        await screen.findByTestId("trajectory-fixed-frame");
+        // choose map -> base_link: recorded only through odom
+        const fixed = createWrapper(document.body).findSelect(
+            '[data-testid="trajectory-fixed-frame"]'
+        )!;
+        fixed.openDropdown();
+        fixed.selectOptionByValue("map");
+        expect(screen.getByTestId("trajectory-no-edge")).toHaveTextContent(
+            "No transform from map to base_link is recorded directly"
+        );
+        const load = screen.getByTestId("trajectory-load-pair");
+        const button = load.tagName === "BUTTON" ? load : load.querySelector("button");
+        expect(
+            button?.hasAttribute("disabled") || button?.getAttribute("aria-disabled") === "true"
+        ).toBe(true);
+        expect(mockStart).toHaveBeenCalledTimes(1);
+    });
+
+    it("loads at once when the table holds one pair", async () => {
+        answer({ pairs: [["odom", "base_link", 2000]], path: transformFixture.pathResult });
+        render(<TrajectoryView scope={scope} tables={tfTables} />);
+        click("trajectory-load");
+        await waitFor(() => expect(getTrajectory()).not.toBeNull());
+        expect(getTrajectory()!.frameId).toBe("odom");
+    });
+
+    it("refuses a table with more frame pairs than the bound", async () => {
+        const many = Array.from({ length: 101 }, (_, i) => ["odom", `f${i}`, 1]);
+        answer({ pairs: many });
+        render(<TrajectoryView scope={scope} tables={tfTables} />);
+        click("trajectory-load");
+        expect(await screen.findByTestId("trajectory-error")).toHaveTextContent(
+            "more than 100 frame pairs"
+        );
     });
 });

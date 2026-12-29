@@ -12,8 +12,8 @@
  * ("<databaseId>/<assetId>") names the asset.
  *
  * Run: cd web && npx playwright test e2e/assetDataCatalog.trajectory.spec.ts
- * Data: an asset with the Data Catalog on and a ready catalog of a bag with a nav_msgs/Odometry (or
- * PoseStamped) topic, for example the reviewer's `/bags/sensors2.mcap` kind of recording.
+ * Data: an asset with the Data Catalog on and a ready catalog of a bag with a nav_msgs/Odometry or
+ * PoseStamped topic, or a /tf topic (its derived `tf_transforms` table).
  */
 
 import { expect, test } from "@playwright/test";
@@ -50,15 +50,21 @@ test.describe("Data Catalog trajectory on real data (asset tab)", () => {
         await page.getByTestId("trajectory-open").click();
         await page.getByTestId("trajectory-load").click();
 
-        // A table that holds several frames asks which one first; the spec takes the first.
+        // A table that holds several frames (or a transforms table with several frame pairs) asks
+        // which one first; the spec takes the first, the pair with the most rows.
         const frame = page.getByTestId("trajectory-frame");
+        const pair = page.getByTestId("trajectory-fixed-frame");
         const done = page
             .getByTestId("trajectory-summary")
             .or(page.getByTestId("trajectory-error"))
-            .or(frame);
+            .or(frame)
+            .or(pair);
         await expect(done).toBeVisible({ timeout: 240_000 });
-        if (await frame.isVisible()) {
-            await page.getByTestId("trajectory-load-frame").click();
+        if ((await frame.isVisible()) || (await pair.isVisible())) {
+            await page
+                .getByTestId("trajectory-load-frame")
+                .or(page.getByTestId("trajectory-load-pair"))
+                .click();
             await expect(
                 page.getByTestId("trajectory-summary").or(page.getByTestId("trajectory-error"))
             ).toBeVisible({ timeout: 240_000 });

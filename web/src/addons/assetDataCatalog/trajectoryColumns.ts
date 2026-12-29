@@ -13,19 +13,31 @@
  * plus a field path (at most three fields deep). A struct that holds numeric x, y and z and is
  * named `position` (a pose) or `translation` (a transform) is a position source.
  *
- * `tf2_msgs/TFMessage` keeps its transforms as a list of structs in one column, and the catalog
- * query reads no element of a list, so it is not drawable: `listTransformTables` names those tables
- * so the view can say why.
+ * `tf2_msgs/TFMessage` keeps its transforms as a list of structs in one column, which the catalog
+ * query cannot read into. The catalog pipeline therefore writes a derived transforms table for each
+ * such topic (`<topic>_transforms`: one row per transform with `parent_frame_id`, `child_frame_id`,
+ * `translation_x..z` and `rotation_x..w`), which is a `transform` source here: the path is the
+ * translation of one child frame in one parent frame, read from that direct edge only.
+ * `listTransformTables` names the list tables, so the view can say to reprocess when an older
+ * catalog has no derived table yet.
  */
 
 import type { DataCatalogSchemaTable } from "./api/assetDataCatalogAPIService";
-import { columnPaths, isNumericType, type ColumnRef, type ColumnType } from "./dslTypes";
+import {
+    columnPaths,
+    isNumericType,
+    parseColumnType,
+    type ColumnRef,
+    type ColumnType,
+} from "./dslTypes";
 import { defaultTimeAxisColumn, isTimestampColumn, timeAxisColumns } from "./timeSeriesColumns";
 
 const POSITION_NAMES = ["position", "translation"];
 const ORIENTATION_NAMES = ["orientation", "rotation"];
 
 export interface PositionSource {
+    /** `pose`: a position struct; `transform`: a derived transforms table (frames from a pair). */
+    kind: "pose" | "transform";
     table: string;
     /** The struct path of the position, for labels (`pose.pose.position`). */
     positionPath: string;
@@ -36,6 +48,9 @@ export interface PositionSource {
     quaternion?: { x: ColumnRef; y: ColumnRef; z: ColumnRef; w: ColumnRef };
     /** The string column that names the frame the positions are in. */
     frame?: ColumnRef;
+    /** A transform source: the parent and child frame columns of each row. */
+    parent?: ColumnRef;
+    child?: ColumnRef;
     timeRef: ColumnRef;
     timePath: string;
     timeIsTimestamp: boolean;
@@ -56,9 +71,65 @@ const withField = (ref: ColumnRef, name: string): ColumnRef => ({
     field: [...(ref.field ?? []), name],
 });
 
+const TRANSFORM_NUMBERS = [
+    "translation_x",
+    "translation_y",
+    "translation_z",
+    "rotation_x",
+    "rotation_y",
+    "rotation_z",
+    "rotation_w",
+];
+
+/** The derived transforms table of a transform topic, read as a source; undefined for any other. */
+export function findTransformSource(
+    table: DataCatalogSchemaTable | undefined
+): PositionSource | undefined {
+    if (!table || table.table === "file_index") return undefined;
+    const types = new Map(table.columns.map((c) => [c.name, parseColumnType(c.type)]));
+    const isString = (name: string) => {
+        const type = types.get(name);
+        return type?.kind === "primitive" && type.name === "string";
+    };
+    const time = types.get("log_time_ns");
+    if (
+        !isString("parent_frame_id") ||
+        !isString("child_frame_id") ||
+        !TRANSFORM_NUMBERS.every((name) => {
+            const type = types.get(name);
+            return type !== undefined && isNumericType(type);
+        }) ||
+        !(time?.kind === "primitive" && time.name === "bigint")
+    ) {
+        return undefined;
+    }
+    const ref = (column: string): ColumnRef => ({ column });
+    return {
+        kind: "transform",
+        table: table.table,
+        positionPath: "translation",
+        x: ref("translation_x"),
+        y: ref("translation_y"),
+        z: ref("translation_z"),
+        quaternion: {
+            x: ref("rotation_x"),
+            y: ref("rotation_y"),
+            z: ref("rotation_z"),
+            w: ref("rotation_w"),
+        },
+        parent: ref("parent_frame_id"),
+        child: ref("child_frame_id"),
+        timeRef: ref("log_time_ns"),
+        timePath: "log_time_ns",
+        timeIsTimestamp: false,
+    };
+}
+
 /** Every position source of a table, the shallowest first; none when the table has no time column. */
 export function findPositionSources(table: DataCatalogSchemaTable | undefined): PositionSource[] {
     if (!table || table.table === "file_index") return [];
+    const transform = findTransformSource(table);
+    if (transform) return [transform];
     const times = timeAxisColumns(table);
     const timePath = defaultTimeAxisColumn(times);
     const timeColumn = times.find((entry) => entry.path === timePath);
@@ -94,6 +165,7 @@ export function findPositionSources(table: DataCatalogSchemaTable | undefined): 
             );
         });
         found.push({
+            kind: "pose",
             table: table.table,
             positionPath: entry.path,
             x: withField(entry.ref, "x"),
@@ -149,4 +221,12 @@ export function listTransformTables(tables: DataCatalogSchemaTable[]): string[] 
 }
 
 export const TRANSFORM_LIST_TEXT =
-    "Transform topics (tf2 messages) keep their transforms in a list inside each message, and the catalog query cannot read inside a list, so a path from them is not drawn. An odometry or pose topic is.";
+    "This asset has a transform topic (tf2 messages) but no transforms table for it yet. Its catalog was built before transforms were written one per row: reprocess the asset to draw a path from it.";
+
+/** True when a transform list table exists and no derived transforms table does (an older catalog). */
+export function needsTransformReprocess(tables: DataCatalogSchemaTable[]): boolean {
+    return (
+        listTransformTables(tables).length > 0 &&
+        !tables.some((table) => findTransformSource(table) !== undefined)
+    );
+}

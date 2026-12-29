@@ -194,6 +194,22 @@ export function buildTrajectory(
     });
 }
 
+/** The (parent, child) pairs of a pair query's rows, most rows first, with their row counts. */
+export function readPairs(result: {
+    columns: { name: string }[];
+    rows: unknown[][];
+}): { parent: string; child: string; rows: number }[] {
+    const at = (name: string) => result.columns.findIndex((c) => c.name === name);
+    const [parent, child, rows] = [at("parent_frame"), at("child_frame"), at("pair_rows")];
+    if (parent < 0 || child < 0 || rows < 0) return [];
+    const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+    return result.rows.map((row) => ({
+        parent: text(row[parent]),
+        child: text(row[child]),
+        rows: Number(row[rows] ?? 0),
+    }));
+}
+
 /** The frame names of a frame query's rows, most rows first, with their row counts. */
 export function readFrames(result: {
     columns: { name: string }[];

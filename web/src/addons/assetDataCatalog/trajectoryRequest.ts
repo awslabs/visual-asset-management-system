@@ -63,6 +63,45 @@ export function buildFramesRequest(source: PositionSource): DataCatalogQueryRequ
     };
 }
 
+export const PAIR_PARENT_ALIAS = "parent_frame";
+export const PAIR_CHILD_ALIAS = "child_frame";
+export const PAIR_COUNT_ALIAS = "pair_rows";
+/** The most frame pairs the pair query reads (one more tells the view the list was cut). */
+export const MAX_FRAME_PAIRS = 100;
+
+/** The rows per (parent, child) frame pair of a transforms table, most rows first. */
+export function buildPairsRequest(source: PositionSource): DataCatalogQueryRequest | undefined {
+    if (!source.parent || !source.child) return undefined;
+    return {
+        table: source.table,
+        mode: "aggregate",
+        select: [
+            { kind: "column", ref: source.parent, as: PAIR_PARENT_ALIAS },
+            { kind: "column", ref: source.child, as: PAIR_CHILD_ALIAS },
+            { kind: "aggregate", fn: "count", as: PAIR_COUNT_ALIAS },
+        ],
+        groupBy: [source.parent, source.child],
+        orderBy: [{ alias: PAIR_COUNT_ALIAS, direction: "desc" }],
+        limit: MAX_FRAME_PAIRS + 1,
+    };
+}
+
+/** The condition that keeps the rows of one direct parent-child edge. */
+export function pairCondition(
+    source: PositionSource,
+    parent: string,
+    child: string
+): Predicate | undefined {
+    if (!source.parent || !source.child) return undefined;
+    return {
+        kind: "and",
+        args: [
+            { kind: "cmp", ref: source.parent, op: "eq", literal: parent },
+            { kind: "cmp", ref: source.child, op: "eq", literal: child },
+        ],
+    };
+}
+
 /** The condition that keeps one frame's rows. */
 export const frameCondition = (source: PositionSource, frame: string): Predicate | undefined =>
     source.frame ? { kind: "cmp", ref: source.frame, op: "eq", literal: frame } : undefined;
@@ -85,6 +124,8 @@ export interface TrajectoryRequestParams {
     fromMs: number;
     toMs: number;
     frame?: string;
+    /** A transform source: the direct edge to read (frame is then the parent). */
+    pair?: { parent: string; child: string };
 }
 
 /** The path query and the layout to read its rows. */
@@ -107,7 +148,11 @@ export function buildTrajectoryRequest(params: TrajectoryRequestParams): {
         fromMs: params.fromMs,
         toMs: params.toMs,
         widthMs,
-        extraWhere: params.frame ? frameCondition(source, params.frame) : undefined,
+        extraWhere: params.pair
+            ? pairCondition(source, params.pair.parent, params.pair.child)
+            : params.frame
+            ? frameCondition(source, params.frame)
+            : undefined,
     });
     // The time-series builder limits to the bucket ceiling; a path never needs more than its target.
     request.limit = Math.min(BUCKET_ROW_CEILING, TRAJECTORY_TARGET_POINTS + 1);

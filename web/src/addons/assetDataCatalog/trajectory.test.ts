@@ -12,21 +12,31 @@
 
 import type { DataCatalogSchemaTable } from "./api/assetDataCatalogAPIService";
 import { BUCKET_ALIAS, buildExtentRequest, type SeriesLayout } from "./bucketAdapter";
-import { findPositionSources, listTransformTables, trajectoryTables } from "./trajectoryColumns";
+import {
+    findPositionSources,
+    findTransformSource,
+    listTransformTables,
+    needsTransformReprocess,
+    trajectoryTables,
+} from "./trajectoryColumns";
 import {
     bucketStartNs,
     buildTrajectory,
     readCoordinate,
     readFrames,
+    readPairs,
     thinIndexes,
 } from "./trajectoryModel";
 import {
     buildFramesRequest,
+    buildPairsRequest,
     buildTrajectoryRequest,
+    MAX_FRAME_PAIRS,
     chooseTrajectoryBucketMs,
     TRAJECTORY_TARGET_POINTS,
 } from "./trajectoryRequest";
 import fixture from "./testdata/trajectoryFixture.json";
+import transformFixture from "./testdata/transformFixture.json";
 
 const EXTRACTOR = fixture.tables["nav_msgs/msg/Odometry"].slice(0, 6);
 const table = (name: keyof typeof fixture.tables, as: string): DataCatalogSchemaTable => ({
@@ -306,5 +316,96 @@ describe("readFrames", () => {
     it("reads the real frame rows", () => {
         expect(readFrames(fixture.framesResult)).toEqual([{ name: "odom", rows: 2000 }]);
         expect(readFrames({ columns: [], rows: [] })).toEqual([]);
+    });
+});
+
+describe("the derived transforms table (real pipeline output)", () => {
+    const tfTable = transformFixture.table as DataCatalogSchemaTable;
+    const source = findTransformSource(tfTable)!;
+    const axis = { kind: "integer", unit: "ns" } as const;
+
+    it("is a transform source with the flat translation and rotation columns", () => {
+        expect(source.kind).toBe("transform");
+        expect(source.x).toEqual({ column: "translation_x" });
+        expect(source.quaternion?.w).toEqual({ column: "rotation_w" });
+        expect(source.parent).toEqual({ column: "parent_frame_id" });
+        expect(source.child).toEqual({ column: "child_frame_id" });
+        expect(findPositionSources(tfTable)).toEqual([source]);
+        expect(trajectoryTables([tf, tfTable]).map((e) => e.table.table)).toEqual([tfTable.table]);
+    });
+
+    it("is not a transform source when a column is missing or has another type", () => {
+        const without = {
+            ...tfTable,
+            columns: tfTable.columns.filter((c) => c.name !== "rotation_w"),
+        };
+        expect(findTransformSource(without)).toBeUndefined();
+        const textX = {
+            ...tfTable,
+            columns: tfTable.columns.map((c) =>
+                c.name === "translation_x" ? { ...c, type: "string" } : c
+            ),
+        };
+        expect(findTransformSource(textX)).toBeUndefined();
+    });
+
+    it("asks to reprocess only while the tf list table has no derived table", () => {
+        expect(needsTransformReprocess([tf])).toBe(true);
+        expect(needsTransformReprocess([tf, tfTable])).toBe(false);
+        expect(needsTransformReprocess([odometry])).toBe(false);
+    });
+
+    it("groups by the frame pair, and reads one direct edge", () => {
+        const pairs = buildPairsRequest(source)!;
+        expect(pairs.groupBy).toEqual([source.parent, source.child]);
+        expect(pairs.limit).toBe(MAX_FRAME_PAIRS + 1);
+        expect(readPairs(transformFixture.pairsResult)).toEqual([
+            { parent: "odom", child: "base_link", rows: 2000 },
+            { parent: "map", child: "odom", rows: 1 },
+        ]);
+        const { request } = buildTrajectoryRequest({
+            source,
+            axis,
+            fromMs: 0,
+            toMs: 100_000,
+            pair: { parent: "odom", child: "base_link" },
+        });
+        const where = JSON.stringify(request.where, (_, v) =>
+            typeof v === "bigint" ? v.toString() : v
+        );
+        expect(where).toContain('"column":"parent_frame_id"},"op":"eq","literal":"odom"');
+        expect(where).toContain('"column":"child_frame_id"},"op":"eq","literal":"base_link"');
+    });
+
+    it("builds the child's path in the parent frame from the real bucket rows", () => {
+        const { layout } = buildTrajectoryRequest({
+            source,
+            axis,
+            fromMs: 0,
+            toMs: 100_000,
+            pair: { parent: "odom", child: "base_link" },
+        });
+        const built = buildTrajectory(transformFixture.pathResult, layout, {
+            id: "d/a/tf_transforms/odom/base_link",
+            label: "tf_transforms (base_link)",
+            frameId: "odom",
+            bucketNs: BigInt(transformFixture.bucketNs),
+        });
+        expect(built.dropped).toBe(0);
+        expect(built.path?.timesNs).toHaveLength(1000);
+        expect(built.path?.timesNs[0]).toBe(BigInt(transformFixture.startNs));
+        const xyz = built.path!.xyz;
+        expect(Math.hypot(xyz[0], xyz[1])).toBeCloseTo(10, 1);
+        expect(built.path?.frameId).toBe("odom");
+        expect(built.path?.quat?.[3]).toBeCloseTo(
+            transformFixture.pathResult.rows[0][7] as number,
+            9
+        );
+    });
+
+    it("matches the pipeline's columns and row", () => {
+        expect(transformFixture.rowCount).toBe(2001);
+        expect(transformFixture.firstRow.parent_frame_id).toBe("odom");
+        expect(transformFixture.partArrowTypes.header_stamp_ns).toBe("int64");
     });
 });

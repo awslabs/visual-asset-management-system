@@ -124,7 +124,8 @@ async function findTable(page: Page, pick: ColumnPick): Promise<PlottableTable |
 
 /**
  * The first ready catalogued table that holds a position struct (`position` or `translation` with
- * numeric x, y and z, as an odometry or pose topic of a ROS 2 bag has) and a time axis column.
+ * numeric x, y and z, as an odometry or pose topic of a ROS 2 bag has) or is a derived transforms
+ * table (`tf_transforms`), and a time axis column.
  */
 export async function findPositionTable(page: Page): Promise<PlottableTable | null> {
     return findTable(page, (columns) => {
@@ -133,8 +134,15 @@ export async function findPositionTable(page: Page): Promise<PlottableTable | nu
                 c.type.replace(/\s/g, "")
             )
         );
+        // The derived transforms table of a /tf topic (one row per transform) also holds a path.
+        const names = new Set(columns.map((c) => c.name));
+        const holdsTransforms = ["parent_frame_id", "child_frame_id", "translation_x"].every((n) =>
+            names.has(n)
+        );
         const time = columns.find((c) => c.name === "log_time_ns") ?? columns.find(isTimeAxis);
-        return holdsPosition && time ? { timeColumn: time.name, valueColumn: "" } : null;
+        return (holdsPosition || holdsTransforms) && time
+            ? { timeColumn: time.name, valueColumn: "" }
+            : null;
     });
 }
 
