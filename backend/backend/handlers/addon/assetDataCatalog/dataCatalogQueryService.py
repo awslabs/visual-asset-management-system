@@ -37,6 +37,8 @@ import binascii
 import concurrent.futures
 import contextlib
 import contextvars
+import dataclasses
+import hashlib
 import json
 import os
 import random
@@ -45,7 +47,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
@@ -90,6 +92,8 @@ from models.addon.assetDataCatalog import (
     FILE_INDEX_TABLE,
     MAX_WARNINGS,
     NESTED_ASSET_LOCATION_MESSAGE,
+    TABLE_NOT_JOINABLE_MESSAGE,
+    TABLE_NOT_JOINABLE_REASON,
     DataCatalogQueryBodyError,
     DataCatalogQueryCancelResponseModel,
     DataCatalogQueryRequestModel,
@@ -138,8 +142,9 @@ from .dataCatalogAuthzScope import (
     is_distributable,
     quarantined_among,
     recheck_stored_scope,
+    scope_digest,
 )
-from .dataCatalogKeys import db_key
+from .dataCatalogKeys import asset_key, db_key
 from .dataCatalogPreflight import SCHEMA_READ_LIMIT
 from .dataCatalogQueryCompiler import (
     CompiledQuery,
@@ -148,6 +153,7 @@ from .dataCatalogQueryCompiler import (
     DataCatalogCompilerSelfCheckError,
     DataCatalogQueryInvalid,
     DataCatalogScopeTooLarge,
+    DataCatalogUnionAggregateTooLarge,
     ResolvedTable,
     compile_query,
     resolve_table,
@@ -162,10 +168,15 @@ from .dataCatalogState import (
     derive_catalog_status,
     get_asset_record as get_catalog_asset_record,
     iso_at,
+    partition_key,
     table_record_key,
 )
+from .dataCatalogUnionPlanner import REASON_SOURCE, UnionAsset, plan_union, time_range_bounds
 
 logger = safeLogger(service_name="DataCatalogQueryService")
+
+# The partition attribute of the catalog state table (the key ``catalog_state_key`` builds).
+STATE_PARTITION_ATTRIBUTE = "databaseId:assetId"
 
 # --------------------------------------------------------------------------------------------------------------
 # Limits (set by the stack from app.addons.useAssetDataCatalog.query) and constants
@@ -419,6 +430,14 @@ class _TablesNotRegistered(Exception):
     """The asset keeps a record of the table the request names, but AWS Glue holds no such table: the catalog was
     deregistered for the asset (an unarchive without files re-enables it with nothing to register). Answered as
     400 ``DATA_CATALOG_TABLES_NOT_REGISTERED``, after Tier 2."""
+
+
+class _TableNotJoinable(Exception):
+    """A database query over one table across assets where every readable asset that holds the table holds it as a
+    table that reads files in place (``inPlace`` or ``catalog``): only extract tables join. 400
+    ``DATA_CATALOG_QUERY_INVALID`` with ``reason: tableNotJoinable``, so the answer says why instead of "Unknown
+    table". The holders are among the caller's readable assets, so the answer reveals nothing the caller cannot
+    read."""
 
 
 class _NestedAssetLocation(Exception):
@@ -1043,7 +1062,8 @@ def _concurrency_refusal() -> APIGatewayProxyResponseV2:
 
 def _query_record(query_id: str, user_id: str, now: float, *, database_id: str, asset_id: Optional[str],
                   request: DataCatalogQueryRequestModel, compiled: CompiledQuery, scope_result: ScopeResult,
-                  lease: Optional[slots.Lease], warnings: List[str], generation: Optional[int]) -> Dict[str, Any]:
+                  lease: Optional[slots.Lease], warnings: List[str], generation: Optional[int],
+                  record_extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     record: Dict[str, Any] = {
         "queryKey": slots.query_key(query_id), "queryId": query_id, "createdBy": user_id, "databaseId": database_id,
         "assetCount": scope_result.asset_count, "scopeDigest": scope_result.scope_digest,
@@ -1061,6 +1081,8 @@ def _query_record(query_id: str, user_id: str, now: float, *, database_id: str, 
         record["userSlotKey"] = lease.user_slot_key
     if generation is not None:
         record["generationAtStart"] = generation
+    if record_extra:
+        record.update(record_extra)
     return record
 
 
@@ -1152,7 +1174,8 @@ def _keep_uncertain_start(query_id: str, started: List[str]) -> None:
 def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Optional[str],
             request: DataCatalogQueryRequestModel, compiled: CompiledQuery, scope_result: ScopeResult,
             warnings: List[str], generation: Optional[int], catalog_status: Optional[str], deadline: _Deadline,
-            audit: Callable[[str], None]) -> APIGatewayProxyResponseV2:
+            audit: Callable[[str], None], record_extra: Optional[Dict[str, Any]] = None,
+            response_extra: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
     user_id = claims_and_roles["tokens"][0]
     now = _now_epoch()
     if MAX_BYTES_SCANNED_PER_USER_PER_HOUR > 0:
@@ -1185,7 +1208,7 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         # unexpected raise here frees what was taken (a killed Lambda cannot, and the lease expiry covers that).
         record = _query_record(query_id, user_id, now, database_id=database_id, asset_id=asset_id, request=request,
                                compiled=compiled, scope_result=scope_result, lease=lease, warnings=warnings,
-                               generation=generation)
+                               generation=generation, record_extra=record_extra)
         try:
             query_table.put_item(Item=record, ConditionExpression="attribute_not_exists(queryKey)")
         except _AWS_ERRORS as error:
@@ -1219,7 +1242,8 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         "assetCount": scope_result.asset_count})
     audit(query_id)
     body = DataCatalogQueryStartResponseModel(
-        queryId=query_id, status=STATUS_QUEUED, catalogStatus=catalog_status, warnings=warnings)
+        queryId=query_id, status=STATUS_QUEUED, catalogStatus=catalog_status, warnings=warnings,
+        **(response_extra or {}))
     return success(body=body.dict(exclude_none=True))
 
 
@@ -1284,7 +1308,8 @@ def _generation(state_record: Optional[Dict[str, Any]]) -> Optional[int]:
 
 def _empty_query(claims_and_roles: Dict[str, Any], database_id: str, request: DataCatalogQueryRequestModel,
                  compiled: CompiledQuery, scope_result: ScopeResult, warnings: List[str],
-                 audit: Callable[[str], None]) -> APIGatewayProxyResponseV2:
+                 audit: Callable[[str], None], record_extra: Optional[Dict[str, Any]] = None,
+                 response_extra: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
     """A database query whose caller may read no catalogued asset: answered as a finished query with no rows, so a
     client polls and reads it like any other. No slot, no Athena call and no scan are involved."""
     user_id = claims_and_roles["tokens"][0]
@@ -1292,7 +1317,7 @@ def _empty_query(claims_and_roles: Dict[str, Any], database_id: str, request: Da
     query_id = uuid.uuid4().hex
     record = _query_record(query_id, user_id, now, database_id=database_id, asset_id=None, request=request,
                            compiled=compiled, scope_result=scope_result, lease=None, warnings=warnings,
-                           generation=None)
+                           generation=None, record_extra=record_extra)
     record.update({"status": STATUS_SUCCEEDED, "chunkCount": 0, "completedAt": iso_at(now),
                    "completedAtEpoch": int(now), "dataScannedInBytes": 0, "chunkOutputRows": []})
     try:
@@ -1301,15 +1326,182 @@ def _empty_query(claims_and_roles: Dict[str, Any], database_id: str, request: Da
         logger.warning("The query record could not be written", extra={"errorCode": _code(error)})
         raise slots.SlotsUnavailable("queryPut") from error
     audit(query_id)
-    body = DataCatalogQueryStartResponseModel(queryId=query_id, status=STATUS_SUCCEEDED, warnings=warnings)
+    body = DataCatalogQueryStartResponseModel(queryId=query_id, status=STATUS_SUCCEEDED, warnings=warnings,
+                                              **(response_extra or {}))
     return success(body=body.dict(exclude_none=True))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A database query over a logical table (one table name across every readable asset that holds it)
+# --------------------------------------------------------------------------------------------------------------
+
+# Optional attributes of a ``TABLE#`` row: the first and last time (ns) of the table's rows, which a logical-table
+# union uses to leave out assets outside a ``timeRange``.
+TABLE_TIME_FIRST_ATTRIBUTE = "timeFirstNs"
+TABLE_TIME_LAST_ATTRIBUTE = "timeLastNs"
+TABLE_TIME_COLUMN_ATTRIBUTE = "timeColumn"
+
+
+def _table_rows_of(database_id: str, logical_table: str, asset_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """The ``TABLE#`` row of the logical table for each asset id that has one, by asset id. One batch read of the
+    catalog state table; a key the read left unresolved is a 503, never read as "no such table"."""
+    by_partition = {partition_key(database_id, asset_id): asset_id for asset_id in asset_ids}
+    keys = [catalog_state_key(database_id, asset_id, table_record_key(logical_table)) for asset_id in asset_ids]
+    try:
+        rows, unresolved = batch_get_items(dynamodb, catalog_state_table.name, keys)
+    except _AWS_ERRORS as error:
+        logger.warning("The table records could not be read", extra={"errorCode": _code(error)})
+        raise slots.SlotsUnavailable("tableRead") from error
+    if unresolved:
+        logger.warning("Table records left unresolved", extra={"unresolvedCount": len(unresolved)})
+        raise slots.SlotsUnavailable("tableRead")
+    found: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        asset_id = by_partition.get(row.get(STATE_PARTITION_ATTRIBUTE))
+        if asset_id is not None:
+            found[asset_id] = row
+    return found
+
+
+def _time_span(row: Optional[Dict[str, Any]], column: Optional[str]) -> Optional[Tuple[int, int]]:
+    """``[first, last]`` nanoseconds a ``TABLE#`` row records for its table's rows in ``column``, or ``None`` (older
+    rows, a table without a time column, or a span over another column: such an asset is never pruned)."""
+    if not row or column is None or row.get(TABLE_TIME_COLUMN_ATTRIBUTE) != column:
+        return None
+    first, last = row.get(TABLE_TIME_FIRST_ATTRIBUTE), row.get(TABLE_TIME_LAST_ATTRIBUTE)
+    if any(isinstance(value, bool) or not isinstance(value, (int, Decimal)) for value in (first, last)):
+        return None
+    first, last = int(first), int(last)
+    return (first, last) if first <= last else None
+
+
+def _asset_names(database_id: str, asset_ids: Sequence[str]) -> Dict[str, str]:
+    """The ``assetName`` of each asset id on a results page (one batch read; ids only of rows the page filter kept).
+    A name that cannot be read is left out, and the row then carries ``null``."""
+    keys = [{"databaseId": database_id, "assetId": asset_id} for asset_id in dict.fromkeys(asset_ids)]
+    if not keys:
+        return {}
+    try:
+        rows, _unresolved = batch_get_items(dynamodb, _ASSET_TABLE_NAME, keys)
+    except _AWS_ERRORS as error:
+        logger.warning("Asset names could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+    return {row["assetId"]: row["assetName"] for row in rows
+            if isinstance(row, dict) and isinstance(row.get("assetId"), str) and isinstance(row.get("assetName"), str)}
+
+
+def _union_schema_of(logical_table: str):
+    def schema_of(asset: UnionAsset):
+        try:
+            resolved = _resolve_glue(logical_table, asset.glue_table, asset.source or ABSENT_SOURCE,
+                                     f"a_{asset.asset_key}_{logical_table}", frozenset())
+        except DataCatalogQueryInvalid as error:
+            if str(error) == UNKNOWN_TABLE_MESSAGE:
+                return None
+            raise
+        return resolved.columns
+
+    return schema_of
+
+
+def _empty_union_compiled(request: DataCatalogQueryRequestModel) -> CompiledQuery:
+    """The compiled shape of a union query that has no asset to read: the column names the request asks for (the
+    types are unknown without a table), no statement. Never run."""
+    columns: List[Dict[str, str]] = []
+    if request.mode == "files":
+        columns = [{"name": name, "type": "string"} for name in
+                   ("database_id", "asset_id", "relative_key", "version_id")]
+    else:
+        for item in request.select or []:
+            name = getattr(item, "as_", None) or (item.ref.path() if getattr(item, "ref", None) is not None
+                                                  else "count")
+            columns.append({"name": name, "type": "string"})
+        if request.mode == "rows" and all(column["name"] != "asset_id" for column in columns):
+            columns.append({"name": "asset_id", "type": "string"})
+    return CompiledQuery(chunks=(), columns=tuple(columns), hidden={}, aliases=(), warnings=(), reuse_eligible=False,
+                         sql_sha256=hashlib.sha256(b"empty-union").hexdigest(), limit=request.limit,
+                         mode=request.mode)
+
+
+def union_aggregate_refusal_body(refusal: DataCatalogUnionAggregateTooLarge) -> Dict[str, Any]:
+    """The 400 of a summary across assets above the one-statement limit: the usual code, a message that says how to
+    narrow it, and the two numbers (the limit, and how many readable assets in the range hold the table)."""
+    return {
+        "message": (f"A summary across assets reads at most {refusal.max_assets} assets, and "
+                    f"{refusal.assets_in_scope} readable assets hold this table in the query's range. Use a shorter "
+                    "time range on log_time_ns or publish_time_ns, or filter on asset_id."),
+        "code": ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE,
+        "maxAssetsPerSummary": refusal.max_assets,
+        "assetsInScope": refusal.assets_in_scope,
+    }
+
+
+def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str,
+                       request: DataCatalogQueryRequestModel, warnings: List[str],
+                       deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    """The database query over a logical table. The caller's readable assets come from the same scope builder as
+    every database query (Tier 2 per asset, quarantine, archive, capability), then each asset's table is looked up
+    and the compiler writes one branch per asset. Every results page still passes ``authorize_page``."""
+    scope_result = build_database_scope(
+        claims_and_roles, database_id, request.mode, max_assets=MAX_ASSETS_PER_DATABASE_QUERY,
+        catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb,
+        require_explicit=True)
+    deadline.check()
+
+    def audit(query_id: str) -> None:
+        # ``scope_result`` is rebound below to the narrowed scope, so the count is the assets the statement names.
+        _audit_start(event, "databaseDataCatalogQueryStart", request, query_id, database_id, None,
+                     item_count=scope_result.asset_count)
+
+    if scope_result.scope is None:
+        compiled = _empty_union_compiled(request)
+        extra = {"assetNameColumn": True, "union": True} if request.mode == "rows" else {"union": True}
+        response = {"assetsIncluded": 0, "assetsReadable": 0, "assetsExcluded": {}}
+        return _empty_query(claims_and_roles, database_id, request, compiled, scope_result,
+                            _dedupe(warnings + list(scope_result.warnings)), audit, record_extra=extra,
+                            response_extra=response)
+
+    rows = _table_rows_of(database_id, request.table, scope_result.asset_ids)
+    bounds = time_range_bounds(request)
+    time_column = bounds[0] if bounds is not None else None
+    assets = []
+    for asset_id in scope_result.asset_ids:
+        row = rows.get(asset_id)
+        glue_table = row.get("glueTableName") if row else None
+        assets.append(UnionAsset(
+            asset_id=asset_id, asset_key=asset_key(database_id, asset_id),
+            glue_table=glue_table if isinstance(glue_table, str) else None,
+            source=str(row.get("source") or ABSENT_SOURCE) if row else None,
+            columns_hash=row.get("columnsHash") if row and isinstance(row.get("columnsHash"), str) else None,
+            time_span=_time_span(row, time_column)))
+    plan = plan_union(request, assets, database_id=database_id, glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"),
+                      logical_name=request.table, schema_of=_union_schema_of(request.table))
+    deadline.check()
+    extra = {"assetNameColumn": True, "union": True} if request.mode == "rows" else {"union": True}
+    counts = {"assetsIncluded": plan.included, "assetsReadable": plan.readable, "assetsExcluded": {key: int(value) for key, value in
+                                                                  plan.excluded.items() if value}}
+    if plan.table is None:
+        if plan.readable and plan.excluded.get(REASON_SOURCE, 0) == plan.readable:
+            # Readable assets hold the table, and every one of them reads its files in place: say so.
+            raise _TableNotJoinable()
+        # No readable asset holds a table of this name that the union can read: indistinguishable from an unknown
+        # table, the same answer a per-asset query gives.
+        raise _unknown_table()
+    narrowed = CompileScope(kind="database", db_key=db_key(database_id), asset_keys=tuple(sorted(plan.included_keys)))
+    compiled = compile_query(request, plan.table, narrowed, reuse_max_age_minutes=0)
+    scope_result = dataclasses.replace(scope_result, scope=narrowed, asset_count=plan.included,
+                                       scope_digest=scope_digest(narrowed))
+    warnings = _dedupe(warnings + list(scope_result.warnings) + list(plan.warnings) + list(compiled.warnings))
+    return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
+                   scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
+                   deadline=deadline, audit=audit, record_extra=extra, response_extra=counts)
 
 
 def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str,
                           deadline: _Deadline) -> APIGatewayProxyResponseV2:
     request, warnings = parse_query_body(event.get("body"), bool(event.get("isBase64Encoded")))
     if request.table != FILE_INDEX_TABLE:
-        raise _unknown_table()  # a request-only check, made before the enumeration that costs the most
+        return _start_union_query(event, claims_and_roles, database_id, request, warnings, deadline)
     scope_result = build_database_scope(
         claims_and_roles, database_id, request.mode, max_assets=MAX_ASSETS_PER_DATABASE_QUERY,
         catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb)
@@ -1582,12 +1774,13 @@ def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], quer
     page = _read_page(record, request.startingToken, request.pageSize)
     counted = _with_row_counts(record, deadline)
     page_filter = _page_filter(counted, claims_and_roles)
-    body = results.results_response(counted, page, post_filter=page_filter)
+    names = ((lambda ids: _asset_names(record["databaseId"], ids)) if counted.get("assetNameColumn") else None)
+    body = results.results_response(counted, page, post_filter=page_filter, asset_names=names)
     for _ in range(MAX_EMPTY_PAGE_WALKS):
         if body["rows"] or not body["NextToken"] or not _walk_has_room(counted, deadline):
             break
         page = _read_page(counted, body["NextToken"], request.pageSize)
-        body = results.results_response(counted, page, post_filter=page_filter)
+        body = results.results_response(counted, page, post_filter=page_filter, asset_names=names)
     log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id, database_id=record["databaseId"],
                asset_id=record.get("assetId"),
                request_parameters={"queryId": query_id, "pageSize": request.pageSize,
@@ -1697,6 +1890,8 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
     except DataCatalogQueryBodyError as error:
         return validation_error(body={"message": str(error), "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
                                 event=event)
+    except DataCatalogUnionAggregateTooLarge as refusal:
+        return general_error(status_code=400, body=union_aggregate_refusal_body(refusal), event=event)
     except DataCatalogScopeTooLarge:
         return general_error(
             status_code=400,
@@ -1708,6 +1903,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
         return validation_error(
             body={"message": NESTED_ASSET_LOCATION_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
             event=event)
+    except _TableNotJoinable:
+        return validation_error(
+            body={"message": TABLE_NOT_JOINABLE_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID,
+                  "reason": TABLE_NOT_JOINABLE_REASON}, event=event)
     except _TablesNotRegistered:
         return validation_error(
             body={"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED],

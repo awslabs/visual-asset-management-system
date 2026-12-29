@@ -21,7 +21,7 @@ import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from common import assetLocations
 from common.addonApiRoutes import (
@@ -80,6 +80,7 @@ from .dataCatalogAuthzScope import (
     has_data_catalog_capability,
 )
 from .dataCatalogPreflight import SCHEMA_READ_LIMIT, run_preflight
+from .dataCatalogLogicalTables import logical_tables
 from .dataCatalogQueryCompiler import allow_list_from_glue_table
 from .dataCatalogState import (
     ASSET_RECORD_KEY,
@@ -97,6 +98,7 @@ from .dataCatalogState import (
     stale_marker_cutoff,
     REPROCESS_MARKER_TTL_SECONDS,
     get_asset_record as get_catalog_asset_record,
+    partition_key,
     query_table_records,
 )
 
@@ -636,15 +638,71 @@ def _database_schema(event: Dict[str, Any], claims_and_roles: Dict[str, Any], da
     except ClientError as error:
         if not _is(error, "EntityNotFoundException"):
             raise
+    # The tables a query across assets can name (#3181): counts of readable holders only, never an id.
+    try:
+        found = logical_tables(counted.asset_ids,
+                               read_table_rows=lambda asset_id: _table_rows(database_id, asset_id),
+                               read_glue_columns=_glue_columns_of, ids_truncated=counted.truncated)
+    except (ClientError, BotoCoreError) as error:
+        # A table read that fails is a 503, never a list that leaves tables out without saying so.
+        logger.warning("The logical tables could not be read", extra={"errorType": type(error).__name__})
+        raise DataCatalogScopeUnavailable("logical tables unavailable") from error
+    for logical in found.tables:
+        entry: Dict[str, Any] = {
+            "table": logical.table, "assetCount": logical.asset_count,
+            "columns": [{"name": name, "type": column_type, "nullable": True, "description": ""}
+                        for name, column_type in logical.columns]}
+        if logical.count_truncated:
+            entry["assetCountTruncated"] = True
+        tables.append(entry)
     # True only when the cap or the time budget stopped the count, so the web app can say "at least N".
     body = DataCatalogDatabaseSchemaResponseModel(
         databaseId=database_id, tables=tables, catalogedAssetCount=count,
-        catalogedAssetCountTruncated=True if counted.truncated else None)
+        catalogedAssetCountTruncated=True if counted.truncated else None,
+        logicalTablesTruncated=True if found.truncated else None)
     log_action(event, "databaseDataCatalogSchemaGet", entity_id=database_id, database_id=database_id)
     out = _without_role(body.dict())
-    if out.get("catalogedAssetCountTruncated") is None:
-        out.pop("catalogedAssetCountTruncated", None)
+    for key in ("catalogedAssetCountTruncated", "logicalTablesTruncated"):
+        if out.get(key) is None:
+            out.pop(key, None)
+    for entry in out.get("tables") or []:
+        for key in ("assetCount", "assetCountTruncated"):
+            if entry.get(key) is None:
+                entry.pop(key, None)
     return success(body=out)
+
+
+def _table_rows(database_id: str, asset_id: str) -> List[Dict[str, Any]]:
+    """The asset's ``TABLE#`` rows (name, Glue name, source, columns hash) through the thread-safe client, all
+    pages. A failed read raises, so the schema route answers 503 rather than an undercount."""
+    client = dynamodb.meta.client
+    kwargs: Dict[str, Any] = {
+        "TableName": catalog_state_table.name,
+        "KeyConditionExpression": "#p = :p AND begins_with(recordKey, :t)",
+        "ProjectionExpression": "recordKey, glueTableName, #s, columnsHash",
+        "ExpressionAttributeNames": {"#p": "databaseId:assetId", "#s": "source"},
+        # The resource's client carries the resource's (de)serializer, so values are plain Python values.
+        "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id), ":t": "TABLE#"},
+    }
+    rows: List[Dict[str, Any]] = []
+    while True:
+        response = client.query(**kwargs)
+        for item in response.get("Items", []):
+            rows.append({key: value for key, value in item.items() if isinstance(value, str)})
+        if "LastEvaluatedKey" not in response:
+            return rows
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _glue_columns_of(glue_table_name: str) -> Optional[List[Tuple[str, str]]]:
+    try:
+        table = glue_client.get_table(DatabaseName=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"),
+                                      Name=glue_table_name)["Table"]
+    except ClientError as error:
+        if _is(error, "EntityNotFoundException"):
+            return None
+        raise
+    return _glue_columns(table)
 
 
 # --------------------------------------------------------------------------------------------------------------
