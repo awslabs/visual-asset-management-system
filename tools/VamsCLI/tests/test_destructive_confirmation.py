@@ -25,6 +25,8 @@ DESTRUCTIVE_COMMANDS = [
      ["assets", "delete", "test-asset", "-d", "test-db"], "delete_asset_permanent"),
     ("database delete", "database",
      ["database", "delete", "-d", "test-db"], "delete_database"),
+    ("bucket delete", "bucket",
+     ["bucket", "delete", "-b", "a1b2c3d4-e5f6-7890-abcd-ef1234567890"], "delete_bucket"),
     ("role delete", "roleUserConstraints",
      ["role", "delete", "-r", "test-role"], "delete_role"),
     ("role constraint delete", "roleUserConstraints",

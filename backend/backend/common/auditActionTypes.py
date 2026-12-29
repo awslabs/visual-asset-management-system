@@ -86,6 +86,8 @@ AUDIT_ENTITY_TYPES = frozenset({
     "complianceCascade", "complianceAudit",
     # Audit log search: one search handle (a query over the audit log groups).
     "auditQuery",
+    # An asset bucket registration (a row of the S3 asset buckets table).
+    "bucket",
 })
 
 # A canonical action name: lower camelCase <entity><Verb>, letters and digits only. It is written

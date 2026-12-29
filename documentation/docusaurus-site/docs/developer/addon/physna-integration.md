@@ -284,6 +284,8 @@ Planned behavior once the endpoint is confirmed with Physna: after a file delete
 
 **Physna returns 401 repeatedly:** The Lambda refreshes the token once and retries. If a second 401 follows, rotate the client secret in Secrets Manager and confirm the Cognito client is still valid in Physna.
 
+**A file is in VAMS but never reached the sync Lambda:** Files of buckets registered at run time are synced exactly as files of configured buckets. Check the `UnreadableIndexerMessages` metric (namespace `VAMS/Indexing`, dimension `Consumer` `physnaFileSync`): a count above zero means the Lambda received a message it could not read, and its log holds one warning per such message naming where in the message it was and its shape.
+
 **Unsupported files are not showing up in Physna:** Expected — only file extensions in the supported set are uploaded. Check the Lambda's INFO-level logs for `Skipping unsupported file extension`.
 
 **The viewer shows "This file has not been synced to Physna yet":** Confirm the file uploaded successfully and that its extension is in the supported list. Check the CloudWatch Logs for the `physnaFileSync` Lambda to confirm the sync path completed.
