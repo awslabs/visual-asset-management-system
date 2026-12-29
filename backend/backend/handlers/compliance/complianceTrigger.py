@@ -20,7 +20,10 @@ and, after the queue's receive limit, moves to the dead-letter queue; a schema o
 recorded `error` evaluation, and a malformed message is logged and dropped.
 
 A file indexer message is unwrapped with `common.indexerEvents.s3_records_from_indexer_message`
-(the same walk the file indexer performs) and every S3 record it carries is processed.
+(the same walk the file indexer performs) and every S3 record it carries is processed. A configured
+bucket's and a run-time registered bucket's messages have the same envelope. A queue record, message
+or nested body the trigger cannot read is logged once with its shape and counted
+(`indexerEvents.UnreadableMessages`, `TriggerBatch.unreadable`), never dropped silently.
 
 Metadata and link changes are stamped here, not on the request that made them: every stream record
 of the asset-file-metadata (asset and file metadata), file-attribute, asset-link and
@@ -134,7 +137,7 @@ from common.fileAttribution import (
     binding_of,
     read_asset_row,
 )
-from common.indexerEvents import s3_records_from_indexer_message, stamped_bucket_id
+from common.indexerEvents import UnreadableMessages, s3_records_from_indexer_message, stamped_bucket_id
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import region_routing_s3_client
 from common.s3MetadataKeys import (
@@ -158,6 +161,8 @@ s3_client = region_routing_s3_client()
 sqs_client = boto3.client("sqs", config=retry_config)
 trigger_queue_url = os.environ.get("COMPLIANCE_TRIGGER_QUEUE_URL", "")
 logger = safeLogger(service_name="ComplianceTrigger")
+# The Consumer dimension of the count of the bodies this function cannot read.
+UNREADABLE_CONSUMER = "complianceTrigger"
 
 SCHEMA_SOURCE_DATABASE = "database"
 SCHEMA_SOURCE_ASSET = "asset"
@@ -318,6 +323,8 @@ class TriggerBatch:
         # Per queue record carrying a binding change's evaluation: (databaseId, applyId), for
         # `count_binding_evaluations`.
         self._binding_evaluations = {}
+        # The bodies of the batch the trigger cannot read (logged once each and counted).
+        self.unreadable = UnreadableMessages(UNREADABLE_CONSUMER, logger)
 
     def run(self, record_id, step, *args, **kwargs):
         """Run `step` for the queue record `record_id`; an exception is logged, and an
@@ -536,12 +543,13 @@ def lambda_handler(event, context):
         batch.note_receipt(message_id, record)
         message = message_from_queue_record(record)
         if message is None:
-            logger.info("Queue record carries no indexer message, skipping")
+            batch.unreadable.note("SQS body", record.get("body") if isinstance(record, dict) else record)
             continue
         batch.run(message_id, _dispatch_event, message, batch=batch, message_id=message_id)
     batch.write_stamps()
     batch.evaluate_all()
     batch.count_binding_evaluations()
+    batch.unreadable.report()
     return {"batchItemFailures": batch.failures()}
 
 
@@ -594,7 +602,13 @@ def _dispatch_event(message, batch=None, message_id=""):
         batch.add_candidate(message_id, _process_compliance_event,
                             message.get("databaseId"), message.get("assetId"))
     else:
-        logger.info("Unrecognized message format, skipping")
+        _unreadable_of(batch).note("indexer message", message)
+
+
+def _unreadable_of(batch):
+    """The batch's collector of unreadable bodies, or one that only logs for a call made without one."""
+    unreadable = getattr(batch, "unreadable", None)
+    return unreadable if isinstance(unreadable, UnreadableMessages) else UnreadableMessages(UNREADABLE_CONSUMER, logger)
 
 
 def _process_stream_record(message, batch, message_id=""):
@@ -1067,9 +1081,9 @@ def _process_file_event(message, batch, message_id=""):
     Within the message, the first record of an asset that is not a workflow execution's decides for
     the asset (`_evaluate_file_record`): a second record for it (an N-file upload) is neither read
     nor evaluated again. Across the batch, the asset row and the evaluation target are read once."""
-    s3_records = s3_records_from_indexer_message(message)
+    # A part the helper cannot read is noted on the batch's collector there.
+    s3_records = s3_records_from_indexer_message(message, _unreadable_of(batch))
     if not s3_records:
-        logger.info("File event has no s3 data, skipping")
         return
 
     decided = set()
