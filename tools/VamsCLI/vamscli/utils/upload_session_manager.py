@@ -66,6 +66,9 @@ _REGISTER_REASONS = {
 
 # How many times one file is completed again after the server reports missing parts.
 MAX_COMPLETE_ROUNDS = 4
+# Seconds to wait before completing a file again when the server answered partsChanged (another upload of
+# the file was still sending parts), times the round number.
+PARTS_CHANGED_WAIT_SECONDS = 5.0
 # Attempts to register files the server answered `notAttempted` or `error` for.
 MAX_REGISTER_ROUNDS = 6
 # Refreshes of an expired part URL for one part.
@@ -321,6 +324,9 @@ class SessionUploader:
         self.asset_id = ""
         self.checksum_algorithm = ""
         self.journal: Optional[UploadJournal] = None
+        # Held by a new upload from the moment its session exists, as resume and adopt hold it, so a resume
+        # started while this run is still alive is refused instead of sending the same parts at once.
+        self._lock: Optional[SessionLock] = None
         self.files: Dict[str, _SessionFile] = {}
         self._bytes_done = 0
         self._queued: Dict[str, _SessionFile] = {}
@@ -423,6 +429,12 @@ class SessionUploader:
             await self._session.close()
             if self.journal:
                 self.journal.close()
+            self._release_lock()
+
+    def _release_lock(self) -> None:
+        if self._lock is not None:
+            self._lock.release()
+            self._lock = None
 
     def _annotate(self, error: Exception, failure_class: Optional[str], resumable: bool) -> None:
         """Add the additive JSON fields to an error: it keeps its class, heading and message."""
@@ -542,6 +554,7 @@ class SessionUploader:
                 "upload session routes, or the deployment has none") from error
         client_request_id = created.pop("_clientRequestId", client_request_id)
         self.session_id = created["sessionId"]
+        self._lock = SessionLock(self.profile_dir, self.session_id).acquire()
         self._limits = effective_limits(self._stored_limits(), created.get("limits"))
         self.checksum_algorithm = created.get("checksumAlgorithm") or ""
         if self.checksum_algorithm in ("none", None):
@@ -938,7 +951,8 @@ class SessionUploader:
             return
         try:
             mode = "missing" if f.resuming else "fresh"
-            for _round in range(MAX_COMPLETE_ROUNDS):
+            action = ""
+            for round_number in range(1, MAX_COMPLETE_ROUNDS + 1):
                 problem = self._current_local_problem(f)
                 if problem:
                     raise _FileFailed(problem, FAILURE_CLASS_CHANGED_FILE)
@@ -949,7 +963,15 @@ class SessionUploader:
                 action = self._interpret(f, outcome)
                 if action in ("done", "wait", "failed"):
                     return
+                if action == "retry_changed":
+                    # Another upload of this file is still sending parts: give it time, then check and complete
+                    # again (missing mode sends any part S3 lacks; it sends nothing when all are there).
+                    log_debug(f"The parts of {f.key} changed while it was completed; trying again")
+                    await asyncio.sleep(PARTS_CHANGED_WAIT_SECONDS * round_number)
                 mode = "missing"
+            if action == "retry_changed":
+                raise _FileFailed("the file's parts kept changing while it was completed: another upload of this "
+                                  "session may still be running. Stop it, then resume this session")
             raise _FileFailed("the server still reported missing parts after several attempts")
         except _FileFailed as failure:
             self._file_failed(f, failure)
@@ -1353,9 +1375,9 @@ class SessionUploader:
             for file_id in ids:
                 f = by_file[file_id]
                 action = self._interpret(f, results.get(file_id) or {"status": "retry"})
-                if action in ("retry", "retry_missing"):
+                if action in ("retry", "retry_missing", "retry_changed"):
                     f.resuming = True
-                    if retry_missing_as_upload and f.part_count == 1:
+                    if retry_missing_as_upload and f.part_count == 1 and action != "retry_changed":
                         needing.append(f)
                     else:
                         await self._upload_large(f)
@@ -1375,7 +1397,7 @@ class SessionUploader:
             return await self._call(self.api.complete_upload_session_file, self.session_id, f.file_id)
         except UploadSessionConflictError as error:
             status = (error.body or {}).get("status")
-            if status in ("incomplete", "reupload", "notCompletable"):
+            if status in ("incomplete", "reupload", "notCompletable", "partsChanged"):
                 return dict(error.body)
             raise
         except UploadSessionError as error:
@@ -1384,7 +1406,8 @@ class SessionUploader:
             raise
 
     def _interpret(self, f: _SessionFile, result: Dict[str, Any]) -> str:
-        """Apply a completion result to the file. Returns done, wait, retry_missing, retry or failed."""
+        """Apply a completion result to the file. Returns done, wait, retry_missing, retry_changed, retry or
+        failed."""
         status = result.get("status")
         if status == "completed":
             f.state = "uploaded"
@@ -1398,6 +1421,8 @@ class SessionUploader:
             return "wait"
         if status in ("incomplete", "reupload"):
             return "retry_missing"
+        if status == "partsChanged":
+            return "retry_changed"
         if status in ("retry", "error", None):
             return "retry"
         if status == "mismatch":
@@ -1574,6 +1599,7 @@ class SessionUploader:
         finally:
             if again.journal:
                 again.journal.close()
+            again._release_lock()
         stored = {k for seq in result.get("sequence_results", []) for k in seq.get("successful_files", [])}
         for key, f in by_key.items():
             if key in stored:
