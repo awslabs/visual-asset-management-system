@@ -42,11 +42,17 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the GR00T fine-tuning pipeline: a run whose configuration (the template configuration body, `GROOT_*` asset metadata or the asset's `gr00t_config.json`) carries a value outside its accepted form, such as `tuneLlm` set to `yes`, a `dataConfig` the pipeline does not define or a `numGpus` other than 1, now fails when it starts with a message that names the field, where v2.7.1 ran it on the value as read or failed later in the job. Each job uses one GPU, so a `numGpus` above 1 never ran. The accepted form of each field is on the GR00T fine-tuning pipeline page. (PR #3205, issue #3245)
+
 **Breaking changes:**
 
 **Added:**
 
 **Key fixes:**
+
+-   **GR00T configuration values checked before use** — The NVIDIA GR00T fine-tuning pipeline checks each evaluation and fine-tune configuration value against its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names) before it passes the value to the training and evaluation scripts, and fails the run with a message that names the field. (PR #3205)
+-   **GR00T `numGpus` from the asset file refused before training** — A `numGpus` above 1 in the asset's `gr00t_config.json` now fails the fine-tune job before the checkpoint download and training start, instead of failing in the training script. Each job uses one GPU; the template configuration and asset metadata were already held to 1 at launch. (issue #3245)
 
 **Other changes:**
 

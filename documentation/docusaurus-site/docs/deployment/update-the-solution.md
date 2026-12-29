@@ -1519,6 +1519,14 @@ Review the items below before you deploy; the [revision history](../additional/r
 -   **Isaac Lab, NVIDIA Cosmos and GR00T image builds.** These builds reach `snapshot.ubuntu.com`; see [v2.7.1 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com](#v271-and-later-isaac-lab-nvidia-cosmos-and-gr00t-image-builds-reach-snapshotubuntucom).
 -   **PlayCanvas Gaussian Splat Viewer.** A splat whose data is +Y up, which v2.7.0 showed upright in this viewer, opens upside down; Flip X with Flip Y shows it as v2.7.0 did.
 
+### v2.7.1 to v2.7.2
+
+v2.7.2 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update). A v2.6 deployment that updates straight to v2.7.2 follows [v2.6 to v2.7](#v26-to-v27) and runs that migration, as for v2.7.0, and a v2.6 or v2.7.0 deployment also reviews [v2.7.0 to v2.7.1](#v270-to-v271).
+
+Review the items below before you deploy; the [revision history](../additional/revisions.md#272) lists every behavior change of the release.
+
+-   **GR00T fine-tuning configuration values.** A GR00T run whose template configuration body, `GROOT_*` asset metadata or asset `gr00t_config.json` carries a value outside its accepted form, such as `tuneLlm` set to `yes`, a `dataConfig` the pipeline does not define or a `numGpus` other than 1, now fails when it starts with a message that names the field. Check your GR00T templates, asset metadata and `gr00t_config.json` files against the accepted forms on the GR00T fine-tuning pipeline page before you deploy.
+
 ## Breaking changes checklist
 
 Use this checklist to determine if additional actions are needed after updating.

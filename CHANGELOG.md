@@ -6,11 +6,17 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the GR00T fine-tuning pipeline: a run whose configuration (the template configuration body, `GROOT_*` asset metadata or the asset's `gr00t_config.json`) carries a value outside its accepted form, such as `tuneLlm` set to `yes`, a `dataConfig` the pipeline does not define or a `numGpus` other than 1, now fails when it starts with a message that names the field, where v2.7.1 ran it on the value as read or failed later in the job. Each job uses one GPU, so a `numGpus` above 1 never ran. The accepted form of each field is on the GR00T fine-tuning pipeline page. ([PR #3205](https://github.com/awslabs/visual-asset-management-system/pull/3205), [#3245](https://github.com/awslabs/visual-asset-management-system/issues/3245))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
 
 ### Bug Fixes
+
+-   **Pipelines** NVIDIA GR00T fine-tuning: validate the evaluation and fine-tune configuration values before they are passed to the training and evaluation scripts. A value outside its accepted form (a named data configuration, embodiment tag or video backend, a number within bounds, `true` or `false`, or up to 16 plain action group names for `evalModalityKeys`) fails the run with a message that names the field. ([#3205](https://github.com/awslabs/visual-asset-management-system/pull/3205))
+-   **Pipelines** NVIDIA GR00T fine-tuning: a `numGpus` above 1 in the asset's `gr00t_config.json` now fails the job before the checkpoint download and training start, with `Gr00t numGpus must be 1.`, instead of failing in the training script. Each job uses one GPU, and the template configuration and asset metadata were already held to 1 at launch. ([#3245](https://github.com/awslabs/visual-asset-management-system/issues/3245))
 
 ### Chores
 
