@@ -34,6 +34,7 @@ step's retrier and then its Catch take it (``extractError``), and the file is pl
 import base64
 import bz2
 import csv
+import dataclasses
 import datetime as dt
 import decimal
 import hashlib
@@ -52,10 +53,11 @@ import pyarrow.parquet as pq
 from botocore.exceptions import ClientError
 
 import catalogLayout
+import catalogRangeReader
 import catalogTopicStats
 import dataCatalogKeys
 from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED,
-                              REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
+                              REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR, REASON_OBJECT_CHANGED,
                               REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_IN_PLACE_HEADER_MISMATCH,
                               REASON_PART_NAME_COLLISION, REASON_SCHEMA_INCOMPATIBLE,
                               REASON_SIDECAR_CHANGED, REASON_SOURCE_VERSION_MISSING)
@@ -85,6 +87,24 @@ LAMBDA_ITEM_SECONDS = 840.0
 # The Fargate extractor's deadline: the job attempt is 6,300 s; 300 s are left for the start and the uploads.
 FARGATE_ITEM_SECONDS = 6000.0
 FARGATE_MAX_FILE_BYTES = 64 * 1024 * 1024 * 1024
+# Ranged reads of a bag above FARGATE_MAX_FILE_BYTES (``ros2.rangeReads``; Fargate extractor only). The deployment's
+# bound and its time come from these variables (set only while the sub-switch is on; absent or invalid is off).
+RANGE_READS_BYTES_VARIABLE = "DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES"
+RANGE_READS_SECONDS_VARIABLE = "DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS"
+RANGE_BAG_BYTES_MIN = FARGATE_MAX_FILE_BYTES        # a ranged read is for bags the whole download cannot take
+RANGE_BAG_BYTES_MAX = 512 * 1024 * 1024 * 1024
+RANGE_SECONDS_MIN = 60
+RANGE_FORMATS = ("mcap", "db3")
+RANGE_MCAP_PAGE_BYTES = 16 * 1024 * 1024    # sequential record reads: four pages (64 MiB) are kept
+RANGE_MCAP_CACHED_PAGES = 4
+RANGE_DB3_PAGE_BYTES = 1024 * 1024          # SQLite B-tree pages: 64 pages (64 MiB) are kept
+RANGE_DB3_CACHED_PAGES = 64
+# Bytes fetched in all, as a multiple of the object's size: a sequential pass reads each byte once, a hostile index
+# that sends the reader back and forth is ended at this bound.
+RANGE_FETCH_FACTOR = 3
+# The Parquet parts of a ranged item wait in the work directory until the whole bag has decoded. The job has 200 GiB
+# of ephemeral storage and no downloaded copy of the bag, so the parts may use this much.
+RANGE_PARTS_DISK_BYTES = 150 * 1024 * 1024 * 1024
 CSV_FIELD_BYTES_LIMIT = 1048576         # one CSV field
 JSONL_LINE_BYTES_LIMIT = 8 * 1024 * 1024    # one JSON Lines line
 JSONL_CHECK_ROWS = 100                      # objects an inPlace check reads for a declared key
@@ -164,12 +184,30 @@ class Limits:
     memory_bytes: int = LAMBDA_MEMORY_BYTES
     decoded_bytes: int = LAMBDA_DECODED_BYTES
     too_large_reason: str = REASON_FILE_TOO_LARGE_FOR_LAMBDA
+    # Ranged reads (0: off): the largest bag read by range, above ``max_file_bytes``, and the item's time then.
+    range_max_bytes: int = 0
+    range_seconds: float = 0.0
 
 
 LAMBDA_LIMITS = Limits()
 FARGATE_LIMITS = Limits(max_file_bytes=FARGATE_MAX_FILE_BYTES, seconds=FARGATE_ITEM_SECONDS,
                         memory_bytes=FARGATE_MEMORY_BYTES, decoded_bytes=FARGATE_DECODED_BYTES,
                         too_large_reason=REASON_FILE_TOO_LARGE_FOR_EXTRACTOR)
+
+def fargate_limits(environ: Optional[Dict[str, str]] = None) -> Limits:
+    """The Fargate extractor's limits, with ranged reads when the deployment turned ``ros2.rangeReads`` on. Both
+    variables must be whole numbers inside their ranges; anything else leaves ranged reads off (a half-configured
+    deployment never reads unbounded)."""
+    environ = os.environ if environ is None else environ
+    raw_bytes = environ.get(RANGE_READS_BYTES_VARIABLE, "")
+    raw_seconds = environ.get(RANGE_READS_SECONDS_VARIABLE, "")
+    if not (re.fullmatch(r"[0-9]{1,18}", raw_bytes) and re.fullmatch(r"[0-9]{1,9}", raw_seconds)):
+        return FARGATE_LIMITS
+    size, seconds = int(raw_bytes), int(raw_seconds)
+    if not (RANGE_BAG_BYTES_MIN <= size <= RANGE_BAG_BYTES_MAX and RANGE_SECONDS_MIN <= seconds <= FARGATE_ITEM_SECONDS):
+        return FARGATE_LIMITS
+    return dataclasses.replace(FARGATE_LIMITS, range_max_bytes=size, range_seconds=float(seconds))
+
 
 _clock: Callable[[], float] = time.monotonic
 _PAGE_BYTES = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
@@ -461,12 +499,26 @@ def table_columns(table: Dict[str, Any]) -> List[Tuple[str, str]]:
 # Part writer: rows in, row groups and parts out, in the work directory.
 # ---------------------------------------------------------------------------------------------------------------
 
+class _DiskBudget:
+    """Bytes the Parquet parts of one item may take in the work directory (ranged items only)."""
+
+    def __init__(self, limit: int):
+        self.left = limit
+
+    def spend(self, size: int):
+        self.left -= size
+        if self.left < 0:
+            raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+
+
 class PartWriter:
     """Buffers rows of one table and writes them as Parquet parts named ``part-{sourceKey}-{nnnnn}.parquet`` from
     ``first_number``. A row group holds at most ``limits.row_group_bytes`` of Arrow data and a part closes before
     another row group could take it past ``limits.part_bytes``."""
 
-    def __init__(self, table: Dict[str, Any], source_key: str, workdir: str, limits: Limits, first_number: int = 0):
+    def __init__(self, table: Dict[str, Any], source_key: str, workdir: str, limits: Limits, first_number: int = 0,
+                 disk: Optional[_DiskBudget] = None):
+        self.disk = disk
         self.columns = table_columns(table)
         self.schema = pa.schema([pa.field(name, arrow_type(parse_hive_type(kind))) for name, kind in self.columns])
         self.convert = [converter(parse_hive_type(kind)) for _, kind in self.columns]
@@ -535,7 +587,10 @@ class PartWriter:
             self._close()
         if self._writer is None:
             self._open()
+        before = self._sink.tell()
         self._writer.write_table(table, row_group_size=max(1, table.num_rows))
+        if self.disk is not None:
+            self.disk.spend(self._sink.tell() - before)
 
     def flush(self):
         if not self.rows:
@@ -1025,11 +1080,17 @@ class _McapFile:
     """A bounded sequential reader of an MCAP file in the work directory (records, chunks decompressed with the
     chunk bound). It does not use the summary: every message is read in file order."""
 
-    def __init__(self, path: str, size: int):
-        self.path, self.size = path, size
+    def __init__(self, path: Optional[str], size: int, source: Optional[Any] = None):
+        self.path, self.size, self.source = path, size, source
+
+    def _open(self):
+        """The file in the work directory, or the pinned object read by range when ``source`` is given."""
+        if self.source is not None:
+            return catalogRangeReader.RangeFile(self.source, self.size)
+        return open(self.path, "rb")
 
     def records(self, deadline: _Deadline) -> Iterator[Tuple[int, bytes]]:
-        with open(self.path, "rb") as handle:
+        with self._open() as handle:
             if handle.read(len(MCAP_MAGIC)) != MCAP_MAGIC:
                 raise _Skip(REASON_UNREADABLE)
             handle.seek(self.size - len(MCAP_MAGIC))
@@ -1072,8 +1133,9 @@ class _McapFile:
                     if op in (_MCAP_SCHEMA, _MCAP_CHANNEL, _MCAP_MESSAGE))
 
 
-def _read_mcap(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Deadline,
-               stats: _ContainerStats) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
+def _read_mcap(path: Optional[str], size: int, tables: List[Dict[str, Any]], deadline: _Deadline,
+               stats: _ContainerStats, source: Optional[Any] = None
+               ) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
     if size < 2 * len(MCAP_MAGIC):
         raise _Skip(REASON_TRUNCATED)
     tables_for = _tables_by_topic(tables)
@@ -1082,7 +1144,7 @@ def _read_mcap(path: str, size: int, tables: List[Dict[str, Any]], deadline: _De
     decoders: Dict[int, Optional[ChannelDecoder]] = {}
     channels: Dict[int, Tuple[str, Optional[ChannelDecoder], List[Dict[str, Any]]]] = {}
     try:
-        for count, (opcode, body) in enumerate(_McapFile(path, size).records(deadline)):
+        for count, (opcode, body) in enumerate(_McapFile(path, size, source).records(deadline)):
             if count % CHECK_EVERY_ROWS == 0:
                 deadline.check()
             if opcode == _MCAP_SCHEMA:
@@ -1321,8 +1383,8 @@ def _db3_skip(error: Exception) -> _Skip:
                                                                               REASON_UNREADABLE))
 
 
-def _read_db3(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Deadline,
-              stats: _ContainerStats, sidecar: Optional[Any] = None
+def _read_db3(path: Optional[str], size: int, tables: List[Dict[str, Any]], deadline: _Deadline,
+              stats: _ContainerStats, sidecar: Optional[Any] = None, source: Optional[Any] = None
               ) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """A ROS 2 ``.db3`` bag: every message row in file order. ``log_time_ns`` and ``publish_time_ns`` both hold the
     message's ``timestamp`` (the receive time, which rosbag2 stores); ``sequence`` is the topic's ordinal in file
@@ -1333,7 +1395,8 @@ def _read_db3(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
     decoders: Dict[str, Optional[ChannelDecoder]] = {}
     channels: Dict[int, Tuple[str, Optional[ChannelDecoder], List[Dict[str, Any]]]] = {}
     try:
-        with catalogSqlite.FilePageSource(path) as source:
+        # A ranged ``source`` (an object above the whole-file bound) is read as it is; a path is opened as a file.
+        with (source if source is not None else catalogSqlite.FilePageSource(path)) as source:
             bag = catalogRosDb3.Db3Bag(source, size, deadline.check)
             for topic in bag.topics:
                 if topic.id in channels:
@@ -1547,17 +1610,35 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         if size == 0:
             identity = content_identity(head, hashlib.sha256(b"").hexdigest())
             return finished(ITEM_STATUS_SKIPPED, REASON_EMPTY_FILE)
-        if size > limits.max_file_bytes:
+        ranged = (limits.range_max_bytes > 0 and size > limits.max_file_bytes and kind in RANGE_FORMATS
+                  and mode == "extract" and not item["relativeFileKey"].lower().endswith(DB3_ZSTD_SUFFIX))
+        if size > limits.max_file_bytes and not (ranged and size <= limits.range_max_bytes):
             identity = content_identity(head, None)
             return finished(ITEM_STATUS_SKIPPED, limits.too_large_reason)
+        if ranged:
+            # The bag is read where it is, by range: the item's time is the deployment's ranged-read time, and the
+            # ephemeral storage holds only the Parquet parts.
+            deadline = _Deadline(limits.range_seconds, limits.memory_bytes, decoded_budget(limits, size))
         sidecar = None
         expected = {table["definitionsSha256"] for table in tables if table.get("definitionsSha256")}
         if kind == "db3" and expected:
             sidecar = _fetch_sidecar(s3, bucket, run, item, deadline, expected)
         path = os.path.join(workdir, "source")
-        _, sha256_hex = _download(s3, bucket, key, item["versionId"], path, limits.max_file_bytes, deadline,
-                                  limits.too_large_reason)
-        identity = content_identity(head, sha256_hex)
+        range_source = None
+        if ranged:
+            # No full-object checksum was computed: the identity is the object's own checksum when it has one.
+            identity = content_identity(head, None)
+            if kind == "db3":
+                page, cached = RANGE_DB3_PAGE_BYTES, RANGE_DB3_CACHED_PAGES
+            else:
+                page, cached = RANGE_MCAP_PAGE_BYTES, RANGE_MCAP_CACHED_PAGES
+            range_source = catalogRangeReader.VersionedRangeSource(
+                s3, bucket, key, item["versionId"], size, etag=head.get("ETag"), page_bytes=page, cached_pages=cached,
+                budget_bytes=RANGE_FETCH_FACTOR * size, check=deadline.check)
+        else:
+            _, sha256_hex = _download(s3, bucket, key, item["versionId"], path, limits.max_file_bytes, deadline,
+                                      limits.too_large_reason)
+            identity = content_identity(head, sha256_hex)
         if mode == "inPlaceCheck":
             reason = None
             try:
@@ -1573,7 +1654,8 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
                 return finished(ITEM_STATUS_OK)
             return finished(ITEM_STATUS_FAILED, reason)
         source_key = dataCatalogKeys.source_key(item["relativeFileKey"])
-        writers = {table["name"]: PartWriter(table, source_key, workdir, limits) for table in tables}
+        disk = _DiskBudget(RANGE_PARTS_DISK_BYTES) if ranged else None
+        writers = {table["name"]: PartWriter(table, source_key, workdir, limits, disk=disk) for table in tables}
         stats = _ContainerStats(topics={})
         base = {"relative_key": item["relativeFileKey"], "version_id": item["versionId"]}
         record_count = 0
@@ -1582,7 +1664,9 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
                 if item["relativeFileKey"].lower().endswith(DB3_ZSTD_SUFFIX):
                     path, size = _decompress_db3(path, size, workdir, limits, deadline)
                     deadline.decoded_left = decoded_budget(limits, size)
-                reader = _read_db3(path, size, tables, deadline, stats, sidecar)
+                reader = _read_db3(path, size, tables, deadline, stats, sidecar, source=range_source)
+            elif ranged:
+                reader = _read_mcap(path, size, tables, deadline, stats, source=range_source)
             else:
                 reader = {"mcap": _read_mcap, "bag": _read_bag}[kind](path, size, tables, deadline, stats)
             for table, row, weight in reader:
@@ -1624,6 +1708,12 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         return finished(ITEM_STATUS_SKIPPED, skip.reason)
     except _Timeout:
         return finished(ITEM_STATUS_FAILED, REASON_EXTRACT_TIMEOUT)
+    except catalogRangeReader.ObjectChanged:
+        return finished(ITEM_STATUS_SKIPPED, REASON_OBJECT_CHANGED)
+    except catalogRangeReader.RangeBudgetExceeded:
+        return finished(ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED)
+    except catalogRangeReader.RangeReadError as error:
+        raise ExtractReadError("the source range read failed") from error
     except MemoryError:
         # The guard's checks run between allocations; one that still fails ends the item as a skip, not the run.
         return finished(ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED)

@@ -31,6 +31,7 @@ import {
     suppressCdkNagLambda,
 } from "../../../../helper/security";
 import { IAMArn } from "../../../../helper/service-helper";
+import { assetDataCatalogRangeReadsEnvironment } from "../../../../../config/addon/assetDataCatalogRos2Config";
 import {
     ASSET_LOCATION_INDEX,
     storageResources,
@@ -291,6 +292,8 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
     environment.DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED = String(
         config.app.addons.useAssetDataCatalog.ros2.healthStats.enabled
     );
+    // Two more values while `ros2.rangeReads` is on, none otherwise.
+    Object.assign(environment, assetDataCatalogRangeReadsEnvironment(config));
     return environment;
 }
 

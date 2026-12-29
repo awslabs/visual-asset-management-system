@@ -590,8 +590,8 @@
                     },
                     "rangeReads": {
                         "enabled": false,
-                        "maxBagBytes": 1099511627776,
-                        "maxSecondsPerRun": 7200
+                        "maxBagBytes": 274877906944,
+                        "maxSecondsPerRun": 6000
                     }
                 }
             }

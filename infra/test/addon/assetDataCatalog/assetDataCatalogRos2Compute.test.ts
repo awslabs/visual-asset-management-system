@@ -287,3 +287,44 @@ describe("other templates and build modes", () => {
         expect(s.countOfType("AWS::CodeBuild::Project")).toBeGreaterThan(0);
     });
 });
+
+describe("range reads alone", () => {
+    const flagOnly = synth("commercial", "flagOnly", (c) => {
+        c.app.useGlobalVpc.enabled = true;
+        c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+    });
+    const range = synth("commercial", "rangeReads", withSubswitches("rangeReads"));
+    const extractJobs = jobDefinitions(range, /AssetDataCatalogExtract/);
+
+    test("turns the extractor on and adds no ROS 2 job definition", () => {
+        expect(extractJobs).toHaveLength(1);
+        expect(jobDefinitions(range, /AssetDataCatalogRos2/)).toEqual([]);
+    });
+
+    test("gives the extractor job and the functions the two range values and nothing else new", () => {
+        const environment = environmentOf(extractJobs[0]);
+        expect(environment.DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES).toBe(
+            String(256 * 1024 ** 3)
+        );
+        expect(environment.DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS).toBe("6000");
+        const before = environmentOf(jobDefinitions(flagOnly, /AssetDataCatalogExtract/)[0]);
+        const added = Object.keys(environment).filter((k) => !(k in before));
+        expect(added.sort()).toEqual([
+            "DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES",
+            "DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS",
+        ]);
+        expect(extractJobs[0].properties.ContainerProperties.EphemeralStorage.SizeInGiB).toBe(200);
+    });
+
+    test("adds no IAM role and no statement to the extractor's job role", () => {
+        const roles = (s: SynthResult) =>
+            s
+                .ofType("AWS::IAM::Role")
+                .map((r) => r.logicalId)
+                .sort();
+        expect(roles(range)).toEqual(roles(flagOnly));
+        const statements = (s: SynthResult) =>
+            JSON.stringify(statementsOfRole(s, /FargateExtractJobRole/));
+        expect(statements(range)).toBe(statements(flagOnly));
+    });
+});

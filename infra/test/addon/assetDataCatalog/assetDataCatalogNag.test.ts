@@ -94,7 +94,12 @@ describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
                     c.app.useKmsCmkEncryption.enabled = kms;
                     c.app.useGlobalVpc.enabled = true;
                     const block = c.app.addons.useAssetDataCatalog;
-                    for (const n of ["cameraExtraction", "pointCloudExtraction", "conversion"])
+                    for (const n of [
+                        "cameraExtraction",
+                        "pointCloudExtraction",
+                        "conversion",
+                        "rangeReads",
+                    ])
                         block.ros2[n].enabled = true;
                     block.catalog.useFargateExtractor = true;
                 },

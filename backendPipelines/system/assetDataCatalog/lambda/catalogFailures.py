@@ -51,9 +51,13 @@ MARKED_SKIPS = LIMIT_FAILURES + ("extractLimitExceeded",)
 # The modules whose code decides what a file extracts to; their bytes are the extractor version.
 EXTRACTOR_MODULES = ("catalogExtract.py", "catalogMessages.py", "catalogInference.py", "catalogSchema.py",
                      "dataCatalogGlueTypes.py", "fargateExtract.py", "extractFile.py", "catalogSqlite.py",
-                     "catalogRosDb3.py", "catalogTopicStats.py")
+                     "catalogRosDb3.py", "catalogTopicStats.py", "catalogRangeReader.py")
 # The deployment settings that decide whether a file fits a route.
 LIMIT_SETTINGS = ("DATA_CATALOG_CATALOG_MAX_LAMBDA_EXTRACT_FILE_SIZE_MB", "DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR")
+# Settings that count only while the deployment sets them (ranged reads of bags above the whole-file bound): turning
+# them on or changing them makes a ``fileTooLargeForExtractor`` marker stale, while a deployment that never sets
+# them keeps the fingerprint it had before they existed.
+OPTIONAL_LIMIT_SETTINGS = ("DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES", "DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS")
 
 _VERSION: Optional[str] = None
 
@@ -96,6 +100,7 @@ def extractor_version() -> str:
 def limits_fingerprint(environ: Optional[Dict[str, str]] = None) -> str:
     environ = os.environ if environ is None else environ
     values = {name: environ.get(name, "") for name in LIMIT_SETTINGS}
+    values.update({name: environ[name] for name in OPTIONAL_LIMIT_SETTINGS if environ.get(name)})
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:12]
 
 
