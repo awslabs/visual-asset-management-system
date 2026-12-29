@@ -41,9 +41,11 @@ const Announcement: React.FC<{ text: React.ReactNode }> = ({ text }) => {
  * A small "(i)" control that shows an explanation, used next to form field labels and report rows.
  * It is a toggletip (WAI-ARIA): Enter, Space, a click and a tap toggle the explanation, Escape and a
  * press or focus elsewhere close it, and keyboard focus and a resting mouse show it as a preview. The
- * text is read from a live region when it opens. A Radix Popover holds it, not a Tooltip: a Radix
- * Tooltip closes when an element that holds its trigger scrolls, and moving keyboard focus to a
- * control below the fold scrolls its dialog, so the explanation closed as soon as it opened.
+ * text is read from a live region when it opens. An explanation taller than the room beside its
+ * control scrolls: it is then a named region, and the arrow, Page, Home and End keys scroll it from
+ * the control or from the region. A Radix Popover holds it, not a Tooltip: a Radix Tooltip closes
+ * when an element that holds its trigger scrolls, and moving keyboard focus to a control below the
+ * fold scrolls its dialog, so the explanation closed as soon as it opened.
  */
 const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More information" }) => {
     const [open, setOpen] = React.useState(false);
@@ -51,6 +53,7 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
     const openedByRef = React.useRef<OpenedBy | null>(null);
     const triggerRef = React.useRef<HTMLSpanElement | null>(null);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
+    const bodyObserverRef = React.useRef<ResizeObserver | null>(null);
     const pointerDownRef = React.useRef(false);
     const openTimerRef = React.useRef<number | undefined>(undefined);
     const closeTimerRef = React.useRef<number | undefined>(undefined);
@@ -78,37 +81,34 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
     }, [clearTimers]);
     const toggle = () => (open ? hide() : show("press"));
 
-    // A scrolling body is a labelled region a keyboard or screen reader user can reach; a short one
-    // stays plain text.
-    const describeBody = React.useCallback(
-        (body: HTMLDivElement | null) => {
-            const tall = !!body && body.scrollHeight > body.clientHeight + 1;
-            setOverflowing(tall);
-            if (!body) return;
-            if (tall) {
-                body.setAttribute("tabindex", "0");
-                body.setAttribute("role", "region");
-                body.setAttribute("aria-label", `${label} text`);
-            } else {
-                body.removeAttribute("tabindex");
-                body.removeAttribute("role");
-                body.removeAttribute("aria-label");
-            }
-        },
-        [label]
-    );
+    // A body whose text does not fit scrolls, and is then a labelled region a keyboard or screen
+    // reader user can reach; a short one stays plain text. Whether it fits is measured again whenever
+    // the body's size changes: the popover limits the body to the room on the side it opens only once
+    // it has placed itself (after the body mounted), and that room changes as the page scrolls or the
+    // window resizes.
+    const measureBody = React.useCallback(() => {
+        const body = bodyRef.current;
+        setOverflowing(!!body && body.scrollHeight > body.clientHeight + 1);
+    }, []);
     const setBody = React.useCallback(
         (el: HTMLDivElement | null) => {
+            bodyObserverRef.current?.disconnect();
+            bodyObserverRef.current = null;
             bodyRef.current = el;
-            describeBody(el);
+            measureBody();
+            if (el && typeof ResizeObserver !== "undefined") {
+                const observer = new ResizeObserver(() => measureBody());
+                observer.observe(el);
+                bodyObserverRef.current = observer;
+            }
         },
-        [describeBody]
+        [measureBody]
     );
 
-    // The text can change while the explanation is open.
+    // The text can change while the explanation is open, which need not change the body's size.
     React.useLayoutEffect(() => {
-        describeBody(bodyRef.current);
-    }, [text, describeBody]);
+        measureBody();
+    }, [text, measureBody]);
 
     // The explanation follows its control as a page or dialog scrolls, and closes once the control
     // has scrolled out of sight (an IntersectionObserver counts the clipping of scrolling ancestors).
@@ -190,15 +190,10 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
         toggle();
     };
 
-    // Enter and Space toggle the explanation and do not scroll the page. The trigger keeps focus while
-    // the explanation is open (moving focus away closes it), so the keys that scroll a long
-    // explanation are handled here, on the trigger.
-    const onTriggerKeyDown = (event: React.KeyboardEvent) => {
-        if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
-            event.preventDefault();
-            if (!event.repeat) toggle();
-            return;
-        }
+    // The arrow, Page Up/Down, Home and End keys scroll a long explanation, from its control or from
+    // its body, and go no further: they neither scroll the page (which would carry the control out of
+    // sight and close the explanation) nor reach a handler around the control.
+    const scrollKeyDown = (event: React.KeyboardEvent) => {
         const body = bodyRef.current;
         if (!open || !body || !overflowing) return;
         const page = Math.max(body.clientHeight - 24, 24);
@@ -225,6 +220,28 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
                 return;
         }
         event.preventDefault();
+        event.stopPropagation();
+    };
+
+    // Enter and Space toggle the explanation and do not scroll the page. The trigger keeps focus while
+    // the explanation is open (moving focus away closes it), so the keys that scroll a long
+    // explanation are taken here too.
+    const onTriggerKeyDown = (event: React.KeyboardEvent) => {
+        if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+            event.preventDefault();
+            if (!event.repeat) toggle();
+            return;
+        }
+        scrollKeyDown(event);
+    };
+
+    // Escape from a focused body closes the explanation and gives focus back to its control, not to
+    // the page.
+    const onContentEscapeKeyDown = () => {
+        const active = document.activeElement;
+        if (active && bodyRef.current?.contains(active)) {
+            triggerRef.current?.focus({ preventScroll: true });
+        }
     };
 
     return (
@@ -270,6 +287,7 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
                         const target = event.target as Node | null;
                         if (target && triggerRef.current?.contains(target)) event.preventDefault();
                     }}
+                    onEscapeKeyDown={onContentEscapeKeyDown}
                     onPointerEnter={onContentPointerEnter}
                     onPointerLeave={onContentPointerLeave}
                     // Portalled to body, so it is a SIBLING of any dialog it was opened from rather
@@ -279,10 +297,15 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
                     className="max-w-xs rounded bg-gray-900 dark:bg-gray-700 px-3 py-2 text-xs text-white shadow-lg"
                 >
                     {/* No taller than the room on the side it opens (less the py-2 padding), so a long
-                    explanation scrolls on a narrow viewport instead of running off the screen. */}
+                    explanation scrolls on a narrow viewport instead of running off the screen. While
+                    it scrolls it is a named region (WAI-ARIA) and a tab stop, only then. */}
                     <div
                         ref={setBody}
                         data-testid="info-tooltip-body"
+                        role={overflowing ? "region" : undefined}
+                        aria-label={overflowing ? `${label} text` : undefined}
+                        tabIndex={overflowing ? 0 : undefined}
+                        onKeyDown={scrollKeyDown}
                         className="overflow-y-auto"
                         style={{
                             maxHeight: "calc(var(--radix-popover-content-available-height) - 16px)",

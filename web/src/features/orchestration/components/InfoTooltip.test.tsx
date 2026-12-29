@@ -72,39 +72,202 @@ describe("InfoTooltip body height", () => {
                 get: () => clientHeight,
             });
         };
+
+        // jsdom does no layout and its ResizeObserver (setupTests) never reports: a stand-in lets a
+        // test say when the observed body changed size, as the popover's placement makes it do.
+        const original = (globalThis as any).ResizeObserver;
+        let observers: Array<{ callback: () => void; elements: Element[] }> = [];
+        let observed: Element[] = [];
+        /** Reports a size change to the observers watching the explanation's body. */
+        const resized = () => {
+            const body = screen.getByTestId("info-tooltip-body");
+            act(() => {
+                observers.filter((o) => o.elements.includes(body)).forEach((o) => o.callback());
+            });
+        };
+        beforeEach(() => {
+            observers = [];
+            observed = [];
+            (globalThis as any).ResizeObserver = class {
+                private entry: { callback: () => void; elements: Element[] };
+                constructor(callback: () => void) {
+                    this.entry = { callback, elements: [] };
+                    observers.push(this.entry);
+                }
+                observe(el: Element) {
+                    this.entry.elements.push(el);
+                    observed.push(el);
+                }
+                unobserve(el: Element) {
+                    this.entry.elements = this.entry.elements.filter((e) => e !== el);
+                }
+                disconnect() {
+                    this.entry.elements = [];
+                }
+            };
+        });
         afterEach(() => {
+            (globalThis as any).ResizeObserver = original;
             delete (HTMLElement.prototype as any).scrollHeight;
             delete (HTMLElement.prototype as any).clientHeight;
         });
 
+        /** The text scrolls, so the body is a region a keyboard and a screen reader reach. */
+        const isRegion = (body: HTMLElement) => {
+            expect(body).toHaveAttribute("role", "region");
+            expect(body).toHaveAttribute("aria-label", `${LABEL} text`);
+            expect(body).toHaveAttribute("tabindex", "0");
+            expect(screen.getByRole("region", { name: `${LABEL} text` })).toBe(body);
+        };
+        const isPlainText = (body: HTMLElement) => {
+            expect(body).not.toHaveAttribute("role");
+            expect(body).not.toHaveAttribute("aria-label");
+            expect(body).not.toHaveAttribute("tabindex");
+            expect(screen.queryByRole("region")).not.toBeInTheDocument();
+        };
+
+        /** A long explanation open from the keyboard, its body cut down after it mounted. */
+        async function openCutDown() {
+            const user = userEvent.setup();
+            sizes(400, 400);
+            render(
+                <>
+                    <button type="button">Before</button>
+                    <InfoTooltip text="long text" label={LABEL} />
+                    <button type="button">After</button>
+                </>
+            );
+            await user.tab();
+            await user.tab();
+            const { body } = await shown();
+            sizes(400, 100);
+            resized();
+            body.scrollTop = 0;
+            return { user, body, trigger: screen.getByRole("button", { name: LABEL }) };
+        }
+
         it("is a labelled, focusable region when it overflows", async () => {
             sizes(400, 100);
             const body = await openTooltip("long text");
-            expect(body).toHaveAttribute("tabindex", "0");
-            expect(body).toHaveAttribute("role", "region");
-            expect(body).toHaveAttribute("aria-label", "About this field text");
+            isRegion(body);
         });
 
-        it("stays plain text when it fits", async () => {
+        it("stays plain text when it fits, whatever its size reports say", async () => {
             sizes(100, 100);
             const body = await openTooltip("short text");
-            expect(body).not.toHaveAttribute("tabindex");
-            expect(body).not.toHaveAttribute("role");
+            isPlainText(body);
+            resized();
+            isPlainText(body);
         });
 
-        it("scrolls on End and PageDown from the trigger without closing, and Escape closes it", async () => {
+        // The popover limits the body to the room on its side only after the body mounted, so a
+        // body that fit at mount is cut down a moment later (a short screen).
+        it("becomes a region when its body is cut down after it mounted", async () => {
+            sizes(400, 400);
+            const body = await openTooltip("long text");
+            isPlainText(body);
+            expect(observed).toContain(body);
+            sizes(400, 100);
+            resized();
+            isRegion(body);
+        });
+
+        it("goes back to plain text when its body grows to fit", async () => {
             sizes(400, 100);
             const body = await openTooltip("long text");
-            const trigger = screen.getByLabelText(LABEL);
-            trigger.focus();
-            body.scrollTop = 0;
-            await userEvent.keyboard("{PageDown}");
-            expect(body.scrollTop).toBeGreaterThan(0);
-            await userEvent.keyboard("{End}");
-            expect(body.scrollTop).toBe(400);
-            expect(screen.getAllByTestId("info-tooltip-body").length).toBeGreaterThan(0);
-            await userEvent.keyboard("{Escape}");
+            isRegion(body);
+            sizes(400, 400);
+            resized();
+            isPlainText(body);
+        });
+
+        it("is measured again when its text changes", () => {
+            sizes(100, 100);
+            const { rerender } = render(<InfoTooltip text="short text" label={LABEL} />);
+            fireEvent.click(screen.getByRole("button", { name: LABEL }));
+            const body = screen.getByTestId("info-tooltip-body");
+            isPlainText(body);
+            sizes(400, 100);
+            rerender(<InfoTooltip text="a much longer text" label={LABEL} />);
+            isRegion(screen.getByTestId("info-tooltip-body"));
+        });
+
+        it.each([
+            ["ArrowDown", 0, 24],
+            ["ArrowUp", 50, 26],
+            ["PageDown", 0, 76],
+            ["PageUp", 100, 24],
+            ["End", 0, 400],
+            ["Home", 150, 0],
+        ])(
+            "scrolls on %s from its control, with the page and the explanation left as they are",
+            async (key, from, to) => {
+                const { body, trigger } = await openCutDown();
+                const around = jest.fn();
+                document.addEventListener("keydown", around);
+                trigger.focus();
+                body.scrollTop = from;
+                // fireEvent returns false when a handler cancelled the event's default action.
+                expect(fireEvent.keyDown(trigger, { key })).toBe(false);
+                document.removeEventListener("keydown", around);
+                expect(body.scrollTop).toBe(to);
+                expect(around).not.toHaveBeenCalled();
+                expect((await shown()).body).toBe(body);
+                expect(trigger).toHaveFocus();
+            }
+        );
+
+        it.each([
+            ["ArrowDown", 0, 24],
+            ["PageDown", 0, 76],
+            ["End", 0, 400],
+            ["Home", 150, 0],
+        ])(
+            "scrolls on %s from its focused body, with the page left as it is",
+            async (key, from, to) => {
+                const { body } = await openCutDown();
+                // The explanation is portalled to the document's body, so the page is the document.
+                const around = jest.fn();
+                document.addEventListener("keydown", around);
+                body.focus();
+                expect(body).toHaveFocus();
+                body.scrollTop = from;
+                expect(fireEvent.keyDown(body, { key })).toBe(false);
+                document.removeEventListener("keydown", around);
+                expect(body.scrollTop).toBe(to);
+                expect(around).not.toHaveBeenCalled();
+                expect((await shown()).body).toBe(body);
+            }
+        );
+
+        it("closes on Escape from its control, and the keys then scroll nothing", async () => {
+            const { user, body, trigger } = await openCutDown();
+            await user.keyboard("{PageDown}");
+            expect(body.scrollTop).toBe(76);
+            await user.keyboard("{Escape}");
             isClosed();
+            expect(trigger).toHaveFocus();
+            // Closed, a key on the control is the page's again.
+            expect(fireEvent.keyDown(trigger, { key: "PageDown" })).toBe(true);
+        });
+
+        it("closes on Escape from its focused body and gives focus back to its control", async () => {
+            const { user, body, trigger } = await openCutDown();
+            body.focus();
+            await user.keyboard("{End}");
+            expect(body.scrollTop).toBe(400);
+            await user.keyboard("{Escape}");
+            isClosed();
+            expect(trigger).toHaveFocus();
+        });
+
+        it("leaves the scroll keys to the page while the text fits", async () => {
+            sizes(100, 100);
+            await openTooltip("short text");
+            const trigger = screen.getByRole("button", { name: LABEL });
+            for (const key of ["ArrowDown", "PageDown", "End", "Home"]) {
+                expect(fireEvent.keyDown(trigger, { key })).toBe(true);
+            }
         });
     });
 });
