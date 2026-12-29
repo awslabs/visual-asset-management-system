@@ -78,7 +78,7 @@ For each VAMS-stored source, `bomassemble` invokes `industry spatial glbassetcom
 
 When `--asset-create-name` is provided, the command creates the new asset and uploads the assembled root GLB(s), the downloaded and intermediate component GLBs, and the original BOM JSON file. Temporary files are then removed unless `--keep-temp-files` or `--no-delete-temporary-files` is set or a `--local-path` was supplied. The result's `temporary_directory` names the run's folder whenever it is kept, and reads `deleted` otherwise.
 
-A part whose GLB cannot be combined (its asset has no GLB file, a listed GLB file is missing, or the file is corrupt) is left out with a warning that names the part, and the other parts are still assembled. With `--json-output`, the result lists each left-out part once under `skipped_parts`, with its `source`, `error` and `error_type`. A partial assembly exits with code 0, and `--asset-create-name` creates the asset from it. When no root node can be assembled, the command exits with code 1 (`Failed to assemble any root nodes`).
+A part whose GLB cannot be combined (its asset has no GLB file, a listed GLB file is missing, or the file is corrupt) is left out with a warning that names the part, and the other parts are still assembled. With `--json-output`, the result lists each left-out part once under `skipped_parts`, with its `source`, `error` and `error_type`. A partial assembly exits with code 0, and `--asset-create-name` creates the asset from it. When no root node can be assembled, the command exits with code 1 (`Failed to assemble any root nodes`). A sign-in, permission, blocked-request or throttling error is not a per-part failure: it ends the command with that error and exit code 1.
 
 ### Examples
 
