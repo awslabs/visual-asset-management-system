@@ -4,7 +4,7 @@
  */
 
 /**
- * The Cosmos and GR00T model-cache buckets use an S3 Bucket Key when they are encrypted with the
+ * The Cosmos, GR00T and FoundationFlow model-cache buckets use an S3 Bucket Key when they are encrypted with the
  * shared customer managed key. Without one, every object request against a model checkpoint makes
  * its own AWS KMS request. With the key off the buckets use SSE-S3, where a Bucket Key does not
  * apply, so the encryption rule is left exactly as it was.
@@ -15,12 +15,14 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { Template } from "aws-cdk-lib/assertions";
 import { CosmosCommonConstruct } from "../../lib/nestedStacks/pipelines/genAi/nvidia/cosmos/constructs/cosmosCommon-construct";
 import { Gr00tCommonConstruct } from "../../lib/nestedStacks/pipelines/genAi/nvidia/gr00t/constructs/gr00tCommon-construct";
+import { FoundationFlowCommonConstruct } from "../../lib/nestedStacks/pipelines/genAi/nvidia/foundationflow/constructs/foundationFlowCommon-construct";
 import { storageResources } from "../../lib/nestedStacks/storage/storageBuilder-nestedStack";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
 
 const FAMILIES = [
     { name: "cosmos", Construct: CosmosCommonConstruct },
     { name: "gr00t", Construct: Gr00tCommonConstruct },
+    { name: "foundationflow", Construct: FoundationFlowCommonConstruct },
 ];
 
 function modelCacheEncryption(name: string, withKmsKey: boolean): any[] {
