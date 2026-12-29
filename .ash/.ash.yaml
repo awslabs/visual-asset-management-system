@@ -2083,12 +2083,6 @@ global_settings:
           line_end: 7
           value_sha1_prefix: "8ad236ec"
           reason: hash or commit pin, a source build's commit, tree or wheel hash
-        - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
-          path: backendPipelines/genAi/nvidia/gr00t/container/upstream-requirements.json
-          line_start: 2
-          line_end: 2
-          value_sha1_prefix: "4e7a6679"
-          reason: hash or commit pin, the upstream commit
 
         # Configuration templates: the Secrets Manager name prefix of EDH session secrets, not a secret.
         - rule_id: SECRET-SECRET-KEYWORD
@@ -2219,8 +2213,8 @@ global_settings:
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-gr00t-finetune.md
-          line_start: 323
-          line_end: 323
+          line_start: 234
+          line_end: 234
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
 
