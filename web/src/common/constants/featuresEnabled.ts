@@ -13,6 +13,10 @@ export const featuresEnabled = {
     // Audit Log Search (the /audit API, page, CLI commands and MCP tools); present unless
     // app.auditLogging.search.enabled is false (off in the EU Sovereign template)
     AUDITLOGSEARCH: "AUDITLOGSEARCH",
+    // Run-time bucket registration (POST /buckets/register and the /buckets/{bucketId} routes);
+    // present only when app.assetBuckets.runtimeRegistration.enabled. The Bucket Management page
+    // lists buckets without it, read-only.
+    RUNTIMEBUCKETS: "RUNTIMEBUCKETS",
 };
 
 /**
