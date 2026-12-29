@@ -1218,7 +1218,8 @@ inference. Audit a new copy against these.
     Measured on Image to 3D: **477 s of a 606-second run**, more than the model's own generation, against
     **0.0 s** for a check that looks only under the repositories the selected model declares and returns
     at the first file it finds. A snapshot directory exists as soon as a download starts, so its presence
-    proves nothing; look for `.safetensors`, `.bin`, `.pth` or `.ckpt` inside it.
+    proves nothing; look for `.safetensors`, `.bin`, `.pth` or `.ckpt` inside it, and for `.pt` where the
+    repository ships its checkpoints that way, as Cosmos Transfer's does.
 
     This is also what separates one model VARIANT from another, which rule 1's directory split does not: a
     pipeline serving 2B and 14B, or Nano and Super, keeps them in one directory, and the repository name is
