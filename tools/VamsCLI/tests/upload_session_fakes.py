@@ -98,9 +98,6 @@ class FakeS3:
             self._thread.join(10)
 
 
-_RESERVED_FOLDERS = {"pipeline", "pipelines", "preview", "previews", "temp-upload", "temp-uploads",
-                     "workspace", "workspaces"}
-
 
 class FakeSessionApi:
     """The upload session methods of APIClient, backed by memory."""
@@ -175,12 +172,6 @@ class FakeSessionApi:
             f = self.files[file_id]
             row = {"relativeKey": key, "fileId": file_id, "status": status, "partCount": f["partCount"],
                    "partSizeBytes": f["partSizeBytes"], "state": f["state"]}
-            # As the server does (#1528): a folder named like system data is stored, with a notice.
-            reserved = next((part for part in key.split("/")[:-1] if part in _RESERVED_FOLDERS), None)
-            if reserved:
-                notice = [{"code": "reservedFolderNotIndexed", "segment": reserved}]
-                row["notices"] = notice
-                f["notices"] = notice
             out.append(row)
         return {"files": out, "registered": len(out)}
 

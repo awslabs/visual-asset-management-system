@@ -240,7 +240,7 @@ class TestMoveTimeRechecks:
         assert item["state"] == "UPLOADED" and "moveClaimedAt" not in item and item["lastMoveError"] == "moveFailed"
 
     def test_a_reserved_folder_name_below_the_asset_moves_like_any_other(self, env):
-        """Option B (#1528): a folder named pipeline below the asset is stored, as the one-shot upload stores it."""
+        """A folder named pipeline inside the asset is asset data (#1528, #650): it moves like any other file."""
         sid = env.create()
         fid = env.upload_file(sid, "src/pipeline/run.py", b"print(1)")
         env.run(env.message("moveFiles", sid, fileIds=[fid]))
