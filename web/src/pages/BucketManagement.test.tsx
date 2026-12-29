@@ -266,6 +266,11 @@ describe("Bucket Management list", () => {
         await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "");
         expect(announcement).toHaveTextContent("3 buckets");
         expect(screen.getByTestId("bucket-counter")).toHaveTextContent("(3)");
+        // A search that every loaded row matches hides nothing: the plain count, as the Databases
+        // table shows it.
+        await user.type(screen.getByRole("textbox", { name: "Search buckets" }), "s");
+        expect(announcement).toHaveTextContent("3 of 3 buckets match");
+        expect(screen.getByTestId("bucket-counter")).toHaveTextContent(/^\(3\)$/);
     });
 
     it("is read-only without the switch, says why in one line and makes no run-time call", async () => {

@@ -382,11 +382,11 @@ export const PAGE_TEXT = {
     tableLabel: "Buckets",
     cardListLabel: "Buckets",
     // The counter after the page title, as a Cloudscape Header counter shows it on the other list
-    // pages: `(14)`, `(3/14)` while a search or filter is active, and `+` after the loaded number
-    // while more pages remain (the Audit Logs and asset history lists).
+    // pages: `(14)`, `(3/14)` while a search or filter hides some rows, and `+` after the loaded
+    // number while more pages remain (the Audit Logs and asset history lists).
     counter: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
         const total = `${loaded}${more ? "+" : ""}`;
-        return filtered ? `(${shown}/${total})` : `(${total})`;
+        return filtered && shown !== loaded ? `(${shown}/${total})` : `(${total})`;
     },
     // The same count in words, for the polite status screen readers hear when it changes.
     countAnnouncement: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
