@@ -100,150 +100,150 @@ The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh
 
 Sync has a nested sub-command group:
 
-- `sync file push` / `sync file pull` -- directory synchronization with an asset (S3-sync-style size+mtime diff, `.vamsignore` support, archive/permanent-delete safeguards)
+-   `sync file push` / `sync file pull` -- directory synchronization with an asset (S3-sync-style size+mtime diff, `.vamsignore` support, archive/permanent-delete safeguards)
 
 Pipeline / workflow / execution cover the overhauled pipeline/workflow/execution APIs:
 
-- `pipeline create|get|list|update|delete|unarchive`, `pipeline template create|get|list|update|delete`, `pipeline tag-schema get|set`
-- `workflow create|get|list|update|delete|unarchive`, `workflow trigger list|get|set|delete`, `workflow execute` (asset-less multi-file), `workflow list-executions` (per-asset history)
-- `execution list` (global, permission-filtered, filterable; each row carries `outputTypes`, the File/Metadata/Result subset the run produced), `execution details` (a nested group via `DetailsGroup`: `execution details <id>` is the whole detail view unchanged, and `execution details metadata|files|results <id>` page one part of it — `metadata` renamed from the shipped flat `details-metadata`, a BREAKING change; `files` pages the input/output file collections; `results` pages the concatenated result text (`--auto-paginate`, the default with `--output/-o FILE`, concatenates every page; `--starting-token` resumes)), `execution logs`, `execution abort` (single or `--group-id`; `--json-output` carries every top-level sibling of the handler's `message` — `warnings`, `notAbortable` — through `_payload_with_warnings`, so a field added upstream reaches scripts, the MCP server and the connectors without a CLI change), `execution rerun`, `execution permanent-delete`
+-   `pipeline create|get|list|update|delete|unarchive`, `pipeline template create|get|list|update|delete`, `pipeline tag-schema get|set`
+-   `workflow create|get|list|update|delete|unarchive`, `workflow trigger list|get|set|delete`, `workflow execute` (asset-less multi-file), `workflow list-executions` (per-asset history)
+-   `execution list` (global, permission-filtered, filterable; each row carries `outputTypes`, the File/Metadata/Result subset the run produced), `execution details` (a nested group via `DetailsGroup`: `execution details <id>` is the whole detail view unchanged, and `execution details metadata|files|results <id>` page one part of it — `metadata` renamed from the shipped flat `details-metadata`, a BREAKING change; `files` pages the input/output file collections; `results` pages the concatenated result text (`--auto-paginate`, the default with `--output/-o FILE`, concatenates every page; `--starting-token` resumes)), `execution logs`, `execution abort` (single or `--group-id`; `--json-output` carries every top-level sibling of the handler's `message` — `warnings`, `notAbortable` — through `_payload_with_warnings`, so a field added upstream reaches scripts, the MCP server and the connectors without a CLI change), `execution rerun`, `execution permanent-delete`
 
 Comment and subscription cover the comments and subscriptions APIs:
 
-- `comment list|get|add|update|delete` -- every command takes `-d/--database-id` and `-a/--asset-id` (two databases may hold assets with the same asset ID). `list` takes `-v/--asset-version-id` as a query filter; `add` sends the version in the body and reports the `commentId` the API generates; `get`, `update` and `delete` address a comment by its own `-c/--comment-id`
-- `subscription create|update|delete|unsubscribe|check` -- each takes a required `-d/--database-id`, sent as `databaseId` in the body
-- `subscription list|create|update|delete|unsubscribe|check` -- every command acts only for the signed-in user: `create` and `unsubscribe` take only the caller's own user ID (`unsubscribe` removes only that entry, through its own route), `list` and `check` show only the caller, and the API refuses `update` and `delete` with 403 for every caller
+-   `comment list|get|add|update|delete` -- every command takes `-d/--database-id` and `-a/--asset-id` (two databases may hold assets with the same asset ID). `list` takes `-v/--asset-version-id` as a query filter; `add` sends the version in the body and reports the `commentId` the API generates; `get`, `update` and `delete` address a comment by its own `-c/--comment-id`
+-   `subscription create|update|delete|unsubscribe|check` -- each takes a required `-d/--database-id`, sent as `databaseId` in the body
+-   `subscription list|create|update|delete|unsubscribe|check` -- every command acts only for the signed-in user: `create` and `unsubscribe` take only the caller's own user ID (`unsubscribe` removes only that entry, through its own route), `list` and `check` show only the caller, and the API refuses `update` and `delete` with 403 for every caller
 
 Comment and subscription cover the comments and subscriptions APIs:
 
-- `comment list|get|add|update|delete`, `subscription list|create|update|delete|unsubscribe|check`
+-   `comment list|get|add|update|delete`, `subscription list|create|update|delete|unsubscribe|check`
 
 Compliance covers the schema registry, bindings, evaluation, quarantine, cascades and the audit trail:
 
-- `compliance schema list|get|create|update|delete` (`list --auto-paginate` reads every page in `_read_every_schema_page`; `create`/`update` take `--schema-file`, and a database scope (`update -d`, or `create` of an existing name with `-d`) is refused while the schema is bound in another database, `GLOBAL` never; `delete` requires `--confirm`)
-- `compliance bind|unbind|bindings` (`-d` for a database, `-d -a` for one asset's override; a database change is applied in the background and `--wait` follows it, exit 1 unless applied, a change a later one replaced reported with `replacedBy`; the database answering not found during the wait is the change failing, with the deleted-database reason), `compliance evaluate|sweep|state|evaluations` (`sweep -n` for a schema, `sweep -d` for one database's tracked assets; `sweep` follows `NextToken` while one is present, and `assetsRemaining` counts only what the last call read and did not reach; `evaluate -n` with a schema other than the bound one is a dry run: `Dry Run: yes`, no evaluation id, nothing recorded)
-- Compliance evaluation in the CLI: `sweep -d` calls `POST /compliance/evaluate/{databaseId}`. Both sweeps go through `_follow_sweep`, which continues while a `NextToken` is present, adds up each call's counts (`_SWEEP_SUMMED_COUNTS`, among them `skipped` and `superseded`; a call counts only the rows it read) and stops early only on `--no-follow` or a call that hands back the token it was sent. A dry run (`evaluate -n`) answers `dryRun: true` with no `evaluationId` and counts its pipeline rules in `pipelineRulesNotRun`; `format_evaluation` opens with the `Dry Run: yes` line and prints no evaluation id for it.
-- `compliance quarantine list|release|exception|revoke-exception`, `compliance cascade list|get|create|approve|reject`, `compliance audit`
-- `compliance evaluate` prints `pipelineRulesWaiting` and `compliance evaluations` a `Waiting: <rule>` line for each pipeline rule of a pending evaluation whose `pipelineExecutions` entry is `waiting`/`launching` (it waits for a running execution of its workflow; no execution is named); `compliance schema create|update` print each entry of the answer's `warnings` (pipeline rules sharing a workflow) as `Warning:`
-- The compliance `schema list`, `cascade list`, `bindings`, `state -d`, `quarantine list`, `evaluations` and `audit` page on `--max-items`/`--starting-token` (`--limit` is `audit`'s alias; `audit --max-items` is at most 200, and `audit -d -a` with `--event-type` or `--text` reads the global listing filtered to that asset) and print the `NextToken` hint (`schema list --auto-paginate` reads every page instead, stopping only on an absent token, a token handed back or `MAX_SCHEMA_LISTING_PAGES`); `cascade create --no-approval` / `cascade approve` return 202 with `state` `executing` and no result — poll `cascade get`. Mirrors `tools/VamsCLI/CLAUDE.md`.
+-   `compliance schema list|get|create|update|delete` (`list --auto-paginate` reads every page in `_read_every_schema_page`; `create`/`update` take `--schema-file`, and a database scope (`update -d`, or `create` of an existing name with `-d`) is refused while the schema is bound in another database, `GLOBAL` never; `delete` requires `--confirm`)
+-   `compliance bind|unbind|bindings` (`-d` for a database, `-d -a` for one asset's override; a database change is applied in the background and `--wait` follows it, exit 1 unless applied, a change a later one replaced reported with `replacedBy`; the database answering not found during the wait is the change failing, with the deleted-database reason), `compliance evaluate|sweep|state|evaluations` (`sweep -n` for a schema, `sweep -d` for one database's tracked assets; `sweep` follows `NextToken` while one is present, and `assetsRemaining` counts only what the last call read and did not reach; `evaluate -n` with a schema other than the bound one is a dry run: `Dry Run: yes`, no evaluation id, nothing recorded)
+-   Compliance evaluation in the CLI: `sweep -d` calls `POST /compliance/evaluate/{databaseId}`. Both sweeps go through `_follow_sweep`, which continues while a `NextToken` is present, adds up each call's counts (`_SWEEP_SUMMED_COUNTS`, among them `skipped` and `superseded`; a call counts only the rows it read) and stops early only on `--no-follow` or a call that hands back the token it was sent. A dry run (`evaluate -n`) answers `dryRun: true` with no `evaluationId` and counts its pipeline rules in `pipelineRulesNotRun`; `format_evaluation` opens with the `Dry Run: yes` line and prints no evaluation id for it.
+-   `compliance quarantine list|release|exception|revoke-exception`, `compliance cascade list|get|create|approve|reject`, `compliance audit`
+-   `compliance evaluate` prints `pipelineRulesWaiting` and `compliance evaluations` a `Waiting: <rule>` line for each pipeline rule of a pending evaluation whose `pipelineExecutions` entry is `waiting`/`launching` (it waits for a running execution of its workflow; no execution is named); `compliance schema create|update` print each entry of the answer's `warnings` (pipeline rules sharing a workflow) as `Warning:`
+-   The compliance `schema list`, `cascade list`, `bindings`, `state -d`, `quarantine list`, `evaluations` and `audit` page on `--max-items`/`--starting-token` (`--limit` is `audit`'s alias; `audit --max-items` is at most 200, and `audit -d -a` with `--event-type` or `--text` reads the global listing filtered to that asset) and print the `NextToken` hint (`schema list --auto-paginate` reads every page instead, stopping only on an absent token, a token handed back or `MAX_SCHEMA_LISTING_PAGES`); `cascade create --no-approval` / `cascade approve` return 202 with `state` `executing` and no result — poll `cascade get`. Mirrors `tools/VamsCLI/CLAUDE.md`.
 
 Audit covers the audit log search API (`/audit/*`). Every `audit` command is gated by `@requires_feature(FEATURE_AUDITLOGSEARCH, AUDIT_SEARCH_DISABLED_MESSAGE)` (the `AUDITLOGSEARCH` switch in the deployment feature list, present unless `app.auditLogging.search.enabled` is false; off in the EU Sovereign template): without it the command prints "Audit Log Search is not enabled on this deployment" and makes no API call. Present in the list = enabled; the feature is new in 2.7.0, so no older deployment has routes without the key:
 
-- `audit groups|search|results|show|stop|export` -- `groups` lists the log groups the caller may search with the deployment's limits; `search` starts a search (`APIClient.start_audit_query`), waits with the server long poll (`wait_for_audit_query`: sequential polls of `wait=20`, honours `pollAfterMs`, retries a dropped poll `AUDIT_NETWORK_RETRIES` times, gives up after `--timeout` with `AuditSearchTimeoutError` carrying the handle) and reads up to `--max-rows` rows; `--no-wait` prints the handle; `results --handle` reads one page (`--page-token`) or `--all` up to `--max-rows`; `show --handle --record-id` pages the search until it finds the `recordId` (there is no single-record route); `stop` is not destructive and takes no `--confirm`; `export --format csv|ndjson` joins the API's chunks in order and writes them verbatim, to `-o FILE` (written beside the target and moved into place, refuses an existing file without `--overwrite`) or standard output. The API's `warnings` (for example `recheckTimeBudget`, set on a page or export chunk whose server-side recheck ran out of time, so rows may be missing) reach every output: `audit_search.merge_warnings` keeps the start answer's and every page's or chunk's entries once (`collect_rows`, `search`, `export`), the text views print each as `Warning:`, an export to standard output prints them on standard error after the text, and `--json-output` carries them as `warnings`. Every `audit` command returns its result (Rule 16). Filters are repeatable options built by `utils/audit_search.build_filters`; `--contains` (3 to 64 characters of `[A-Za-z0-9 ._:@+/-]`, at most 3) and the 20-value cap are checked before any request and a refused term is never echoed. `includeProbes` is always sent (false unless `--include-probes`). Time options take `24h`/`7d`, `now`, ISO 8601 or epoch seconds.
-- The CLI never counts, hides or infers rows: it prints `rowCount` and rows as the API returned them, never a count of records the caller may not see, and a stopped (`Cancelled`) search shows no rows. The generic 403 (route, or any unknown, undeployed or not-allowed group) is the usual `PermissionDeniedError`; the one 404 is `AuditQueryNotFoundError` whichever of unknown, expired, someone else's or no-longer-allowed it was; a 400 is `InvalidAuditRequestError` carrying the server's generic text. A deployment without the routes (the gateway's `Missing Authentication Token` 403) is `AuditSearchNotSupportedError`. Every call goes through `APIClient._audit_request`. `vamscli compliance audit` is the compliance evaluation trail and is unrelated; the two commands' help text cross-references each other.
-- Audit content stays out of the CLI log file: `redact_sensitive` (`utils/logging.py`, `_summarize_audit_payload`) replaces a start body's `contains` terms and `users`/`entityIds`/`apiKeyIds` values, a page's `Items`, an export chunk's `content` and a shown row's detail with counts, lengths and the row identity (pinned by `tests/test_audit_api_client.py::TestLogFileKeepsAuditContentOut`). The values typed for `--contains`, `--user`, `--entity-id` and `--api-key-id` are kept out of the `Command arguments` log line and the `--verbose` argument echo by `LogMaskedOption` (the `--verbose` request and response echo goes through `_console_view`, which masks credentials and applies the same audit summary, and is never written to the log file) (`utils/logging.py`): mark any option whose value says what or who is being looked for with `cls=LogMaskedOption` and `log_command_start` logs only a count and a length (`tests/test_audit_log_masking.py`, which reads the real log file). `--contains` limits come from `audit groups` (`audit_search.get_contains_limits`, cached per deployment and profile for 5 minutes; defaults 3 terms and 64 characters when unavailable); the MCP audit tools call the same helper.
+-   `audit groups|search|results|show|stop|export` -- `groups` lists the log groups the caller may search with the deployment's limits; `search` starts a search (`APIClient.start_audit_query`), waits with the server long poll (`wait_for_audit_query`: sequential polls of `wait=20`, honours `pollAfterMs`, retries a dropped poll `AUDIT_NETWORK_RETRIES` times, gives up after `--timeout` with `AuditSearchTimeoutError` carrying the handle) and reads up to `--max-rows` rows; `--no-wait` prints the handle; `results --handle` reads one page (`--page-token`) or `--all` up to `--max-rows`; `show --handle --record-id` pages the search until it finds the `recordId` (there is no single-record route); `stop` is not destructive and takes no `--confirm`; `export --format csv|ndjson` joins the API's chunks in order and writes them verbatim, to `-o FILE` (written beside the target and moved into place, refuses an existing file without `--overwrite`) or standard output. The API's `warnings` (for example `recheckTimeBudget`, set on a page or export chunk whose server-side recheck ran out of time, so rows may be missing) reach every output: `audit_search.merge_warnings` keeps the start answer's and every page's or chunk's entries once (`collect_rows`, `search`, `export`), the text views print each as `Warning:`, an export to standard output prints them on standard error after the text, and `--json-output` carries them as `warnings`. Every `audit` command returns its result (Rule 16). Filters are repeatable options built by `utils/audit_search.build_filters`; `--contains` (3 to 64 characters of `[A-Za-z0-9 ._:@+/-]`, at most 3) and the 20-value cap are checked before any request and a refused term is never echoed. `includeProbes` is always sent (false unless `--include-probes`). Time options take `24h`/`7d`, `now`, ISO 8601 or epoch seconds.
+-   The CLI never counts, hides or infers rows: it prints `rowCount` and rows as the API returned them, never a count of records the caller may not see, and a stopped (`Cancelled`) search shows no rows. The generic 403 (route, or any unknown, undeployed or not-allowed group) is the usual `PermissionDeniedError`; the one 404 is `AuditQueryNotFoundError` whichever of unknown, expired, someone else's or no-longer-allowed it was; a 400 is `InvalidAuditRequestError` carrying the server's generic text. A deployment without the routes (the gateway's `Missing Authentication Token` 403) is `AuditSearchNotSupportedError`. Every call goes through `APIClient._audit_request`. `vamscli compliance audit` is the compliance evaluation trail and is unrelated; the two commands' help text cross-references each other.
+-   Audit content stays out of the CLI log file: `redact_sensitive` (`utils/logging.py`, `_summarize_audit_payload`) replaces a start body's `contains` terms and `users`/`entityIds`/`apiKeyIds` values, a page's `Items`, an export chunk's `content` and a shown row's detail with counts, lengths and the row identity (pinned by `tests/test_audit_api_client.py::TestLogFileKeepsAuditContentOut`). The values typed for `--contains`, `--user`, `--entity-id` and `--api-key-id` are kept out of the `Command arguments` log line and the `--verbose` argument echo by `LogMaskedOption` (the `--verbose` request and response echo goes through `_console_view`, which masks credentials and applies the same audit summary, and is never written to the log file) (`utils/logging.py`): mark any option whose value says what or who is being looked for with `cls=LogMaskedOption` and `log_command_start` logs only a count and a length (`tests/test_audit_log_masking.py`, which reads the real log file). `--contains` limits come from `audit groups` (`audit_search.get_contains_limits`, cached per deployment and profile for 5 minutes; defaults 3 terms and 64 characters when unavailable); the MCP audit tools call the same helper.
 
 Industry has nested sub-command groups:
 
-- `industry engineering bom <command>`
-- `industry engineering plm <command>`
-- `industry spatial glb <command>`
+-   `industry engineering bom <command>`
+-   `industry engineering plm <command>`
+-   `industry spatial glb <command>`
 
 ## 📋 **Development Workflow Checklist**
 
 ### **Phase 1: Pre-Implementation**
 
-- [ ] **Analyze Requirements**: Understand the new feature/command requirements
-- [ ] **Check Architecture**: Ensure the new feature fits existing patterns
-- [ ] **Plan API Integration**: Identify any new API endpoints needed
-- [ ] **Review Dependencies**: Check if new dependencies are needed
+-   [ ] **Analyze Requirements**: Understand the new feature/command requirements
+-   [ ] **Check Architecture**: Ensure the new feature fits existing patterns
+-   [ ] **Plan API Integration**: Identify any new API endpoints needed
+-   [ ] **Review Dependencies**: Check if new dependencies are needed
 
 ### **Phase 2: Implementation**
 
 #### **Step 1: Constants & Configuration**
 
-- [ ] **Add API Endpoints**: Add all new API endpoints to `constants.py` (an add-on's to `addon_constants.py`)
-- [ ] **Add Configuration**: Add any new configuration constants
-- [ ] **Add Feature Switch Constants**: Add feature switch constants if referencing features
-- [ ] **Update Version**: Update version if this is a new release
+-   [ ] **Add API Endpoints**: Add all new API endpoints to `constants.py` (an add-on's to `addon_constants.py`)
+-   [ ] **Add Configuration**: Add any new configuration constants
+-   [ ] **Add Feature Switch Constants**: Add feature switch constants if referencing features
+-   [ ] **Update Version**: Update version if this is a new release
 
 #### **Step 2: Exception Handling**
 
-- [ ] **Classify Exception Type**: Determine if exception is global infrastructure or command-specific business logic
-- [ ] **Add Custom Exceptions**: Create specific exceptions in `utils/exceptions.py` under appropriate category
-- [ ] **Update Exception Imports**: Add new exceptions to `utils/__init__.py`
-- [ ] **Plan Error Messages**: Design user-friendly error messages
-- [ ] **Follow Exception Hierarchy**: Use `GlobalInfrastructureError` or `BusinessLogicError` base classes
+-   [ ] **Classify Exception Type**: Determine if exception is global infrastructure or command-specific business logic
+-   [ ] **Add Custom Exceptions**: Create specific exceptions in `utils/exceptions.py` under appropriate category
+-   [ ] **Update Exception Imports**: Add new exceptions to `utils/__init__.py`
+-   [ ] **Plan Error Messages**: Design user-friendly error messages
+-   [ ] **Follow Exception Hierarchy**: Use `GlobalInfrastructureError` or `BusinessLogicError` base classes
 
 #### **Step 3: API Client Enhancement**
 
-- [ ] **Add API Methods**: Add new API methods to `utils/api_client.py` (an add-on's to its mixin under `utils/addon/`)
-- [ ] **Follow Naming Convention**: Use descriptive method names (e.g., `call_login_profile`)
-- [ ] **Include Error Handling**: Handle HTTP errors appropriately; map `401` to `AuthenticationError` and leave `403` to `_make_request`, which raises the typed 403s itself
-- [ ] **Guard Global Errors**: Precede every broad handler that raises (a bare `except`, or one naming `Exception`, `BaseException` or `VamsCLIError`) with `except GlobalInfrastructureError: raise` in the same `try`; a handler naming a global type re-raises with a bare `raise` (ratchet: `tests/test_api_client_global_error_guards.py`)
-- [ ] **Add Documentation**: Include docstrings with examples
+-   [ ] **Add API Methods**: Add new API methods to `utils/api_client.py` (an add-on's to its mixin under `utils/addon/`)
+-   [ ] **Follow Naming Convention**: Use descriptive method names (e.g., `call_login_profile`)
+-   [ ] **Include Error Handling**: Handle HTTP errors appropriately; map `401` to `AuthenticationError` and leave `403` to `_make_request`, which raises the typed 403s itself
+-   [ ] **Guard Global Errors**: Precede every broad handler that raises (a bare `except`, or one naming `Exception`, `BaseException` or `VamsCLIError`) with `except GlobalInfrastructureError: raise` in the same `try`; a handler naming a global type re-raises with a bare `raise` (ratchet: `tests/test_api_client_global_error_guards.py`)
+-   [ ] **Add Documentation**: Include docstrings with examples
 
 #### **Step 4: Command Implementation**
 
-- [ ] **Create/Update Command File**: Add commands to appropriate file in `commands/`
-- [ ] **Apply Decorators**: Use `@requires_setup_and_auth` for new API-dependent commands (or `@requires_api_access` for backward compatibility)
-- [ ] **Remove Duplicated Setup Checks**: Don't duplicate setup/config validation (handled by decorators)
-- [ ] **Handle Only Business Logic Exceptions**: Focus on domain-specific error handling
-- [ ] **Include Help Text**: Comprehensive help with examples
-- [ ] **Handle User Input**: Validate and sanitize user inputs
+-   [ ] **Create/Update Command File**: Add commands to appropriate file in `commands/`
+-   [ ] **Apply Decorators**: Use `@requires_setup_and_auth` for new API-dependent commands (or `@requires_api_access` for backward compatibility)
+-   [ ] **Remove Duplicated Setup Checks**: Don't duplicate setup/config validation (handled by decorators)
+-   [ ] **Handle Only Business Logic Exceptions**: Focus on domain-specific error handling
+-   [ ] **Include Help Text**: Comprehensive help with examples
+-   [ ] **Handle User Input**: Validate and sanitize user inputs
 
 #### **Step 5: Main CLI Integration**
 
-- [ ] **Register Commands**: Add new commands to `main.py` (an add-on's group to `ADDON_COMMANDS` in `commands/addon/__init__.py`)
-- [ ] **Update Global Options**: Add any new global options if needed
-- [ ] **Update Exception Handling**: Give a new `GlobalInfrastructureError` a branch in `utils/global_exceptions.py`
+-   [ ] **Register Commands**: Add new commands to `main.py` (an add-on's group to `ADDON_COMMANDS` in `commands/addon/__init__.py`)
+-   [ ] **Update Global Options**: Add any new global options if needed
+-   [ ] **Update Exception Handling**: Give a new `GlobalInfrastructureError` a branch in `utils/global_exceptions.py`
 
 ### **Phase 3: Quality Assurance**
 
 #### **Step 6: Testing**
 
-- [ ] **Write Unit Tests**: Create tests in `tests/` directory
-- [ ] **Test Success Cases**: Test normal operation flows
-- [ ] **Test Error Cases**: Test all error scenarios
-- [ ] **Mark a temporary test** — a test proving one specific change landed (a deleted branch, a removed
-      helper, a reworded message) carries `@pytest.mark.temporary` (registered in `pyproject.toml`) plus a
-      line naming what it pins, so release cleanup finds it with `pytest -m temporary --collect-only`.
-      This suite runs `--strict-markers`, so the marker must stay registered or every test using it fails.
+-   [ ] **Write Unit Tests**: Create tests in `tests/` directory
+-   [ ] **Test Success Cases**: Test normal operation flows
+-   [ ] **Test Error Cases**: Test all error scenarios
+-   [ ] **Mark a temporary test** — a test proving one specific change landed (a deleted branch, a removed
+        helper, a reworded message) carries `@pytest.mark.temporary` (registered in `pyproject.toml`) plus a
+        line naming what it pins, so release cleanup finds it with `pytest -m temporary --collect-only`.
+        This suite runs `--strict-markers`, so the marker must stay registered or every test using it fails.
 
-      The marker is required because a temporary test and a durable guardrail cannot be told apart by
-      reading them later — both scan source, both assert an absence. Do **not** mark a test whose
-      forbidden construct is still writable (`test_api_error_body.py`'s "every error path uses the
-      helper", the `test_log_redaction.py` guards), nor a control whose subject is deliberately a string
-      that does not exist. Full criterion: root `CLAUDE.md` Rule 13; Claude Code counterpart:
-      `tools/VamsCLI/CLAUDE.md`.
+        The marker is required because a temporary test and a durable guardrail cannot be told apart by
+        reading them later — both scan source, both assert an absence. Do **not** mark a test whose
+        forbidden construct is still writable (`test_api_error_body.py`'s "every error path uses the
+        helper", the `test_log_redaction.py` guards), nor a control whose subject is deliberately a string
+        that does not exist. Full criterion: root `CLAUDE.md` Rule 13; Claude Code counterpart:
+        `tools/VamsCLI/CLAUDE.md`.
 
-- [ ] **Test CLI Interface**: Use `CliRunner` for command testing. `CliRunner` bypasses `main()`, so
-      behavior implemented there (the `standalone_mode=False` call and its `UsageError` /
-      `ClickException` → JSON handling) can only be covered by spawning `python -m vamscli.main`
-      as a subprocess — and such a test MUST supply its own config home. The subprocess has no
-      pytest loaded, so `check_setup_required`'s `if 'pytest' in sys.modules` escape hatch does not
-      apply and the setup gate is live: with a real profile on the developer's machine the test
-      reaches the behavior under test, while on a clean checkout or in CI the gate fires first and
-      every case sees a `SetupRequired` payload instead (no `error_type` key, no `Usage:` text).
-      Point `HOME`, `USERPROFILE` and `APPDATA` at a `tmp_path` containing one
-      `profiles/default/config.json` (see the `cli_env` fixture in
-      `tests/test_json_output_purity.py`) and assert `"Setup Required" not in output` as a control,
-      so a fixture that stops satisfying the gate fails loudly rather than testing the wrong error.
-      When reproducing such a CI failure locally, do not simply blank `HOME`: that also hides
-      `~/.aws` (botocore then raises `ProfileNotFound` for the shell's `AWS_PROFILE`) and, on
-      Windows, leaves the temp `APPDATA` without `vamscli/logs` (the rotating file handler raises
-      `FileNotFoundError`). Both are artifacts of the simulation, not defects.
-- [ ] **Exit Non-Zero With `sys.exit`**: A command that ends non-zero without raising calls
-      `sys.exit(n)`, never `ctx.exit(n)`. `main()` runs the CLI with `standalone_mode=False`, under
-      which Click turns `ctx.exit(n)` into a return value that the entry point drops, so the
-      installed CLI exits 0 while `CliRunner` sees `n` (D167, #335). Test such an exit through
-      `main()` (`TestTheWaitsExitStatusThroughTheEntryPoint` in `tests/test_compliance_commands.py`).
-      Claude Code counterpart: `tools/VamsCLI/CLAUDE.md` "JSON Output Contract" rule 7.
-- [ ] **Run All Tests**: Ensure `pytest` passes
+-   [ ] **Test CLI Interface**: Use `CliRunner` for command testing. `CliRunner` bypasses `main()`, so
+        behavior implemented there (the `standalone_mode=False` call and its `UsageError` /
+        `ClickException` → JSON handling) can only be covered by spawning `python -m vamscli.main`
+        as a subprocess — and such a test MUST supply its own config home. The subprocess has no
+        pytest loaded, so `check_setup_required`'s `if 'pytest' in sys.modules` escape hatch does not
+        apply and the setup gate is live: with a real profile on the developer's machine the test
+        reaches the behavior under test, while on a clean checkout or in CI the gate fires first and
+        every case sees a `SetupRequired` payload instead (no `error_type` key, no `Usage:` text).
+        Point `HOME`, `USERPROFILE` and `APPDATA` at a `tmp_path` containing one
+        `profiles/default/config.json` (see the `cli_env` fixture in
+        `tests/test_json_output_purity.py`) and assert `"Setup Required" not in output` as a control,
+        so a fixture that stops satisfying the gate fails loudly rather than testing the wrong error.
+        When reproducing such a CI failure locally, do not simply blank `HOME`: that also hides
+        `~/.aws` (botocore then raises `ProfileNotFound` for the shell's `AWS_PROFILE`) and, on
+        Windows, leaves the temp `APPDATA` without `vamscli/logs` (the rotating file handler raises
+        `FileNotFoundError`). Both are artifacts of the simulation, not defects.
+-   [ ] **Exit Non-Zero With `sys.exit`**: A command that ends non-zero without raising calls
+        `sys.exit(n)`, never `ctx.exit(n)`. `main()` runs the CLI with `standalone_mode=False`, under
+        which Click turns `ctx.exit(n)` into a return value that the entry point drops, so the
+        installed CLI exits 0 while `CliRunner` sees `n` (D167, #335). Test such an exit through
+        `main()` (`TestTheWaitsExitStatusThroughTheEntryPoint` in `tests/test_compliance_commands.py`).
+        Claude Code counterpart: `tools/VamsCLI/CLAUDE.md` "JSON Output Contract" rule 7.
+-   [ ] **Run All Tests**: Ensure `pytest` passes
 
 #### **Step 7: Documentation**
 
-- [ ] **Update README**: Add new commands to README.md
-- [ ] **Update Help Text**: Ensure all help text is comprehensive
-- [ ] **Add Examples**: Include usage examples in documentation
-- [ ] **Update Installation Guide**: If installation process changes
+-   [ ] **Update README**: Add new commands to README.md
+-   [ ] **Update Help Text**: Ensure all help text is comprehensive
+-   [ ] **Add Examples**: Include usage examples in documentation
+-   [ ] **Update Installation Guide**: If installation process changes
 
 #### **Step 8: Code Quality**
 
-- [ ] **Run Black**: Format code with `black vamscli/`
-- [ ] **Run MyPy**: Type check with `mypy vamscli/`
-- [ ] **Check Imports**: Ensure all imports are properly organized
-- [ ] **Review Error Messages**: Ensure user-friendly error messages
+-   [ ] **Run Black**: Format code with `black vamscli/`
+-   [ ] **Run MyPy**: Type check with `mypy vamscli/`
+-   [ ] **Check Imports**: Ensure all imports are properly organized
+-   [ ] **Review Error Messages**: Ensure user-friendly error messages
 
 #### **Step 9: MCP and Connector Propagation**
 
@@ -253,54 +253,54 @@ Three consumers sit **downstream of the CLI** and must be carried through in the
 
 **MCP server:**
 
-- [ ] **Review MCP Impact**: Check whether `tools/VamsMCP/vams_mcp/server.py` calls the `APIClient` method you changed. A renamed method, new required parameter, or changed response shape breaks the MCP tool silently — it only surfaces at agent runtime.
-- [ ] **Record the Method in the Coverage Manifest** (`tools/VamsMCP/CLAUDE.md` Rule 15): every public `APIClient` method (core, add-on and fork mixins) appears in exactly one table of `tools/VamsMCP/tests/api_coverage.py`: `TOOLS` (the tools that call it), `EXCLUDED` (no tool by decision, with a one-line reason: setup and sign-in, upload, user/role/constraint administration, the EDH desktop sign-in) or `NOT_YET_EXPOSED` (a recorded gap). `tests/test_api_coverage.py` fails CI on a new method with no entry, a stale entry, a method in two tables, and any difference between `TOOLS` and the `client.api.<method>` calls the tools make, so a new CLI method needs its MCP decision in the same change. Uploads, sync and user, role and constraint administration stay CLI-only, and the server instructions say so.
-- [ ] **Add an MCP Tool**: If the new `APIClient` method is something agents should be able to call, add an `@mcp.tool(title="...", annotations=<CONST>)` + `@tool_result` function in the correct gate section (read at top, writes under `if CONFIG.enable_writes:`, destructive under `if CONFIG.enable_destructive:`). The tier is about STORED DATA, so `abort_execution` is write-tier even though it is irreversible; the compute risk is carried by the README's `autoApprove` caution and `tools/VamsMCP/CLAUDE.md` Rule 4, which name `execute_workflow`, `rerun_execution` and `abort_execution` together. An add-on tool that starts, resumes, extends the lease of or interrupts billed compute stays out of `autoApprove` the same way, and its add-on's subsection of the MCP "Add-on Tools" names it. An add-on's tools go in its module under `tools/VamsMCP/vams_mcp/addon_tools/` instead of `server.py` (see [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools)). A required-true request field is not a confirmation to re-expose: `delete_asset` sends `confirmPermanentDelete=True` because `DeleteAssetRequestModel` declares an `always=True` validator rejecting any other value, so surfacing it as a tool parameter would give the agent a boolean whose only non-erroring value is `True`.
-- [ ] **Write the Description for the Agent, Within Its Budget** (`tools/VamsMCP/CLAUDE.md` Rule 11): the docstring is the MCP description every connected agent reads each session. Line 1 says when to use the tool (core tools start `Use ...`), then the parameters that matter, then what the result means for a conclusion (bounds, truncation, credential and compute warnings stay). Handler quirks and maintainer rationale go in code comments or `tools/VamsMCP/CLAUDE.md`. Each description is at most 1,200 characters, apart from the short named list in `tests/test_agent_surface.py`, each tool set's descriptions together at most 30,000 (the full core surface other than the compliance tools at most 33,500), and the compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together at most 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, at most 4,000 (`MAX_AUDIT_TOTAL_CHARS` in `tests/test_agent_surface.py`), outside the core total. The asset bucket registration tools (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `register_bucket`, `update_bucket`, `validate_bucket`, `delete_bucket`) keep one too, at most 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core total, so they take no room from the other core tools. Cut text before adding text.
-- [ ] **Annotate by Gate** (Rule 12): pass the tier's constant from `tools/VamsMCP/vams_mcp/annotations.py`: `READ` in the read block, `WRITE` under `enable_writes`, `DESTRUCTIVE` under `enable_destructive`, and `COMPUTE` / `DESTRUCTIVE_COMPUTE` (`openWorldHint: true`) for a tool that starts, resumes, extends, stops or terminates billed compute. The one exception is `vams_audit_stop`: it sits in the read block with `STOP_OWN_SEARCH` (not read-only, not destructive, idempotent), because it stops the caller's own search and removes no data. Give every tool a `title`. `tests/test_agent_surface.py` checks every core and add-on tool against its block.
-- [ ] **Type a Stable Read Result** (Rule 13): return a model from `tools/VamsMCP/vams_mcp/results.py` (a list tool usually subclasses `Page`) so the tool publishes an `outputSchema`. The model describes the dict the tool already returns (`extra="allow"`, optional fields, loose types, only set keys dumped), so the text JSON does not change.
-- [ ] **Never Tell the Agent to Run a CLI** (Rule 14): an error result states the fact and, for a sign-in problem, asks the agent to have the user sign in, with the command in `user_action` as the user's step (`NotAuthenticated`). Name a new tool family or start point in `SERVER_INSTRUCTIONS` (at most 2,000 characters), and run `tools/VamsMCP/evals/agent-scenarios.md` before a release that changes tools, descriptions or instructions.
-- [ ] **Pre-flight a Feature-Gated Add-on Tool**: its first statement is `client.require_feature(<FEATURE_*>, <*_DISABLED_MESSAGE>)`, both names from `vamscli.addon_constants`: the MCP counterpart of the CLI's `@requires_feature`. It reads the profile's login-time feature-switch snapshot and raises `FeatureDisabledError` with the CLI's own sentence, which `@tool_result` returns as data. Without it, a deployment that never created the add-on's routes answers API Gateway's 403, which the client reports only as a request no deployed route matches, naming no feature switch.
-- [ ] **Pre-flight a Feature-Gated Core Tool the Same Way**: a core tool whose routes exist only with a deployment switch (the favorites tools and `USAGEMETRICS`) opens with a pre-flight like `_require_favorites()` and maps the API's 404 from the CLI (`FavoritesDisabledError`, whose own text names a CLI step) to one MCP sentence that names no command (Rule 14).
-- [ ] **Return Errors as Data, With Their Fields**: `@tool_result` returns a raised error as `{"error", "error_type"}` plus the exception's `json_fields`, merged without replacing those two, as the CLI's `--json-output` carries them: for example `blockedBy` (`waf`, or `waf-or-stage` for a bare API Gateway `Forbidden`) and `requestId` of a `RequestBlockedError`, a request the deployment's AWS WAF web ACL blocked before VAMS handled it. A new machine-readable fact belongs on the CLI exception's `json_fields`, so the CLI and every tool carry it alike.
-- [ ] **Check Pagination Shape**: `VamsClient.paginate()` is driven by the list field name — whatever field the handler returns the list under, passed as `items_key` — and unwraps the legacy `message` envelope. Read the handler's response model rather than checking against a list of names: the names in use today are `Items`, `items`, `versions`, `metadata`, and the compliance `evaluations`/`entries`/`quarantinedAssets`/`schemas`/`cascades`. Confirm the `items_key` still matches the endpoint's response. **Three envelope variants exist and they are not interchangeable** — an unenveloped body (the asset/database and metadata-schema/api-key methods); `{"message": {"Items": [...], "NextToken": ...}}`, where the page is nested UNDER `message` so the envelope must be unwrapped before the items key applies (the subscriptions list); and `{"message": [row, ...]}`, a **bare array** with no items key and no token at all (both asset-scoped comment listings). Do **not** route the bare-array shape through `paginate()`: it finds no items key and returns zero rows on a perfectly successful 200. Lift the list and report the bound with `_bounded_message_list()` instead. The failure is silent in the worst direction — an empty result reads as "no comments exist".
-- [ ] **Give the List Tool a `starting_token`, and State Its Bound**: `paginate()` stops at `max_items` or at `max_pages` (a per-call work bound on the server process, which a larger `max_items` deliberately does not raise), sets `truncated` with a `note` naming which fired — including the case where one page returned more rows than `max_items` and carried no token, which a token-only check misses — and returns the outstanding `NextToken`. Every paginated read tool takes a `starting_token` that forwards it as the first page's `startingToken`, and says so in its docstring. Without that pair the ceiling is a wall and the rows past it are unreachable through the server at all.
-- [ ] **Never expose a parameter the endpoint cannot honour — the converse of the rule above.** Two shapes, both found in the comment routes: a parameter the handler **accepts and ignores** (`showDeleted` is forwarded by `get_handler` and read by none of the three asset-scoped service functions), and a parameter whose value **can never be obtained** (`starting_token` on a route that drops its `NextToken`, so a caller can pass a token it has no way to get). Expose neither. A flag that silently does nothing is worse than its absence, because a green result now carries a false claim: the operator believes they asked for deleted comments and were shown none. Where the capability genuinely exists on a sibling route, reach that route rather than exposing a parameter on the one that ignores it — and where it exists nowhere, say so in the docstring instead of offering the parameter.
-- [ ] **Repeat Filter-Pinned Query Parameters on Every Page**: Some continuation tokens are only valid alongside the filters that produced them — the paged execution-detail metadata read pins its token to the request's `collection` and `pipelineId`, and the handler answers a mismatch with a 400. `paginate()` sends only `pageSize` and `startingToken`, so merge those filters into the params inside the `fetch_page` callable rather than on the first request alone.
-- [ ] **Carry Out-of-Band Bound Signals Through**: A handler can answer successfully while withholding rows, and it says so in a field alongside the items — a top-level `warnings` array, a `truncatedCollections` list, or an echoed filter window such as the executions list's `filterStartDate`. `paginate()` rebuilds its result from the accumulated items alone and drops all of them, so an agent reports an understated count or concludes an object does not exist. A `warnings` array can carry more than one entry, because more than one bound can shorten the same page (the global executions list reports both its distinct-asset permission-check cap and its per-request work budget), so collect every entry rather than the first, and do the same in the CLI's own `--auto-paginate` aggregate — it rebuilds its result from the items too. Use `server.py`'s `_paginate_with_page_metadata(fetch_page, passthrough_keys=...)` for a list endpoint that can report those, and `_unwrap_message_with_warnings()` for a single call whose `warnings` array is a sibling of `message` (the pipeline saves). Then say in the docstring what the flag means for the agent's conclusion, not merely that the field exists.
-- [ ] **Forward Every Narrowing Parameter**: An omitted optional parameter silently pins the agent to the server default. `get_execution_logs` without `limit`/`next_token` caps a container's output at 100 events with no way past the first page; `list_workflows` without `include_archived` makes the archived id that `unarchive_workflow` requires undiscoverable. Read the matching `vamscli` command for the endpoint's full parameter set, and send a parameter only in the mode that acts on it (the log paging parameters go in `full` mode only — truncated mode returns one joined blob and no continuation token).
-- [ ] **Verify Placement and Uniqueness**: The tools are plain module-level `def`s, so both ways placement goes wrong leave a valid, importable module. A repeated tool name silently shadows the earlier definition, and a `def` past the `if __name__` entrypoint or outside its gate block is simply never executed — in both cases the tool is missing at run time with no error. `tests/test_server_tools.py` asserts against the source layout for exactly this, and `tests/test_addon_tools.py` holds the modules of `addon_tools/` to the same layout; keep those checks passing.
-- [ ] **Update MCP Docs**: Add the tool to the `tools/VamsMCP/README.md` tool list, and to the `autoApprove` array of that README's sample MCP host config if it is a safe read — never a tool that returns a credential (`create_api_key`, `create_user_api_key` hand back the one-time key value; the presigned-URL tools hand back bearer URLs), one that returns credential inventory (the API-key reads), one that starts or stops compute, or a read that **bills on every call** (`search_nlp` embeds the query with Amazon Bedrock, so it stays out of `autoApprove` and its docstring says so — `tools/VamsMCP/CLAUDE.md` Rule 4's three-place rule: the rule, the README caution, and the docstring must agree). An add-on's tools are listed in its subsection of the README's "Add-on tools", with its safe reads in that subsection's `autoApprove` addition, never in the core sample. Document a new environment variable in `tools/VamsMCP/.env.example` **and** in the README's `env` sample. That file is a reference list, not a dotenv template: nothing in the package loads a `.env` (and a cwd-upward search would not reliably find it, since a host spawns the console script from an arbitrary directory), so never write documentation telling a reader to copy it — a `.env` beside the server is silently ignored and the usual next step is to delete the gate guard in source. A tool whose parameters or response fields change also needs its README paragraph updated — that list is the only place the parameter set is documented outside the docstring.
-- [ ] **Place the Tool in a Tool Set** (`tools/VamsMCP/CLAUDE.md` Rule 17): add its name to the right set in `tools/VamsMCP/vams_mcp/toolsets.py` (`consumer` takes reads only). Every named set holds at most 100 tools, the most a remote client lists, with every gate and add-on on; `tests/test_toolsets.py` fails on a tool in no set and on a set past either limit. The `audit` set (`toolsets.AUDIT_TOOLS`: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`) is opt-in on both transports: `Selection.includes` registers those tools only when `audit` is named, so `all`, `consumer`, `operator` and `admin` never carry them (a test that wants every tool selects `all,audit`). A search starts a billable CloudWatch Logs Insights query and audit records may be sensitive, so an audit-like tool goes in this opt-in set, its description says both, and it stays out of the README `autoApprove` sample. The switch is the second gate: `_audit_search_switched_off()` keeps a signed-in stdio server from registering the four tools when its feature snapshot was read and lacks `AUDITLOGSEARCH`, and each tool opens with `_require_audit_search()`, which answers the CLI's `AUDIT_SEARCH_DISABLED_MESSAGE` as data on either transport. The stdio default is `all` (every tool except the opt-in `audit` tools); the remote default is `consumer`.
-- [ ] **Store No Credential** (`tools/VamsMCP/CLAUDE.md` Rule 2): never add an API-key or password environment variable that gets persisted. Auth comes from the `vamscli` profile over stdio, and from each request's own verified token in remote mode. Remote mode has no shared API key or service identity, and the server mints no secret of its own: the server is distributed publicly for bring-your-own-account use.
-- [ ] **Keep Remote Mode's Rules** (`tools/VamsMCP/CLAUDE.md` Rule 16): a tool reads its client only through `CLIENT` (in remote mode it resolves to the request's own client, built from that request's verified token) and keeps no state between calls; the request's token is forwarded, by design, only to the auth file's `apiUrl` for that request; nothing logs, returns or stores a token; the HTTP transport binds to `127.0.0.1` unless `VAMS_MCP_HOST` says otherwise; the stdout rule applies over stdio only. A non-read tool past its remote time budget answers that its outcome is unknown and names a read tool to check with (`server._OUTCOME_CHECKS`), never inviting a retry, and one user may have at most `VAMS_MCP_MAX_CALLS_PER_USER` calls in progress. Also:
-    - **The token is verified before any tool or resource runs.** `http_app.RemoteGate` checks every request except the RFC 9728 metadata routes with `remote_auth.TokenVerifier` (RS256 against the issuer's JWKS, `iss`, an audience in the auth file, `exp`, `token_use`, a named user, the API authorizer's machine-token rules). No token or a bad one answers `401` with `WWW-Authenticate: Bearer resource_metadata="..."`; key sets that cannot be read answer `503` and nothing passes.
-    - **No path around `RemoteGate`, and no test bypass.** Detecting a header is not verifying it. Tests sign real tokens with keys a loopback fake issuer serves.
-    - **A wider bind needs an `https` resource URL.** `http_app.check_exposure` refuses a bind beyond loopback without one, and no example publishes the port on all interfaces.
-    - **External-token rules stay in parity with `authorizerCore.py`.** For an external IdP the verifier reads the audience through the auth file's `audienceClaims` (default `aud`; the first claim present decides) and the user through `userIdClaim` (default the chain `cognito:username`, `username`, `sub`: the first that is a non-empty string). `tools/VamsMCP/tests/parity/external_token_cases.json` runs through both sides (`tools/VamsMCP/tests/test_remote_auth_parity.py` and `backend/tests/common/auth/test_authorizerCore_remote_mcp_parity.py`), so change a rule in both places and add a case to the file.
-    - **A tool never decides a permission or reads a profile.** The VAMS API's authorizer and Casbin decide each call for the request's user. No module-level state is written per request, and the only shared cache is the deployment's feature switches (`FeatureSwitchCache`), which are not per user. Remote mode combined with `VAMS_PROFILE` is refused at start.
-    - **One user cannot starve the others.** Tool bodies run on their own thread limiter and token verification on another (`http_app._verify_limiter`); the verifier never holds its cache lock across a key-set download. A user has at most `VAMS_MCP_MAX_CALLS_PER_USER` (8) calls in progress, counted until each worker thread ends; a call past it is answered `TooManyConcurrentCalls` without running. A call whose body never started in a worker thread gives its slot back and answers `ServerBusy`, which invites a retry because nothing ran.
-    - **The gate reads the request body whole** (at most 1 MiB, declared or chunked; `413` otherwise) before the SDK sees the request.
-    - **The SDK's DNS rebinding check covers the resource host and loopback only.** The gate is VAMS's own rather than the SDK's auth middleware; the SDK still carries the protocol and its DNS rebinding check, which `transport_security_settings` configures for the resource's host and loopback.
-- [ ] **Update Every Document the Change Touches** (root `CLAUDE.md` Pattern 7 rule 8): the CLI docs-site pages (`documentation/docusaurus-site/docs/cli/`), the MCP docs-site pages (`documentation/docusaurus-site/docs/mcp/` and the add-on MCP page) so that every registered MCP tool is named on the docs site and not only in `tools/VamsMCP/README.md`, the API reference (`documentation/docusaurus-site/docs/api/`, `documentation/VAMS_API.yaml`), the user-guide pages, the steering of both families, and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`. Do not type command, group or tool counts into prose unless a repo script derives them.
-- [ ] **Roll the MCP Version**: When the server's contract with the CLI changes, bump both `tools/VamsMCP/pyproject.toml` and `tools/VamsMCP/vams_mcp/__init__.py` alongside `tools/VamsCLI/vamscli/version.py`.
-- [ ] **Support Both `mcp` Major Versions** (`tools/VamsMCP/CLAUDE.md` Rule 10): `mcp` 1.x exposes `FastMCP` from `mcp.server.fastmcp`; `mcp` 2.x renamed it `MCPServer` in `mcp.server.mcpserver` and removed the old module. Keep `server.py`'s `try`/`except ImportError` alias (`McpServer`) and the `mcp>=1.10.0,<3.0.0` pin, and test against both majors before widening the pin. CI tests the `mcp` that `tools/VamsMCP/uv.lock` pins (`uv sync --frozen`), so a newer release inside the pin is tested only once the lock is moved to it; when you touch `@mcp.tool(...)` arguments or return types, also run the newest 1.x and the floor yourself (`pip install "mcp==1.10.0" "pydantic<2.12"`). 1.10.0 is the oldest release with tool titles and structured output (1.9.x cannot register these tools), and mcp 1.10.0 to 1.21.1 need `pydantic<2.12`. mcp 2.x spells `ToolAnnotations` fields in snake_case in Python (`read_only_hint`) and camelCase on the wire, so a test reads a tool through `tool.model_dump(by_alias=True)` to hold on both.
-- [ ] **Run MCP Tests**: `cd tools/VamsMCP && pytest`, using the server's own virtual environment (tests mock the client; no live deployment needed; an add-on module's tests under `tests/addon/` pass a mocked client to its `register`). CI runs the same suite in the `vamsmcp-test` job. The `mcp` SDK requires Pydantic v2 while the VAMS backend requires v1, so installing this server into a shared environment breaks the entire backend test suite at collection. Assert the params that reach the `APIClient`, not just that the call happened — a dropped optional parameter is a silent server-default that no assertion on the return value catches.
+-   [ ] **Review MCP Impact**: Check whether `tools/VamsMCP/vams_mcp/server.py` calls the `APIClient` method you changed. A renamed method, new required parameter, or changed response shape breaks the MCP tool silently — it only surfaces at agent runtime.
+-   [ ] **Record the Method in the Coverage Manifest** (`tools/VamsMCP/CLAUDE.md` Rule 15): every public `APIClient` method (core, add-on and fork mixins) appears in exactly one table of `tools/VamsMCP/tests/api_coverage.py`: `TOOLS` (the tools that call it), `EXCLUDED` (no tool by decision, with a one-line reason: setup and sign-in, upload, user/role/constraint administration, the EDH desktop sign-in) or `NOT_YET_EXPOSED` (a recorded gap). `tests/test_api_coverage.py` fails CI on a new method with no entry, a stale entry, a method in two tables, and any difference between `TOOLS` and the `client.api.<method>` calls the tools make, so a new CLI method needs its MCP decision in the same change. Uploads, sync and user, role and constraint administration stay CLI-only, and the server instructions say so.
+-   [ ] **Add an MCP Tool**: If the new `APIClient` method is something agents should be able to call, add an `@mcp.tool(title="...", annotations=<CONST>)` + `@tool_result` function in the correct gate section (read at top, writes under `if CONFIG.enable_writes:`, destructive under `if CONFIG.enable_destructive:`). The tier is about STORED DATA, so `abort_execution` is write-tier even though it is irreversible; the compute risk is carried by the README's `autoApprove` caution and `tools/VamsMCP/CLAUDE.md` Rule 4, which name `execute_workflow`, `rerun_execution` and `abort_execution` together. An add-on tool that starts, resumes, extends the lease of or interrupts billed compute stays out of `autoApprove` the same way, and its add-on's subsection of the MCP "Add-on Tools" names it. An add-on's tools go in its module under `tools/VamsMCP/vams_mcp/addon_tools/` instead of `server.py` (see [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools)). A required-true request field is not a confirmation to re-expose: `delete_asset` sends `confirmPermanentDelete=True` because `DeleteAssetRequestModel` declares an `always=True` validator rejecting any other value, so surfacing it as a tool parameter would give the agent a boolean whose only non-erroring value is `True`.
+-   [ ] **Write the Description for the Agent, Within Its Budget** (`tools/VamsMCP/CLAUDE.md` Rule 11): the docstring is the MCP description every connected agent reads each session. Line 1 says when to use the tool (core tools start `Use ...`), then the parameters that matter, then what the result means for a conclusion (bounds, truncation, credential and compute warnings stay). Handler quirks and maintainer rationale go in code comments or `tools/VamsMCP/CLAUDE.md`. Each description is at most 1,200 characters, apart from the short named list in `tests/test_agent_surface.py`, each tool set's descriptions together at most 30,000 (the full core surface other than the compliance tools at most 33,500), and the compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together at most 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, at most 4,000 (`MAX_AUDIT_TOTAL_CHARS` in `tests/test_agent_surface.py`), outside the core total. The asset bucket registration tools (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `register_bucket`, `update_bucket`, `validate_bucket`, `delete_bucket`) keep one too, at most 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core total, so they take no room from the other core tools. Cut text before adding text.
+-   [ ] **Annotate by Gate** (Rule 12): pass the tier's constant from `tools/VamsMCP/vams_mcp/annotations.py`: `READ` in the read block, `WRITE` under `enable_writes`, `DESTRUCTIVE` under `enable_destructive`, and `COMPUTE` / `DESTRUCTIVE_COMPUTE` (`openWorldHint: true`) for a tool that starts, resumes, extends, stops or terminates billed compute. The one exception is `vams_audit_stop`: it sits in the read block with `STOP_OWN_SEARCH` (not read-only, not destructive, idempotent), because it stops the caller's own search and removes no data. Give every tool a `title`. `tests/test_agent_surface.py` checks every core and add-on tool against its block.
+-   [ ] **Type a Stable Read Result** (Rule 13): return a model from `tools/VamsMCP/vams_mcp/results.py` (a list tool usually subclasses `Page`) so the tool publishes an `outputSchema`. The model describes the dict the tool already returns (`extra="allow"`, optional fields, loose types, only set keys dumped), so the text JSON does not change.
+-   [ ] **Never Tell the Agent to Run a CLI** (Rule 14): an error result states the fact and, for a sign-in problem, asks the agent to have the user sign in, with the command in `user_action` as the user's step (`NotAuthenticated`). Name a new tool family or start point in `SERVER_INSTRUCTIONS` (at most 2,000 characters), and run `tools/VamsMCP/evals/agent-scenarios.md` before a release that changes tools, descriptions or instructions.
+-   [ ] **Pre-flight a Feature-Gated Add-on Tool**: its first statement is `client.require_feature(<FEATURE_*>, <*_DISABLED_MESSAGE>)`, both names from `vamscli.addon_constants`: the MCP counterpart of the CLI's `@requires_feature`. It reads the profile's login-time feature-switch snapshot and raises `FeatureDisabledError` with the CLI's own sentence, which `@tool_result` returns as data. Without it, a deployment that never created the add-on's routes answers API Gateway's 403, which the client reports only as a request no deployed route matches, naming no feature switch.
+-   [ ] **Pre-flight a Feature-Gated Core Tool the Same Way**: a core tool whose routes exist only with a deployment switch (the favorites tools and `USAGEMETRICS`) opens with a pre-flight like `_require_favorites()` and maps the API's 404 from the CLI (`FavoritesDisabledError`, whose own text names a CLI step) to one MCP sentence that names no command (Rule 14).
+-   [ ] **Return Errors as Data, With Their Fields**: `@tool_result` returns a raised error as `{"error", "error_type"}` plus the exception's `json_fields`, merged without replacing those two, as the CLI's `--json-output` carries them: for example `blockedBy` (`waf`, or `waf-or-stage` for a bare API Gateway `Forbidden`) and `requestId` of a `RequestBlockedError`, a request the deployment's AWS WAF web ACL blocked before VAMS handled it. A new machine-readable fact belongs on the CLI exception's `json_fields`, so the CLI and every tool carry it alike.
+-   [ ] **Check Pagination Shape**: `VamsClient.paginate()` is driven by the list field name — whatever field the handler returns the list under, passed as `items_key` — and unwraps the legacy `message` envelope. Read the handler's response model rather than checking against a list of names: the names in use today are `Items`, `items`, `versions`, `metadata`, and the compliance `evaluations`/`entries`/`quarantinedAssets`/`schemas`/`cascades`. Confirm the `items_key` still matches the endpoint's response. **Three envelope variants exist and they are not interchangeable** — an unenveloped body (the asset/database and metadata-schema/api-key methods); `{"message": {"Items": [...], "NextToken": ...}}`, where the page is nested UNDER `message` so the envelope must be unwrapped before the items key applies (the subscriptions list); and `{"message": [row, ...]}`, a **bare array** with no items key and no token at all (both asset-scoped comment listings). Do **not** route the bare-array shape through `paginate()`: it finds no items key and returns zero rows on a perfectly successful 200. Lift the list and report the bound with `_bounded_message_list()` instead. The failure is silent in the worst direction — an empty result reads as "no comments exist".
+-   [ ] **Give the List Tool a `starting_token`, and State Its Bound**: `paginate()` stops at `max_items` or at `max_pages` (a per-call work bound on the server process, which a larger `max_items` deliberately does not raise), sets `truncated` with a `note` naming which fired — including the case where one page returned more rows than `max_items` and carried no token, which a token-only check misses — and returns the outstanding `NextToken`. Every paginated read tool takes a `starting_token` that forwards it as the first page's `startingToken`, and says so in its docstring. Without that pair the ceiling is a wall and the rows past it are unreachable through the server at all.
+-   [ ] **Never expose a parameter the endpoint cannot honour — the converse of the rule above.** Two shapes, both found in the comment routes: a parameter the handler **accepts and ignores** (`showDeleted` is forwarded by `get_handler` and read by none of the three asset-scoped service functions), and a parameter whose value **can never be obtained** (`starting_token` on a route that drops its `NextToken`, so a caller can pass a token it has no way to get). Expose neither. A flag that silently does nothing is worse than its absence, because a green result now carries a false claim: the operator believes they asked for deleted comments and were shown none. Where the capability genuinely exists on a sibling route, reach that route rather than exposing a parameter on the one that ignores it — and where it exists nowhere, say so in the docstring instead of offering the parameter.
+-   [ ] **Repeat Filter-Pinned Query Parameters on Every Page**: Some continuation tokens are only valid alongside the filters that produced them — the paged execution-detail metadata read pins its token to the request's `collection` and `pipelineId`, and the handler answers a mismatch with a 400. `paginate()` sends only `pageSize` and `startingToken`, so merge those filters into the params inside the `fetch_page` callable rather than on the first request alone.
+-   [ ] **Carry Out-of-Band Bound Signals Through**: A handler can answer successfully while withholding rows, and it says so in a field alongside the items — a top-level `warnings` array, a `truncatedCollections` list, or an echoed filter window such as the executions list's `filterStartDate`. `paginate()` rebuilds its result from the accumulated items alone and drops all of them, so an agent reports an understated count or concludes an object does not exist. A `warnings` array can carry more than one entry, because more than one bound can shorten the same page (the global executions list reports both its distinct-asset permission-check cap and its per-request work budget), so collect every entry rather than the first, and do the same in the CLI's own `--auto-paginate` aggregate — it rebuilds its result from the items too. Use `server.py`'s `_paginate_with_page_metadata(fetch_page, passthrough_keys=...)` for a list endpoint that can report those, and `_unwrap_message_with_warnings()` for a single call whose `warnings` array is a sibling of `message` (the pipeline saves). Then say in the docstring what the flag means for the agent's conclusion, not merely that the field exists.
+-   [ ] **Forward Every Narrowing Parameter**: An omitted optional parameter silently pins the agent to the server default. `get_execution_logs` without `limit`/`next_token` caps a container's output at 100 events with no way past the first page; `list_workflows` without `include_archived` makes the archived id that `unarchive_workflow` requires undiscoverable. Read the matching `vamscli` command for the endpoint's full parameter set, and send a parameter only in the mode that acts on it (the log paging parameters go in `full` mode only — truncated mode returns one joined blob and no continuation token).
+-   [ ] **Verify Placement and Uniqueness**: The tools are plain module-level `def`s, so both ways placement goes wrong leave a valid, importable module. A repeated tool name silently shadows the earlier definition, and a `def` past the `if __name__` entrypoint or outside its gate block is simply never executed — in both cases the tool is missing at run time with no error. `tests/test_server_tools.py` asserts against the source layout for exactly this, and `tests/test_addon_tools.py` holds the modules of `addon_tools/` to the same layout; keep those checks passing.
+-   [ ] **Update MCP Docs**: Add the tool to the `tools/VamsMCP/README.md` tool list, and to the `autoApprove` array of that README's sample MCP host config if it is a safe read — never a tool that returns a credential (`create_api_key`, `create_user_api_key` hand back the one-time key value; the presigned-URL tools hand back bearer URLs), one that returns credential inventory (the API-key reads), one that starts or stops compute, or a read that **bills on every call** (`search_nlp` embeds the query with Amazon Bedrock, so it stays out of `autoApprove` and its docstring says so — `tools/VamsMCP/CLAUDE.md` Rule 4's three-place rule: the rule, the README caution, and the docstring must agree). An add-on's tools are listed in its subsection of the README's "Add-on tools", with its safe reads in that subsection's `autoApprove` addition, never in the core sample. Document a new environment variable in `tools/VamsMCP/.env.example` **and** in the README's `env` sample. That file is a reference list, not a dotenv template: nothing in the package loads a `.env` (and a cwd-upward search would not reliably find it, since a host spawns the console script from an arbitrary directory), so never write documentation telling a reader to copy it — a `.env` beside the server is silently ignored and the usual next step is to delete the gate guard in source. A tool whose parameters or response fields change also needs its README paragraph updated — that list is the only place the parameter set is documented outside the docstring.
+-   [ ] **Place the Tool in a Tool Set** (`tools/VamsMCP/CLAUDE.md` Rule 17): add its name to the right set in `tools/VamsMCP/vams_mcp/toolsets.py` (`consumer` takes reads only). Every named set holds at most 100 tools, the most a remote client lists, with every gate and add-on on; `tests/test_toolsets.py` fails on a tool in no set and on a set past either limit. The `audit` set (`toolsets.AUDIT_TOOLS`: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`) is opt-in on both transports: `Selection.includes` registers those tools only when `audit` is named, so `all`, `consumer`, `operator` and `admin` never carry them (a test that wants every tool selects `all,audit`). A search starts a billable CloudWatch Logs Insights query and audit records may be sensitive, so an audit-like tool goes in this opt-in set, its description says both, and it stays out of the README `autoApprove` sample. The switch is the second gate: `_audit_search_switched_off()` keeps a signed-in stdio server from registering the four tools when its feature snapshot was read and lacks `AUDITLOGSEARCH`, and each tool opens with `_require_audit_search()`, which answers the CLI's `AUDIT_SEARCH_DISABLED_MESSAGE` as data on either transport. The stdio default is `all` (every tool except the opt-in `audit` tools); the remote default is `consumer`.
+-   [ ] **Store No Credential** (`tools/VamsMCP/CLAUDE.md` Rule 2): never add an API-key or password environment variable that gets persisted. Auth comes from the `vamscli` profile over stdio, and from each request's own verified token in remote mode. Remote mode has no shared API key or service identity, and the server mints no secret of its own: the server is distributed publicly for bring-your-own-account use.
+-   [ ] **Keep Remote Mode's Rules** (`tools/VamsMCP/CLAUDE.md` Rule 16): a tool reads its client only through `CLIENT` (in remote mode it resolves to the request's own client, built from that request's verified token) and keeps no state between calls; the request's token is forwarded, by design, only to the auth file's `apiUrl` for that request; nothing logs, returns or stores a token; the HTTP transport binds to `127.0.0.1` unless `VAMS_MCP_HOST` says otherwise; the stdout rule applies over stdio only. A non-read tool past its remote time budget answers that its outcome is unknown and names a read tool to check with (`server._OUTCOME_CHECKS`), never inviting a retry, and one user may have at most `VAMS_MCP_MAX_CALLS_PER_USER` calls in progress. Also:
+    -   **The token is verified before any tool or resource runs.** `http_app.RemoteGate` checks every request except the RFC 9728 metadata routes with `remote_auth.TokenVerifier` (RS256 against the issuer's JWKS, `iss`, an audience in the auth file, `exp`, `token_use`, a named user, the API authorizer's machine-token rules). No token or a bad one answers `401` with `WWW-Authenticate: Bearer resource_metadata="..."`; key sets that cannot be read answer `503` and nothing passes.
+    -   **No path around `RemoteGate`, and no test bypass.** Detecting a header is not verifying it. Tests sign real tokens with keys a loopback fake issuer serves.
+    -   **A wider bind needs an `https` resource URL.** `http_app.check_exposure` refuses a bind beyond loopback without one, and no example publishes the port on all interfaces.
+    -   **External-token rules stay in parity with `authorizerCore.py`.** For an external IdP the verifier reads the audience through the auth file's `audienceClaims` (default `aud`; the first claim present decides) and the user through `userIdClaim` (default the chain `cognito:username`, `username`, `sub`: the first that is a non-empty string). `tools/VamsMCP/tests/parity/external_token_cases.json` runs through both sides (`tools/VamsMCP/tests/test_remote_auth_parity.py` and `backend/tests/common/auth/test_authorizerCore_remote_mcp_parity.py`), so change a rule in both places and add a case to the file.
+    -   **A tool never decides a permission or reads a profile.** The VAMS API's authorizer and Casbin decide each call for the request's user. No module-level state is written per request, and the only shared cache is the deployment's feature switches (`FeatureSwitchCache`), which are not per user. Remote mode combined with `VAMS_PROFILE` is refused at start.
+    -   **One user cannot starve the others.** Tool bodies run on their own thread limiter and token verification on another (`http_app._verify_limiter`); the verifier never holds its cache lock across a key-set download. A user has at most `VAMS_MCP_MAX_CALLS_PER_USER` (8) calls in progress, counted until each worker thread ends; a call past it is answered `TooManyConcurrentCalls` without running. A call whose body never started in a worker thread gives its slot back and answers `ServerBusy`, which invites a retry because nothing ran.
+    -   **The gate reads the request body whole** (at most 1 MiB, declared or chunked; `413` otherwise) before the SDK sees the request.
+    -   **The SDK's DNS rebinding check covers the resource host and loopback only.** The gate is VAMS's own rather than the SDK's auth middleware; the SDK still carries the protocol and its DNS rebinding check, which `transport_security_settings` configures for the resource's host and loopback.
+-   [ ] **Update Every Document the Change Touches** (root `CLAUDE.md` Pattern 7 rule 8): the CLI docs-site pages (`documentation/docusaurus-site/docs/cli/`), the MCP docs-site pages (`documentation/docusaurus-site/docs/mcp/` and the add-on MCP page) so that every registered MCP tool is named on the docs site and not only in `tools/VamsMCP/README.md`, the API reference (`documentation/docusaurus-site/docs/api/`, `documentation/VAMS_API.yaml`), the user-guide pages, the steering of both families, and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`. Do not type command, group or tool counts into prose unless a repo script derives them.
+-   [ ] **Roll the MCP Version**: When the server's contract with the CLI changes, bump both `tools/VamsMCP/pyproject.toml` and `tools/VamsMCP/vams_mcp/__init__.py` alongside `tools/VamsCLI/vamscli/version.py`.
+-   [ ] **Support Both `mcp` Major Versions** (`tools/VamsMCP/CLAUDE.md` Rule 10): `mcp` 1.x exposes `FastMCP` from `mcp.server.fastmcp`; `mcp` 2.x renamed it `MCPServer` in `mcp.server.mcpserver` and removed the old module. Keep `server.py`'s `try`/`except ImportError` alias (`McpServer`) and the `mcp>=1.10.0,<3.0.0` pin, and test against both majors before widening the pin. CI tests the `mcp` that `tools/VamsMCP/uv.lock` pins (`uv sync --frozen`), so a newer release inside the pin is tested only once the lock is moved to it; when you touch `@mcp.tool(...)` arguments or return types, also run the newest 1.x and the floor yourself (`pip install "mcp==1.10.0" "pydantic<2.12"`). 1.10.0 is the oldest release with tool titles and structured output (1.9.x cannot register these tools), and mcp 1.10.0 to 1.21.1 need `pydantic<2.12`. mcp 2.x spells `ToolAnnotations` fields in snake_case in Python (`read_only_hint`) and camelCase on the wire, so a test reads a tool through `tool.model_dump(by_alias=True)` to hold on both.
+-   [ ] **Run MCP Tests**: `cd tools/VamsMCP && pytest`, using the server's own virtual environment (tests mock the client; no live deployment needed; an add-on module's tests under `tests/addon/` pass a mocked client to its `register`). CI runs the same suite in the `vamsmcp-test` job. The `mcp` SDK requires Pydantic v2 while the VAMS backend requires v1, so installing this server into a shared environment breaks the entire backend test suite at collection. Assert the params that reach the `APIClient`, not just that the call happened — a dropped optional parameter is a silent server-default that no assertion on the return value catches.
 
 **External connectors** — required whenever a command name, subcommand, option/flag, or `--json-output` response shape changes. Nothing catches connector drift at build or import time: a renamed flag fails at connector runtime with a non-zero CLI exit, and a renamed or removed JSON key silently yields a blank field, which is worse.
 
-- [ ] **Isaac Sim** (`isaacsim_vams_integration/vams/connector/isaacsim/vams_cli_service.py`): verify the argument lists passed to `subprocess.run` still match the CLI, and that each `@dataclass` field's `item.get("jsonKey", ...)` maps a key the command actually returns.
-- [ ] **Isaac Sim storage adapter** (`isaacsim_vams_integration/vams/connector/isaacsim/storage_adapter/server.py` and `token_helper.py`): unlike the other connector code it imports `vamscli` Python (`APIClient`, `route_path`, `API_DATABASE_ASSETS`, `list_databases`, `list_asset_files`, `download_asset_file`, `ProfileManager`, `get_authenticator`). A rename or signature change of those names breaks the Content window at runtime only, because its unit tests mock the client; it is not in `tools/VamsMCP/tests/api_coverage.py`.
-- [ ] **ArcGIS Pro** (`arcgispro-connector-for-vams/Services/VamsCliService.cs`): verify the interpolated argument strings, plus the `[JsonPropertyName("jsonKey")]` attributes in `Models/VamsModels.cs`.
-- [ ] **Map keys to the right command**: `file list` items and the `file info` response are **different shapes**. A listing item carries `dateCreatedCurrentVersion` and no `contentType`/`lastModified`; `file info` carries `contentType`/`lastModified` and no `dateCreatedCurrentVersion`. Mapping a key onto the wrong command yields a permanently empty value with no error.
-- [ ] **Guard ArcGIS computed properties**: a computed convenience property whose name matches a mapped JSON field (for example `Key` alongside `[JsonPropertyName("key")]`) **must** carry `[JsonIgnore]`. Deserialization runs with `PropertyNameCaseInsensitive`, so the collision throws `InvalidOperationException` while building type metadata and fails the entire response, not just that field.
-- [ ] **Keep `--profile` on every invocation, PREPENDED**: an omitted `--profile` resolves to whatever `profile switch` last recorded (see Profile Resolution), so a connector that skips the flag runs against another deployment. It is a group-level option, so a flag appended after the subcommand is rejected with Click's "no such option" — an argv-membership assertion passes while the command still fails at runtime. Both connectors prepend it centrally, in `_execute_command` and `ExecuteCommandAsync`; add it there rather than at each call site. `profile info <name>` takes the profile as a **positional** as well, which must track the configured name too.
-- [ ] **Keep credentials on stdin, never on argv**: the connectors pipe the password and the override token to `--password-stdin` / `--token-override-stdin` (see Credential Input). A connector-side flag rename is caught only by the paired suites — `tools/VamsCLI/tests/test_auth_secret_not_in_argv.py` and `isaacsim_vams_integration/tests/test_vams_cli_service_secrets.py` — because the connectors do not import the package.
-- [ ] **Validate the command surface**: confirm every group/subcommand/flag the connectors pass still resolves (walk `cli.commands[group].commands[cmd].params`), then spot-check a live `--json-output` response for the keys each connector parses.
+-   [ ] **Isaac Sim** (`isaacsim_vams_integration/vams/connector/isaacsim/vams_cli_service.py`): verify the argument lists passed to `subprocess.run` still match the CLI, and that each `@dataclass` field's `item.get("jsonKey", ...)` maps a key the command actually returns.
+-   [ ] **Isaac Sim storage adapter** (`isaacsim_vams_integration/vams/connector/isaacsim/storage_adapter/server.py` and `token_helper.py`): unlike the other connector code it imports `vamscli` Python (`APIClient`, `route_path`, `API_DATABASE_ASSETS`, `list_databases`, `list_asset_files`, `download_asset_file`, `ProfileManager`, `get_authenticator`). A rename or signature change of those names breaks the Content window at runtime only, because its unit tests mock the client; it is not in `tools/VamsMCP/tests/api_coverage.py`.
+-   [ ] **ArcGIS Pro** (`arcgispro-connector-for-vams/Services/VamsCliService.cs`): verify the interpolated argument strings, plus the `[JsonPropertyName("jsonKey")]` attributes in `Models/VamsModels.cs`.
+-   [ ] **Map keys to the right command**: `file list` items and the `file info` response are **different shapes**. A listing item carries `dateCreatedCurrentVersion` and no `contentType`/`lastModified`; `file info` carries `contentType`/`lastModified` and no `dateCreatedCurrentVersion`. Mapping a key onto the wrong command yields a permanently empty value with no error.
+-   [ ] **Guard ArcGIS computed properties**: a computed convenience property whose name matches a mapped JSON field (for example `Key` alongside `[JsonPropertyName("key")]`) **must** carry `[JsonIgnore]`. Deserialization runs with `PropertyNameCaseInsensitive`, so the collision throws `InvalidOperationException` while building type metadata and fails the entire response, not just that field.
+-   [ ] **Keep `--profile` on every invocation, PREPENDED**: an omitted `--profile` resolves to whatever `profile switch` last recorded (see Profile Resolution), so a connector that skips the flag runs against another deployment. It is a group-level option, so a flag appended after the subcommand is rejected with Click's "no such option" — an argv-membership assertion passes while the command still fails at runtime. Both connectors prepend it centrally, in `_execute_command` and `ExecuteCommandAsync`; add it there rather than at each call site. `profile info <name>` takes the profile as a **positional** as well, which must track the configured name too.
+-   [ ] **Keep credentials on stdin, never on argv**: the connectors pipe the password and the override token to `--password-stdin` / `--token-override-stdin` (see Credential Input). A connector-side flag rename is caught only by the paired suites — `tools/VamsCLI/tests/test_auth_secret_not_in_argv.py` and `isaacsim_vams_integration/tests/test_vams_cli_service_secrets.py` — because the connectors do not import the package.
+-   [ ] **Validate the command surface**: confirm every group/subcommand/flag the connectors pass still resolves (walk `cli.commands[group].commands[cmd].params`), then spot-check a live `--json-output` response for the keys each connector parses.
 
 **Agent skill:**
 
-- [ ] **Review the Agent Skill**: `tools/VamsAgentSkill/SKILL.md` self-discovers commands via `vamscli --help`, so ordinary command additions need no edit. Update it only when a **structural** rule changes: entity creation/deletion ordering, identifier semantics, permission scoping, or a new mutating command category.
+-   [ ] **Review the Agent Skill**: `tools/VamsAgentSkill/SKILL.md` self-discovers commands via `vamscli --help`, so ordinary command additions need no edit. Update it only when a **structural** rule changes: entity creation/deletion ordering, identifier semantics, permission scoping, or a new mutating command category.
 
 Reverse direction applies too: if working on the MCP server or a connector reveals a missing or incorrect `APIClient` method, fix it in the CLI rather than hand-rolling raw requests in the consumer.
 
@@ -341,10 +341,10 @@ An add-on is optional, upstream-maintained code enabled by configuration: it eit
 
 A fork adds CLI commands and MCP tools without editing `main.py`, `constants.py`, `utils/api_client.py` or `tools/VamsMCP/vams_mcp/server.py`. Each splices in a fork-owned file that upstream ships empty and never edits:
 
-- `vamscli/custom_constants.py` — the fork's `API_*` paths and `FEATURE_CUSTOM_*` names. It imports nothing from `vamscli`, so the files below can import it without a cycle. `tests/test_constants_contract.py` checks each path against the backend route lists (including `backend/backend/custom/customApiRoutes.py`) and each feature name against `infra/common/customAppFeatures.ts`.
-- `vamscli/utils/custom_api_client.py` — `CustomAPIClientMixin`, which `APIClient` inherits; its methods get the core retry/backoff and typed errors and the MCP server reaches them as `CLIENT.api.<method>`. It must not import from `vamscli.commands`, and it takes `route_path` from `vamscli/utils/request_paths.py`, not from `api_client`, which imports the mixin at its top.
-- `vamscli/commands/custom/__init__.py` — `CUSTOM_COMMANDS`; `main.py` registers each entry on the root `cli` group after every core command, and raises at import on a name that is already registered, so a custom command never replaces a core one (`tests/test_custom_commands.py`).
-- `tools/VamsMCP/vams_mcp/custom_tools.py` — `register_custom_tools(mcp, client, config, tool_result)`, called once by `server.py` after the destructive block and after `register_addon_tools(...)`; gate write/destructive tools on `config.enable_writes` / `config.enable_destructive`. A custom tool with the name of a core or add-on tool is not registered: the MCP SDK keeps the first registration and logs `Tool already exists: <name>` (`tools/VamsMCP/tests/test_custom_tools.py` and `test_addon_tools.py`).
+-   `vamscli/custom_constants.py` — the fork's `API_*` paths and `FEATURE_CUSTOM_*` names. It imports nothing from `vamscli`, so the files below can import it without a cycle. `tests/test_constants_contract.py` checks each path against the backend route lists (including `backend/backend/custom/customApiRoutes.py`) and each feature name against `infra/common/customAppFeatures.ts`.
+-   `vamscli/utils/custom_api_client.py` — `CustomAPIClientMixin`, which `APIClient` inherits; its methods get the core retry/backoff and typed errors and the MCP server reaches them as `CLIENT.api.<method>`. It must not import from `vamscli.commands`, and it takes `route_path` from `vamscli/utils/request_paths.py`, not from `api_client`, which imports the mixin at its top.
+-   `vamscli/commands/custom/__init__.py` — `CUSTOM_COMMANDS`; `main.py` registers each entry on the root `cli` group after every core command, and raises at import on a name that is already registered, so a custom command never replaces a core one (`tests/test_custom_commands.py`).
+-   `tools/VamsMCP/vams_mcp/custom_tools.py` — `register_custom_tools(mcp, client, config, tool_result)`, called once by `server.py` after the destructive block and after `register_addon_tools(...)`; gate write/destructive tools on `config.enable_writes` / `config.enable_destructive`. A custom tool with the name of a core or add-on tool is not registered: the MCP SDK keeps the first registration and logs `Tool already exists: <name>` (`tools/VamsMCP/tests/test_custom_tools.py` and `test_addon_tools.py`).
 
 A `CustomAPIClientMixin` method with the name of an `APIClient` method is never called, because `APIClient` comes first in the MRO; `tests/test_custom_api_client.py` fails on such a name. Names prefixed `custom-` (commands) and `custom_` (tools) are recommended, not enforced. Add-on endpoint paths, feature-switch names and shared messages live in `vamscli/addon_constants.py` (the switches mirroring `infra/common/addonAppFeatures.ts`) and are re-exported from `constants.py`; the contract test checks core, add-on and custom constants against their route lists and enums in both directions. Walkthrough: `documentation/docusaurus-site/docs/developer/customizing-vams.md`.
 
@@ -360,33 +360,33 @@ An add-on's commands, client methods and MCP tools use an add-on lane that mirro
 | Command groups                            | `vamscli/commands/addon/<group>.py`, listed in `commands/addon/__init__.py` (`ADDON_COMMANDS`)                                                 | `main.py` registers them after every core command and before `CUSTOM_COMMANDS`, and raises at import on a name that is already registered            |
 | MCP tools                                 | one module per add-on in `tools/VamsMCP/vams_mcp/addon_tools/`, listed in `ADDON_TOOL_MODULES` (`addon_tools/__init__.py`)                     | `server.py` calls `register_addon_tools(mcp, CLIENT, CONFIG, tool_result)` once, after the destructive block and before `register_custom_tools(...)` |
 
-- `commands/addon/__init__.py` imports each module whole (`from . import edh`), so `vamscli.commands.addon.edh` names the module that `generic_command_mocks('addon.edh')` patches rather than its command group.
-- A client mixin imports from `..exceptions` and `...addon_constants`, never from `vamscli.commands`; a helper that needs a function of `api_client.py` imports it inside the function, since `api_client.py` imports the mixin.
-- An add-on's top-level group is a `vamscli.utils.addon_group.AddonGroup` (`@click.group(cls=AddonGroup, feature_switch=FEATURE_<ADDON>)`): `vamscli --help` lists it only when the feature-switch snapshot of the invocation's profile (`--profile`, read off argv because Click handles `--help` first, else the active profile) carries the switch, a local read with no request. The group stays registered, so `vamscli <group> ...` runs and each command refuses with `@requires_feature`. A command of an optional add-on feature checks the add-on's switch first (`requires_edh_feature` in `edh.py`), so with the whole add-on off it names the add-on (`tests/addon/test_edh_help_listing.py`).
-- No add-on tool name appears in core MCP server code, lookup tables included (`infra/test/addon/addonCoreSeparation.test.ts`): an add-on module declares what the core needs, such as `OUTCOME_CHECKS` (the read tool that checks a timed-out non-read call), and `addon_tools/__init__.py` merges it in (`addon_outcome_checks()`).
-- An add-on tool module declares its add-on's switch in `FEATURE`; `register_addon_tools` registers the module only when the profile's snapshot at server start carries it, so a deployment without the add-on lists none of its tools (enabling it later takes `vamscli auth login` and a server restart). Tests reload the server through the `server_with_switches` fixture of `tools/VamsMCP/tests/conftest.py`.
-- An add-on tool module's `register(mcp, client, config, tool_result)` defines each tool with `@mcp.tool(title="...", annotations=<CONST>)` then `@tool_result`: the reads directly in its body, write tools under `if config.enable_writes:` and destructive tools under `if config.enable_destructive:`. It calls `client.api.<method>`, whose add-on methods live in the CLI's add-on mixin. The MCP SDK keeps the first registration of a name, so a core tool wins over an add-on tool and an add-on tool over a custom one. A feature-gated tool opens with the `client.require_feature(...)` pre-flight (Step 9).
-- Guards: `tests/test_addon_commands.py` (registration; a core name refused; a custom command named like an add-on command refused), `tests/test_addon_api_client.py` (MRO order; no add-on method shadowed by a core one or shared with another add-on mixin or `CustomAPIClientMixin`), `tests/test_constants_contract.py` (add-on paths against `backend/backend/common/addonApiRoutes.py`, switches against `infra/common/addonAppFeatures.ts`), `tests/test_api_client_global_error_guards.py`, which parses every class in `APIClient.__mro__`, and, in `tools/VamsMCP`, `tests/test_addon_tools.py`: the hook's placement and, for every module, each tool directly in `register` or directly under one of its two gates, the decorator order, a title and its tier's annotation constant, and the pre-flight as its first statement, no mutating `client.api` method, raw verb or `client.post_json` in the read section, every `client.api.<method>` present on `APIClient`, no name a core tool or another add-on uses, and the module listed in `ADDON_TOOL_MODULES`. These layout guards are durable; do not mark them temporary.
+-   `commands/addon/__init__.py` imports each module whole (`from . import edh`), so `vamscli.commands.addon.edh` names the module that `generic_command_mocks('addon.edh')` patches rather than its command group.
+-   A client mixin imports from `..exceptions` and `...addon_constants`, never from `vamscli.commands`; a helper that needs a function of `api_client.py` imports it inside the function, since `api_client.py` imports the mixin.
+-   An add-on's top-level group is a `vamscli.utils.addon_group.AddonGroup` (`@click.group(cls=AddonGroup, feature_switch=FEATURE_<ADDON>)`): `vamscli --help` lists it only when the feature-switch snapshot of the invocation's profile (`--profile`, read off argv because Click handles `--help` first, else the active profile) carries the switch, a local read with no request. The group stays registered, so `vamscli <group> ...` runs and each command refuses with `@requires_feature`. A command of an optional add-on feature checks the add-on's switch first (`requires_edh_feature` in `edh.py`), so with the whole add-on off it names the add-on (`tests/addon/test_edh_help_listing.py`).
+-   No add-on tool name appears in core MCP server code, lookup tables included (`infra/test/addon/addonCoreSeparation.test.ts`): an add-on module declares what the core needs, such as `OUTCOME_CHECKS` (the read tool that checks a timed-out non-read call), and `addon_tools/__init__.py` merges it in (`addon_outcome_checks()`).
+-   An add-on tool module declares its add-on's switch in `FEATURE`; `register_addon_tools` registers the module only when the profile's snapshot at server start carries it, so a deployment without the add-on lists none of its tools (enabling it later takes `vamscli auth login` and a server restart). Tests reload the server through the `server_with_switches` fixture of `tools/VamsMCP/tests/conftest.py`.
+-   An add-on tool module's `register(mcp, client, config, tool_result)` defines each tool with `@mcp.tool(title="...", annotations=<CONST>)` then `@tool_result`: the reads directly in its body, write tools under `if config.enable_writes:` and destructive tools under `if config.enable_destructive:`. It calls `client.api.<method>`, whose add-on methods live in the CLI's add-on mixin. The MCP SDK keeps the first registration of a name, so a core tool wins over an add-on tool and an add-on tool over a custom one. A feature-gated tool opens with the `client.require_feature(...)` pre-flight (Step 9).
+-   Guards: `tests/test_addon_commands.py` (registration; a core name refused; a custom command named like an add-on command refused), `tests/test_addon_api_client.py` (MRO order; no add-on method shadowed by a core one or shared with another add-on mixin or `CustomAPIClientMixin`), `tests/test_constants_contract.py` (add-on paths against `backend/backend/common/addonApiRoutes.py`, switches against `infra/common/addonAppFeatures.ts`), `tests/test_api_client_global_error_guards.py`, which parses every class in `APIClient.__mro__`, and, in `tools/VamsMCP`, `tests/test_addon_tools.py`: the hook's placement and, for every module, each tool directly in `register` or directly under one of its two gates, the decorator order, a title and its tier's annotation constant, and the pre-flight as its first statement, no mutating `client.api` method, raw verb or `client.post_json` in the read section, every `client.api.<method>` present on `APIClient`, no name a core tool or another add-on uses, and the module listed in `ADDON_TOOL_MODULES`. These layout guards are durable; do not mark them temporary.
 
 ##### **EDH Workstations**
 
-- `edh` (`commands/addon/edh.py`) has the `workstation`, `catalog`, `admin` (`images`, `ami-recipe`, `instances`, `capacity`, `capacity-reservation`, `health`, `settings`) and `container` sub-groups. Every command stacks `@requires_feature(FEATURE_EDH_WORKSTATIONS, ...)` after `@requires_setup_and_auth` (`container` uses `FEATURE_EDH_CONTAINERS`, `admin ami-recipe` uses `FEATURE_EDH_AMI_RECIPES`); the switch is a login-time snapshot. The three refusal sentences (`EDH_*_DISABLED_MESSAGE` in `addon_constants.py`) are the ones the MCP server's EDH pre-flight reports.
-- `EdhAPIClientMixin` (`utils/addon/edh_api_client.py`): every method passes `raise_http_errors=True`, because with the default `_make_request` converts a 404/400/5xx into a generic `APIError` before the method's own handler runs. `_edh_error` maps a 403 the methods read themselves to `PermissionDeniedError("Access forbidden. " + message)` and a 401 to `AuthenticationError`, and `_edh_session_id` checks a workstation id (one path segment, the service's `id_pattern`) before any request. The list routes return every row in one `{"Items": [...]}` page, so the commands take no paging options and the MCP tools use neither `paginate()` nor `unwrap_message()`.
-- `utils/addon/edh_exceptions.py` holds the `EdhError` family; the class names are the `error_type` that `--json-output` and the MCP tools report. `EdhOutcomeUnknownError` carries `json_fields` `{"outcomeUnknown": True}` and `EdhStartInProgressError` `{"startInProgress": True}` on the class, the flags the API's own error body sets, which `@tool_result` passes through.
-- Start, stall and stop: `edh workstation start --wait` polls for up to `START_WAIT_TIMEOUT_SECONDS` (600) and exits 1 with `EdhStartStalledError` (`{"waitOutcome": "stalled"}`) as soon as it reads a start the sweep recorded `START_STALLED`. `list` and `get` print `STALLED` for `START_STALLED` and for `LAUNCH_STALLED` (a new launch EDH has not placed after 3 hours; `get` adds the `edh workstation delete` line, its way out), and a stall outranks `DESKTOP_ERROR`; the service never writes `LAUNCH_STALLED` with `DESKTOP_ERROR`, since EDH's `error` on a launch that never ran makes it `ORPHANED`. `EdhDesktopErrorError` (`{"code": "DESKTOP_ERROR"}`) is the `409` of a connect, desktop sign-in or start of a workstation that has run which EDH reports in error. `edh workstation stop` asks unless `--yes` is passed (`--json-output` without `--yes` exits 1 with one `Confirmation required` object), and the MCP tool `stop_edh_workstation(session_id, confirm=False)` sends nothing until `confirm=True`; the API refuses a stop of a `LAUNCH_STALLED` launch with a `409` naming Delete. The full rules: `tools/VamsCLI/CLAUDE.md` ("Add-on Commands"), `tools/VamsMCP/CLAUDE.md` ("Add-on Tools") and their mirror in `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`.
-- `edh workstation connect` prints only the DCV host in CLI mode; the `connectionUrl`, which carries a session auth token, is returned only with `--json-output`. `--show-sign-in` adds the desktop sign-in under `signIn` (a Windows user name and password, a directory account's user name, or for Linux that no password is needed), which no MCP tool reads.
-- `addon_tools/edh.py` holds 18 read, 17 write and 8 destructive tools, pre-flighting `FEATURE_EDH_CONTAINERS` (container tools), `FEATURE_EDH_AMI_RECIPES` (AMI recipe tools) or `FEATURE_EDH_WORKSTATIONS` (the rest). The nine compute tools (`create_edh_workstation`, `renew_edh_workstation`, `start_edh_workstation`, `stop_edh_workstation`, `stop_edh_admin_instance`, `submit_edh_container_job`, `start_edh_ami_recipe_build`, `deactivate_edh_admin_instance`, `kill_edh_container_job`) stay out of `autoApprove`. `get_edh_workstation_connect` changes no stored data but issues the DCV `connectionUrl`, so it is the one read placed in the write tier (behind `VAMS_ENABLE_WRITES`) and never enters `autoApprove`. No tool calls `get_edh_workstation_os_sign_in`.
-- Tests: `tests/addon/test_edh.py` and `tests/addon/test_edh_client.py` (CLI), `tests/addon/test_edh_tools.py` (MCP). The command details and the add-on's other components: `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
+-   `edh` (`commands/addon/edh.py`) has the `workstation`, `catalog`, `admin` (`images`, `ami-recipe`, `instances`, `capacity`, `capacity-reservation`, `health`, `settings`) and `container` sub-groups. Every command stacks `@requires_feature(FEATURE_EDH_WORKSTATIONS, ...)` after `@requires_setup_and_auth` (`container` uses `FEATURE_EDH_CONTAINERS`, `admin ami-recipe` uses `FEATURE_EDH_AMI_RECIPES`); the switch is a login-time snapshot. The three refusal sentences (`EDH_*_DISABLED_MESSAGE` in `addon_constants.py`) are the ones the MCP server's EDH pre-flight reports.
+-   `EdhAPIClientMixin` (`utils/addon/edh_api_client.py`): every method passes `raise_http_errors=True`, because with the default `_make_request` converts a 404/400/5xx into a generic `APIError` before the method's own handler runs. `_edh_error` maps a 403 the methods read themselves to `PermissionDeniedError("Access forbidden. " + message)` and a 401 to `AuthenticationError`, and `_edh_session_id` checks a workstation id (one path segment, the service's `id_pattern`) before any request. The list routes return every row in one `{"Items": [...]}` page, so the commands take no paging options and the MCP tools use neither `paginate()` nor `unwrap_message()`.
+-   `utils/addon/edh_exceptions.py` holds the `EdhError` family; the class names are the `error_type` that `--json-output` and the MCP tools report. `EdhOutcomeUnknownError` carries `json_fields` `{"outcomeUnknown": True}` and `EdhStartInProgressError` `{"startInProgress": True}` on the class, the flags the API's own error body sets, which `@tool_result` passes through.
+-   Start, stall and stop: `edh workstation start --wait` polls for up to `START_WAIT_TIMEOUT_SECONDS` (600) and exits 1 with `EdhStartStalledError` (`{"waitOutcome": "stalled"}`) as soon as it reads a start the sweep recorded `START_STALLED`. `list` and `get` print `STALLED` for `START_STALLED` and for `LAUNCH_STALLED` (a new launch EDH has not placed after 3 hours; `get` adds the `edh workstation delete` line, its way out), and a stall outranks `DESKTOP_ERROR`; the service never writes `LAUNCH_STALLED` with `DESKTOP_ERROR`, since EDH's `error` on a launch that never ran makes it `ORPHANED`. `EdhDesktopErrorError` (`{"code": "DESKTOP_ERROR"}`) is the `409` of a connect, desktop sign-in or start of a workstation that has run which EDH reports in error. `edh workstation stop` asks unless `--yes` is passed (`--json-output` without `--yes` exits 1 with one `Confirmation required` object), and the MCP tool `stop_edh_workstation(session_id, confirm=False)` sends nothing until `confirm=True`; the API refuses a stop of a `LAUNCH_STALLED` launch with a `409` naming Delete. The full rules: `tools/VamsCLI/CLAUDE.md` ("Add-on Commands"), `tools/VamsMCP/CLAUDE.md` ("Add-on Tools") and their mirror in `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`.
+-   `edh workstation connect` prints only the DCV host in CLI mode; the `connectionUrl`, which carries a session auth token, is returned only with `--json-output`. `--show-sign-in` adds the desktop sign-in under `signIn` (a Windows user name and password, a directory account's user name, or for Linux that no password is needed), which no MCP tool reads.
+-   `addon_tools/edh.py` holds 18 read, 17 write and 8 destructive tools, pre-flighting `FEATURE_EDH_CONTAINERS` (container tools), `FEATURE_EDH_AMI_RECIPES` (AMI recipe tools) or `FEATURE_EDH_WORKSTATIONS` (the rest). The nine compute tools (`create_edh_workstation`, `renew_edh_workstation`, `start_edh_workstation`, `stop_edh_workstation`, `stop_edh_admin_instance`, `submit_edh_container_job`, `start_edh_ami_recipe_build`, `deactivate_edh_admin_instance`, `kill_edh_container_job`) stay out of `autoApprove`. `get_edh_workstation_connect` changes no stored data but issues the DCV `connectionUrl`, so it is the one read placed in the write tier (behind `VAMS_ENABLE_WRITES`) and never enters `autoApprove`. No tool calls `get_edh_workstation_os_sign_in`.
+-   Tests: `tests/addon/test_edh.py` and `tests/addon/test_edh_client.py` (CLI), `tests/addon/test_edh_tools.py` (MCP). The command details and the add-on's other components: `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
 
 #### **Compliance Client and Command Details**
 
 Mirrors the compliance entries of `tools/VamsCLI/CLAUDE.md` "Command Groups"; the command list itself is under "Command Groups" above.
 
-- Every compliance call goes through `APIClient._compliance_request` with an endpoint built by `route_path`, like every other core method: each id is one path segment and reaches the API as typed, a deleted database's `<databaseId>#deleted` included (the client encodes the `#`, and any `/`, `?` or `%`, in a path value, so `%23` typed is sent as the literal characters `%23`), and a `/` in an id never addresses another route. A new compliance client method calls `_compliance_request`, not `get`/`post` directly (D134). The MCP compliance tools reach the API only through these methods.
-- A database `compliance bind` or `unbind` answers 202 and is applied in the background: the command prints the change's `apply` (`format_binding_change`), and `--wait` follows it with the binding read (`COMPLIANCE_BINDING_APPLY_POLL_DELAYS`, `--wait-timeout`, default `DEFAULT_COMPLIANCE_BINDING_WAIT_TIMEOUT`). It exits 1 unless the change was applied: a read that names another change, or none, is the change replaced (`replacedBy`, never a timeout), and a read that answers the database not found after the change was accepted is the change failing (`COMPLIANCE_BINDING_APPLY_DATABASE_DELETED_REASON`, D171).
-- `compliance bind` prints `✓ Nothing changed.` when the API answers `changed: false`. `compliance state` prints an `Awaiting Re-evaluation:` line for a quarantined record a binding change reached (`awaitingReevaluationSince` / `awaitingReevaluationSchema`), or whose evaluation waits for its pipeline rules (`awaitingReevaluationReason` `evaluationPending`, with its own wording).
-- `compliance schema create|update` surfaces the pipeline-rule run-rights refusal as the existing `PermissionDeniedError` (`Access forbidden. Not authorized to run the workflow of pipeline rule rules[<n>]`): `_make_request` raises on 403 before any command-level mapping, so do not add one.
-- Paging: `cascade list` (`cascades`), `bindings` (`assetOverrides`), `state -d` (`assets`), `quarantine list` (`quarantinedAssets`), `evaluations` and `audit` (`entries`) page on `maxItems` + `startingToken` with a `NextToken`, exposed as `--max-items` (an IntRange to the route cap) and `--starting-token`. The caps are `MAX_COMPLIANCE_LISTING_PAGE_SIZE` (200) for `cascade list` and `click.IntRange(1, MAX_COMPLIANCE_AUDIT_PAGE_SIZE)` (200, the route's cap) for `audit`. `cascade create --no-approval` and `approve` return 202 with `state` `executing`; poll `cascade get` until `completed` or `aborted` (`abortReason`).
+-   Every compliance call goes through `APIClient._compliance_request` with an endpoint built by `route_path`, like every other core method: each id is one path segment and reaches the API as typed, a deleted database's `<databaseId>#deleted` included (the client encodes the `#`, and any `/`, `?` or `%`, in a path value, so `%23` typed is sent as the literal characters `%23`), and a `/` in an id never addresses another route. A new compliance client method calls `_compliance_request`, not `get`/`post` directly (D134). The MCP compliance tools reach the API only through these methods.
+-   A database `compliance bind` or `unbind` answers 202 and is applied in the background: the command prints the change's `apply` (`format_binding_change`), and `--wait` follows it with the binding read (`COMPLIANCE_BINDING_APPLY_POLL_DELAYS`, `--wait-timeout`, default `DEFAULT_COMPLIANCE_BINDING_WAIT_TIMEOUT`). It exits 1 unless the change was applied: a read that names another change, or none, is the change replaced (`replacedBy`, never a timeout), and a read that answers the database not found after the change was accepted is the change failing (`COMPLIANCE_BINDING_APPLY_DATABASE_DELETED_REASON`, D171).
+-   `compliance bind` prints `✓ Nothing changed.` when the API answers `changed: false`. `compliance state` prints an `Awaiting Re-evaluation:` line for a quarantined record a binding change reached (`awaitingReevaluationSince` / `awaitingReevaluationSchema`), or whose evaluation waits for its pipeline rules (`awaitingReevaluationReason` `evaluationPending`, with its own wording).
+-   `compliance schema create|update` surfaces the pipeline-rule run-rights refusal as the existing `PermissionDeniedError` (`Access forbidden. Not authorized to run the workflow of pipeline rule rules[<n>]`): `_make_request` raises on 403 before any command-level mapping, so do not add one.
+-   Paging: `cascade list` (`cascades`), `bindings` (`assetOverrides`), `state -d` (`assets`), `quarantine list` (`quarantinedAssets`), `evaluations` and `audit` (`entries`) page on `maxItems` + `startingToken` with a `NextToken`, exposed as `--max-items` (an IntRange to the route cap) and `--starting-token`. The caps are `MAX_COMPLIANCE_LISTING_PAGE_SIZE` (200) for `cascade list` and `click.IntRange(1, MAX_COMPLIANCE_AUDIT_PAGE_SIZE)` (200, the route's cap) for `audit`. `cascade create --no-approval` and `approve` return 202 with `state` `executing`; poll `cascade get` until `completed` or `aborted` (`abortReason`).
 
 ### **Command Implementation Standards**
 
@@ -495,15 +495,15 @@ connectors are non-interactive by construction.
 `auth login` pairs each credential option with a stdin flag: `-p/--password` with `--password-stdin`,
 `--token-override` with `--token-override-stdin`. Follow that shape for any new credential input:
 
-- Read the secret with `read_secret_from_stdin()` (`commands/auth.py`). It reads `sys.stdin.buffer`
-  and decodes UTF-8, because the writer is usually another process and a text-mode read would use
-  the console code page, which differs on the two ends. Only CR and LF are stripped, so a
-  credential ending in a space survives.
-- Reject the stdin flag combined with its option form, and reject an empty payload — an empty pipe
-  otherwise authenticates with an empty secret, or saves an override token that 401s on every call.
-- **Keep the option form working**; existing scripts and integrations depend on it. Say in its
-  `help` text that it is discouraged and why, and document the stdin form as the recommended one in
-  `documentation/docusaurus-site/docs/cli/commands/setup-and-auth.md`.
+-   Read the secret with `read_secret_from_stdin()` (`commands/auth.py`). It reads `sys.stdin.buffer`
+    and decodes UTF-8, because the writer is usually another process and a text-mode read would use
+    the console code page, which differs on the two ends. Only CR and LF are stripped, so a
+    credential ending in a space survives.
+-   Reject the stdin flag combined with its option form, and reject an empty payload — an empty pipe
+    otherwise authenticates with an empty secret, or saves an override token that 401s on every call.
+-   **Keep the option form working**; existing scripts and integrations depend on it. Say in its
+    `help` text that it is discouraged and why, and document the stdin form as the recommended one in
+    `documentation/docusaurus-site/docs/cli/commands/setup-and-auth.md`.
 
 Guarded by `tests/test_auth_secret_not_in_argv.py`.
 
@@ -584,15 +584,15 @@ entry point. Without that, Python takes the encoding from the locale whenever st
 
 Two testing consequences:
 
-- **`CliRunner` cannot observe this class of defect.** It replaces `sys.stdout` with an in-memory
-  buffer that has no code page, so encoding behaviour must be exercised by spawning
-  `python -m vamscli.main` as a subprocess (which brings its own config-home requirement, because the
-  setup gate is live outside pytest).
-- **Never set `PYTHONIOENCODING=utf-8` in a fixture to make glyphs encode.** Doing so fixes the symptom
-  for the suite and leaves the defect in production — which is exactly how it survived a full release.
-  A test covering output encoding forces a legacy code page instead, and carries a positive control
-  asserting a non-`cp1252` character really reaches stdout so it cannot pass vacuously. See
-  `tools/VamsCLI/tests/test_output_encoding.py`.
+-   **`CliRunner` cannot observe this class of defect.** It replaces `sys.stdout` with an in-memory
+    buffer that has no code page, so encoding behaviour must be exercised by spawning
+    `python -m vamscli.main` as a subprocess (which brings its own config-home requirement, because the
+    setup gate is live outside pytest).
+-   **Never set `PYTHONIOENCODING=utf-8` in a fixture to make glyphs encode.** Doing so fixes the symptom
+    for the suite and leaves the defect in production — which is exactly how it survived a full release.
+    A test covering output encoding forces a legacy code page instead, and carries a positive control
+    asserting a non-`cp1252` character really reaches stdout so it cannot pass vacuously. See
+    `tools/VamsCLI/tests/test_output_encoding.py`.
 
 Mirrors `tools/VamsCLI/CLAUDE.md` Rule 9.
 
@@ -916,10 +916,10 @@ All new commands that require API access or configuration MUST support the profi
 
 #### **Profile Integration Requirements:**
 
-- [ ] **Add @click.pass_context**: All profile-aware commands need context access
-- [ ] **Use get_profile_manager_from_context()**: Get ProfileManager from context
-- [ ] **Update Error Messages**: Include profile name in error messages
-- [ ] **Test Profile Integration**: Test commands with different profiles
+-   [ ] **Add @click.pass_context**: All profile-aware commands need context access
+-   [ ] **Use get_profile_manager_from_context()**: Get ProfileManager from context
+-   [ ] **Update Error Messages**: Include profile name in error messages
+-   [ ] **Test Profile Integration**: Test commands with different profiles
 
 #### **Profile-Aware Command Pattern:**
 
@@ -976,14 +976,14 @@ All CLI documentation lives in the Docusaurus documentation site at `documentati
 
 **Docusaurus documentation site** (`documentation/docusaurus-site/docs/cli/`) is the single source of truth for all CLI documentation:
 
-- **Command changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/commands/`
-- **New command group** → Create new page in `cli/commands/`, update `cli/command-reference.md`, and add to `sidebars.ts`
-- **Add-on command group** → The add-on's own CLI commands and troubleshooting pages under `documentation/docusaurus-site/docs/developer/addon/<addon>/` (see the `DOCUMENTATION_WORKFLOW.md` "New or reclassified add-on" row)
-- **Installation/auth changes** → Update `cli/getting-started.md` and `cli/installation.md`
-- **Automation patterns** → Update `cli/automation.md`
-- **Troubleshooting changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/troubleshooting/` (CLI troubleshooting lives under the CLI section, not the top-level `troubleshooting/`)
-- **API changes** → Update relevant `documentation/docusaurus-site/docs/api/` page and `documentation/VAMS_API.yaml`
-- **Permission changes** → Update `documentation/docusaurus-site/docs/concepts/permissions-model.md`
+-   **Command changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/commands/`
+-   **New command group** → Create new page in `cli/commands/`, update `cli/command-reference.md`, and add to `sidebars.ts`
+-   **Add-on command group** → The add-on's own CLI commands and troubleshooting pages under `documentation/docusaurus-site/docs/developer/addon/<addon>/` (see the `DOCUMENTATION_WORKFLOW.md` "New or reclassified add-on" row)
+-   **Installation/auth changes** → Update `cli/getting-started.md` and `cli/installation.md`
+-   **Automation patterns** → Update `cli/automation.md`
+-   **Troubleshooting changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/troubleshooting/` (CLI troubleshooting lives under the CLI section, not the top-level `troubleshooting/`)
+-   **API changes** → Update relevant `documentation/docusaurus-site/docs/api/` page and `documentation/VAMS_API.yaml`
+-   **Permission changes** → Update `documentation/docusaurus-site/docs/concepts/permissions-model.md`
 
 **Docusaurus documentation style**: Use `:::note`/`:::warning` admonitions, escape `\{curly braces\}` outside code blocks, `bash` language tags on code blocks. See `documentation/CLAUDE.md` for the full documentation style guide.
 
@@ -991,14 +991,14 @@ All CLI documentation lives in the Docusaurus documentation site at `documentati
 
 #### **Documentation Update Checklist:**
 
-- [ ] **Update Docusaurus CLI docs**: Add/modify in `documentation/docusaurus-site/docs/cli/commands/`
-- [ ] **Update CLI command reference index**: Update `documentation/docusaurus-site/docs/cli/command-reference.md` if new command group
-- [ ] **Update main README**: Update `tools/VamsCLI/README.md` if needed
-- [ ] **Update sidebars.ts**: If new pages were added to Docusaurus CLI section
-- [ ] **Build verification**: Run `cd documentation/docusaurus-site && npm run build` to verify
-- [ ] **Cross-Reference Check**: Verify all internal documentation links work
-- [ ] **Accuracy Check**: Ensure all documented features actually exist in code
-- [ ] **External Tool Integrations**: Connector **code** validation is a propagation step, not a documentation step — see [Step 9](#step-9-mcp-and-connector-propagation). Here, only confirm that any connector-facing documentation (each connector's own `README.md` / `CHANGELOG.md`) reflects a changed command surface.
+-   [ ] **Update Docusaurus CLI docs**: Add/modify in `documentation/docusaurus-site/docs/cli/commands/`
+-   [ ] **Update CLI command reference index**: Update `documentation/docusaurus-site/docs/cli/command-reference.md` if new command group
+-   [ ] **Update main README**: Update `tools/VamsCLI/README.md` if needed
+-   [ ] **Update sidebars.ts**: If new pages were added to Docusaurus CLI section
+-   [ ] **Build verification**: Run `cd documentation/docusaurus-site && npm run build` to verify
+-   [ ] **Cross-Reference Check**: Verify all internal documentation links work
+-   [ ] **Accuracy Check**: Ensure all documented features actually exist in code
+-   [ ] **External Tool Integrations**: Connector **code** validation is a propagation step, not a documentation step — see [Step 9](#step-9-mcp-and-connector-propagation). Here, only confirm that any connector-facing documentation (each connector's own `README.md` / `CHANGELOG.md`) reflects a changed command surface.
 
 #### **Documentation Structure (Docusaurus — single source of truth):**
 
@@ -1040,13 +1040,13 @@ Register any new page in `documentation/docusaurus-site/sidebars.ts` under the *
 
 #### **When to Update CLI_DEVELOPMENT_WORKFLOW.md:**
 
-- Adding new mandatory rules for all commands
-- Changing system-wide patterns or standards
-- Adding new architectural requirements
-- Modifying core development processes
-- Adding new quality assurance requirements
-- Changing testing standards or patterns
-- Adding new security or compliance requirements
+-   Adding new mandatory rules for all commands
+-   Changing system-wide patterns or standards
+-   Adding new architectural requirements
+-   Modifying core development processes
+-   Adding new quality assurance requirements
+-   Changing testing standards or patterns
+-   Adding new security or compliance requirements
 
 ### **Rule 8: All CLI Documentation Lives in the Docusaurus Site**
 
@@ -1054,21 +1054,21 @@ The official Docusaurus documentation site (`documentation/docusaurus-site/docs/
 
 #### **Documentation Update Guidelines:**
 
-- **Command changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/commands/`
-- **Troubleshooting changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/troubleshooting/`
-- **Installation/setup process** → Update `cli/getting-started.md` and `cli/installation.md`
-- **Authentication system** → Update `cli/commands/setup-and-auth.md` (and `cli/getting-started.md` for the overview)
-- **Automation/scripting** → Update `cli/automation.md`
-- **CLI development process** → Update `documentation/docusaurus-site/docs/cli/development.md` (CLI-specific contributor guide); update `documentation/docusaurus-site/docs/developer/setup.md` only for changes to the full-stack/local-development setup
-- **Basic install / quick start** → Update `tools/VamsCLI/README.md` (which then points to the official site)
-- **System-wide rule changes** → Update `CLI_DEVELOPMENT_WORKFLOW.md` (this file) and the mirrored `tools/VamsCLI/CLAUDE.md`
-- **MCP propagation rule changes** → This file is the Kiro counterpart for **both** `tools/VamsCLI/CLAUDE.md` and `tools/VamsMCP/CLAUDE.md`. A change to the Backend → CLI → MCP chain must land in root `CLAUDE.md` Pattern 7, both of those `CLAUDE.md` files, and the Step 9 checklist in this document — synchronization is bidirectional, so a rule authored here must be carried back into the `CLAUDE.md` files (root `CLAUDE.md` Rule 11)
+-   **Command changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/commands/`
+-   **Troubleshooting changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/troubleshooting/`
+-   **Installation/setup process** → Update `cli/getting-started.md` and `cli/installation.md`
+-   **Authentication system** → Update `cli/commands/setup-and-auth.md` (and `cli/getting-started.md` for the overview)
+-   **Automation/scripting** → Update `cli/automation.md`
+-   **CLI development process** → Update `documentation/docusaurus-site/docs/cli/development.md` (CLI-specific contributor guide); update `documentation/docusaurus-site/docs/developer/setup.md` only for changes to the full-stack/local-development setup
+-   **Basic install / quick start** → Update `tools/VamsCLI/README.md` (which then points to the official site)
+-   **System-wide rule changes** → Update `CLI_DEVELOPMENT_WORKFLOW.md` (this file) and the mirrored `tools/VamsCLI/CLAUDE.md`
+-   **MCP propagation rule changes** → This file is the Kiro counterpart for **both** `tools/VamsCLI/CLAUDE.md` and `tools/VamsMCP/CLAUDE.md`. A change to the Backend → CLI → MCP chain must land in root `CLAUDE.md` Pattern 7, both of those `CLAUDE.md` files, and the Step 9 checklist in this document — synchronization is bidirectional, so a rule authored here must be carried back into the `CLAUDE.md` files (root `CLAUDE.md` Rule 11)
 
 #### **Documentation Organization:**
 
-- **Command Documentation** (`cli/commands/`): One page per command group
-- **Troubleshooting Documentation** (`cli/troubleshooting/`): One page per problem domain, registered under the CLI Reference → Troubleshooting sidebar sub-category
-- **Top-level CLI pages** (`cli/`): Getting started, installation, command reference, and automation
+-   **Command Documentation** (`cli/commands/`): One page per command group
+-   **Troubleshooting Documentation** (`cli/troubleshooting/`): One page per problem domain, registered under the CLI Reference → Troubleshooting sidebar sub-category
+-   **Top-level CLI pages** (`cli/`): Getting started, installation, command reference, and automation
 
 ### **Rule 9: Decorators MUST be Imported from utils.decorators**
 
@@ -1076,9 +1076,9 @@ All command files MUST use existing decorators and helper functions from the uti
 
 #### **Decorator Import Requirements:**
 
-- [ ] **Import from utils.decorators**: Always import `requires_api_access` and `get_profile_manager_from_context`
-- [ ] **Never Create New Decorators**: Don't duplicate decorator functionality in command files
-- [ ] **Use Existing Helpers**: Use existing helper functions for common operations
+-   [ ] **Import from utils.decorators**: Always import `requires_api_access` and `get_profile_manager_from_context`
+-   [ ] **Never Create New Decorators**: Don't duplicate decorator functionality in command files
+-   [ ] **Use Existing Helpers**: Use existing helper functions for common operations
 
 #### **Correct Decorator Usage:**
 
@@ -1111,11 +1111,11 @@ All tests MUST properly mock ProfileManager instances to avoid setup check failu
 
 #### **Test Mocking Requirements:**
 
-- [ ] **Use Fixtures First**: Prefer global fixtures from `conftest.py` for ProfileManager/APIClient mocking
-- [ ] **Use Patches When Needed**: Use `@patch` decorators for specific scenarios not covered by fixtures
-- [ ] **Mock Main ProfileManager**: Always mock `vamscli.main.ProfileManager` for ALL CLI tests
-- [ ] **Mock Decorator ProfileManager**: Mock `vamscli.utils.decorators.ProfileManager` for API command tests
-- [ ] **Patch a client's construction boundary, not the attribute afterwards**: a test building a `CognitoAuthenticator` patches `vamscli.auth.cognito.boto3.client` **around** the constructor rather than assigning over `.client` after it returns. The client is built in `__init__`, so a later assignment leaves a real one already constructed and makes the test depend on ambient AWS configuration. `tests/test_auth_password.py::_make_authenticator` is the reference shape, and `tests/conftest.py::isolate_aws_credentials` sets dummy credentials suite-wide as a second line of defence.
+-   [ ] **Use Fixtures First**: Prefer global fixtures from `conftest.py` for ProfileManager/APIClient mocking
+-   [ ] **Use Patches When Needed**: Use `@patch` decorators for specific scenarios not covered by fixtures
+-   [ ] **Mock Main ProfileManager**: Always mock `vamscli.main.ProfileManager` for ALL CLI tests
+-   [ ] **Mock Decorator ProfileManager**: Mock `vamscli.utils.decorators.ProfileManager` for API command tests
+-   [ ] **Patch a client's construction boundary, not the attribute afterwards**: a test building a `CognitoAuthenticator` patches `vamscli.auth.cognito.boto3.client` **around** the constructor rather than assigning over `.client` after it returns. The client is built in `__init__`, so a later assignment leaves a real one already constructed and makes the test depend on ambient AWS configuration. `tests/test_auth_password.py::_make_authenticator` is the reference shape, and `tests/conftest.py::isolate_aws_credentials` sets dummy credentials suite-wide as a second line of defence.
 
 #### **The `cognito-idp` client is UNSIGNED, and must stay that way**
 
@@ -1125,8 +1125,8 @@ A **signed** client walks the AWS credential chain inside `create_client`, so a 
 
 Note the interaction with the mocking rule above, because it decides what a test can prove: once the client is unsigned, asserting that credentials are never _resolved_ is vacuous — an unsigned client never resolves them either way. Assert over `botocore.session.Session.create_client`, which boto3 calls for signed and unsigned clients alike, so the assertion measures whether a real client was built at all.
 
-- [ ] **Mock Command ProfileManager**: Mock command-specific ProfileManager imports when needed
-- [ ] **Comprehensive Mocking**: Ensure all ProfileManager instances are mocked in tests
+-   [ ] **Mock Command ProfileManager**: Mock command-specific ProfileManager imports when needed
+-   [ ] **Comprehensive Mocking**: Ensure all ProfileManager instances are mocked in tests
 
 #### **Test Mocking Patterns:**
 
@@ -1220,25 +1220,25 @@ def test_simple_list_command(self, ...):  # VIOLATION - use fixtures instead
 
 ##### **Use Fixtures When:**
 
-- Testing standard command success/failure scenarios
-- Testing no-setup scenarios
-- Testing basic CLI functionality
-- The test follows common ProfileManager/APIClient patterns
+-   Testing standard command success/failure scenarios
+-   Testing no-setup scenarios
+-   Testing basic CLI functionality
+-   The test follows common ProfileManager/APIClient patterns
 
 ##### **Use Patches When:**
 
-- Testing complex scenarios requiring additional mocks (e.g., `click.prompt`, `builtins.open`)
-- Testing parameter validation that doesn't require full command execution
-- Testing specific edge cases that need custom mock configurations
-- The test requires mocking modules/functions not covered by fixtures
+-   Testing complex scenarios requiring additional mocks (e.g., `click.prompt`, `builtins.open`)
+-   Testing parameter validation that doesn't require full command execution
+-   Testing specific edge cases that need custom mock configurations
+-   The test requires mocking modules/functions not covered by fixtures
 
 #### **Test Mocking Guidelines:**
 
-- **Help Tests**: Use `cli_runner` fixture for simple help tests
-- **Command Tests**: Use `generic_command_mocks` fixture for standard API command tests
-- **No-Setup Tests**: Use `no_setup_command_mocks` fixture for setup validation tests
-- **Complex Tests**: Use `@patch` decorators when additional mocking is needed beyond fixtures
-- **Integration Tests**: Use fixtures combined with patches as needed
+-   **Help Tests**: Use `cli_runner` fixture for simple help tests
+-   **Command Tests**: Use `generic_command_mocks` fixture for standard API command tests
+-   **No-Setup Tests**: Use `no_setup_command_mocks` fixture for setup validation tests
+-   **Complex Tests**: Use `@patch` decorators when additional mocking is needed beyond fixtures
+-   **Integration Tests**: Use fixtures combined with patches as needed
 
 #### **Critical Test Mocking Rule:**
 
@@ -1257,15 +1257,15 @@ This workflow document itself MUST be updated whenever system-wide standards, im
 
 #### **System-Wide Changes Requiring Workflow Updates:**
 
-- [ ] **New Mandatory Rules**: Adding rules that all future commands must follow
-- [ ] **Architecture Changes**: Modifications to core system architecture or patterns
-- [ ] **Standard Implementation Changes**: Updates to how common patterns should be implemented
-- [ ] **New Quality Requirements**: Additional quality assurance or testing standards
-- [ ] **Security Standard Changes**: Updates to security patterns or requirements
-- [ ] **New Development Tools**: Addition of new required development tools or processes
-- [ ] **Template Updates**: Changes to command, API method, or test templates
-- [ ] **Exception Handling Changes**: Updates to error handling patterns or standards
-- [ ] **Documentation Standard Changes**: Modifications to documentation requirements or structure
+-   [ ] **New Mandatory Rules**: Adding rules that all future commands must follow
+-   [ ] **Architecture Changes**: Modifications to core system architecture or patterns
+-   [ ] **Standard Implementation Changes**: Updates to how common patterns should be implemented
+-   [ ] **New Quality Requirements**: Additional quality assurance or testing standards
+-   [ ] **Security Standard Changes**: Updates to security patterns or requirements
+-   [ ] **New Development Tools**: Addition of new required development tools or processes
+-   [ ] **Template Updates**: Changes to command, API method, or test templates
+-   [ ] **Exception Handling Changes**: Updates to error handling patterns or standards
+-   [ ] **Documentation Standard Changes**: Modifications to documentation requirements or structure
 
 #### **Workflow Update Process:**
 
@@ -1279,14 +1279,14 @@ This workflow document itself MUST be updated whenever system-wide standards, im
 
 #### **Examples of System-Wide Changes:**
 
-- **Profile System Addition**: Required all commands to support profiles (Rule 6)
-- **Decorator Standardization**: Required all commands to use existing decorators (Rule 9)
-- **Test Mocking Standards**: Required comprehensive ProfileManager mocking (Rule 10)
-- **New Decorator Requirements**: If a new decorator becomes mandatory for all commands
-- **Authentication Pattern Changes**: If the authentication validation pattern changes
-- **Error Handling Standards**: If new error handling patterns are required
-- **Testing Framework Changes**: If testing patterns or requirements change
-- **Documentation Structure Changes**: If the documentation file structure changes
+-   **Profile System Addition**: Required all commands to support profiles (Rule 6)
+-   **Decorator Standardization**: Required all commands to use existing decorators (Rule 9)
+-   **Test Mocking Standards**: Required comprehensive ProfileManager mocking (Rule 10)
+-   **New Decorator Requirements**: If a new decorator becomes mandatory for all commands
+-   **Authentication Pattern Changes**: If the authentication validation pattern changes
+-   **Error Handling Standards**: If new error handling patterns are required
+-   **Testing Framework Changes**: If testing patterns or requirements change
+-   **Documentation Structure Changes**: If the documentation file structure changes
 
 #### **Cross-Steering File Synchronization:**
 
@@ -1299,10 +1299,10 @@ When updating this workflow document, also update the corresponding files:
 
 #### **Workflow Maintenance Responsibility:**
 
-- **Lead Developers**: Responsible for identifying when workflow updates are needed
-- **All Contributors**: Must follow the current workflow and suggest improvements
-- **Code Reviewers**: Must ensure new code follows the established workflow
-- **Documentation Maintainers**: Must keep workflow documentation current and accurate
+-   **Lead Developers**: Responsible for identifying when workflow updates are needed
+-   **All Contributors**: Must follow the current workflow and suggest improvements
+-   **Code Reviewers**: Must ensure new code follows the established workflow
+-   **Documentation Maintainers**: Must keep workflow documentation current and accurate
 
 This ensures that the development workflow remains current and that all developers follow the same standards and patterns.
 
@@ -1312,11 +1312,11 @@ When referencing feature switches in commands or logic, these MUST be defined as
 
 #### **Feature Switch Requirements:**
 
-- [ ] **Add Feature Constants**: Add all feature switch names to `constants.py` (an add-on's in `addon_constants.py`; in a fork: `FEATURE_CUSTOM_*` in `custom_constants.py`)
-- [ ] **Import Feature Constants**: Import constants in command files
-- [ ] **Use @requires_feature Decorator**: For commands that require specific features, passing a `FEATURE_*` constant (never a string literal). `vamscli features example-govcloud` and `vamscli features example-location` (`commands/features.py`) are the reference uses. The `user cognito` commands carry no feature gate: a deployment with Cognito disabled answers them with a `400`, which `APIClient` reports as `Cognito not enabled: ...` (`_is_cognito_unavailable` in `utils/api_client.py`)
-- [ ] **Manual Feature Checks**: Use `is_feature_enabled()` for conditional logic
-- [ ] **Test Feature Dependencies**: Test commands with and without required features
+-   [ ] **Add Feature Constants**: Add all feature switch names to `constants.py` (an add-on's in `addon_constants.py`; in a fork: `FEATURE_CUSTOM_*` in `custom_constants.py`)
+-   [ ] **Import Feature Constants**: Import constants in command files
+-   [ ] **Use @requires_feature Decorator**: For commands that require specific features, passing a `FEATURE_*` constant (never a string literal). `vamscli features example-govcloud` and `vamscli features example-location` (`commands/features.py`) are the reference uses. The `user cognito` commands carry no feature gate: a deployment with Cognito disabled answers them with a `400`, which `APIClient` reports as `Cognito not enabled: ...` (`_is_cognito_unavailable` in `utils/api_client.py`)
+-   [ ] **Manual Feature Checks**: Use `is_feature_enabled()` for conditional logic
+-   [ ] **Test Feature Dependencies**: Test commands with and without required features
 
 #### **Feature Switch Implementation Pattern:**
 
@@ -1371,11 +1371,11 @@ if profile_manager.has_feature_switch("LOCATIONSERVICES"):  # VIOLATION - use co
 
 Feature switches are automatically fetched and stored during authentication:
 
-- `vamscli auth login` - Fetches feature switches after successful Cognito authentication
-- `vamscli auth set-override` - Fetches feature switches after successful token validation
-- Feature switches are stored in the authentication profile JSON file
-- Use `vamscli auth status` to view current feature switches
-- Use `vamscli features list` to list all enabled features
+-   `vamscli auth login` - Fetches feature switches after successful Cognito authentication
+-   `vamscli auth set-override` - Fetches feature switches after successful token validation
+-   Feature switches are stored in the authentication profile JSON file
+-   Use `vamscli auth status` to view current feature switches
+-   Use `vamscli features list` to list all enabled features
 
 #### **Authentication Profile Structure with Feature Switches:**
 
@@ -1406,10 +1406,10 @@ All CLI command tests MUST use the main CLI entry point to ensure proper integra
 
 #### **CLI Integration Requirements:**
 
-- [ ] **Import Main CLI**: Always import `cli` from `vamscli.main`
-- [ ] **Use CLI Entry Point**: Invoke commands through `cli_runner.invoke(cli, ['command-group', 'command'])`
-- [ ] **Avoid Direct Command Imports**: Don't import and invoke command groups directly
-- [ ] **Handle Namespace Collisions**: Be aware of Python built-in function shadowing
+-   [ ] **Import Main CLI**: Always import `cli` from `vamscli.main`
+-   [ ] **Use CLI Entry Point**: Invoke commands through `cli_runner.invoke(cli, ['command-group', 'command'])`
+-   [ ] **Avoid Direct Command Imports**: Don't import and invoke command groups directly
+-   [ ] **Handle Namespace Collisions**: Be aware of Python built-in function shadowing
 
 #### **CLI Integration Patterns:**
 
@@ -1453,11 +1453,11 @@ def create_command():
 
 #### **CLI Integration Benefits:**
 
-- **Proper Routing**: Ensures commands are routed correctly through the main CLI
-- **Setup Validation**: Leverages the main CLI's setup and validation logic
-- **Global Options**: Properly handles global CLI options and context
-- **Error Handling**: Uses the main CLI's error handling and exception management
-- **Integration Testing**: Tests the actual user experience through the main entry point
+-   **Proper Routing**: Ensures commands are routed correctly through the main CLI
+-   **Setup Validation**: Leverages the main CLI's setup and validation logic
+-   **Global Options**: Properly handles global CLI options and context
+-   **Error Handling**: Uses the main CLI's error handling and exception management
+-   **Integration Testing**: Tests the actual user experience through the main entry point
 
 ### **Rule 14: Exception Handling MUST Follow New Architecture**
 
@@ -1465,11 +1465,11 @@ All VamsCLI commands MUST follow the new exception handling architecture that se
 
 #### **Exception Handling Requirements:**
 
-- [ ] **Use Proper Decorator**: Use `@requires_setup_and_auth` for new commands (or `@requires_api_access` for backward compatibility)
-- [ ] **Remove Duplicated Setup Checks**: Don't duplicate setup/config validation in commands
-- [ ] **Handle Only Business Logic Exceptions**: Commands should only catch domain-specific errors
-- [ ] **Let Global Exceptions Bubble Up**: Allow infrastructure exceptions to be handled by main.py
-- [ ] **Follow Exception Hierarchy**: Use appropriate base classes (GlobalInfrastructureError vs BusinessLogicError)
+-   [ ] **Use Proper Decorator**: Use `@requires_setup_and_auth` for new commands (or `@requires_api_access` for backward compatibility)
+-   [ ] **Remove Duplicated Setup Checks**: Don't duplicate setup/config validation in commands
+-   [ ] **Handle Only Business Logic Exceptions**: Commands should only catch domain-specific errors
+-   [ ] **Let Global Exceptions Bubble Up**: Allow infrastructure exceptions to be handled by main.py
+-   [ ] **Follow Exception Hierarchy**: Use appropriate base classes (GlobalInfrastructureError vs BusinessLogicError)
 
 #### **New Exception Handling Pattern:**
 
@@ -1540,10 +1540,10 @@ def create(ctx: click.Context, ...):
 
 ##### **Global Infrastructure Exceptions (handled by `utils/global_exceptions.py`):**
 
-- `SetupRequiredError`, `AuthenticationError`, `APIUnavailableError`
-- `ProfileError`, `InvalidProfileNameError`, `ConfigurationError`, `OverrideTokenError`
-- `TokenExpiredError`, `PermissionDeniedError`, `RequestBlockedError`
-- `RetryExhaustedError`, `RateLimitExceededError`, `VersionMismatchError`
+-   `SetupRequiredError`, `AuthenticationError`, `APIUnavailableError`
+-   `ProfileError`, `InvalidProfileNameError`, `ConfigurationError`, `OverrideTokenError`
+-   `TokenExpiredError`, `PermissionDeniedError`, `RequestBlockedError`
+-   `RetryExhaustedError`, `RateLimitExceededError`, `VersionMismatchError`
 
 **An `api_client` method that maps its own status codes passes `raise_http_errors=True`.** A method that catches `requests.exceptions.HTTPError` and raises its own error for a `400`, `404` or `503` passes `raise_http_errors=True` to `post()` / `get()`. Without it the request wrapper turns every non-2xx into its generic error first, and the method's own branches never run. Its tests replace only `session.request`, so the call goes through the wrapper; a test that mocks `post()` cannot catch the gap (`search_nlp`, `search_query`, `search_simple`; mirrors `tools/VamsCLI/CLAUDE.md` "Key behaviors"). `tests/test_api_client_status_mapping.py` is the ratchet: it parses `api_client.py` and fails for any method with an `except requests.exceptions.HTTPError` arm that sends a request without `raise_http_errors=True`, or that keeps a `401`/`403` arm (the request wrapper raises `AuthenticationError` and `PermissionDeniedError` before any arm runs). Such a method ends its arm with `raise _generic_api_error(e, "Failed to ...: ")`, so a status it does not map reads, and is scrubbed, as it does for a method that does not opt in; never `str(e)`, which carries the request URL. Every typed error raised in such an arm goes through `_json_as_api_error(e, TypedError(...))`: the class stays typed for the commands' `except` clauses, but its `--json-output` and MCP `error_type` stays `APIError` (owner decision 45; read it with `error_type_name`, never `type(e).__name__`), and a 404 appends the server's message to the CLI's wording. A command catches the typed errors of the methods it calls (the same test audits it), and `utils/global_exceptions.py` reports any `BusinessLogicError` a command missed as "Error" with `error_type` set, not "Unexpected error".
 
@@ -1570,18 +1570,18 @@ Every broad handler that raises in an `APIClient` method -- a bare `except`, or 
 
 ##### **Command-Specific Business Logic Exceptions (handled in commands):**
 
-- `AssetNotFoundError`, `AssetAlreadyExistsError`, `DatabaseNotFoundError`
-- `TagNotFoundError`, `FileUploadError`, `SearchQueryError`
-- An add-on's `BusinessLogicError` subclasses, in `utils/addon/<addon>_exceptions.py`
-- Any domain-specific validation or operation errors
+-   `AssetNotFoundError`, `AssetAlreadyExistsError`, `DatabaseNotFoundError`
+-   `TagNotFoundError`, `FileUploadError`, `SearchQueryError`
+-   An add-on's `BusinessLogicError` subclasses, in `utils/addon/<addon>_exceptions.py`
+-   Any domain-specific validation or operation errors
 
 #### **Benefits of New Architecture:**
 
-- **90% Reduction in Code Duplication**: Common patterns handled once in decorators/main.py
-- **Clear Separation of Concerns**: Global vs. command-specific error handling
-- **Consistent User Experience**: Standardized error messages and handling
-- **Maintainability**: Changes to global patterns require updates in one place
-- **Testability**: Easier to test exception handling in isolation
+-   **90% Reduction in Code Duplication**: Common patterns handled once in decorators/main.py
+-   **Clear Separation of Concerns**: Global vs. command-specific error handling
+-   **Consistent User Experience**: Standardized error messages and handling
+-   **Maintainability**: Changes to global patterns require updates in one place
+-   **Testability**: Easier to test exception handling in isolation
 
 ### **Rule 15: Tests MUST Use Pytest Fixtures for Common Patterns**
 
@@ -1591,10 +1591,10 @@ A caveat is for core logic unit tests or unit tests where the existing fixtures 
 
 #### **Fixture Location Priority:**
 
-- [ ] **Check Global Fixtures First**: Look for existing fixtures in `tools/VamsCLI/tests/conftest.py` (the global fixtures; there is no project-level `conftest.py` and no `fixtures.py` module)
-- [ ] **Use Existing Global Fixtures**: If ProfileManager/APIClient fixtures exist globally, use them
-- [ ] **Check File-Level Fixtures**: Look for existing fixtures within the specific test file
-- [ ] **Create New Fixtures**: If no suitable fixtures exist, create them following the established patterns
+-   [ ] **Check Global Fixtures First**: Look for existing fixtures in `tools/VamsCLI/tests/conftest.py` (the global fixtures; there is no project-level `conftest.py` and no `fixtures.py` module)
+-   [ ] **Use Existing Global Fixtures**: If ProfileManager/APIClient fixtures exist globally, use them
+-   [ ] **Check File-Level Fixtures**: Look for existing fixtures within the specific test file
+-   [ ] **Create New Fixtures**: If no suitable fixtures exist, create them following the established patterns
 
 #### **Fixture Implementation Priority:**
 
@@ -1607,14 +1607,14 @@ A caveat is for core logic unit tests or unit tests where the existing fixtures 
 
 The following fixtures are available in `tools/VamsCLI/tests/conftest.py`:
 
-- `isolate_logging_globals` (autouse): Restores `vamscli.utils.logging._verbose_mode` and `._logger` after every test
-- `mock_logging` (autouse): Prevents log-directory and log-file creation during tests
-- `cli_runner`: Pre-configured CliRunner instance
-- `mock_profile_manager`: Standard ProfileManager mock with valid configuration
-- `mock_api_client`: Standard APIClient mock with API availability
-- `no_setup_profile_manager`: ProfileManager mock for no-setup scenarios
-- `generic_command_mocks`: Factory for creating comprehensive command mocks
-- `no_setup_command_mocks`: Factory for creating no-setup command mocks
+-   `isolate_logging_globals` (autouse): Restores `vamscli.utils.logging._verbose_mode` and `._logger` after every test
+-   `mock_logging` (autouse): Prevents log-directory and log-file creation during tests
+-   `cli_runner`: Pre-configured CliRunner instance
+-   `mock_profile_manager`: Standard ProfileManager mock with valid configuration
+-   `mock_api_client`: Standard APIClient mock with API availability
+-   `no_setup_profile_manager`: ProfileManager mock for no-setup scenarios
+-   `generic_command_mocks`: Factory for creating comprehensive command mocks
+-   `no_setup_command_mocks`: Factory for creating no-setup command mocks
 
 #### **Patching a Command's asyncio.run**
 
@@ -1679,17 +1679,17 @@ def test_command_success(self, ...):  # VIOLATION - use fixtures instead
 
 #### **Fixture Benefits:**
 
-- **Reduce Code Duplication**: Eliminate repetitive ProfileManager and APIClient mock setup
-- **Improve Maintainability**: Single source of truth for mock configurations
-- **Enhance Readability**: Focus test methods on actual test logic rather than setup
-- **Standardize Patterns**: Consistent mock behavior across all tests
-- **Faster Development**: Pre-configured fixtures speed up test writing
+-   **Reduce Code Duplication**: Eliminate repetitive ProfileManager and APIClient mock setup
+-   **Improve Maintainability**: Single source of truth for mock configurations
+-   **Enhance Readability**: Focus test methods on actual test logic rather than setup
+-   **Standardize Patterns**: Consistent mock behavior across all tests
+-   **Faster Development**: Pre-configured fixtures speed up test writing
 
 #### **Global Fixture File Management:**
 
-- **`tools/VamsCLI/tests/conftest.py`**: Primary location for shared fixtures used across multiple test files
-- **Individual test files**: File-specific fixtures that are only used within that test file
-- **Fixture Documentation**: Document fixture purpose and usage in docstrings
+-   **`tools/VamsCLI/tests/conftest.py`**: Primary location for shared fixtures used across multiple test files
+-   **Individual test files**: File-specific fixtures that are only used within that test file
+-   **Fixture Documentation**: Document fixture purpose and usage in docstrings
 
 ### **Rule 16: Commands MUST Return Their Result Data**
 
@@ -1697,10 +1697,10 @@ All VamsCLI commands MUST explicitly return their result data after calling `out
 
 #### **Return Statement Requirements:**
 
-- [ ] **Always Return Result**: Add `return result` after `output_result()` call
-- [ ] **Enable Programmatic Use**: Allows commands to be invoked via `ctx.invoke()`
-- [ ] **Cross-Platform Consistency**: Prevents Click Sentinel object issues
-- [ ] **Standard Pattern**: Follows established VamsCLI command architecture
+-   [ ] **Always Return Result**: Add `return result` after `output_result()` call
+-   [ ] **Enable Programmatic Use**: Allows commands to be invoked via `ctx.invoke()`
+-   [ ] **Cross-Platform Consistency**: Prevents Click Sentinel object issues
+-   [ ] **Standard Pattern**: Follows established VamsCLI command architecture
 
 #### **Why This Is Critical:**
 
@@ -1788,12 +1788,12 @@ All commands with `--json-output` parameter MUST output ONLY valid JSON with no 
 
 #### **JSON Output Requirements:**
 
-- [ ] **No Status Messages**: Suppress all status messages when `--json-output` is enabled
-- [ ] **No CLI Formatting**: No colored text, emojis, or CLI-specific formatting in JSON mode
-- [ ] **Pure JSON Only**: Only `json.dumps()` output should be sent to stdout
-- [ ] **JSON Error Format**: Errors must be JSON-formatted when `--json-output` is enabled
-- [ ] **No Interactive Prompts**: Never use `click.confirm()`, `click.prompt()`, or any interactive input in JSON mode
-- [ ] **Use JSON Utilities**: Use `vamscli.utils.json_output` helper functions
+-   [ ] **No Status Messages**: Suppress all status messages when `--json-output` is enabled
+-   [ ] **No CLI Formatting**: No colored text, emojis, or CLI-specific formatting in JSON mode
+-   [ ] **Pure JSON Only**: Only `json.dumps()` output should be sent to stdout
+-   [ ] **JSON Error Format**: Errors must be JSON-formatted when `--json-output` is enabled
+-   [ ] **No Interactive Prompts**: Never use `click.confirm()`, `click.prompt()`, or any interactive input in JSON mode
+-   [ ] **Use JSON Utilities**: Use `vamscli.utils.json_output` helper functions
 
 #### **Correct JSON Output Pattern:**
 
@@ -2065,11 +2065,11 @@ def test_command_json_error_format(self, cli_runner, command_mocks):
 
 The `vamscli.utils.json_output` module provides:
 
-- `output_result()`: Output results in JSON or CLI format
-- `output_error()`: Output errors in JSON or CLI format
-- `output_status()`: Output status messages (CLI only)
-- `output_warning()`: Output warning messages (CLI only)
-- `output_info()`: Output informational messages (CLI only)
+-   `output_result()`: Output results in JSON or CLI format
+-   `output_error()`: Output errors in JSON or CLI format
+-   `output_status()`: Output status messages (CLI only)
+-   `output_warning()`: Output warning messages (CLI only)
+-   `output_info()`: Output informational messages (CLI only)
 
 These utilities ensure consistent JSON output handling across all commands.
 
@@ -2097,9 +2097,9 @@ The three existing sinks are wired: `output_result` (`utils/json_output.py`), `l
 
 **How the redactor decides:**
 
-- **By key name** — a key whose normalized form (separators stripped, lowercased) contains `password`, `passwd`, `secret`, `token`, `credential`, `apikey`, `authorization`, `signature`, `privatekey`, `cookie`, or `connectionurl` is replaced. Applied recursively through dicts and sequences.
-- **By descriptive suffix (an exception)** — a key that also _ends_ in `id`, `name`, `arn`, `type`, `count`, `expiry`, `expiration`, `enabled`, or `status` names a credential rather than carrying one, so `apiKeyId`, `tokenType`, and `credentialsSecretArn` survive. `apiKeyHash` and `passwordHash` deliberately do **not** survive.
-- **By value shape** — `vams_…` keys, JWTs, `Bearer …`, and presigned-URL `X-Amz-Signature` / `X-Amz-Security-Token` parameters are scrubbed even when the key name gives no hint, covering a payload already rendered to a string.
+-   **By key name** — a key whose normalized form (separators stripped, lowercased) contains `password`, `passwd`, `secret`, `token`, `credential`, `apikey`, `authorization`, `signature`, `privatekey`, `cookie`, or `connectionurl` is replaced. Applied recursively through dicts and sequences.
+-   **By descriptive suffix (an exception)** — a key that also _ends_ in `id`, `name`, `arn`, `type`, `count`, `expiry`, `expiration`, `enabled`, or `status` names a credential rather than carrying one, so `apiKeyId`, `tokenType`, and `credentialsSecretArn` survive. `apiKeyHash` and `passwordHash` deliberately do **not** survive.
+-   **By value shape** — `vams_…` keys, JWTs, `Bearer …`, and presigned-URL `X-Amz-Signature` / `X-Amz-Security-Token` parameters are scrubbed even when the key name gives no hint, covering a payload already rendered to a string.
 
 **Two properties that must not be broken** (both pinned by `tests/test_log_redaction.py`):
 
@@ -2330,30 +2330,30 @@ Source: `tools/VamsCLI/CLAUDE.md`, "Key Constants Reference" ("Upload/Download L
 
 ### **Before Implementation**
 
-- [ ] Requirements clearly understood
-- [ ] Architecture impact assessed
-- [ ] API endpoints identified
-- [ ] Error scenarios planned
-- [ ] Test cases outlined
+-   [ ] Requirements clearly understood
+-   [ ] Architecture impact assessed
+-   [ ] API endpoints identified
+-   [ ] Error scenarios planned
+-   [ ] Test cases outlined
 
 ### **During Implementation**
 
-- [ ] API endpoints added to `constants.py`
-- [ ] Custom exceptions created in `utils/exceptions.py`
-- [ ] API methods added to `utils/api_client.py`
-- [ ] Commands implemented with proper decorators
-- [ ] Error handling comprehensive
-- [ ] Help text comprehensive with examples
+-   [ ] API endpoints added to `constants.py`
+-   [ ] Custom exceptions created in `utils/exceptions.py`
+-   [ ] API methods added to `utils/api_client.py`
+-   [ ] Commands implemented with proper decorators
+-   [ ] Error handling comprehensive
+-   [ ] Help text comprehensive with examples
 
 ### **After Implementation**
 
-- [ ] All tests written and passing
-- [ ] Code formatted with Black
-- [ ] Type checking passes with MyPy
-- [ ] Documentation updated (README.md)
-- [ ] CLI help tested manually
-- [ ] Error scenarios tested
-- [ ] Integration tested end-to-end
+-   [ ] All tests written and passing
+-   [ ] Code formatted with Black
+-   [ ] Type checking passes with MyPy
+-   [ ] Documentation updated (README.md)
+-   [ ] CLI help tested manually
+-   [ ] Error scenarios tested
+-   [ ] Integration tested end-to-end
 
 ## 🎯 **Common Patterns**
 
@@ -2432,63 +2432,63 @@ if not required_param:
 
 ### **Architecture Compliance**
 
-- [ ] API endpoints in constants.py
-- [ ] Proper file segregation
-- [ ] Consistent import patterns
-- [ ] Exception hierarchy followed
+-   [ ] API endpoints in constants.py
+-   [ ] Proper file segregation
+-   [ ] Consistent import patterns
+-   [ ] Exception hierarchy followed
 
 ### **Functionality**
 
-- [ ] Authentication checks implemented
-- [ ] Setup validation included
-- [ ] Error handling comprehensive
-- [ ] User feedback clear and helpful
+-   [ ] Authentication checks implemented
+-   [ ] Setup validation included
+-   [ ] Error handling comprehensive
+-   [ ] User feedback clear and helpful
 
 ### **Code Quality**
 
-- [ ] Type hints included
-- [ ] Docstrings comprehensive
-- [ ] Variable names descriptive
-- [ ] Code formatted and linted
+-   [ ] Type hints included
+-   [ ] Docstrings comprehensive
+-   [ ] Variable names descriptive
+-   [ ] Code formatted and linted
 
 ### **Testing**
 
-- [ ] Unit tests written
-- [ ] Integration tests included
-- [ ] Error scenarios tested
-- [ ] CLI interface tested
+-   [ ] Unit tests written
+-   [ ] Integration tests included
+-   [ ] Error scenarios tested
+-   [ ] CLI interface tested
 
 ### **Documentation**
 
-- [ ] README.md updated
-- [ ] Help text comprehensive
-- [ ] Examples included
-- [ ] Installation guide updated if needed
+-   [ ] README.md updated
+-   [ ] Help text comprehensive
+-   [ ] Examples included
+-   [ ] Installation guide updated if needed
 
 ## 🚀 **Release Checklist**
 
 ### **Pre-Release**
 
-- [ ] Version updated in `version.py`
-- [ ] All tests passing
-- [ ] Code quality checks passed
-- [ ] Documentation complete
-- [ ] Manual testing completed
+-   [ ] Version updated in `version.py`
+-   [ ] All tests passing
+-   [ ] Code quality checks passed
+-   [ ] Documentation complete
+-   [ ] Manual testing completed
 
 ### **Build & Distribution**
 
-- [ ] Clean build: `rm -rf build/ dist/ *.egg-info/`
-- [ ] Build wheel: `pip install build`, then `python -m build`
-- [ ] Test installation: `pip install dist/vamscli-*.whl`
-- [ ] Verify CLI functionality
-- [ ] Create distribution package
+-   [ ] Clean build: `rm -rf build/ dist/ *.egg-info/`
+-   [ ] Build wheel: `pip install build`, then `python -m build`
+-   [ ] Test installation: `pip install dist/vamscli-*.whl`
+-   [ ] Verify CLI functionality
+-   [ ] Create distribution package
 
 ### **Post-Release**
 
-- [ ] Update changelog
-- [ ] Tag release in git
-- [ ] Update documentation
-- [ ] Notify users of new features
+-   [ ] Update changelog
+-   [ ] Tag release in git
+-   [ ] Update documentation
+-   [ ] Notify users of new features
 
 ## 📖 **Best Practices Summary**
 
@@ -2541,11 +2541,11 @@ until shown otherwise.
 
 `tools/VamsCLI/uv.lock` and `tools/VamsMCP/uv.lock` are development, CI and audit files. The published packages keep their ranged dependencies (`pyproject.toml` `[project] dependencies`, `setup.py` `install_requires`, the hand-written `requirements*.txt`) and their setuptools build, so installing either with pip never needs uv and is not pinned to the lock. Do not narrow a range or raise a lower bound to move a locked version; that changes what every user installs.
 
-- Run the uv version `[tool.uv] required-version` names: `uvx --from uv==0.13.8 uv ...`. The `vamscli-test` and `vamsmcp-test` CI jobs install from the lock (`uv sync --frozen --extra dev`), and the `python-dependency-audit` job checks both locks.
-- Move a locked package: `uv lock --upgrade-package <package>` (one flag per package), then re-export `requirements.lock`. VamsMCP's lock resolves VamsCLI's dependencies too, so a package both locks hold (the shared packages are at the same versions today) is moved in both in the same change; no test compares the two locks. A range edit goes into `pyproject.toml`, `setup.py` and `requirements.txt` together (`tests/test_packaging_manifests.py`), then `uv lock`.
-- `requirements.lock` is a hashed export of `uv.lock` (runtime dependencies plus the `build` group, which must equal `[build-system] requires`): `uv export --frozen --no-emit-project --no-dev --no-annotate --group build -o requirements.lock`. The EDH AMI recipes install it with `--require-hashes --only-binary :all:`; the audit regenerates it and fails when it is stale. Never edit it by hand.
-- The hand-written ranged files are listed under `rangedInputs` in `.github/python-lock-exemptions.json`, each with a reason; a new hand-written `requirements*.txt` beside a lock fails the CI test unless it is a uv export. The audit fails an entry that is stale, has no `uv.lock` beside it, names a package the lock does not hold, or is installed or copied by a Dockerfile, AMI recipe, workflow, script or CDK bundling command. Keep the list to the VamsCLI files. The audit also covers every group and extra of the lock, so the `dev` extras of both packages are checked.
-- VamsMCP's lock resolves `vamscli` from `../VamsCLI` (`[tool.uv.sources]`, editable), because vamscli is not on PyPI. VamsMCP lists it in its `cli` dependency group, which uv installs by default (`[tool.uv] default-groups`), not in `[project] dependencies`, so the built `vams-mcp` wheel does not require it; the audit leaves the local package out of the export it audits. Users install both packages from the wheels built from `tools/VamsCLI` and `tools/VamsMCP`, never by name. `tests/test_install_sources.py` reads every tracked text file and fails when one of the forms its docstring lists names `vamscli` or `vams-mcp` by name: install commands (as a line, a list or tuple of strings, the argument list of an in-process `pip.main` call, or an MCP host configuration in JSON, TOML or YAML, in an escaped JSON string or in an install link's `config` value), a pip `--group` install of a group that lists either package (directly or through `include-group`), requirements and conda environment files, PEP 723 inline script metadata, `pyproject.toml`, `setup.py` and `setup.cfg`, and those files shown in a fenced Markdown block. It is a text scan of those shapes and is not exhaustive: other spellings and other files can pass it, and the docstring's "Not checked" list names known gaps only, so new or changed install text still needs a human read. Never install VamsMCP's `cli` group with pip: pip does not read `[tool.uv.sources]`.
+-   Run the uv version `[tool.uv] required-version` names: `uvx --from uv==0.13.8 uv ...`. The `vamscli-test` and `vamsmcp-test` CI jobs install from the lock (`uv sync --frozen --extra dev`), and the `python-dependency-audit` job checks both locks.
+-   Move a locked package: `uv lock --upgrade-package <package>` (one flag per package), then re-export `requirements.lock`. VamsMCP's lock resolves VamsCLI's dependencies too, so a package both locks hold (the shared packages are at the same versions today) is moved in both in the same change; no test compares the two locks. A range edit goes into `pyproject.toml`, `setup.py` and `requirements.txt` together (`tests/test_packaging_manifests.py`), then `uv lock`.
+-   `requirements.lock` is a hashed export of `uv.lock` (runtime dependencies plus the `build` group, which must equal `[build-system] requires`): `uv export --frozen --no-emit-project --no-dev --no-annotate --group build -o requirements.lock`. The EDH AMI recipes install it with `--require-hashes --only-binary :all:`; the audit regenerates it and fails when it is stale. Never edit it by hand.
+-   The hand-written ranged files are listed under `rangedInputs` in `.github/python-lock-exemptions.json`, each with a reason; a new hand-written `requirements*.txt` beside a lock fails the CI test unless it is a uv export. The audit fails an entry that is stale, has no `uv.lock` beside it, names a package the lock does not hold, or is installed or copied by a Dockerfile, AMI recipe, workflow, script or CDK bundling command. Keep the list to the VamsCLI files. The audit also covers every group and extra of the lock, so the `dev` extras of both packages are checked.
+-   VamsMCP's lock resolves `vamscli` from `../VamsCLI` (`[tool.uv.sources]`, editable), because vamscli is not on PyPI. VamsMCP lists it in its `cli` dependency group, which uv installs by default (`[tool.uv] default-groups`), not in `[project] dependencies`, so the built `vams-mcp` wheel does not require it; the audit leaves the local package out of the export it audits. Users install both packages from the wheels built from `tools/VamsCLI` and `tools/VamsMCP`, never by name. `tests/test_install_sources.py` reads every tracked text file and fails when one of the forms its docstring lists names `vamscli` or `vams-mcp` by name: install commands (as a line, a list or tuple of strings, the argument list of an in-process `pip.main` call, or an MCP host configuration in JSON, TOML or YAML, in an escaped JSON string or in an install link's `config` value), a pip `--group` install of a group that lists either package (directly or through `include-group`), requirements and conda environment files, PEP 723 inline script metadata, `pyproject.toml`, `setup.py` and `setup.cfg`, and those files shown in a fenced Markdown block. It is a text scan of those shapes and is not exhaustive: other spellings and other files can pass it, and the docstring's "Not checked" list names known gaps only, so new or changed install text still needs a human read. Never install VamsMCP's `cli` group with pip: pip does not read `[tool.uv.sources]`.
 
 ## 🛠️ **Development Commands**
 
