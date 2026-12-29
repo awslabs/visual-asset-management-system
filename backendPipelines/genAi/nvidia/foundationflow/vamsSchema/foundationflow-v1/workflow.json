@@ -1,0 +1,21 @@
+{
+    "workflowName": "NVIDIA FoundationFlow scene flow",
+    "category": "WFM",
+    "description": "NVIDIA FoundationFlow: dense metric 3D scene flow between two RGB-D frames that share one camera matrix, from a frame-pair bundle, a sequence bundle or five pair files. Writes the scene-flow arrays, a visualization and a flow-coloured point cloud beside the input. Code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only; the checkpoint carries Meta's DINOv3 weights under the DINOv3 License.",
+    "triggers": [
+        {
+            "triggerType": "fileUpload",
+            "inputFileFilters": {
+                "allow": ["*.zip"],
+                "exclude": []
+            },
+            "defaultTemplateIds": {
+                "GLOBAL:nvidia-foundationflow-v1": "foundationflow-pair-bundle"
+            },
+            "enabled": false
+        }
+    ],
+    "systemConfig": {
+        "inputFileArity": "multi"
+    }
+}

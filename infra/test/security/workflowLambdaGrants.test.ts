@@ -966,12 +966,14 @@ describe("workflowService state machine version grants", () => {
             );
         });
 
-    test("grants publish, list and delete version on the deployment's state machines only", () => {
+    test("grants publish, list and delete version, and tag, on the deployment's state machines only", () => {
         const { template } = synthed();
         for (const action of [
             "states:PublishStateMachineVersion",
             "states:ListStateMachineVersions",
             "states:DeleteStateMachineVersion",
+            // A new state machine is tagged VAMS:createdBy and VAMS:stack, best effort
+            "states:TagResource",
         ]) {
             const entries = resourceEntries(template, "workflowService", action);
             expect(entries).toContain("arn:aws:states:us-east-1:123456789012:stateMachine:*vams*");

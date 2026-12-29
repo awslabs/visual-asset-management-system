@@ -35,6 +35,78 @@ export function resolveEffectivePipelineConfig(
 }
 
 /**
+ * The input-file filters a step offers while its template is still to be chosen: every template the
+ * pipeline could run with, taken as the pipeline's config with that template's `overrides` merged
+ * (`resolveEffectivePipelineConfig`), and then
+ *   - allow: the UNION of their allow lists (one open list makes the whole union open), so a file any
+ *     template would accept is offered, and nothing a template would not accept is added;
+ *   - exclude: only the patterns EVERY candidate excludes, so a file one template would admit is kept.
+ * The Inputs step comes before the template step, and a template's `inputFileFilters` replaces the
+ * pipeline's list (the Native CAD to USD template carries a list of its own), so resolving against the
+ * pipeline list alone hid its files until a template had been chosen. The check made when a template is
+ * chosen, and the backend's, still judge the selection against that template alone. A pipeline that
+ * does not require a template also runs on its own list, which is a candidate.
+ */
+export function resolveCandidateFilters(
+    systemConfig: PipelineSystemConfig | undefined,
+    candidateTemplateOverrides: Array<Record<string, any>>
+): { allow: string[]; exclude: string[] } {
+    const candidates = candidateTemplateOverrides.map((overrides) =>
+        resolveEffectivePipelineConfig(systemConfig, overrides)
+    );
+    if (!systemConfig?.requireTemplate) {
+        candidates.push(resolveEffectivePipelineConfig(systemConfig));
+    }
+    const filters = candidates.map((cfg) => cfg.inputFileFilters || {});
+    const open = filters.some((f) => isOpenAllowList(f.allow));
+    const allow = open ? [] : dedupe(filters.flatMap((f) => f.allow || []));
+    const excludeSets = filters.map(
+        (f) => new Set((f.exclude || []).map((p) => (p || "").trim().toLowerCase()))
+    );
+    const exclude = dedupe(
+        (filters[0]?.exclude || []).filter((pattern) => {
+            const key = (pattern || "").trim().toLowerCase();
+            return !!key && excludeSets.every((set) => set.has(key));
+        })
+    );
+    return { allow, exclude };
+}
+
+/**
+ * A pipeline that does NOT require a template is never resolved through its candidates: with no
+ * template chosen it runs on its own list, so `templateKnown` is true for it and the candidates are not
+ * used (choosing one of its templates, which may override the list, then applies that template's list).
+ * No shipped pipeline has that shape; revisit if one needs its optional templates' files offered first.
+ *
+ * A step's effective config for the input-file selection: the chosen template's overrides when there
+ * is one; while the template is not yet known and the pipeline's templates are, their candidate filters
+ * (resolveCandidateFilters); otherwise the pipeline's own. Only `inputFileFilters` differs between the
+ * candidate case and the pipeline-only case.
+ */
+export function resolveStepConfig(step: {
+    systemConfig?: PipelineSystemConfig;
+    templateOverrides?: Record<string, any>;
+    templateKnown?: boolean;
+    candidateTemplateOverrides?: Array<Record<string, any>>;
+}): PipelineSystemConfig {
+    const base = resolveEffectivePipelineConfig(step.systemConfig, step.templateOverrides);
+    if (
+        step.templateOverrides ||
+        step.templateKnown !== false ||
+        !step.candidateTemplateOverrides?.length
+    ) {
+        return base;
+    }
+    return {
+        ...base,
+        inputFileFilters: resolveCandidateFilters(
+            step.systemConfig,
+            step.candidateTemplateOverrides
+        ),
+    } as PipelineSystemConfig;
+}
+
+/**
  * One assetScope selection rule, resolved across the workflow and every step.
  *
  * A selection is offered only when EVERY level accepts it: the run is submitted once and each step is
@@ -178,6 +250,9 @@ export interface StepConfig {
     templateOverrides?: Record<string, any>;
     /** False when this step's template is not yet known, so overrides may still change the result. */
     templateKnown?: boolean;
+    /** The `overrides` of every template of the pipeline, used while its template is not yet known: the
+     *  file picker then offers what any of them would accept (resolveCandidateFilters). */
+    candidateTemplateOverrides?: Array<Record<string, any>>;
 }
 
 export const METADATA_LABELS = {
@@ -265,9 +340,7 @@ export function resolveRestrictions(
     const wfFilters = wsc.inputFileFilters || {};
 
     // Each step's EFFECTIVE config: its pipeline's, with the chosen template's overrides merged.
-    const effective = (steps || []).map((step) =>
-        resolveEffectivePipelineConfig(step.systemConfig, step.templateOverrides)
-    );
+    const effective = (steps || []).map((step) => resolveStepConfig(step));
 
     const excludes = [...(wfFilters.exclude || [])];
     const pipelineAllows: string[] = [];
