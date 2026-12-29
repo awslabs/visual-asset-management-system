@@ -12,7 +12,11 @@ import sys
 
 import pytest
 
-pytestmark = pytest.mark.unit
+pytestmark = [
+    pytest.mark.unit,
+    # The child reads /proc/self/statm and sets RLIMIT_AS, which exist on Linux only.
+    pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc and RLIMIT_AS (Linux)"),
+]
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sysdata_catalog_range_child.py")
 GIB = 1024 ** 3
