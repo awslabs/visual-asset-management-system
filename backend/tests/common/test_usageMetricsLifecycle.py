@@ -438,3 +438,68 @@ class TestRedirectMarkers:
     def test_a_revive_for_a_path_without_a_row_changes_nothing(self, table):
         assert life.apply_revive(DB, ASSET, "/none.glb", life._now()) is False
         assert table.scan()["Items"] == []
+
+
+class _BatchQueue:
+    def __init__(self, fail_calls=(), failed_entries=0):
+        self.calls, self.fail_calls, self.failed_entries = [], set(fail_calls), failed_entries
+
+    def send_message_batch(self, QueueUrl, Entries):
+        self.calls.append([json.loads(e["MessageBody"]) for e in Entries])
+        if len(self.calls) in self.fail_calls:
+            raise RuntimeError("unreachable")
+        return {"Failed": [{"Id": "0"}] * self.failed_entries}
+
+
+@pytest.fixture
+def batch_queue(monkeypatch):
+    fake = _BatchQueue()
+    monkeypatch.setattr(life, "_get_client_and_queue", lambda: (fake, "url"))
+    monkeypatch.setattr(life, "usage_metrics_enabled", lambda: True)
+    life._REVIVE_BUFFER.clear()
+    yield fake
+    life._REVIVE_BUFFER.clear()
+
+
+@pytest.mark.unit
+class TestReviveBatching:
+    def test_twenty_five_created_files_are_three_batch_calls(self, batch_queue):
+        for i in range(25):
+            assert life.buffer_revive(DB, ASSET, f"/d/f{i}.bin", "2026-12-29T01:00:00.000Z")
+        assert batch_queue.calls == []  # nothing is sent until the flush
+        assert life.flush_revives() == 25
+        assert [len(c) for c in batch_queue.calls] == [10, 10, 5]
+        op = batch_queue.calls[0][0]["fileOp"]
+        assert op["op"] == "revive" and op["databaseId"] == DB and op["assetId"] == ASSET and op["at"]
+
+    def test_a_path_created_twice_is_one_message_with_the_newest_time(self, batch_queue):
+        life.buffer_revive(DB, ASSET, "/a.bin", "2026-12-29T01:00:00.000Z")
+        life.buffer_revive(DB, ASSET, "/a.bin", "2026-12-29T01:00:05.000Z")
+        life.buffer_revive(DB, ASSET, "/a.bin", "2026-12-29T01:00:02.000Z")
+        assert life.flush_revives() == 1
+        assert batch_queue.calls[0][0]["fileOp"]["at"] == "2026-12-29T01:00:05.000Z"
+
+    def test_folder_markers_and_the_switch_off_collect_nothing(self, batch_queue, monkeypatch):
+        assert life.buffer_revive(DB, ASSET, "/dir/") is False
+        monkeypatch.setattr(life, "usage_metrics_enabled", lambda: False)
+        assert life.buffer_revive(DB, ASSET, "/a.bin") is False
+        assert life.flush_revives() == 0 and batch_queue.calls == []
+
+    def test_an_unreachable_queue_stops_the_flush_and_never_raises(self, batch_queue):
+        batch_queue.fail_calls = {1}
+        for i in range(25):
+            life.buffer_revive(DB, ASSET, f"/f{i}.bin")
+        assert life.flush_revives() == 0
+        assert len(batch_queue.calls) == 1 and life._REVIVE_BUFFER == {}
+
+    def test_refused_entries_are_not_counted_as_sent(self, batch_queue):
+        batch_queue.failed_entries = 2
+        for i in range(10):
+            life.buffer_revive(DB, ASSET, f"/f{i}.bin")
+        assert life.flush_revives() == 8
+
+    def test_the_flush_stops_at_its_time_budget(self, batch_queue, monkeypatch):
+        for i in range(30):
+            life.buffer_revive(DB, ASSET, f"/f{i}.bin")
+        monkeypatch.setattr(life, "REVIVE_FLUSH_BUDGET_SECONDS", -1.0)
+        assert life.flush_revives() == 0 and batch_queue.calls == []
