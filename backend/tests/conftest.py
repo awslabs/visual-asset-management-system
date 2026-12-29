@@ -92,6 +92,33 @@ sys.modules['handlers.auth'].AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist
 # The claims key request_to_claims sets when the custom claims check raised (pinned to the real
 # module's value in tests/handlers/auth/test_init.py).
 sys.modules['handlers.auth'].CLAIMS_CHECK_FAILED = "claimsCheckFailed"
+# `handlers.auth` is a stand-in, so `import handlers.auth.routes` would find no module: this entry loads the
+# real routes.py by path on its first attribute read. (The probe-marked denial batch that the audit search and
+# the bucket answers use is common/denialAuditBatch.py, loaded below.)
+import importlib.util as _routes_importlib_util
+import types as _routes_types
+
+_REAL_AUTH_ROUTES_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(__file__)), 'backend', 'handlers', 'auth', 'routes.py')
+_real_auth_routes = {}
+
+
+def _auth_routes_attribute(name):
+    if name.startswith('__'):
+        raise AttributeError(name)
+    module = _real_auth_routes.get('module')
+    if module is None:
+        spec = _routes_importlib_util.spec_from_file_location(
+            '_vams_tests_real_handlers_auth_routes', _REAL_AUTH_ROUTES_PATH)
+        module = _routes_importlib_util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _real_auth_routes['module'] = module
+    return getattr(module, name)
+
+
+_auth_routes_stand_in = _routes_types.ModuleType('handlers.auth.routes')
+_auth_routes_stand_in.__getattr__ = _auth_routes_attribute
+sys.modules['handlers.auth.routes'] = _auth_routes_stand_in
 sys.modules['handlers.authz'] = MagicMock()
 sys.modules['handlers.authz'].CasbinEnforcer = MagicMock()
 sys.modules['common'] = MagicMock()
@@ -646,6 +673,19 @@ _addon_rn_spec = _s3mk_importlib_util.spec_from_file_location(
 _addon_rn_module = _s3mk_importlib_util.module_from_spec(_addon_rn_spec)
 _addon_rn_spec.loader.exec_module(_addon_rn_module)
 sys.modules['common.addonResourceNames'] = _addon_rn_module
+# s3EventBridge (stdlib only: the EventBridge S3 event in the S3 notification record shape) and
+# runtimeBucketEvents (pure data and helpers over assetLocations and resourceNames, registered above) are
+# imported by bucket sync, the bucket routes and the rules reconcile at load; register the REAL modules.
+# bucketAccessPolicy (stdlib and assetLocations: the generated access of a run-time bucket) likewise.
+for _name in ('s3EventBridge', 'runtimeBucketEvents', 'bucketAccessPolicy'):
+    _rbe_spec = _s3mk_importlib_util.spec_from_file_location(
+        'common.' + _name,
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')
+    )
+    _rbe_module = _s3mk_importlib_util.module_from_spec(_rbe_spec)
+    sys.modules['common.' + _name] = _rbe_module
+    _rbe_spec.loader.exec_module(_rbe_module)
+    setattr(sys.modules['common'], _name, _rbe_module)
 # handlers.assets.assetVersions is imported by assetFiles and metadataService at module load.
 # Create a minimal mock package hierarchy: handlers → handlers.assets → handlers.assets.assetVersions
 if 'handlers' not in sys.modules:
@@ -706,6 +746,19 @@ _loc_module = _importlib_util.module_from_spec(_loc_spec)
 sys.modules['common.largeObjectCopy'] = _loc_module
 _loc_spec.loader.exec_module(_loc_module)
 sys.modules['common'].largeObjectCopy = _loc_module
+
+# denialAuditBatch is the probe-marked denial batch of the permission-check endpoints and of the advisory
+# decisions of the bucket answers and the audit search. Load the REAL module by path, after customLogging
+# and resourceNames (its log group resolver), and bind it on the `common` MagicMock too, so every handler
+# that imports it runs the shipped batch; a test that needs its own double patches the importing module.
+_dab_spec = _importlib_util.spec_from_file_location(
+    'common.denialAuditBatch',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'denialAuditBatch.py')
+)
+_dab_module = _importlib_util.module_from_spec(_dab_spec)
+sys.modules['common.denialAuditBatch'] = _dab_module
+_dab_spec.loader.exec_module(_dab_module)
+sys.modules['common'].denialAuditBatch = _dab_module
 
 # notificationRecipients is the subscriber check sendEmail and the compliance notifications make
 # before they publish. Load the REAL module by path, after customLogging, commentSubscriptionKeys,
