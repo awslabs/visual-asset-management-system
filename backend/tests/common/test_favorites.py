@@ -79,6 +79,15 @@ class TestKeys:
         for bad in ("#META", "F#db1#asset1#/x.txt", "A#db1", "A#db1#asset1#x", "A#d#asset1", "", None, 5):
             assert favorites.parse_asset_sort_key(bad) is None
 
+    @pytest.mark.parametrize("asset_id", ["c8.dot.1", "c8 sp 1", "it's, ok-1", "a" * 255, "legacy#"])
+    def test_parse_accepts_every_asset_id_an_asset_route_accepts(self, asset_id):
+        key = favorites.favorite_sort_key("db1", asset_id)
+        assert favorites.parse_asset_sort_key(key) == ("db1", asset_id)
+
+    @pytest.mark.parametrize("bad", ["A#d b#asset1", "A#db.1#asset1", "A#db1#", "A#db1#a/b", "A#db1#trail.", "A#db1#a" + "b" * 260])
+    def test_parse_still_skips_a_really_malformed_key(self, bad):
+        assert favorites.parse_asset_sort_key(bad) is None
+
     def test_the_cap_comes_from_the_environment(self, monkeypatch):
         monkeypatch.setenv(favorites.ENV_MAX_FAVORITES, "7")
         assert favorites.max_favorites_per_user() == 7
@@ -141,6 +150,16 @@ class TestAddAndRemove:
         assert row["entityType"] == "asset" and row["addedAt"]
         assert _total(tables, "alice") == 1
         assert _fav_count(tables) == 1 and _db_count(tables) == 1
+
+    def test_dot_and_space_ids_are_written_parsed_and_removed(self, tables):
+        ids = ["c8.dot.1", "c8 sp 1"]
+        for asset_id in ids:
+            assert favorites.add_favorite("alice", DB, asset_id, 10) is True
+        parsed = sorted(favorites.parse_asset_sort_key(r["fav"]) for r in _rows(tables, "alice"))
+        assert parsed == sorted((DB, a) for a in ids)
+        for asset_id in ids:
+            assert favorites.remove_favorite("alice", DB, asset_id) is True
+        assert _rows(tables) == [] and _total(tables, "alice") == 0
 
     def test_a_repeated_add_changes_nothing_and_answers_false(self, tables):
         favorites.add_favorite("alice", DB, ASSET, 10)
