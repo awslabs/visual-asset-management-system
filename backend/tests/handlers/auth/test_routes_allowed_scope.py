@@ -89,7 +89,7 @@ class _Listing:
                 patch.object(authz_module, "request_to_claims", lambda event: dict(CLAIMS)), \
                 patch.object(routes_module, "CasbinEnforcer", authz_module.CasbinEnforcer), \
                 patch.object(routes_module, "request_to_claims", return_value=dict(CLAIMS)), \
-                patch.object(routes_module._DenialAuditBatch, "flush", _flush):
+                patch.object(routes_module.DenialAuditBatch, "flush", _flush):
             return routes_module.lambda_handler(_event(query), {})
 
 

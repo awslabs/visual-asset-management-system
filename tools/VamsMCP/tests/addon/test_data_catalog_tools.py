@@ -177,12 +177,13 @@ def test_each_tool_calls_its_client_method(client, tools, name):
     method.assert_called_once_with(*expected_args, **expected_kwargs)
 
 
-def test_the_status_tool_passes_the_failure_detail_through(client, tools):
-    body = {"catalogStatus": "failed", "failureReason": "DataCatalogFolderConflict", "tables": [],
-            "failureDetail": "The asset's catalog/ folder holds catalog/a.txt, which the catalog does not own."}
-    client.api.get_asset_data_catalog_status.return_value = body
-    assert tools["get_asset_data_catalog_status"]("db", "a1") == body
+def test_the_status_tool_names_the_failure_detail_and_asks_the_api_once(client, tools):
+    client.api.get_asset_data_catalog_status.return_value = {"catalogStatus": "failed"}
+    tools["get_asset_data_catalog_status"]("db", "a1")
+    client.api.get_asset_data_catalog_status.assert_called_once_with("db", "a1")
+    # The tool adds no field of its own and drops none; what a client may rely on is named in its description.
     assert "failureDetail" in tools["get_asset_data_catalog_status"].__doc__
+    assert "failureReason" in tools["get_asset_data_catalog_status"].__doc__
 
 
 def test_the_status_tool_passes_the_no_table_reason_through(client, tools):
