@@ -441,3 +441,19 @@ def test_non_finite_numbers_are_null_and_the_stamp_is_bounded_to_64_bits():
     item["header"]["stamp"]["sec"] = 2 ** 34         # 1.7e19 ns, above int64
     row = list(module.transform_rows({"transforms": [item]}, "/tf")[0])[0]
     assert row["header_stamp_ns"] is None
+
+
+def test_a_long_transform_list_is_decoded_only_up_to_one_past_the_limit():
+    messages = load_local("catalogMessages")
+    module = load_local("catalogTransforms")
+    limit = module.TRANSFORMS_PER_MESSAGE_LIMIT
+    decoder = messages.ChannelDecoder(TF_TYPE, "ros2msg", tf_definition().encode("utf-8"))
+    items = [transform("odom", "f%d" % i, i) for i in range(limit * 8)]
+    budget = messages.ElementBudget()
+    row = decoder.decode(tf_cdr(items), budget)
+    assert len(row["transforms"]) == limit + 1           # one past the limit is how the cut is seen
+    assert budget.used < limit * 8                        # the rest of the list was never decoded
+    rows, truncated = module.transform_rows(row, "/tf")
+    assert truncated and len(list(rows)) == limit
+    short = decoder.decode(tf_cdr(items[:3]), messages.ElementBudget())
+    assert len(short["transforms"]) == 3 and not module.transform_rows(short, "/tf")[1]
