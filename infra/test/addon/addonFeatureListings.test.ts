@@ -115,6 +115,27 @@ describe("the add-on switches reach the listing Lambdas", () => {
         );
     });
 
+    test("run-time bucket registration switched on: the variable adds RUNTIMEBUCKETS", () => {
+        expectEveryListingLambda(
+            synthTemplate("commercial", {
+                mutate: (c: any) => {
+                    c.app.assetBuckets.runtimeRegistration = {
+                        enabled: true,
+                        regions: [],
+                        maxBuckets: 25,
+                    };
+                },
+                mutateKey: "runtimeBucketsOn",
+            }),
+            // In build order: audit log search, run-time bucket registration, natural-language search.
+            [
+                CORE_FEATURES.AUDITLOGSEARCH,
+                CORE_FEATURES.RUNTIMEBUCKETS,
+                CORE_FEATURES.VECTORSEARCH,
+            ].join(",")
+        );
+    });
+
     test("with EDH Workstations on: its switch", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: enableEdh, mutateKey: "edhWorkstationsEnabled" }),
@@ -222,6 +243,12 @@ describe("the backend reads the same variable and switch names", () => {
     test("the natural-language search switch name mirrors VAMS_APP_FEATURES.VECTORSEARCH", () => {
         expect(backendSource()).toMatch(
             new RegExp(`^CORE_FEATURE_VECTOR_SEARCH = "${CORE_FEATURES.VECTORSEARCH}"$`, "m")
+        );
+    });
+
+    test("the run-time bucket switch name mirrors VAMS_APP_FEATURES.RUNTIMEBUCKETS", () => {
+        expect(backendSource()).toMatch(
+            new RegExp(`^CORE_FEATURE_RUNTIME_BUCKETS = "${CORE_FEATURES.RUNTIMEBUCKETS}"$`, "m")
         );
     });
 

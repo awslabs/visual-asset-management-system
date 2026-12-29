@@ -205,7 +205,8 @@ class TestBucketRegionHelpers:
         assert shipped.bucket_region_for_name("gsi-b") == "ap-south-1"
         kwargs = table.query.call_args.kwargs
         assert kwargs["IndexName"] == "bucketNameGSI"
-        assert kwargs["Limit"] == 1
+        # Every row of the bucket is read (its owner may be on any of them, #1735).
+        assert "Limit" not in kwargs
         # Cached: a second resolution does not query again.
         assert shipped.bucket_region_for_name("gsi-b") == "ap-south-1"
         assert table.query.call_count == 1
