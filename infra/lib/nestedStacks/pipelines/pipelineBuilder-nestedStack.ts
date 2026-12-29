@@ -26,6 +26,7 @@ import { IsaacLabTrainingBuilderNestedStack } from "./simulation/isaacLabTrainin
 import { Preview3dThumbnailBuilderNestedStack } from "./preview/3dThumbnail/preview3dThumbnailBuilder-nestedStack";
 import { CosmosBuilderNestedStack } from "./genAi/nvidia/cosmos/cosmosBuilder-nestedStack";
 import { Gr00tBuilderNestedStack } from "./genAi/nvidia/gr00t/gr00tBuilder-nestedStack";
+import { FoundationFlowBuilderNestedStack } from "./genAi/nvidia/foundationflow/foundationFlowBuilder-nestedStack";
 import { ImageTo3dBuilderNestedStack } from "./genAi/imageTo3d/imageTo3dBuilder-nestedStack";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as Config from "../../../config/config";
@@ -259,13 +260,40 @@ export class PipelineBuilderNestedStack extends NestedStack {
             );
 
             if (
-                props.config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled &&
-                gr00tBuilderNestedStack.pipelineGr00tFinetuneVamsLambdaFunctionName
+                props.config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B?.enabled &&
+                gr00tBuilderNestedStack.pipelineGr00tFinetuneN17VamsLambdaFunctionName
             ) {
                 this.pipelineVamsLambdaFunctionNames.push(
-                    gr00tBuilderNestedStack.pipelineGr00tFinetuneVamsLambdaFunctionName
+                    gr00tBuilderNestedStack.pipelineGr00tFinetuneN17VamsLambdaFunctionName
                 );
             }
+        }
+
+        // NVIDIA FoundationFlow scene flow: its own nested stack, independent of the Cosmos one. It
+        // references only this stack's pipeline network and the storage resources, which the core stack
+        // orders before this one, so it depends on no sibling stack.
+        if (props.config.app.pipelines.useNvidiaFoundationFlow?.enabled) {
+            const foundationFlowBuilderNestedStack = new FoundationFlowBuilderNestedStack(
+                this,
+                "FoundationFlowBuilderNestedStack",
+                {
+                    ...props,
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    // GPU compute needs NAT egress for the checkpoint download from Hugging Face
+                    pipelineSubnets: pipelineNetwork.privateSubnets.pipeline,
+                    pipelineSecurityGroups: [pipelineNetwork.securityGroups.pipeline],
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    importGlobalPipelineWorkflowV2FunctionName:
+                        props.importGlobalPipelineWorkflowV2FunctionName,
+                }
+            );
+
+            //Add function name to array for stack output
+            this.pipelineVamsLambdaFunctionNames.push(
+                foundationFlowBuilderNestedStack.pipelineVamsLambdaFunctionName
+            );
         }
 
         if (props.config.app.pipelines.useImageTo3d?.enabled) {

@@ -113,8 +113,9 @@ describe("estimateSubnetAddresses: documented example profiles", () => {
             },
             useNvidiaGr00t: {
                 enabled: true,
-                modelsFinetune: { gr00tN1_5_3B: model() },
+                modelsFinetune: { gr00tN1_7_3B: model() },
             },
+            useNvidiaFoundationFlow: { enabled: true, maxVCpus: 32 },
             useImageTo3d: {
                 enabled: true,
                 maxVCpus: 48,
@@ -126,11 +127,11 @@ describe("estimateSubnetAddresses: documented example profiles", () => {
         const c = config({ useForAllLambdas: true }, privateServerless, pipelines);
         c.app.addons = { useGarnetFramework: E, usePhysnaSync: E };
         expect(totals(c, "isolated")).toEqual([282, 559]);
-        expect(totals(c, "private")).toEqual([220, 435]);
+        expect(totals(c, "private")).toEqual([231, 457]);
         expect(totals(c, "public")).toEqual([5, 5]);
         // "Without Amazon EKS the private figure is ..."
         delete c.app.pipelines.useRapidPipeline.useEks;
-        expect(totals(c, "private")).toEqual([194, 383]);
+        expect(totals(c, "private")).toEqual([205, 405]);
     });
 
     it("an internet-facing Application Load Balancer adds 9 / 18 to the public subnets", () => {
@@ -269,6 +270,36 @@ describe("estimateSubnetAddresses: single options and switches", () => {
         expect(estimateSubnetAddresses(c).private.low).toBe(8 + 4 + 1 + 1 + 1 + 6);
     });
 
+    it("counts the FoundationFlow environment and its functions in the private subnets", () => {
+        const ff = (maxVCpus: number) => ({
+            useNvidiaFoundationFlow: { enabled: true, maxVCpus },
+        });
+        // 8 instances per zone, 1 EFS mount target, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).private.low).toBe(8 + 1 + 1);
+        expect(estimateSubnetAddresses(config({}, {}, ff(64))).private.low).toBe(16 + 1 + 1);
+        // AWS Batch, Amazon ECR API, Amazon ECR Docker and Amazon EFS endpoints in the isolated subnets
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).isolated.low).toBe(9 + 3 + 1);
+        // with useForAllLambdas: the shared pairing and 2 for the pipeline
+        const all = config({ useForAllLambdas: true }, {}, ff(32));
+        expect(estimateSubnetAddresses(all).private.low).toBe(8 + 1 + 1 + 1 + 2);
+    });
+
+    it("counts FoundationFlow's own file system next to the Cosmos one", () => {
+        const both = config(
+            {},
+            {},
+            {
+                useNvidiaFoundationFlow: { enabled: true, maxVCpus: 32 },
+                useNvidiaCosmos: {
+                    enabled: true,
+                    modelsReason: { reason2B: { enabled: true, maxVCpus: 192 } },
+                },
+            }
+        );
+        // FoundationFlow 8 + Cosmos Reason 4 instances, 2 EFS mount targets, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(both).private.low).toBe(8 + 4 + 2 + 1);
+    });
+
     it("always gives the high-end as twice the low-end", () => {
         const c = config({ useForAllLambdas: true }, privateServerless, fargatePipelines);
         for (const g of Object.values(estimateSubnetAddresses(c))) expect(g.high).toBe(g.low * 2);
@@ -314,8 +345,8 @@ describe("the documented example profiles", () => {
             "27 / 49",
             "266 / 527",
             "282 / 559",
-            "220 / 435",
-            "194 / 383",
+            "231 / 457",
+            "205 / 405",
         ]) {
             expect(page).toContain(text);
         }
