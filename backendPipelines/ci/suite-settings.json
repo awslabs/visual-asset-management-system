@@ -29,9 +29,9 @@
                 ]
             }
         },
-        "backendPipelines/genAi/nvidia/gr00t/container/tests": {
+        "backendPipelines/genAi/nvidia/gr00t/containerN1.7/tests": {
             "ownRequirements": {
-                "reason": "The container's requirements.lock is the hashed export for the image's Python 3.10 (torch, flash-attn and CUDA wheels), which a CPU runner on Python 3.12 does not install; these suites import only the standard library and the common requirements."
+                "reason": "The container's requirements.lock is the hashed export of the GR00T N1.7 GPU image (torch CUDA 12.8 builds, the flash-attn CUDA wheel and NVIDIA libraries, several GB), which a CPU runner does not need; these suites import only the standard library and the common requirements."
             }
         },
         "backendPipelines/genAi/imageTo3d/benchmark/tests": {

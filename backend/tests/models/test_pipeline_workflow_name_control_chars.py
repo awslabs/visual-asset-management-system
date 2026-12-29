@@ -131,7 +131,7 @@ class TestLegitimateNamesStillAccepted:
         "3D Basic Conversion",
         "CAD/Mesh Metadata Extraction",
         "NVIDIA Cosmos 3 Super Image2Video (64B)",
-        "NVIDIA Gr00t N1.5 3B Fine-Tuning",
+        "NVIDIA Gr00t N1.7 3B Fine-Tuning",
         "RapidPipeline (EKS)",
         "Point Cloud Potree Viewer",
     )
