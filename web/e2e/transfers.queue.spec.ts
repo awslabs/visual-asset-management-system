@@ -248,17 +248,27 @@ test.describe("Transfer queue", () => {
 
     test("retries a part that fails, then completes", async ({ page, scratch }) => {
         const name = `e2e-tq-${uniqueSuffix()}`;
+        // The retrying state is too short to observe reliably, so watch the part request instead:
+        // the first PUT is aborted, and the same part must be sent again and then succeed.
         let failures = 1;
+        let aborted = 0;
+        let sentAfterAbort = 0;
         await page.route(PART_PUT, async (route: Route) => {
-            if (route.request().method() === "PUT" && failures-- > 0)
-                return route.abort("connectionreset");
+            if (route.request().method() === "PUT") {
+                if (failures-- > 0) {
+                    aborted += 1;
+                    return route.abort("connectionreset");
+                }
+                sentAfterAbort += 1;
+            }
             return route.fallback();
         });
         await submitWizard(page, scratch.databaseId, name, [
             { name: "retry.bin", content: "retry me" },
         ]);
         await openPanel(page);
-        await expect(row(page, "retrying")).toBeVisible({ timeout: 90_000 });
+        await expect.poll(() => sentAfterAbort, { timeout: 90_000 }).toBeGreaterThan(0);
+        expect(aborted).toBe(1);
         await expectStored(scratch.api, scratch.databaseId, name, "retry.bin");
     });
 

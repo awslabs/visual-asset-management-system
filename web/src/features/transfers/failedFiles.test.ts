@@ -92,6 +92,13 @@ describe("ending action confirmation", () => {
         expect(copy.lines.join(" ")).not.toContain("cannot be undone");
     });
 
+    it("abort, submit and dismiss give the same already-in-the-asset sentence", () => {
+        const sentence = `2 of 5 files are already in the ${Synonyms.asset} and stay there.`;
+        for (const action of ["abort", "submit", "dismiss"] as const) {
+            expect(endingCopy(action, item()).lines.join(" ")).toContain(sentence);
+        }
+    });
+
     it("without a session says nothing was sent", () => {
         expect(endingCopy("abort", item({ sessionId: undefined })).lines[0]).toContain(
             "nothing has been sent"
