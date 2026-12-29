@@ -1103,6 +1103,9 @@ deployment took by matching the served main-bundle hash to the local one
     `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` and skip without it. A scratch leftover fails the test;
     `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`) removes what a killed run left, selecting only the
     `e2e-scr-` name and scratch description together, never another database.
+    The axe cases of `usagemetrics.campaign.spec.ts` (serious and critical WCAG violations, through
+    `support/a11y.ts`) need no variable: `@axe-core/playwright` is a web devDependency, so they run wherever
+    the web dependencies are installed.
 
 ### **Rule E3: Use the shared harness, don't re-derive selectors**
 

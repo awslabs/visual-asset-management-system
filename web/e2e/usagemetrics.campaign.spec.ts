@@ -16,7 +16,7 @@
  */
 
 import { expect, test, uniqueSuffix, type Api } from "./support/scratchData";
-import { axeAvailable, seriousAxeViolations } from "./support/a11y";
+import { seriousAxeViolations } from "./support/a11y";
 
 const star = (page: any) => page.getByTestId("favorite-star");
 
@@ -397,7 +397,6 @@ test.describe("Usage metrics: archived asset", () => {
 
 for (const theme of ["dark", "light"]) {
     test.describe(`Usage metrics: accessibility (axe, serious and critical, ${theme})`, () => {
-        test.skip(!axeAvailable(), "@axe-core/playwright is not installed (set E2E_AXE_DIR)");
         test.beforeEach(async ({ page }) => {
             await page.goto("/", { waitUntil: "domcontentloaded" });
             await page.evaluate((t) => localStorage.setItem("vams-theme-preference", t), theme);
