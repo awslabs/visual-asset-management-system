@@ -15,8 +15,9 @@ import boto3
 import json
 from typing import Optional
 from customLogging.logger import safeLogger
-import configChecks
 import manifestHelper
+import n1_7_config
+import n1_7_profile
 from botocore.config import Config
 
 # Adaptive retry with client-side rate limiting, per backendPipelines/CLAUDE.md. A pipeline lambda
@@ -56,6 +57,66 @@ def allowed_base_model_owners():
         if owner and _MODEL_PATH_SEGMENT.fullmatch(owner) and owner not in owners:
             owners.append(owner)
     return tuple(owners)
+
+
+# Asset metadata and input-configuration fields GR00T N1.7 reads besides the ones the sets below share with earlier
+# GR00T pipelines. A field N1.7 has no counterpart for (dataConfig, videoBackend, loraAlpha, loraDropout) is still
+# forwarded, and the container drops it with a log line, so an asset set up for the earlier pipeline runs.
+N1_7_METADATA_MAPPINGS = {
+    "GROOT_MODALITY_CONFIG": "modalityConfig",
+    "GROOT_STATE_DROPOUT_PROB": "stateDropoutProb",
+    "GROOT_GRADIENT_ACCUMULATION_STEPS": "gradientAccumulationSteps",
+    "GROOT_NUM_SHARDS_PER_EPOCH": "numShardsPerEpoch",
+    "GROOT_DATALOADER_NUM_WORKERS": "dataloaderNumWorkers",
+}
+N1_7_PARAM_FIELDS = (
+    "modalityConfig",
+    "stateDropoutProb",
+    "gradientAccumulationSteps",
+    "numShardsPerEpoch",
+    "dataloaderNumWorkers",
+    "executionHorizon",
+)
+
+
+def validate_n1_7_config(groot_config):
+    """Refuse, before an AWS Batch job is queued, the merged values an N1.7 run cannot use; normalize the embodiment
+    tag to its value. The container repeats every check after it merges the asset's own gr00t_config.json.
+
+    Each message names the field, not the value, and fits the 256-character failure cause the execution record
+    shows. The accepted embodiment tags do not, so that message names new_embodiment, the tag for a robot of one's
+    own, and the full list goes to the log."""
+    lora_rank = groot_config.get("loraRank")
+    if lora_rank is not None and str(lora_rank).strip() not in ("", "0", "0.0"):
+        raise Exception(
+            "Gr00t loraRank above 0 is not usable: GR00T N1.7 fine-tuning has no LoRA option. Set loraRank to 0 or "
+            "leave it empty.")
+    if "embodimentTag" in groot_config and str(groot_config["embodimentTag"] or "").strip():
+        text = str(groot_config["embodimentTag"]).strip().lower()
+        tag = n1_7_profile.resolve_embodiment_tag(text)
+        if tag is None:
+            logger.warning("Accepted GR00T N1.7 embodiment tags: "
+                           + ", ".join(n1_7_profile.accepted_embodiment_tags()))
+            raise Exception(
+                "Gr00t embodimentTag is not a GR00T N1.7 embodiment tag. Use new_embodiment with a modalityConfig for your own robot, or a tag GR00T N1.7 registers "
+                "(the GR00T fine-tuning pipeline documentation lists them).")
+        groot_config["embodimentTag"] = tag
+    modality = str(groot_config.get("modalityConfig") or "").strip()
+    names = sorted(n1_7_profile.N1_7_MODALITY_CONFIGS)
+    if modality and modality.lower() != "none" and modality.lower() not in names:
+        raise Exception(f"Gr00t modalityConfig is not one of: {', '.join(names)}.")
+    return groot_config
+
+
+def check_n1_7_values(groot_config, mode):
+    """Refuse, before an AWS Batch job is queued, a merged value without the form GR00T N1.7 accepts: the whole-number,
+    decimal and true/false fields, evalModalityKeys and a fine-tune's base model release (n1_7_config.check_values, the
+    image's own rules). The values are forwarded as they are; the container checks the merged configuration again
+    once the asset's own gr00t_config.json is merged over them. The message names the field, not the value."""
+    try:
+        n1_7_config.check_values(groot_config, mode)
+    except n1_7_config.ConfigurationError as error:
+        raise Exception(f"Gr00t {error}") from None
 
 
 # The GPUs one job reserves: the Batch job definition's GPU resource requirement
@@ -110,7 +171,7 @@ def validate_base_model_path(base_model_path):
 
     raise Exception(
         f"Gr00t baseModelPath '{value}' is not an allowed base model. Supply a HuggingFace "
-        f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.5-3B'), or "
+        f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.7-3B'), or "
         "an absolute path to a model already available to the container.")
 
 
@@ -366,6 +427,7 @@ def lambda_handler(event, context):
                     "GROOT_EMBODIMENT_TAG": "embodimentTag",
                     "GROOT_VIDEO_BACKEND": "videoBackend",
                 }
+                metadata_mappings.update(N1_7_METADATA_MAPPINGS)
                 for metadata_key, config_key in metadata_mappings.items():
                     val = asset_metadata.get(metadata_key, "")
                     if val:
@@ -412,6 +474,7 @@ def lambda_handler(event, context):
                     # can host a training template and an evaluation template.
                     "mode": "mode",
                 }
+                param_mappings.update({field: field for field in N1_7_PARAM_FIELDS})
                 for param_key, config_key in param_mappings.items():
                     if param_key in params_obj:
                         groot_config[config_key] = params_obj[param_key]
@@ -433,6 +496,9 @@ def lambda_handler(event, context):
             if validate_num_gpus(groot_config["numGpus"]) is None:
                 groot_config.pop("numGpus")
 
+        # What the N1.7 image cannot run is refused here, before its GPU job is queued.
+        validate_n1_7_config(groot_config)
+
         # The MERGED baseModelPath is what the container loads, whichever source supplied it, so the
         # allowlist check runs here — inside the guarded region, so a rejection reaches
         # send_task_failure below rather than leaving the workflow task waiting on its token. A blank
@@ -445,11 +511,9 @@ def lambda_handler(event, context):
             else:
                 groot_config.pop("baseModelPath")
 
-        # Every MERGED value the training or evaluation script reads is held to its accepted form
-        # (configChecks) before the job is queued, inside the guarded region so a refusal reaches
-        # send_task_failure below. The values are forwarded as they are: the container parses them, and
-        # checks them again once the asset's own gr00t_config.json is merged over them.
-        configChecks.check_run_config(groot_config, mode)
+        # Every merged value the fine-tune or evaluation script reads is held to its accepted form before the job
+        # is queued, inside the guarded region so a refusal reaches send_task_failure below.
+        check_n1_7_values(groot_config, mode)
 
         executing_userName = data.get('executingUserName', '')
         executing_requestContext = data.get('executingRequestContext', '')
