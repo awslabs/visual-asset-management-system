@@ -546,8 +546,9 @@ def test_a1_more_than_a_thousand_other_objects_stay_bounded_and_give_no_no_live_
     del world.s3.objects[f"{A}/x.csv"]
     body = _body(_run(_a1()))
     assert body["noTableReason"] is None
-    listings = [name for name, _ in world.s3.calls if name == "list_objects_v2"]
-    assert listings and len(listings) <= svc.ROOT_LISTING_CALL_CAP
+    # The folder was listed (at least once), and no more often than the cap allows.
+    listings = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
+    assert 1 <= len(listings) <= svc.ROOT_LISTING_CALL_CAP
 
 
 def test_a1_says_data_files_in_folders_were_skipped(world):
@@ -1526,3 +1527,103 @@ def test_a1_lists_the_tables_again_once_a_commit_followed(world):
     world.record(tablesNotRegisteredAt="2026-12-01T10:00:00Z", lastCatalogCompletedAt="2026-12-01T11:00:00Z")
     world.table_row("file_index")
     assert _body(_run(_a1()))["tables"] == [{"table": "file_index", "source": "extract"}]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Logical tables on the database schema route (#3181, review Q1)
+# --------------------------------------------------------------------------------------------------------------
+
+IMU = [("relative_key", "string"), ("version_id", "string"), ("log_time_ns", "bigint"), ("ax", "double")]
+
+
+def _holder(world, asset_id, name="imu", columns=IMU, source="extract", columns_hash="h1"):
+    glue_name = f"a_{asset_id}_{name}"
+    world.catalog.put_item(Item={**st.catalog_state_key(D, asset_id, f"TABLE#{name}"), "glueTableName": glue_name,
+                                 "source": source, "columnsHash": columns_hash})
+    world.glue.tables[glue_name] = glue_table(glue_name, columns)
+
+
+def _logical(body):
+    return {t["table"]: t for t in body["tables"] if t["table"] != "file_index"}
+
+
+def test_a5_lists_logical_tables_with_readable_holder_counts(a5):
+    for asset_id in ("a1", "a2", "a3"):
+        _cataloged(a5, asset_id)
+    _holder(a5, "a1")
+    _holder(a5, "a2")
+    _holder(a5, "a3", name="gps", columns=[("lat", "double")])
+    body = _body(_run(_a5()))
+    assert body["tables"][0]["table"] == "file_index" and "assetCount" not in body["tables"][0]
+    logical = _logical(body)
+    assert sorted(logical) == ["gps", "imu"]
+    assert logical["imu"]["assetCount"] == 2 and logical["gps"]["assetCount"] == 1
+    assert [c["name"] for c in logical["imu"]["columns"]] == ["relative_key", "version_id", "log_time_ns", "ax"]
+    assert "logicalTablesTruncated" not in body and "assetCountTruncated" not in logical["imu"]
+
+
+def test_a5_never_counts_or_lists_tables_of_assets_the_caller_may_not_read(a5):
+    a5.classes["value"] = "PARTIAL"
+    for asset_id in ("a1", "a2"):
+        _cataloged(a5, asset_id)
+    _holder(a5, "a1")
+    _holder(a5, "a2", name="secret_topic")
+    a5.enforcer.denied = {"a2"}
+    logical = _logical(_body(_run(_a5())))
+    assert list(logical) == ["imu"] and logical["imu"]["assetCount"] == 1
+
+
+def test_a5_merges_columns_by_name_with_the_majority_type_and_widening(a5):
+    for asset_id in ("a1", "a2", "a3", "a4"):
+        _cataloged(a5, asset_id)
+    _holder(a5, "a1", columns=IMU)
+    _holder(a5, "a2", columns=IMU)
+    _holder(a5, "a3", columns=IMU[:3] + [("ax", "float"), ("az", "double")], columns_hash="h2")
+    _holder(a5, "a4", columns=IMU[:3] + [("ax", "string")], columns_hash="h3")
+    imu = _logical(_body(_run(_a5())))["imu"]
+    types = {c["name"]: c["type"] for c in imu["columns"]}
+    assert imu["assetCount"] == 4
+    assert types["ax"] == "double" and types["az"] == "double"
+    assert all(c["nullable"] is True and c["description"] == "" for c in imu["columns"])
+
+
+def test_a5_counts_in_place_holders_but_lists_only_tables_a_union_reads(a5):
+    for asset_id in ("a1", "a2"):
+        _cataloged(a5, asset_id)
+    _holder(a5, "a1")
+    _holder(a5, "a2", source="inPlace")
+    _holder(a5, "a2", name="frames", source="inPlace", columns=[("x", "bigint")])
+    logical = _logical(_body(_run(_a5())))
+    assert list(logical) == ["imu"] and logical["imu"]["assetCount"] == 2
+
+
+def test_a5_hides_the_columns_every_union_row_carries(a5):
+    _cataloged(a5, "a1")
+    _holder(a5, "a1", columns=IMU + [("asset_id", "string"), ("database_id", "string")])
+    names = [c["name"] for c in _logical(_body(_run(_a5())))["imu"]["columns"]]
+    assert "asset_id" not in names and "database_id" not in names
+
+
+def test_a5_marks_counts_as_lower_bounds_when_the_readable_list_was_cut(a5, monkeypatch):
+    monkeypatch.setenv("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY", "2")
+    for asset_id in ("a1", "a2", "a3"):
+        _cataloged(a5, asset_id)
+        _holder(a5, asset_id)
+    body = _body(_run(_a5()))
+    assert body["logicalTablesTruncated"] is True
+    imu = _logical(body)["imu"]
+    assert imu["assetCount"] == 2 and imu["assetCountTruncated"] is True
+
+
+def test_a5_a_lost_glue_table_is_not_listed(a5):
+    _cataloged(a5, "a1")
+    _holder(a5, "a1")
+    a5.glue.tables.pop("a_a1_imu")
+    assert _logical(_body(_run(_a5()))) == {}
+
+
+def test_a5_a_table_row_read_failure_is_503_not_an_undercount(a5):
+    _cataloged(a5, "a1")
+    _holder(a5, "a1")
+    with patch.object(svc, "_table_rows", side_effect=_client_error("ProvisionedThroughputExceededException")):
+        assert _run(_a5())["statusCode"] == 503

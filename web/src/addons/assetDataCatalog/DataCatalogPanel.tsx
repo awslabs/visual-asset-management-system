@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -19,18 +19,25 @@ import {
     type DataCatalogSchemaTable,
     type DataCatalogStatus,
 } from "./api/assetDataCatalogAPIService";
+import { holdingTotal } from "./assetCoverage";
 import { DATA_CATALOG_API_ROUTES } from "./constants";
 import { parseQueryJson, withFileIndex } from "./dslTypes";
 import type { DataCatalogQueryRequest } from "./dslTypes";
+import { lazyWithRetry } from "../../utils/chunkLoadRecovery";
 import QueryBuilder from "./QueryBuilder";
 import QueryResultsTable from "./QueryResultsTable";
 import RefreshFailedLine from "./RefreshFailedLine";
 import SchemaExplorer from "./SchemaExplorer";
+import { canPlotTimeSeries } from "./timeSeriesColumns";
+import { stateFromHash } from "./timeSeriesState";
 import {
     CANCEL_DENIED_MESSAGE,
     readQueryHistory,
     useDataCatalogQuery,
 } from "./useDataCatalogQuery";
+
+// The time-series view and its chart library load only when it is opened.
+const TimeSeriesView = lazyWithRetry(() => import("./TimeSeriesView"), { storage: null });
 
 export type DataCatalogScope =
     | {
@@ -106,6 +113,10 @@ export default function DataCatalogPanel({
     const [restore, setRestore] = useState<
         { key: number; request: DataCatalogQueryRequest } | undefined
     >();
+    const [timeSeriesOpen, setTimeSeriesOpen] = useState(false);
+    // A link to a time-series view carries its state in the page address; it is read once.
+    const linkState = useMemo(() => stateFromHash(window.location.hash), []);
+    const linkApplied = useRef(false);
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { state, start, cancel, retry, refresh } = useDataCatalogQuery(queryScope);
     const { loading, failed, can, userId } = useAllowedRoutes({
@@ -153,6 +164,19 @@ export default function DataCatalogPanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [scope.kind, scope.kind === "database" ? tables : schemaVersion, loadSchema]);
 
+    // The link names a table: open that table's time-series view, filled in, once the tables are in.
+    useEffect(() => {
+        if (!linkState || linkApplied.current || !schemaTables) return;
+        const named = schemaTables.find((t) => t.table === linkState.table);
+        if (!named) return;
+        linkApplied.current = true;
+        if (!canPlotTimeSeries(named)) return;
+        setTable(named.table);
+        setTimeSeriesOpen(true);
+        if (view) onViewChange?.("query");
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [schemaTables]);
+
     if (schemaError) {
         return (
             <Alert
@@ -167,21 +191,19 @@ export default function DataCatalogPanel({
     if (!schemaTables) return <StatusIndicator type="loading">Loading the tables</StatusIndicator>;
 
     if (view === "query") queryOpened.current = true;
+    const timeSeriesTable = schemaTables.find((t) => t.table === table && canPlotTimeSeries(t));
 
     const tablesNode = (
         <SchemaExplorer
             tables={schemaTables}
             selectedTable={table}
-            // Only an asset has several tables; the database has the one file_index, so a
-            // "Query this table" button there would do nothing.
-            onSelectTable={
-                scope.kind === "asset"
-                    ? (name) => {
-                          setTable(name);
-                          if (view) onViewChange?.("query");
-                      }
-                    : undefined
-            }
+            // An asset has several tables. A database has file_index, which the form already
+            // shows, and the logical tables its assets share; a button on file_index would do nothing.
+            onSelectTable={(name) => {
+                setTable(name);
+                if (view) onViewChange?.("query");
+            }}
+            canSelect={(name) => scope.kind === "asset" || name !== "file_index"}
         />
     );
 
@@ -221,6 +243,35 @@ export default function DataCatalogPanel({
                 runBlockedReason={runBlockedReason}
                 headerActions={recentNode}
             />
+            {timeSeriesTable && (
+                <SpaceBetween size="s">
+                    <div>
+                        <Button
+                            onClick={() => setTimeSeriesOpen((open) => !open)}
+                            ariaExpanded={timeSeriesOpen}
+                            iconName={timeSeriesOpen ? "angle-up" : "angle-down"}
+                        >
+                            Time series
+                        </Button>
+                    </div>
+                    {timeSeriesOpen && (
+                        <Suspense
+                            fallback={
+                                <StatusIndicator type="loading">Loading the chart</StatusIndicator>
+                            }
+                        >
+                            <TimeSeriesView
+                                scope={scope}
+                                table={timeSeriesTable}
+                                transformRequest={transformRequest}
+                                initial={linkState?.table === table ? linkState : undefined}
+                                assetNames={assetNames}
+                                requestAssetNames={requestAssetNames}
+                            />
+                        </Suspense>
+                    )}
+                </SpaceBetween>
+            )}
             {state.phase !== "idle" && (
                 <SpaceBetween size="s">
                     <Box variant="h3">Results</Box>
@@ -285,6 +336,19 @@ export default function DataCatalogPanel({
                             scope={queryScope}
                             startWarnings={state.warnings}
                             dataScannedInBytes={state.dataScannedInBytes}
+                            assetsIncluded={state.assetsIncluded}
+                            assetsHolding={
+                                scope.kind === "database"
+                                    ? holdingTotal(
+                                          state.assetsIncluded,
+                                          state.assetsExcluded,
+                                          state.assetsReadable,
+                                          schemaTables.find((t) => t.table === state.request?.table)
+                                              ?.assetCount
+                                      )
+                                    : undefined
+                            }
+                            assetsExcluded={state.assetsExcluded}
                             assetNames={assetNames}
                             requestAssetNames={requestAssetNames}
                         />
