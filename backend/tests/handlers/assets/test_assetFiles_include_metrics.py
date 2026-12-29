@@ -43,6 +43,13 @@ class TestAttachFileMetrics:
         assert response.items[0].metrics["dl"]["count"] == 4
         assert response.items[1].metrics["dl"] == {"count": 0}
 
+    def test_a_redirect_marker_at_the_path_reads_zero(self, wired, monkeypatch):
+        marker = {"pk": "A#db1#asset1", "sk": "F#/m.glb", "movedTo": "F#/n.glb", "movedAt": "2026-12-26T00:00:00.000Z"}
+        monkeypatch.setattr(af, "batch_get_rows", MagicMock(return_value={("A#db1#asset1", "F#/m.glb"): marker}))
+        response = SimpleNamespace(items=[_item("/m.glb")])
+        af.attach_file_metrics(response, DB, ASSET, CLAIMS)
+        assert response.items[0].metrics["dl"] == {"count": 0}
+
     def test_one_batched_read_with_the_aggregators_keys_and_no_folders(self, wired):
         response = SimpleNamespace(items=[_item("/a.glb"), _item("/dir/", folder=True)])
         af.attach_file_metrics(response, DB, ASSET, CLAIMS)

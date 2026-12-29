@@ -5,6 +5,7 @@
 Every step is best effort and never raises."""
 
 import json
+import time
 import types
 
 import boto3
@@ -52,7 +53,9 @@ class TestMove:
         assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/sub/b.glb")]) == 1
         moved = _get(table, "/sub/b.glb")
         assert {k: moved[k] for k in ROW} == ROW
-        assert _get(table, "/a.glb") is None
+        marker = _get(table, "/a.glb")
+        assert marker["movedTo"] == "F#/sub/b.glb" and not any(k in marker for k in ROW)
+        assert marker["expiresAt"] > time.time() and marker["movedAt"]
 
     def test_asset_and_database_rows_are_not_touched(self, table):
         table.put_item(Item={"pk": PK, "sk": "#A", "dlCount": 7})
@@ -62,9 +65,10 @@ class TestMove:
         assert table.get_item(Key={"pk": PK, "sk": "#A"})["Item"]["dlCount"] == 7
         assert table.get_item(Key={"pk": f"D#{DB}", "sk": "#D"})["Item"]["dlCount"] == 7
 
-    def test_a_file_without_a_row_creates_none(self, table):
+    def test_a_file_without_a_row_leaves_a_marker_only(self, table):
         assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")]) == 0
-        assert table.scan()["Items"] == []
+        assert [i["sk"] for i in table.scan()["Items"]] == ["F#/a.glb"]
+        assert _get(table, "/a.glb")["movedTo"] == "F#/b.glb" and _get(table, "/b.glb") is None
 
     def test_an_orphan_row_at_the_new_path_is_replaced(self, table):
         _put(table, "/a.glb")
@@ -77,7 +81,8 @@ class TestMove:
         long_old, long_new = "/" + "o" * 1100, "/" + "n" * 1100
         _put(table, long_old)
         assert life.rekey_file_rows(DB, ASSET, [(long_old, long_new)]) == 1
-        assert _get(table, long_new)["dlCount"] == 7 and _get(table, long_old) is None
+        assert _get(table, long_new)["dlCount"] == 7
+        assert _get(table, long_old)["movedTo"] == metrics.file_key(DB, ASSET, long_new)[1]
 
     def test_many_rows_move_in_one_call(self, table):
         for i in range(120):
@@ -85,7 +90,7 @@ class TestMove:
         moves = [(f"/d/f{i}.bin", f"/e/f{i}.bin") for i in range(120)]
         assert life.rekey_file_rows(DB, ASSET, moves) == 120
         assert [_get(table, f"/e/f{i}.bin")["dlCount"] for i in (0, 77, 119)] == [0, 77, 119]
-        assert len(table.scan()["Items"]) == 120
+        assert len(table.scan()["Items"]) == 240  # the rows and their markers
 
     def test_a_failure_is_swallowed_and_the_next_file_is_still_tried(self, table, monkeypatch):
         _put(table, "/a.glb")
@@ -101,7 +106,7 @@ class TestMove:
 
         monkeypatch.setattr(life, "_move_row_once", flaky)
         assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb"), ("/c.glb", "/d.glb")]) == 1
-        assert _get(table, "/a.glb") is not None  # not deleted when its copy failed
+        assert "dlCount" in _get(table, "/a.glb")  # still the full row when its copy failed
         assert _get(table, "/d.glb") is not None
 
     def test_a_table_that_cannot_be_opened_is_swallowed(self, monkeypatch):
@@ -137,7 +142,7 @@ class TestMoveIsATransaction:
         monkeypatch.setattr(life, "_move_row_once", racing)
         assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")]) == 1
         assert _get(table, "/b.glb")["dlCount"] == 8  # the bump made after the first read is kept
-        assert _get(table, "/a.glb") is None
+        assert _get(table, "/a.glb")["movedTo"] == "F#/b.glb" and "dlCount" not in _get(table, "/a.glb")
 
     def test_a_row_that_keeps_changing_is_left_in_place_not_half_moved(self, table, monkeypatch):
         _put(table, "/a.glb")
@@ -394,3 +399,42 @@ class TestDatabaseReset:
         assert table.get_item(Key={"pk": "D#db2", "sk": "#D"})["Item"]["dlCount"] == 1
         assert _get(table, "/a.glb") is not None
         assert life.reset_database_row("db1") is True  # nothing left: still fine
+
+
+@pytest.mark.unit
+class TestRedirectMarkers:
+    def test_moving_back_replaces_the_marker_with_the_row(self, table):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        life.rekey_file_rows(DB, ASSET, [("/b.glb", "/a.glb")])
+        back = _get(table, "/a.glb")
+        assert {k: back[k] for k in ROW} == ROW and "movedTo" not in back
+        assert _get(table, "/b.glb")["movedTo"] == "F#/a.glb"
+
+    def test_a_marker_is_not_moved_again(self, table):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        assert life.rekey_file_rows(DB, ASSET, [("/a.glb", "/c.glb")]) == 0
+        assert _get(table, "/c.glb") is None and _get(table, "/a.glb")["movedTo"] == "F#/b.glb"
+
+    def test_archive_does_not_flag_a_marker(self, table):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        assert life.set_archived(DB, ASSET, ["/a.glb", "/b.glb"], True) == 1
+        assert "archived" not in _get(table, "/a.glb") and _get(table, "/b.glb")["archived"] is True
+
+    def test_a_file_written_again_at_the_old_path_clears_the_marker(self, table):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        assert life.apply_revive(DB, ASSET, "/a.glb", life._now()) is True
+        assert _get(table, "/a.glb") is None and _get(table, "/b.glb")["dlCount"] == 7
+
+    def test_a_revive_older_than_the_move_leaves_the_marker(self, table):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        assert life.apply_revive(DB, ASSET, "/a.glb", "2020-01-01T00:00:00.000Z") is False
+        assert _get(table, "/a.glb")["movedTo"] == "F#/b.glb"
+
+    def test_a_revive_for_a_path_without_a_row_changes_nothing(self, table):
+        assert life.apply_revive(DB, ASSET, "/none.glb", life._now()) is False
+        assert table.scan()["Items"] == []
