@@ -8,15 +8,15 @@ VAMS supports the **Cosmos-Predict2.5** (v2, flow-matching) model family with 2B
 
 ## Overview
 
-| Property                    | Value                                                                                                                                  |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Model Family**            | Cosmos-Predict2.5 (v2, flow-matching)                                                                                                  |
-| **Pipeline ID (v2.5)**      | `cosmos-predict2-text2world-2b`, `cosmos-predict2-text2world-14b`, `cosmos-predict2-video2world-2b`, `cosmos-predict2-video2world-14b` |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos.modelsPredict.*`                         |
-| **Execution type**          | Lambda (asynchronous with callback)                                                                                                    |
-| **Supported input formats** | Text2World: None (uses text prompt only), Video2World: `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`                                |
-| **Output (v2.5)**           | MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)                                                                                    |
-| **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                |
+| Property                    | Value                                                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Model Family**            | Cosmos-Predict2.5 (v2, flow-matching)                                                                                                                              |
+| **Pipeline ID (v2.5)**      | `nvidia-cosmos-predict2-text2world-2b`, `nvidia-cosmos-predict2-text2world-14b`, `nvidia-cosmos-predict2-video2world-2b`, `nvidia-cosmos-predict2-video2world-14b` |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos.modelsPredict.*`                                                     |
+| **Execution type**          | Lambda (asynchronous with callback)                                                                                                                                |
+| **Supported input formats** | Text2World: None (uses text prompt only), Video2World: `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`                                                            |
+| **Output (v2.5)**           | MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)                                                                                                                |
+| **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                                            |
 
 ### Approximate Run Times
 
@@ -108,9 +108,9 @@ graph LR
 
 2. **Video Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and optional input image/video, and generates a 5-second video using NVIDIA's Cosmos Predict diffusion model. The generated video is written to the auxiliary Amazon S3 bucket.
 
-3. **Thumbnail Generation** -- The container extracts frames from the generated video and creates a `.previewFile.gif` thumbnail for web preview.
+3. **Thumbnail Generation (opt-in)** -- When the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`, the container extracts frames from the generated video and creates a `.previewFile.gif` thumbnail for web preview. `GENERATE_PREVIEW_GIF` defaults to `"false"` (see [Template configuration parameters](#template-configuration-parameters)), so a default run writes no thumbnail.
 
-4. **Output Processing** -- The VAMS workflow process-output step moves the generated video and thumbnail to the asset bucket at the correct file path.
+4. **Output Processing** -- The VAMS workflow process-output step moves the generated video, and the thumbnail when one was written, to the asset bucket at the correct file path.
 
 ## Prerequisites
 
@@ -137,7 +137,7 @@ You must accept the NVIDIA Cosmos Predict model license on HuggingFace before us
 -   **Amazon EFS** -- The pipeline creates a shared Amazon EFS file system for model caching across AWS Batch instances.
 
 :::warning[Availability outside the commercial partition]
-The shipped `instanceTypes` values target commercial AWS Regions. Deployment configuration validation checks only that an enabled model variant names a non-empty `instanceTypes` array -- it does not check that those GPU instance families are offered in the deployment Region, or that the HuggingFace model download path is reachable from the partition. For AWS GovCloud and the AWS European Sovereign Cloud, compare the configured instance types against the GPU instances the target Region offers, adjust them where they differ, and evaluate the pipeline in a non-production deployment before enabling it.
+The shipped `instanceTypes` values target commercial AWS Regions. In AWS GovCloud (US) and the AWS European Sovereign Cloud, deployment configuration validation checks each enabled model variant's `instanceTypes` against the GPU instance families the deployment Region offers: it refuses a list that names no offered type, because AWS Batch could never start the variant's jobs there, and warns about listed types the Region does not offer and about offered types outside the families a variant is sized for, which VAMS has not run it on. With the shipped lists, it refuses the 2B variants (G6e and G5) in both AWS GovCloud (US) Regions and in the European Sovereign Cloud, and the 14B variants (G6e and P5) in AWS GovCloud (US-East) and the European Sovereign Cloud; in AWS GovCloud (US-West), the GovCloud template lists `p5.48xlarge` alone for the 14B variants. Elsewhere, validation checks only that an enabled model variant names a non-empty `instanceTypes` array -- it does not check that each type is offered in the deployment Region, or that the HuggingFace model download path is reachable from the partition. For AWS GovCloud and the AWS European Sovereign Cloud, compare the configured instance types against the GPU instances the target Region offers, adjust them where they differ, and evaluate the pipeline in a non-production deployment before enabling it.
 :::
 
 ## Configuration
@@ -204,12 +204,12 @@ Add the following to your `config.json` under `app.pipelines`:
 | `modelsPredict.text2world14B_v2.maxVCpus`                           | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `modelsPredict.video2world2B_v2.enabled`                            | `false`                                          | Enable the Cosmos-Predict2.5-2B-Video2World model for generating ~4-second videos from image/video inputs with optional text guidance.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `modelsPredict.video2world2B_v2.autoRegisterWithVAMS`               | `true`                                           | Automatically register the pipeline and workflow with VAMS at deploy time.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `modelsPredict.video2world2B_v2.autoTriggerOnFileExtensionsUpload`  | `""`                                             | Comma-separated list of file extensions to auto-trigger the pipeline on upload (for example, `".jpg,.png,.mp4"`). Leave empty to disable auto-trigger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `modelsPredict.video2world2B_v2.autoTriggerOnFileExtensionsUpload`  | `""`                                             | Enables the workflow's file-upload trigger when set to a non-empty value. Matching is performed by the workflow input file filters (`.mp4`, `.mov`), not by this value. Leave empty to disable auto-trigger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `modelsPredict.video2world2B_v2.instanceTypes`                      | `["g6e.12xlarge", "g5.12xlarge", "g5.48xlarge"]` | EC2 GPU instance types for AWS Batch compute (BEST_FIT_PROGRESSIVE). Requires 4 GPUs with 24GB+ VRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `modelsPredict.video2world2B_v2.maxVCpus`                           | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `modelsPredict.video2world14B_v2.enabled`                           | `false`                                          | Enable the Cosmos-Predict2.5-14B-Video2World model for generating ~4-second videos from image/video inputs with optional text guidance.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `modelsPredict.video2world14B_v2.autoRegisterWithVAMS`              | `true`                                           | Automatically register the pipeline and workflow with VAMS at deploy time.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `modelsPredict.video2world14B_v2.autoTriggerOnFileExtensionsUpload` | `""`                                             | Comma-separated list of file extensions to auto-trigger the pipeline on upload (for example, `".jpg,.png,.mp4"`). Leave empty to disable auto-trigger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `modelsPredict.video2world14B_v2.autoTriggerOnFileExtensionsUpload` | `""`                                             | Enables the workflow's file-upload trigger when set to a non-empty value. Matching is performed by the workflow input file filters (`.mp4`, `.mov`), not by this value. Leave empty to disable auto-trigger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `modelsPredict.video2world14B_v2.instanceTypes`                     | `["g6e.48xlarge", "p5.48xlarge"]`                | EC2 GPU instance types for AWS Batch compute. Requires 8x L40S 48GB (g6e.48xlarge) or 8x H100 80GB (p5.48xlarge).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `modelsPredict.video2world14B_v2.maxVCpus`                          | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -235,16 +235,16 @@ The VAMS pipeline always uses the **post-trained** variant for best quality. To 
 
 The v2.5 Text2World models generate videos from text prompts only.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-text2world-2b` (2B parameter model)
--   `cosmos-predict2-text2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-text2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-text2world-14b` (14B parameter model)
 
 **Text Prompt:** Set the prompt as the selected template's `PROMPT` tag on the execute screen, or as the `COSMOS_PREDICT_PROMPT` asset metadata key.
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` asset metadata. Text2World takes no input file, so the prompt is the whole input: a run fails when neither source supplies one.
 
-**Output:** MP4 video (1280x720, 16fps, 61 frames / ~4s) + `.previewFile.gif` thumbnail stored in the asset bucket.
+**Output:** MP4 video (1280x720, 16fps, 61 frames / ~4s) stored in the asset bucket, plus a `.previewFile.gif` thumbnail when the configuration body sets `GENERATE_PREVIEW_GIF` to `true`.
 
 **Example prompt:** "A futuristic city skyline at sunset with flying cars"
 
@@ -252,10 +252,10 @@ The v2.5 Text2World models generate videos from text prompts only.
 
 The v2.5 Video2World models generate videos from input images or videos with optional text guidance. The v2.5 architecture uses a unified model that handles both image and video conditioning.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-video2world-2b` (2B parameter model)
--   `cosmos-predict2-video2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-video2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-video2world-14b` (14B parameter model)
 
 **Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
 
@@ -280,7 +280,7 @@ The Cosmos Video2World framework requires a text prompt internally. When no user
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` file metadata > `COSMOS_PREDICT_PROMPT` asset metadata > default prompt ("Continue the scene from the input video").
 
-**Output:** MP4 video file named `{input_filename}_CosmosPredictVideo2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
+**Output:** MP4 video file named `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
 
 **Example prompt:** "Transform this image into a cinematic pan with dynamic lighting"
 
@@ -329,16 +329,16 @@ The 14B model requires 8-GPU instances with context parallelism via torchrun. Th
 
 The v2.5 Text2World models generate videos from text prompts only.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-text2world-2b` (2B parameter model)
--   `cosmos-predict2-text2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-text2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-text2world-14b` (14B parameter model)
 
 **Text Prompt:** Set as the selected template's `PROMPT` tag on the execute screen, or as the `COSMOS_PREDICT_PROMPT` asset metadata key.
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` asset metadata. A run fails when neither source supplies a prompt.
 
-**Output:** MP4 video (1280x720, 16fps, 61 frames / ~4s) + `.previewFile.gif` thumbnail stored in the asset bucket.
+**Output:** MP4 video (1280x720, 16fps, 61 frames / ~4s) stored in the asset bucket, plus a `.previewFile.gif` thumbnail when the configuration body sets `GENERATE_PREVIEW_GIF` to `true`.
 
 **Example prompt:** "A futuristic city skyline at sunset with flying cars"
 
@@ -346,10 +346,10 @@ The v2.5 Text2World models generate videos from text prompts only.
 
 The v2.5 Video2World models generate videos from input images or videos with optional text guidance. The v2.5 architecture uses a unified model that handles both image and video conditioning.
 
-**Model IDs:**
+**Pipeline IDs:**
 
--   `cosmos-predict2-video2world-2b` (2B parameter model)
--   `cosmos-predict2-video2world-14b` (14B parameter model)
+-   `nvidia-cosmos-predict2-video2world-2b` (2B parameter model)
+-   `nvidia-cosmos-predict2-video2world-14b` (14B parameter model)
 
 **Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
 
@@ -370,7 +370,7 @@ The v2.5 model uses **2 frames** for video conditioning, providing a short tempo
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` file metadata > `COSMOS_PREDICT_PROMPT` asset metadata > default prompt.
 
-**Output:** MP4 video file named `{input_filename}_CosmosPredictVideo2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
+**Output:** MP4 video file named `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`, stored in the asset bucket at the same relative path as the input file.
 
 **Example prompt:** "Transform this image into a cinematic pan with dynamic lighting"
 
@@ -422,26 +422,26 @@ Add the following configuration options to `infra/config/config.json` under `app
 }
 ```
 
-| Option                                                       | Default                                          | Description                                                                                                                               |
-| ------------------------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `models.text2world2B_v2.enabled`                             | `false`                                          | Enables Cosmos-Predict2.5-2B-Text2World for generating ~4-second videos from text prompts only.                                           |
-| `models.text2world2B_v2.autoRegisterWithVAMS`                | `true`                                           | Automatically registers the pipeline during deployment.                                                                                   |
-| `models.text2world2B_v2.instanceTypes`                       | `["g6e.12xlarge", "g5.12xlarge", "g5.48xlarge"]` | EC2 GPU instance types for AWS Batch compute (BEST_FIT_PROGRESSIVE). Requires 4 GPUs with 24GB+ VRAM.                                     |
-| `models.text2world2B_v2.maxVCpus`                            | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                      |
-| `models.text2world14B_v2.enabled`                            | `false`                                          | Enables Cosmos-Predict2.5-14B-Text2World for generating ~4-second videos from text prompts only.                                          |
-| `models.text2world14B_v2.autoRegisterWithVAMS`               | `true`                                           | Automatically registers the pipeline during deployment.                                                                                   |
-| `models.text2world14B_v2.instanceTypes`                      | `["g6e.48xlarge", "p5.48xlarge"]`                | EC2 GPU instance types for AWS Batch compute. Requires 8x L40S 48GB (g6e.48xlarge) or 8x H100 80GB (p5.48xlarge).                         |
-| `models.text2world14B_v2.maxVCpus`                           | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                      |
-| `models.video2world2B_v2.enabled`                            | `false`                                          | Enables Cosmos-Predict2.5-2B-Video2World for generating ~4-second videos from image/video inputs with optional text guidance.             |
-| `models.video2world2B_v2.autoRegisterWithVAMS`               | `true`                                           | Automatically registers the pipeline during deployment.                                                                                   |
-| `models.video2world2B_v2.autoTriggerOnFileExtensionsUpload`  | `""`                                             | Comma-separated list of file extensions to auto-trigger the pipeline on upload (for example, `".jpg,.png,.mp4"`). Leave empty to disable. |
-| `models.video2world2B_v2.instanceTypes`                      | `["g6e.12xlarge", "g5.12xlarge", "g5.48xlarge"]` | EC2 GPU instance types for AWS Batch compute (BEST_FIT_PROGRESSIVE). Requires 4 GPUs with 24GB+ VRAM.                                     |
-| `models.video2world2B_v2.maxVCpus`                           | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                      |
-| `models.video2world14B_v2.enabled`                           | `false`                                          | Enables Cosmos-Predict2.5-14B-Video2World for generating ~4-second videos from image/video inputs with optional text guidance.            |
-| `models.video2world14B_v2.autoRegisterWithVAMS`              | `true`                                           | Automatically registers the pipeline during deployment.                                                                                   |
-| `models.video2world14B_v2.autoTriggerOnFileExtensionsUpload` | `""`                                             | Comma-separated list of file extensions to auto-trigger the pipeline on upload. Leave empty to disable.                                   |
-| `models.video2world14B_v2.instanceTypes`                     | `["g6e.48xlarge", "p5.48xlarge"]`                | EC2 GPU instance types for AWS Batch compute. Requires 8x L40S 48GB (g6e.48xlarge) or 8x H100 80GB (p5.48xlarge).                         |
-| `models.video2world14B_v2.maxVCpus`                          | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                      |
+| Option                                                       | Default                                          | Description                                                                                                                                                                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `models.text2world2B_v2.enabled`                             | `false`                                          | Enables Cosmos-Predict2.5-2B-Text2World for generating ~4-second videos from text prompts only.                                                                                                              |
+| `models.text2world2B_v2.autoRegisterWithVAMS`                | `true`                                           | Automatically registers the pipeline during deployment.                                                                                                                                                      |
+| `models.text2world2B_v2.instanceTypes`                       | `["g6e.12xlarge", "g5.12xlarge", "g5.48xlarge"]` | EC2 GPU instance types for AWS Batch compute (BEST_FIT_PROGRESSIVE). Requires 4 GPUs with 24GB+ VRAM.                                                                                                        |
+| `models.text2world2B_v2.maxVCpus`                            | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                         |
+| `models.text2world14B_v2.enabled`                            | `false`                                          | Enables Cosmos-Predict2.5-14B-Text2World for generating ~4-second videos from text prompts only.                                                                                                             |
+| `models.text2world14B_v2.autoRegisterWithVAMS`               | `true`                                           | Automatically registers the pipeline during deployment.                                                                                                                                                      |
+| `models.text2world14B_v2.instanceTypes`                      | `["g6e.48xlarge", "p5.48xlarge"]`                | EC2 GPU instance types for AWS Batch compute. Requires 8x L40S 48GB (g6e.48xlarge) or 8x H100 80GB (p5.48xlarge).                                                                                            |
+| `models.text2world14B_v2.maxVCpus`                           | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                         |
+| `models.video2world2B_v2.enabled`                            | `false`                                          | Enables Cosmos-Predict2.5-2B-Video2World for generating ~4-second videos from image/video inputs with optional text guidance.                                                                                |
+| `models.video2world2B_v2.autoRegisterWithVAMS`               | `true`                                           | Automatically registers the pipeline during deployment.                                                                                                                                                      |
+| `models.video2world2B_v2.autoTriggerOnFileExtensionsUpload`  | `""`                                             | Enables the workflow's file-upload trigger when set to a non-empty value. Matching is performed by the workflow input file filters (`.mp4`, `.mov`), not by this value. Leave empty to disable auto-trigger. |
+| `models.video2world2B_v2.instanceTypes`                      | `["g6e.12xlarge", "g5.12xlarge", "g5.48xlarge"]` | EC2 GPU instance types for AWS Batch compute (BEST_FIT_PROGRESSIVE). Requires 4 GPUs with 24GB+ VRAM.                                                                                                        |
+| `models.video2world2B_v2.maxVCpus`                           | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                         |
+| `models.video2world14B_v2.enabled`                           | `false`                                          | Enables Cosmos-Predict2.5-14B-Video2World for generating ~4-second videos from image/video inputs with optional text guidance.                                                                               |
+| `models.video2world14B_v2.autoRegisterWithVAMS`              | `true`                                           | Automatically registers the pipeline during deployment.                                                                                                                                                      |
+| `models.video2world14B_v2.autoTriggerOnFileExtensionsUpload` | `""`                                             | Enables the workflow's file-upload trigger when set to a non-empty value. Matching is performed by the workflow input file filters (`.mp4`, `.mov`), not by this value. Leave empty to disable auto-trigger. |
+| `models.video2world14B_v2.instanceTypes`                     | `["g6e.48xlarge", "p5.48xlarge"]`                | EC2 GPU instance types for AWS Batch compute. Requires 8x L40S 48GB (g6e.48xlarge) or 8x H100 80GB (p5.48xlarge).                                                                                            |
+| `models.video2world14B_v2.maxVCpus`                          | `192`                                            | Maximum vCPUs for the AWS Batch compute environment.                                                                                                                                                         |
 
 ### v2.5 Approximate Run Times
 

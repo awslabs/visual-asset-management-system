@@ -33,7 +33,7 @@ import pyvista as pv
 
 from .. import scene_parts
 from ..utils.logging import get_logger
-from .scene_limits import SceneLimit
+from .scene_limits import SceneLimit, SceneLimitRefusal
 
 logger = get_logger()
 
@@ -421,7 +421,8 @@ def load_dae(file_path: str, max_triangles: int = None) -> pv.PolyData:
 
     size = os.path.getsize(file_path)
     if size > MAX_XML_BYTES:
-        raise ValueError(f"COLLADA file is {size / 1024 ** 3:.2f} GiB, over the {MAX_XML_BYTES / 1024 ** 3:.0f} GiB limit")
+        raise SceneLimitRefusal(
+            f"COLLADA file is {size / 1024 ** 3:.2f} GiB, over the {MAX_XML_BYTES / 1024 ** 3:.0f} GiB limit")
     root = parse_xml(file_path)
     materials = _material_colours(root)
     library = _child(root, "library_geometries")

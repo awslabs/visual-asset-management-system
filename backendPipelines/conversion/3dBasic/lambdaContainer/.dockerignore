@@ -11,6 +11,8 @@ tests/
 .pytest_cache/
 uv.lock
 pyproject.toml
+native_cad_deps/uv.lock
+native_cad_deps/pyproject.toml
 .venv/
 venv/
 *.log

@@ -477,7 +477,7 @@ A previously generated shareable link no longer works.
 
 -   `Download of /model.glb failed: Amazon S3 answered HTTP 403 (AccessDenied)`
 
-A failed download is reported by the file, the HTTP status and the Amazon S3 error code. The S3 error response and the download URL are not printed. The S3 request ID, which AWS Support can use to look up the request, is written to the vamscli log file and shown on the console with `--verbose`.
+A failed download is reported by the file, the HTTP status and the Amazon S3 error code. The S3 error response is not printed, and a connection error names the URL without its query string, so no signature is shown. The S3 request ID, which AWS Support can use to look up the request, is written to the vamscli log file and shown on the console with `--verbose`.
 
 **Cause:**
 

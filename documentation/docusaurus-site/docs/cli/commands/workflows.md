@@ -72,7 +72,7 @@ full `specifiedPipelines` list as JSON.
 ```bash
 # Reference two pipelines, one with a default template
 vamscli workflow create -d my-db -n "Convert + Label" \
-    --pipeline global:conversion-3d-basic:convert-to-glb \
+    --pipeline GLOBAL:conversion-3d-basic:convert-to-glb \
     --pipeline my-db:my-labeler
 
 # Supply the pipeline list and system config from files
@@ -101,7 +101,7 @@ positional, use an empty third segment to set a job name without a default templ
 ```bash
 # With a default template
 vamscli workflow create -d my-db -n "Convert then label" \
-    --pipeline global:conversion-3d-basic:convert-to-glb:convert-to-glb \
+    --pipeline GLOBAL:conversion-3d-basic:convert-to-glb:convert-to-glb \
     --pipeline my-db:my-labeler::label-converted-files
 ```
 
@@ -114,7 +114,7 @@ passed through as given:
 
 ```bash
 vamscli workflow create -d my-db -n "Convert then label" --specified-pipelines '[
-  {"pipelineDatabaseId":"global","pipelineId":"conversion-3d-basic",
+  {"pipelineDatabaseId":"GLOBAL","pipelineId":"conversion-3d-basic",
    "defaultTemplateId":"convert-to-glb","jobName":"convert-to-glb"}
 ]'
 ```
@@ -209,7 +209,7 @@ vamscli workflow trigger set -d my-db -w my-workflow \
 
 # Set with per-pipeline default templates
 vamscli workflow trigger set -d my-db -w my-workflow \
-    --default-template-ids '{"global:conversion-3d-basic": "convert-to-glb"}' --enable
+    --default-template-ids '{"GLOBAL:conversion-3d-basic": "convert-to-glb"}' --enable
 
 # Delete
 vamscli workflow trigger delete -d my-db -w my-workflow -t fileUpload
@@ -248,34 +248,34 @@ selects the whole asset; `/folder/` selects a folder.
 
 ```bash
 # One input file
-vamscli workflow execute --workflow-database-id global -w my-workflow \
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \
     --input-file my-db:asset1:/model.glb
 
 # Multiple input files (may span assets) + per-pipeline template selection
-vamscli workflow execute --workflow-database-id global -w my-workflow \
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \
     --input-file my-db:asset1:/a.glb --input-file my-db:asset2:/b.glb \
     --pipeline-parameters '{"conversion-3d-basic": {"templateId": "convert-to-obj"}}'
 
 # From files + output-target override + execution group
-vamscli workflow execute --workflow-database-id global -w my-workflow \
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \
     --input-files-file inputs.json --pipeline-parameters-file params.json \
     --output-asset-id out-asset --output-database-id my-db \
     --execution-group-id batch-2026-01
 ```
 
-| Option                                                       | Description                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--workflow-database-id`                                     | The workflow's database (`GLOBAL` allowed)                                                                                                                                                                                                                         |
-| `-w, --workflow-id`                                          | Workflow to execute                                                                                                                                                                                                                                                |
-| `--input-file`                                               | `databaseId:assetId:relativeFileKey[:versionId]` (repeatable). `versionId` is the file's S3 object version (see `vamscli file info … --include-versions`), not an asset version number; omit it to read the current version at launch                              |
-| `--input-files[-file]`                                       | Full `inputFiles` list as inline JSON or a file                                                                                                                                                                                                                    |
-| `--pipeline-parameters[-file]`                               | Per-pipeline `{templateId, templateTags, customTemplateOverride}` keyed by pipelineId                                                                                                                                                                              |
-| `--output-asset-id` / `--output-database-id`                 | Override the output target (when the workflow allows it)                                                                                                                                                                                                           |
-| `--output-path-prefix`                                       | Base path under the output asset for output files, inserted just above each file's own name; supports dynamic tags (e.g. `{{firstAssetFileFileNameNoExt}}`). Omit to inherit the workflow's default prefix; pass `""` to force the asset root. No `..`/backslashes |
-| `--metadata-source-asset`                                    | `databaseId:assetId` (repeatable) — an asset whose stored metadata the run reads. Two segments, not three: a metadata source is an entity, never a file                                                                                                            |
-| `--metadata-source-assets` / `--metadata-source-assets-file` | Full `metadataSourceAssets` list as inline JSON or from a JSON file                                                                                                                                                                                                |
-| `--metadata-source-database`                                 | One database whose own metadata the run reads. Applies to a run with no input files; a run with input files reads the databases of its input files' assets instead. `GLOBAL` is not a database here                                                                |
-| `--execution-group-id`                                       | Group this execution under an executionGroupId                                                                                                                                                                                                                     |
+| Option                                                       | Description                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--workflow-database-id`                                     | The workflow's database (`GLOBAL` allowed)                                                                                                                                                                                                                                                                         |
+| `-w, --workflow-id`                                          | Workflow to execute                                                                                                                                                                                                                                                                                                |
+| `--input-file`                                               | `databaseId:assetId:relativeFileKey[:versionId]` (repeatable). `versionId` is the file's S3 object version (see `vamscli file info … --include-versions`), not an asset version number; omit it to read the current version at launch                                                                              |
+| `--input-files[-file]`                                       | Full `inputFiles` list as inline JSON or a file                                                                                                                                                                                                                                                                    |
+| `--pipeline-parameters[-file]`                               | Per-pipeline `{templateId, templateTags, customTemplateOverride}` keyed by pipelineId                                                                                                                                                                                                                              |
+| `--output-asset-id` / `--output-database-id`                 | Override the output target (when the workflow allows it)                                                                                                                                                                                                                                                           |
+| `--output-path-prefix`                                       | Base path under the output asset for output files, inserted just above each file's own name; supports dynamic tags (e.g. `{{firstAssetFileFileNameNoExt}}`). Omit to inherit the workflow's default prefix; pass `""` to force the asset root. No `..` path segment (as written or percent-encoded) or backslashes |
+| `--metadata-source-asset`                                    | `databaseId:assetId` (repeatable) — an asset whose stored metadata the run reads. Two segments, not three: a metadata source is an entity, never a file                                                                                                                                                            |
+| `--metadata-source-assets` / `--metadata-source-assets-file` | Full `metadataSourceAssets` list as inline JSON or from a JSON file                                                                                                                                                                                                                                                |
+| `--metadata-source-database`                                 | One database whose own metadata the run reads. Applies to a run with no input files; a run with input files reads the databases of its input files' assets instead. `GLOBAL` is not a database here                                                                                                                |
+| `--execution-group-id`                                       | Group this execution under an executionGroupId                                                                                                                                                                                                                                                                     |
 
 Naming a metadata source is optional and never required: a run launches whether or not any source is
 named, and a pipeline that requires metadata validates that for itself. Both options are omitted from
@@ -290,7 +290,7 @@ generated job name joined to that step's pipeline execution id. Pass an empty pr
 asset root instead:
 
 ```bash
-vamscli workflow execute --workflow-database-id global -w my-workflow     --input-file my-db:asset1:/model.glb --output-path-prefix ""
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow     --input-file my-db:asset1:/model.glb --output-path-prefix ""
 ```
 
 The command prints the new `executionId`. Track it with the [Executions](executions.md) commands.

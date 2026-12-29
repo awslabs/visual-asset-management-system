@@ -14,6 +14,10 @@ The input configuration's hidden ``computeTier`` key (``auto`` | ``lambda`` | ``
 for an administrator or a test, and ``batchMemoryGiB`` (30 | 60 | 120) names the job size of a forced
 Batch run (default 30). Neither is a template field."""
 
+import os
+
+import cadFormats
+
 MB = 1024 ** 2
 GIB = 1024
 
@@ -82,6 +86,32 @@ def forced_batch_size(parameters, max_gib=None):
 
 def _mb(value):
     return f"{value / MB:,.1f} MB"
+
+
+def choose_cad_job_size(name, input_bytes, max_gib=None):
+    """The smallest permitted job size that admits a native CAD input of ``input_bytes``, as
+    ``{vcpu, memoryMiB, key}``: a CAD run has no Lambda attempt to measure it, so the launcher sizes it from
+    the input's size and ``cadFormats.memory_limit_bytes``. Raises ``JobSizeRefused`` with the run's error
+    (the file, its size, the limit, the format and the largest job size) when none does, or for a Revit file
+    of 2 GiB or more, which no size admits."""
+    extension = cadFormats.cad_extension(name)
+    permitted = permitted_sizes(max_gib)
+    base = os.path.basename(str(name or "")) or "The input"
+    if cadFormats.family(extension) == cadFormats.FAMILY_REVIT and input_bytes >= cadFormats.REVIT_MAX_BYTES:
+        raise JobSizeRefused(cadFormats.refusal_text(base, extension, input_bytes, 0, 0, 0))
+    if cadFormats.family(extension) == cadFormats.FAMILY_AUTOCAD and input_bytes > cadFormats.AUTOCAD_MAX_BYTES:
+        raise JobSizeRefused(cadFormats.refusal_text(base, extension, input_bytes, 0, 0, 0))
+    for size in permitted:
+        if cadFormats.memory_limit_bytes(extension, size[1] * MB) >= input_bytes:
+            return size_record(size)
+    largest = permitted[-1]
+    text = cadFormats.refusal_text(base, extension, input_bytes,
+                                   cadFormats.memory_limit_bytes(extension, largest[1] * MB),
+                                   largest[0], largest[1] // GIB)
+    if largest != JOB_SIZES[-1]:
+        text += (f" The deployment caps jobs at {largest[1] // GIB} GiB ({CONFIG_KEY}); the largest job "
+                 f"available is {JOB_SIZES[-1][0]} vCPU and {JOB_SIZES[-1][1] // GIB} GiB.")
+    raise JobSizeRefused(text)
 
 
 def _limits(escalation):

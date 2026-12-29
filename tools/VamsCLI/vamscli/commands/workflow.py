@@ -357,9 +357,9 @@ def create_workflow(ctx: click.Context, database_id: str, workflow_name: str,
 
     Examples:
         vamscli workflow create -d my-db -n "Convert + Label" \\
-            --pipeline global:conversion-3d-basic:convert-to-glb --pipeline my-db:my-labeler
+            --pipeline GLOBAL:conversion-3d-basic:convert-to-glb --pipeline my-db:my-labeler
         vamscli workflow create -d my-db -n "Convert for web" \\
-            --pipeline global:conversion-3d-basic:convert-to-glb:convert-for-web
+            --pipeline GLOBAL:conversion-3d-basic:convert-to-glb:convert-for-web
         vamscli workflow create -d my-db -n "Label only" \\
             --pipeline my-db:my-labeler
         vamscli workflow create -d my-db -n "WF" --specified-pipelines-file pipes.json
@@ -784,7 +784,8 @@ def delete_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigg
                    'placeholders (e.g. {{firstAssetFileFileNameNoExt}}) resolved at launch. A trailing '
                    '"/" makes it a folder; without one it joins onto the file name. OMIT to inherit the '
                    "workflow's default prefix (systemConfig.defaultOutputFileBaseExecutionPathExtension); "
-                   'pass an empty string to force the asset root. Must not contain ".." or backslashes')
+                   'pass an empty string to force the asset root. Must not contain a ".." path segment, as '
+                   'written or percent-encoded, or backslashes')
 @click.option('--pipeline-parameters', help='pipelineExecutionParameters as inline JSON ({"pipelineId": '
                                             '{"templateId": ..., "templateTags": [...], '
                                             '"customTemplateOverride": "..."}})')
@@ -827,11 +828,11 @@ def execute(ctx: click.Context, workflow_database_id: str, workflow_id: str, inp
     the asset root regardless of that default.
 
     Examples:
-        vamscli workflow execute --workflow-database-id global -w my-workflow \\
+        vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \\
             --input-file my-db:asset1:/model.glb
-        vamscli workflow execute --workflow-database-id global -w my-workflow \\
+        vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \\
             --metadata-source-database my-db --metadata-source-asset my-db:asset1
-        vamscli workflow execute --workflow-database-id global -w my-workflow \\
+        vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \\
             --input-files-file inputs.json --pipeline-parameters-file params.json
     """
     api_client = _api(ctx)

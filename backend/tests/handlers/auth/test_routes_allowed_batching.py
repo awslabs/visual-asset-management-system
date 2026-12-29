@@ -51,6 +51,7 @@ os.environ.setdefault("AUDIT_LOG_AUTHORIZATION", "test-auditAuthorization")
 from common.apiRoutes import get_public_api_routes  # noqa: E402
 import backend.backend.handlers.authz as authz_module  # noqa: E402
 from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
+from common import denialAuditBatch as batch_module  # noqa: E402
 from backend.backend.customLogging import auditLogging as real_audit  # noqa: E402
 from backend.backend.customLogging.logger import mask_sensitive_data  # noqa: E402
 
@@ -192,7 +193,7 @@ def _make_event(method="GET", path="/auth/routes/api/allowed", body=None):
 def probe_env():
     """Wire the REAL CasbinEnforcer and the REAL audit writer into the routes handler.
 
-    ``routes_module.auditLogging`` is patched in place rather than by module name, so the
+    ``batch_module.auditLogging`` is patched in place rather than by module name, so the
     batch writer is installed on exactly the module object the handler calls through --
     whether that is the suite's no-op audit stand-in or the real module. Everything is
     restored afterwards so no other test module gains a live CloudWatch writer.
@@ -217,10 +218,10 @@ def probe_env():
 
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.object(
-            routes_module.auditLogging, "_write_batch_to_cloudwatch",
+            batch_module.auditLogging, "_write_batch_to_cloudwatch",
             real_audit._write_batch_to_cloudwatch, create=True))
         stack.enter_context(patch.object(
-            routes_module.auditLogging, "format_authorization_denial_record",
+            batch_module.auditLogging, "format_authorization_denial_record",
             real_audit.format_authorization_denial_record, create=True))
         stack.enter_context(patch.object(real_audit, "cloudwatch_logs", recorder))
         stack.enter_context(patch.object(real_audit, "mask_sensitive_data", mask_sensitive_data))
@@ -426,7 +427,7 @@ class TestDenialBatchLimits:
         must therefore arrive as more than one call with no record lost."""
         deny_all = types.SimpleNamespace(
             service_object=types.SimpleNamespace(enforce=lambda obj, act: False))
-        batch = routes_module._DenialAuditBatch(
+        batch = routes_module.DenialAuditBatch(
             dict(_CLAIMS), deny_all, routes_module.PROBE_ENDPOINT_WEB_ROUTES)
 
         # 507 characters plus a 5-digit index is 512, the longest route__path the web-route
@@ -451,17 +452,17 @@ class TestDenialBatchLimits:
 
     def test_the_batch_budget_matches_the_putlogevents_contract(self):
         """The chunking constants are the real API limits, not a guess."""
-        assert routes_module.AUDIT_BATCH_MAX_BYTES == MAX_BATCH_BYTES
-        assert routes_module.AUDIT_BATCH_MAX_EVENTS == MAX_BATCH_EVENTS
-        assert routes_module.AUDIT_EVENT_OVERHEAD_BYTES == EVENT_OVERHEAD_BYTES
+        assert batch_module.AUDIT_BATCH_MAX_BYTES == MAX_BATCH_BYTES
+        assert batch_module.AUDIT_BATCH_MAX_EVENTS == MAX_BATCH_EVENTS
+        assert batch_module.AUDIT_EVENT_OVERHEAD_BYTES == EVENT_OVERHEAD_BYTES
 
 
 @pytest.mark.unit
 class TestDenialBatchEnforcerCoupling:
-    """COUPLING GUARD. ``_DenialAuditBatch.enforce`` runs its check as
+    """COUPLING GUARD. ``DenialAuditBatch.enforce`` runs its check as
     ``CasbinEnforcer.service_object.enforce``, which is what keeps the enforcer's own per-denial
     audit write from firing so the records can be kept and written together.
-    ``handlers/auth/routes.py`` is the only place outside ``handlers/authz`` that reaches for
+    ``common/denialAuditBatch.py`` is the only place outside ``handlers/authz`` that reaches for
     that attribute, so a rename or a change to the enforcer's composition would break the
     batching with no import error and no failure anywhere near the cause."""
 
@@ -470,12 +471,12 @@ class TestDenialBatchEnforcerCoupling:
 
         service_object = getattr(enforcer, "service_object", None)
         assert service_object is not None, (
-            "CasbinEnforcer no longer exposes service_object; _DenialAuditBatch.enforce in "
-            "handlers/auth/routes.py calls it directly")
+            "CasbinEnforcer no longer exposes service_object; DenialAuditBatch.enforce in "
+            "common/denialAuditBatch.py calls it directly")
         service_enforce = getattr(service_object, "enforce", None)
         assert callable(service_enforce), (
             "CasbinEnforcer.service_object no longer offers a callable enforce(obj, act); "
-            "_DenialAuditBatch.enforce in handlers/auth/routes.py calls it directly")
+            "DenialAuditBatch.enforce in common/denialAuditBatch.py calls it directly")
 
         # The attribute is the working enforcer rather than a placeholder: the read-only policy
         # denies this asset check and the verdict comes back through it...
@@ -485,7 +486,7 @@ class TestDenialBatchEnforcerCoupling:
         assert probe_env["recorder"].call_count == 0
 
         # The batch drives that same attribute, and holds the denial until it is flushed.
-        batch = routes_module._DenialAuditBatch(
+        batch = routes_module.DenialAuditBatch(
             dict(_CLAIMS), enforcer, routes_module.PROBE_ENDPOINT_ALLOWED_API_ROUTES)
         assert batch.enforce(asset, "PUT") is False
         assert probe_env["recorder"].call_count == 0
@@ -770,17 +771,17 @@ class TestProbeDenialsThatCannotBeWritten:
 
     def test_denials_whose_log_group_does_not_resolve_are_reported(self):
         reported = []
-        batch = routes_module._DenialAuditBatch(dict(_CLAIMS), MagicMock(), "GET /auth/routes/api/allowed")
+        batch = routes_module.DenialAuditBatch(dict(_CLAIMS), MagicMock(), "GET /auth/routes/api/allowed")
         batch._denials = [({"route__path": "/a"}, "GET"), ({"route__path": "/b"}, "GET")]
-        with patch.object(routes_module, "get_log_group_name", side_effect=KeyError("not published")), \
-                patch.object(routes_module.auditLogging, "format_authorization_denial_record",
+        with patch.object(batch_module, "get_log_group_name", side_effect=KeyError("not published")), \
+                patch.object(batch_module.auditLogging, "format_authorization_denial_record",
                              real_audit.format_authorization_denial_record, create=True), \
-                patch.object(routes_module.auditLogging, "report_undelivered_audit_records", create=True,
+                patch.object(batch_module.auditLogging, "report_undelivered_audit_records", create=True,
                              side_effect=lambda key, reason, records: reported.append((key, reason, records))):
             batch.flush()
         assert len(reported) == 1
         key, reason, records = reported[0]
-        assert key is routes_module.ResourceKeys.AUDIT_LOG_AUTHORIZATION
+        assert key is batch_module.ResourceKeys.AUDIT_LOG_AUTHORIZATION
         assert reason == "logGroupUnresolved"
         assert len(records) == 2
         assert all(record.startswith("[AUTHORIZATION][authorized: False] [probe: GET /auth/routes/api/allowed]")
@@ -788,9 +789,9 @@ class TestProbeDenialsThatCannotBeWritten:
 
     def test_a_written_batch_is_not_reported_again(self, probe_env):
         reported = []
-        batch = routes_module._DenialAuditBatch(dict(_CLAIMS), MagicMock(), "GET /auth/routes/api/allowed")
+        batch = routes_module.DenialAuditBatch(dict(_CLAIMS), MagicMock(), "GET /auth/routes/api/allowed")
         batch._denials = [({"route__path": "/a"}, "GET")]
-        with patch.object(routes_module.auditLogging, "report_undelivered_audit_records", create=True,
+        with patch.object(batch_module.auditLogging, "report_undelivered_audit_records", create=True,
                           side_effect=lambda key, reason, records: reported.append(records)):
             batch.flush()
         assert len(probe_env["recorder"].accepted_events) == 1

@@ -18,6 +18,11 @@
             "tagSyncedObjects": true,
             "autoCreateAssets": true,
             "autoCreateDatabases": false,
+            "runtimeRegistration": {
+                "enabled": false,
+                "regions": [],
+                "maxBuckets": 25
+            },
             "externalAssetBuckets": null
         },
         "adminUserId": "administrator",
@@ -131,14 +136,7 @@
                     "enableAutoCadRevitInput": false,
                     "cpuOnlyWithLicense": false,
                     "useCodeBuild": false,
-                    "instanceTypes": [
-                        "g5.4xlarge",
-                        "g5.8xlarge",
-                        "g5.16xlarge",
-                        "g6.4xlarge",
-                        "g6.8xlarge",
-                        "g6.16xlarge"
-                    ]
+                    "instanceTypes": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]
                 }
             },
             "usePreview3dThumbnail": {
@@ -302,13 +300,7 @@
                     "g6.8xlarge",
                     "g6.16xlarge",
                     "gr6.4xlarge",
-                    "gr6.8xlarge",
-                    "g6e.2xlarge",
-                    "g6e.4xlarge",
-                    "g6e.8xlarge",
-                    "g5.4xlarge",
-                    "g5.8xlarge",
-                    "g5.16xlarge"
+                    "gr6.8xlarge"
                 ]
             },
             "useNvidiaCosmos": {
@@ -335,14 +327,14 @@
                     "text2world14B_v2": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
-                        "instanceTypes": ["g6e.48xlarge", "p5.48xlarge"],
+                        "instanceTypes": ["p5.48xlarge"],
                         "maxVCpus": 192
                     },
                     "video2world14B_v2": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
                         "autoTriggerOnFileExtensionsUpload": "",
-                        "instanceTypes": ["g6e.48xlarge", "p5.48xlarge"],
+                        "instanceTypes": ["p5.48xlarge"],
                         "maxVCpus": 192
                     }
                 },
@@ -351,7 +343,7 @@
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
                         "autoTriggerOnFileExtensionsUpload": "",
-                        "instanceTypes": ["g6e.48xlarge", "p5.48xlarge"],
+                        "instanceTypes": ["p5.48xlarge"],
                         "maxVCpus": 192
                     }
                 },
@@ -391,20 +383,20 @@
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
                         "autoTriggerOnFileExtensionsUpload": "",
-                        "instanceTypes": ["p5.48xlarge", "p5e.48xlarge", "p4de.24xlarge"],
+                        "instanceTypes": ["p5.48xlarge"],
                         "maxVCpus": 192
                     },
                     "superText2Image64B": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
-                        "instanceTypes": ["p5.48xlarge", "p5e.48xlarge"],
+                        "instanceTypes": ["p5.48xlarge"],
                         "maxVCpus": 192
                     },
                     "superImage2Video64B": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
                         "autoTriggerOnFileExtensionsUpload": "",
-                        "instanceTypes": ["p5.48xlarge", "p5e.48xlarge", "p4de.24xlarge"],
+                        "instanceTypes": ["p5.48xlarge"],
                         "maxVCpus": 192
                     }
                 }
@@ -417,13 +409,24 @@
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
                 "modelsFinetune": {
-                    "gr00tN1_5_3B": {
+                    "gr00tN1_7_3B": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
                         "instanceTypes": ["g6e.4xlarge", "g6e.12xlarge"],
                         "maxVCpus": 192
                     }
                 }
+            },
+            "useNvidiaFoundationFlow": {
+                "enabled": false,
+                "acceptNvidiaNonCommercialLicense": false,
+                "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
+                "useCodeBuild": false,
+                "autoRegisterWithVAMS": true,
+                "autoTriggerOnFileExtensionsUpload": "",
+                "instanceTypes": ["g6.2xlarge", "g6.4xlarge"],
+                "maxVCpus": 32
             },
             "useImageTo3d": {
                 "enabled": false,
@@ -432,17 +435,7 @@
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoTriggerOnFileExtensionsUpload": "",
-                "instanceTypes": [
-                    "g6e.xlarge",
-                    "g6e.2xlarge",
-                    "g6e.4xlarge",
-                    "g6.2xlarge",
-                    "g6.4xlarge",
-                    "g6.8xlarge",
-                    "g5.2xlarge",
-                    "g5.4xlarge",
-                    "g5.8xlarge"
-                ],
+                "instanceTypes": ["g6.2xlarge", "g6.4xlarge", "g6.8xlarge"],
                 "maxVCpus": 48,
                 "modelCacheGeneration": 0,
                 "models": {

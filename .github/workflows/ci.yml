@@ -634,12 +634,21 @@ jobs:
               working-directory: web
               run: node ./customInstalls/cesium/cesiumInstall.js
 
+            # The Three.js viewer's dependencies, pinned by its lockfile (npm ci does not apply the
+            # min-release-age rule of customInstalls/threejs/.npmrc), which the USD patch test
+            # applies the patch to. No install scripts run.
+            - name: Install the Three.js bundle dependencies
+              working-directory: web/customInstalls/threejs
+              run: npm ci --ignore-scripts
+
             - name: Web test
               working-directory: web
               env:
                   CI: "true"
                   # A missing Cesium bundle fails the real-Cesium suite instead of skipping it.
                   REQUIRE_CESIUM_BUNDLE: "1"
+                  # Missing three.js dependencies fail the USD patch test instead of skipping them.
+                  REQUIRE_THREEJS_BUNDLE: "1"
               run: npx jest --ci --coverage
 
     # The backend suite, on every push and pull request the workflow runs for.
