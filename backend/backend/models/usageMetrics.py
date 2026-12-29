@@ -15,6 +15,8 @@ from typing import List, Optional
 from aws_lambda_powertools.utilities.parser import BaseModel
 from pydantic import Field, root_validator, validator
 
+from common.validators import filename_pattern
+
 MESSAGE_VERSION = 1
 
 # Most events one message may carry, and the most file paths one event may carry. The producer
@@ -25,10 +27,8 @@ MAX_FILE_PATH_LENGTH = 1024
 
 ID_PATTERN = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
 # An asset id is not a database id: it may hold spaces, dots, commas and apostrophes and run to 255
-# characters (the same pattern every asset read path accepts, `filename_pattern` in common/validators.py,
-# repeated here because this module imports nothing from `common`). The usage metrics queue refused such
-# an asset's events with the database-id pattern, and they ended in the dead-letter queue.
-ASSET_ID_PATTERN = re.compile(r"^(?!.*[<>:\"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$")
+# characters. It uses the shared pattern every asset read path accepts (`filename_pattern`), not a copy.
+ASSET_ID_PATTERN = re.compile(filename_pattern)
 METRIC_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{0,15}$")
 # Every stored event time has this shape: UTC, millisecond precision, a literal Z. Equal-length
 # strings of one shape sort in time order, which the conditional last-actor write relies on.
