@@ -2124,10 +2124,10 @@ function joinAnd(items: readonly string[]): string {
  * partition such a list is used as given, with a warning, because AWS may offer the types there by now. A list
  * that also names types the Region does not offer is a warning; in the commercial partition its compute
  * environment leaves those types out (one warning per type), and in the restricted partitions the list is used
- * as given. A model tier's list that names only families other than those the tier is sized for is a
- * warning. The Gaussian splat
- * toolbox, which has no list key, is refused where the Region offers none of its types, and each type its
- * compute environment leaves out is a warning. Keyed on the resolved Region, not on app.govCloud.enabled, and
+ * as given. In the restricted partitions only, a model tier's list that names only families other than
+ * those the tier is sized for is also a warning. The Gaussian splat toolbox, which has no list key, is
+ * refused where the Region offers none of its types, and each type its compute environment leaves out is a
+ * warning. Keyed on the resolved Region, not on app.govCloud.enabled, and
  * run before the pipelines' token and instance-list checks, so an operator is told first that a tier cannot
  * run there. Returns the types it left out of each list, keyed by the block under app.pipelines, so a later
  * check of a rewritten list can say so.
