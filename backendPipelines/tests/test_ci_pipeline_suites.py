@@ -237,15 +237,19 @@ def test_own_requirements_setting_skips_the_nearest_requirements_file(monkeypatc
 
 
 def test_the_gr00t_suite_installs_only_the_common_requirements():
-    """The GR00T image's requirements.lock is Python 3.10 GPU wheels, which a CPU runner does not install."""
-    suite = {s.rel: s for s in runner.suites()}["backendPipelines/genAi/nvidia/gr00t/container/tests"]
+    """The GR00T N1.7 image's requirements.lock is GPU wheels, which a CPU runner does not install."""
+    suite = {s.rel: s for s in runner.suites()}["backendPipelines/genAi/nvidia/gr00t/containerN1.7/tests"]
     assert suite.requirement_files == (runner.COMMON_REQUIREMENTS,)
-    assert (runner.REPO_ROOT / "backendPipelines/genAi/nvidia/gr00t/container/uv.lock").is_file()
+    assert (runner.REPO_ROOT / "backendPipelines/genAi/nvidia/gr00t/containerN1.7/uv.lock").is_file()
 
 
 def test_only_the_gr00t_container_opts_out_of_its_own_requirements(settings):
-    """A suite that skips its container's lock runs on the common requirements alone, so each opt-out is listed."""
+    """A suite that skips its container's lock runs on the common requirements alone, so each opt-out is listed:
+    the FoundationFlow and GR00T N1.7 images, whose locks are GPU wheels."""
     opted_out = sorted(path for path, entry in settings.items() if "ownRequirements" in entry)
-    assert opted_out == ["backendPipelines/genAi/nvidia/gr00t/container/tests"], (
+    assert opted_out == [
+        "backendPipelines/genAi/nvidia/foundationflow/container/tests",
+        "backendPipelines/genAi/nvidia/gr00t/containerN1.7/tests",
+    ], (
         "a new ownRequirements opt-out needs its reason in suite-settings.json and an edit to this list"
     )

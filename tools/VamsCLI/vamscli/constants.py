@@ -70,8 +70,143 @@ API_DATABASE_BY_ID = "/database/{databaseId}"
 API_BUCKETS = "/buckets"
 # GET /buckets query parameter that also lists registrations that left the configuration
 BUCKET_QUERY_SHOW_DISCONNECTED = "showDisconnected"
+# GET /buckets query parameter that lists every readable registration whatever its status (a superset of
+# showDisconnected: also the run-time registrations that are pending or disabled)
+BUCKET_QUERY_SHOW_INACTIVE = "showInactive"
 # bucketStatus / status value of a registration that is in the configuration
 BUCKET_STATUS_ACTIVE = "active"
+
+# Asset buckets registered at run time (backend handlers/buckets/bucketService.py). The routes exist only
+# when app.assetBuckets.runtimeRegistration.enabled is true (FEATURE_RUNTIMEBUCKETS below).
+API_BUCKETS_REGISTER = "/buckets/register"
+API_BUCKET_BY_ID = "/buckets/{bucketId}"
+API_BUCKET_VALIDATE = "/buckets/{bucketId}/validate"
+# The bucket policy, key-policy statements, EventBridge step and CORS rule a run-time registration needs
+# (`bucket access-policy`; the route needs bucket PUT on the registration).
+API_BUCKET_ACCESS_POLICY = "/buckets/{bucketId}/accessPolicy"
+# The status values PUT /buckets/{bucketId} accepts (`bucket enable` / `bucket disable`).
+BUCKET_STATUS_DISABLED = "disabled"
+# The status of a run-time registration that was never enabled (a new or revived one, or one whose settings
+# changed); with "disabled", the statuses `bucket enable` turns on.
+BUCKET_STATUS_PENDING = "pending"
+# The `state` of a registration's latest validation run (GET /buckets/{bucketId} `validation`).
+BUCKET_VALIDATION_RUNNING = "running"
+BUCKET_VALIDATION_PASSED = "passed"
+BUCKET_VALIDATION_FAILED = "failed"
+# `bucket validate --wait` reads the registration every few seconds until its run ends. A run takes up to
+# about two minutes (its slowest check waits up to 90 seconds for the test object's event).
+BUCKET_VALIDATION_POLL_INTERVAL_SECONDS = 5
+DEFAULT_BUCKET_VALIDATION_WAIT_TIMEOUT = 300
+MAX_BUCKET_VALIDATION_WAIT_TIMEOUT = 1800
+# The `action` of DELETE /buckets/{bucketId}: a registration that was never active is removed; one that
+# was active is kept as disconnected, so its databases and assets still resolve.
+BUCKET_DELETE_ACTION_REMOVED = "removed"
+BUCKET_DELETE_ACTION_DISCONNECTED = "disconnected"
+# The text the bucket registration commands and the MCP bucket tools answer when the deployment's feature
+# list lacks RUNTIMEBUCKETS (the routes are not deployed).
+RUNTIME_BUCKETS_DISABLED_MESSAGE = (
+    "Run-time bucket registration is not enabled on this deployment "
+    "(app.assetBuckets.runtimeRegistration.enabled is false)")
+# The `/secure-config` field a deployment of VAMS 2.8.0 or later answers whether or not the switch is on (the
+# Regions a run-time bucket may be in, [] with the switch off). The sign-in records whether the answer had it,
+# so a `bucket` command tells a deployment of an earlier version from one with the switch off.
+SECURE_CONFIG_RUNTIME_BUCKET_REGIONS = "runtimeBucketRegions"
+# The `bucket` commands' text when the deployment's /secure-config answer had no run-time bucket field.
+RUNTIME_BUCKETS_UNSUPPORTED_MESSAGE = (
+    "Run-time bucket registration is not available on this deployment: its VAMS version does not support it "
+    "(run-time registration needs VAMS 2.8.0 or later)")
+# The `bucket` commands' text when the profile was signed in by a CLI that did not record that field.
+RUNTIME_BUCKETS_DISABLED_OR_UNSUPPORTED_MESSAGE = (
+    "Run-time bucket registration is not enabled on this deployment: "
+    "app.assetBuckets.runtimeRegistration.enabled is false, or its VAMS version is earlier than 2.8.0. "
+    "Sign in again so the CLI can tell which.")
+# A bucket registration route answered as one the deployment does not have, although the profile's feature
+# list named RUNTIMEBUCKETS: the switch was turned off (or the deployment changed) after the sign-in.
+RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE = (
+    "Run-time bucket registration is not available on this deployment. Sign in again to refresh the "
+    "feature list.")
+# Fragments of the API's fixed 409 reasons (backend handlers/buckets/bucketService.py MSG_NOT_VALIDATED,
+# MSG_ENABLE_VALIDATION_RUNNING and MSG_DELETE_ACTIVE) that add a next-step hint to `bucket enable` and
+# `bucket delete`, matched in lower case.
+# backend/tests/handlers/buckets/test_cli_refusal_fragments.py holds each to the backend's message.
+BUCKET_NOT_VALIDATED_FRAGMENT = "validate this registration"
+BUCKET_ENABLE_VALIDATION_RUNNING_FRAGMENT = "a validation of this registration is running"
+BUCKET_DELETE_ACTIVE_FRAGMENT = "disable this registration before deleting it"
+# The `result` of a validation check (GET /buckets/{bucketId} `validation.checks`). A check that did not run
+# because an earlier check failed answers `notRun`; a server from before that value answers it as `fail` with
+# the fixed reason below, which the CLI reads as not run too. Only `fail` fails a run.
+BUCKET_CHECK_PASS = "pass"
+BUCKET_CHECK_FAIL = "fail"
+BUCKET_CHECK_WARN = "warn"
+BUCKET_CHECK_NOT_RUN = "notRun"
+BUCKET_CHECK_NOT_RUN_REASON = "Not run because an earlier check failed"
+# What a bucket needs to pass each validation check, printed under a failed or warned check by `bucket validate
+# --wait` and `bucket get` ("To pass: ..."). The same texts as the web report's information controls (web
+# src/features/buckets/constants.ts CHECK_HELP toPass); the external bucket guide's check table says it at more
+# length. backend/tests/handlers/buckets/test_cli_check_texts.py holds one entry to every check id the backend
+# defines, and each text to the web's.
+BUCKET_CHECK_TO_PASS = {
+    "start": (
+        "Run the validation again. The bucket was not checked."
+    ),
+    "ownerAndRegion": (
+        "Register a bucket of the deployment's account with its real Region, and apply the registration's "
+        "access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings. A bucket of "
+        "another account cannot be registered at run time; add it to the deployment configuration."
+    ),
+    "versioning": (
+        "Turn on Bucket Versioning in the bucket's Properties in the Amazon S3 console."
+    ),
+    "encryption": (
+        "Set Default encryption in the bucket's Properties. For a customer managed KMS key, enter its ARN as "
+        "the registration's KMS key (Edit settings, or vamscli bucket update --bucket-kms-key-arn) and add "
+        "the access policy's key-policy statements to the key's policy."
+    ),
+    "notPublic": (
+        "Remove the bucket policy statements that allow every principal without a narrowing condition, and "
+        "keep Block Public Access on in the bucket's Permissions."
+    ),
+    "layout": (
+        "Register an empty prefix. For a prefix that already holds files, delete this registration and "
+        "register it again with the files' layout given explicitly (vamscli bucket register --asset-layout). "
+        "Listing the prefix needs the access policy's VamsList statement."
+    ),
+    "probeReadWrite": (
+        "Apply the registration's access policy: VamsWriteObjects, VamsReadObjects and VamsList in the bucket "
+        "policy, and VamsKeyWrite and VamsKeyRead in the key policy of a customer managed key. A bucket with "
+        "an Object Lock default retention cannot be registered at run time."
+    ),
+    "prefixScope": (
+        "Allow listing only under the registered prefix, as the access policy's VamsList statement does, and "
+        "remove any broader list permission the deployment's roles get from the bucket policy."
+    ),
+    "canaryDenied": (
+        "Remove bucket policy and key policy statements that allow every principal of the account. Grant "
+        "access by the deployment's access tags, as the access policy does."
+    ),
+    "events": (
+        "Turn on Amazon EventBridge in the bucket's Properties, Event notifications. For a bucket in another "
+        "Region, that Region must be listed in the deployment's app.assetBuckets.runtimeRegistration.regions."
+    ),
+    "cors": (
+        "Add the CORS rule of the external bucket setup guide in the bucket's Permissions, Cross-origin "
+        "resource sharing (CORS), with the web app's address as an allowed origin."
+    ),
+    "location": (
+        "Register a prefix that does not overlap another registration of the bucket, or another bucket. A "
+        "location in the deployment configuration is managed there."
+    ),
+    "accessLogging": (
+        "Turn on Server access logging in the bucket's Properties."
+    ),
+    "bucketPolicy": (
+        "Apply the registration's access policy as generated (Access policy in Bucket Management, or vamscli "
+        "bucket access-policy)."
+    ),
+    "run": (
+        "Run the validation again."
+    ),
+}
 
 # Tag Management API Endpoints
 API_TAGS = "/tags"
@@ -430,6 +565,9 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
+# Asset buckets registered at run time (POST /buckets/register and /buckets/{bucketId}); present in the
+# deployment's feature list only when app.assetBuckets.runtimeRegistration.enabled is true (off by default).
+FEATURE_RUNTIMEBUCKETS = "RUNTIMEBUCKETS"
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.
