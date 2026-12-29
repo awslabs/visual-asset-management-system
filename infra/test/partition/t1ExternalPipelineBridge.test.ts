@@ -31,6 +31,7 @@ import {
 } from "../support/templateSynth";
 import { DEFAULT_EXECUTION_LOG_READ_PREFIXES } from "../../config/config";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
+import { SWITCH_GATED_KEYS } from "../support/resourceNameCounts";
 
 // A full-app synth is ~20 s, and this file needs six of them (three shipped templates + three hybrids).
 jest.setTimeout(900_000);
@@ -390,20 +391,29 @@ describe("SSM integration surface", () => {
         // only when audit log search is enabled; the EU Sovereign template turns it off.
         // The map key ARN (location/apiKeyArn) is published only with Amazon Location Service, which
         // the GovCloud and EU Sovereign templates leave off.
+        // The run-time bucket registration keys (SWITCH_GATED_KEYS) are published only with
+        // app.assetBuckets.runtimeRegistration.enabled, which every shipped template leaves off, so
+        // none of them is published here (test/api/runtimeBucketValidation.test.ts covers the switch on).
         const searchOff = name === "eusovereign";
         const locationOff = name !== "commercial";
         const optional = new Set<string>([
             RESOURCE_PARAM_KEYS.lambdaFunctions.crOsReindexer,
             RESOURCE_PARAM_KEYS.lambdaFunctions.vectorReindexer,
         ]);
+        const switchGated = new Set<string>(Object.values(SWITCH_GATED_KEYS).flat());
+        expect(switchGated.size).toBeGreaterThan(0);
         const required = canonical.filter(
             (key) =>
                 !optional.has(key) &&
+                !switchGated.has(key) &&
                 !(searchOff && key === RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage) &&
                 !(locationOff && key === RESOURCE_PARAM_KEYS.location.apiKeyArn)
         );
         for (const key of required) {
             expect(names.filter((n) => n.endsWith(`/resourceNames/${key}`))).toHaveLength(1);
+        }
+        for (const key of switchGated) {
+            expect(names.filter((n) => n.endsWith(`/resourceNames/${key}`))).toEqual([]);
         }
         if (locationOff) {
             expect(
