@@ -16,25 +16,32 @@ The valid fields per object type, the criteria operators, the permissions, and t
 
 Full access to a single database including asset CRUD, the database's archived assets (view, unarchive, permanent delete), pipeline and workflow management, metadata schema management, and the ability to create, update, or delete the database itself. It can create only its own database id, which is also how a deleted database is restored.
 
-**Constraint summary (15 constraints):**
+**Constraint summary (22 constraints):**
 
-| #   | Constraint                | Object Type      | Permissions            | Scope                                                               |
-| --- | ------------------------- | ---------------- | ---------------------- | ------------------------------------------------------------------- |
-| 1   | Self-service API keys     | `api`            | GET, PUT, POST, DELETE | `/auth/user/api-keys` (own keys only)                               |
-| 2   | Web routes                | `web`            | GET                    | Standard pages + `/assetIngestion`                                  |
-| 3   | API routes                | `api`            | GET, PUT, POST, DELETE | All non-admin routes (excludes `/tags`, `/tag-types`)               |
-| 4   | API routes (tags GET)     | `api`            | GET                    | Read-only on `/tags`, `/tag-types`                                  |
-| 5   | Database entity           | `database`       | GET, PUT, POST, DELETE | The database and its archived record (create: its own id only)      |
-| 6   | Assets                    | `asset`          | GET, PUT, POST, DELETE | The database's live and archived assets (includes permanent delete) |
-| 7   | Pipelines (scoped)        | `pipeline`       | GET, PUT, POST, DELETE | Scoped to specific database (full management)                       |
-| 8   | Pipelines (GLOBAL)        | `pipeline`       | GET                    | `databaseId equals GLOBAL` (view + execute)                         |
-| 9   | Workflows (scoped)        | `workflow`       | GET, PUT, POST, DELETE | Scoped to specific database (full management)                       |
-| 10  | Workflows (GLOBAL)        | `workflow`       | GET                    | `databaseId equals GLOBAL` (view + execute)                         |
-| 11  | Metadata schemas (scoped) | `metadataSchema` | GET, PUT, POST, DELETE | Scoped to specific database (full management)                       |
-| 12  | Metadata schemas (GLOBAL) | `metadataSchema` | GET                    | `databaseId equals GLOBAL` (view only)                              |
-| 13  | Tags                      | `tag`            | GET                    | Global (read-only)                                                  |
-| 14  | Tag types                 | `tagType`        | GET                    | Global (read-only)                                                  |
-| 15  | Zip downloads (list)      | `api`            | GET                    | `/download/zip`: the caller's own zip downloads across assets       |
+| #   | Constraint                  | Object Type            | Permissions            | Scope                                                                                                    |
+| --- | --------------------------- | ---------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| 1   | Self-service API keys       | `api`                  | GET, PUT, POST, DELETE | `/auth/user/api-keys` (own keys only)                                                                    |
+| 2   | Web routes                  | `web`                  | GET                    | Standard pages + `/assetIngestion`, `/compliance` and `/buckets` (Bucket Management, read-only)          |
+| 3   | API routes                  | `api`                  | GET, PUT, POST, DELETE | All non-admin routes (excludes `/tags`, `/tag-types` and `/buckets`)                                     |
+| 4   | API routes (tags GET)       | `api`                  | GET                    | Read-only on `/tags`, `/tag-types`                                                                       |
+| 5   | API routes (buckets GET)    | `api`                  | GET                    | Read-only on `/buckets` (the bucket list and each registration; no register, change, validate or delete) |
+| 6   | Database entity             | `database`             | GET, PUT, POST, DELETE | The database and its archived record (create: its own id only)                                           |
+| 7   | Assets                      | `asset`                | GET, PUT, POST, DELETE | The database's live and archived assets (includes permanent delete)                                      |
+| 8   | Pipelines (scoped)          | `pipeline`             | GET, PUT, POST, DELETE | Scoped to specific database (full management)                                                            |
+| 9   | Pipelines (GLOBAL)          | `pipeline`             | GET                    | `databaseId equals GLOBAL` (view + execute)                                                              |
+| 10  | Workflows (scoped)          | `workflow`             | GET, PUT, POST, DELETE | Scoped to specific database (full management)                                                            |
+| 11  | Workflows (GLOBAL)          | `workflow`             | GET                    | `databaseId equals GLOBAL` (view + execute)                                                              |
+| 12  | Metadata schemas (scoped)   | `metadataSchema`       | GET, PUT, POST, DELETE | Scoped to specific database (full management)                                                            |
+| 13  | Metadata schemas (GLOBAL)   | `metadataSchema`       | GET                    | `databaseId equals GLOBAL` (view only)                                                                   |
+| 14  | Tags                        | `tag`                  | GET                    | Global (read-only)                                                                                       |
+| 15  | Tag types                   | `tagType`              | GET                    | Global (read-only)                                                                                       |
+| 16  | Zip downloads (list)        | `api`                  | GET                    | `/download/zip`: the caller's own zip downloads across assets                                            |
+| 17  | Compliance schemas (scoped) | `complianceSchema`     | GET, PUT, POST, DELETE | The database's compliance schemas                                                                        |
+| 18  | Compliance schemas (GLOBAL) | `complianceSchema`     | GET                    | `databaseId equals GLOBAL` (bindable, not editable)                                                      |
+| 19  | Compliance evaluations      | `complianceEvaluation` | GET, POST, DELETE      | Evaluation, quarantine and exceptions for the database and its archived assets                           |
+| 20  | Compliance cascades         | `complianceCascade`    | GET, POST              | Read, approve and reject the database's cascades                                                         |
+| 21  | Compliance bindings         | `complianceBinding`    | GET, PUT, DELETE       | Bind and unbind schemas in the database                                                                  |
+| 22  | Bucket registrations        | `bucket`               | GET                    | Every registration (`bucketId contains .*`); read only                                                   |
 
 **Key design decisions:**
 
@@ -43,6 +50,7 @@ Full access to a single database including asset CRUD, the database's archived a
 -   **Scoped + GLOBAL pattern** -- Two separate constraints per entity type: one scoped with full CRUD for management, one GLOBAL with GET for viewing and executing shared resources. On a `pipeline` or `workflow` object, POST authorizes **creating** the entity, not executing it; the right to execute comes from Tier 1 on the execute route, and Tier 2 confirms it with `GET` on the workflow and on each pipeline the workflow references. Adding POST to a GLOBAL constraint therefore grants global pipeline and workflow creation without adding any execution capability.
 -   **Metadata schema GLOBAL = GET only** -- Global schema access is read-only to prevent accidentally creating schemas in the GLOBAL scope.
 -   **Tags read-only** -- Since tags and tag types are shared across all databases, the recommended approach is to limit database-scoped roles to GET-only access.
+-   **Bucket Management read-only** -- The `/buckets` web route opens the Bucket Management page, and the `/buckets` API routes are granted for `GET` only, matching the `bucket` constraint (`GET` on every registration). Registering, changing, validating or deleting a bucket needs `bucket` writes the template does not grant, so the API route listing refuses those routes too and the page greys **Register bucket** instead of offering a wizard the API would refuse. A role built from this template before 2.8.0 holds every method on `/buckets` in its `<role>-api-routes` constraint and no `/buckets` web route. To give it the page, add a `route__path` `starts_with` `/buckets` criterion to its `<role>-web-routes` constraint; to have the page grey **Register bucket** for it too, replace the `/buckets` criterion of its `<role>-api-routes` constraint with the current template's `<role>-api-routes-buckets-get` constraint. Importing the template again creates the current constraints and leaves the role's existing ones as they are, so the role keeps every method on `/buckets` until that criterion is removed.
 
 **Example constraint: Database entity (the database and its archived record)**
 
@@ -316,6 +324,7 @@ DELETE is granted at Tier 2 because archive operations require it. Permanent del
 | Asset ingestion                                        | **Yes**                      | **No**                       |
 | Tag management (create, modify, delete)                | No (manage via broader role) | No (manage via broader role) |
 | Tag viewing                                            | Yes                          | Yes                          |
+| Bucket Management page (read-only)                     | **Yes**                      | **No**                       |
 
 ### Database read-only
 
@@ -617,7 +626,7 @@ VAMS includes pre-built permission templates that you can import to quickly set 
 
 | Template                  | File                           | Variables                     | Description                                                                                                                                                                                                                           |
 | ------------------------- | ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database Admin            | `database-admin.json`          | `DATABASE_ID`, `ROLE_NAME`    | Full management of a specific database, including its compliance (22 constraints)                                                                                                                                                     |
+| Database Admin            | `database-admin.json`          | `DATABASE_ID`, `ROLE_NAME`    | Full management of a specific database, including its compliance, and the Bucket Management page read-only (23 constraints)                                                                                                           |
 | Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (28 constraints)                                                                                                                                                  |
 | Database Read-Only        | `database-readonly.json`       | `DATABASE_ID`, `ROLE_NAME`    | View-only access to a specific database, plus unsubscribing yourself from asset notifications (20 constraints)                                                                                                                        |
 | Database Tag Admin        | `database-tag-admin.json`      | `DATABASE_ID`, `ROLE_NAME`    | Database-scoped tag and tag type management with global read (7 constraints)                                                                                                                                                          |
