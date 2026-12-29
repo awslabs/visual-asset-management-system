@@ -22,6 +22,7 @@ import json
 import os
 import pathlib
 import sys
+import threading
 from unittest.mock import patch
 
 import boto3
@@ -210,9 +211,28 @@ def _last_json(capsys):
     return lines[-1] if lines else {}
 
 
+def _serialize_moto_requests(monkeypatch):
+    """Serve one mocked AWS request at a time. The tools scan in parallel segments (threads), and moto's
+    in-memory DynamoDB is not thread-safe: `transact_write_items` deep-copies the table while another thread
+    writes it ("dictionary changed size during iteration"), which DynamoDB itself never does. Each request
+    is atomic in DynamoDB, so serializing the mock's handling keeps that contract; the tools' own threads,
+    segments and retries still run concurrently."""
+    from moto.core.botocore_stubber import BotocoreStubber
+
+    lock = threading.RLock()
+    original = BotocoreStubber.process_request
+
+    def process_request(self, request):
+        with lock:
+            return original(self, request)
+
+    monkeypatch.setattr(BotocoreStubber, "process_request", process_request)
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
+    _serialize_moto_requests(monkeypatch)
     with mock_aws():
         ddb = boto3.client("dynamodb", region_name=REGION)
         sqs = boto3.client("sqs", region_name=REGION)
