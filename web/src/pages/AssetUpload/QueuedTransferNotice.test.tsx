@@ -48,5 +48,4 @@ describe("QueuedTransferNotice", () => {
         expect((await screen.findByTestId("failed-files-count")).textContent).toBe("5 files");
         mockFiles = undefined;
     });
-
 });
