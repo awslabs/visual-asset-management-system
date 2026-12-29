@@ -2,7 +2,7 @@
 sidebar_label: Catalog Pipeline
 ---
 
-# Asset Data Catalog Catalog Pipeline
+# Asset Data Catalog Pipeline
 
 The catalog runs as the system pipeline and workflow `system-asset-data-catalog`.
 
@@ -12,7 +12,7 @@ Catalog runs are system runs under the trigger value `System-AssetDataCatalog`, 
 
 ## The catalog pipeline
 
-The catalog is one system pipeline and one system workflow, both with the id `system-asset-data-catalog`, the pipeline name `SYSTEM - Asset Data Catalog Catalog` and the category `SYSTEM - Data Catalog`. Like every system record it is read-only through the API except its `enabled` switch. A disabled catalog workflow starts no run: a launch it refuses is retried like any other retryable refusal, and the reconcile sweep catalogs the asset after an administrator enables it again.
+The catalog is one system pipeline and one system workflow, both with the id `system-asset-data-catalog`, the pipeline name `SYSTEM - Asset Data Catalog` and the category `SYSTEM - Data Catalog`. Like every system record it is read-only through the API except its `enabled` switch. A disabled catalog workflow starts no run: a launch it refuses is retried like any other retryable refusal, and the reconcile sweep catalogs the asset after an administrator enables it again.
 
 The bundle sources are under `backendPipelines/system/assetDataCatalog/` (`vamsSchema/` and `lambda/`); the add-on's nested stack builds the pipeline's functions and state machine. The pipeline takes the whole asset as one input, requires a template and allows no custom template override, and has no trigger. The workflow allows one run per input file version at a time and writes into the input asset.
 
