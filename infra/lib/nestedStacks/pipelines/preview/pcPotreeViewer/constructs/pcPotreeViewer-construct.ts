@@ -36,7 +36,10 @@ import {
     addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
-import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
+import {
+    grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
+} from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
     pipelineJobTags,
@@ -208,6 +211,7 @@ export class PcPotreeViewerConstruct extends NestedStack {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // The containers' stdout/stderr, one group per job. Named vended groups under the
         // /aws/vendedlogs/Pipelines/ prefix the execution-service role is granted to read;

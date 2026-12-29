@@ -25,11 +25,13 @@ const nativeOn =
         block.enabled = true;
         block.autoRegisterWithVAMS = true;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
+        // The template's own instance list is kept, so each cell synthesizes what that template ships.
         block.nvidiaCadConverter = {
             enabled: true,
             enableAutoCadRevitInput: options.autoCadRevit,
             cpuOnlyWithLicense: options.cpuOnly === true,
             useCodeBuild: options.codeBuild,
+            instanceTypes: block.nvidiaCadConverter.instanceTypes,
         };
         extra?.(c);
     };
@@ -40,6 +42,40 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         "commercial",
         "t2852-default",
         (c: any) => c,
+        false,
+        false,
+        false,
+    ],
+    [
+        "minimal: 3D Basic on without the Batch tier, native CAD off",
+        "commercial",
+        "t2852-minimal",
+        (c: any) => {
+            const block = c.app.pipelines.useConversion3dBasic;
+            block.enabled = true;
+            block.autoRegisterWithVAMS = true;
+        },
+        false,
+        false,
+        false,
+    ],
+    [
+        "native CAD switched off again: Batch tier on, no CAD resources",
+        "commercial",
+        "t2852-switched-off",
+        (c: any) => {
+            c.app.useGlobalVpc.enabled = true;
+            const block = c.app.pipelines.useConversion3dBasic;
+            block.enabled = true;
+            block.autoRegisterWithVAMS = true;
+            block.batchTier = { enabled: true, maxMemoryGiB: 120 };
+            block.nvidiaCadConverter = {
+                enabled: false,
+                enableAutoCadRevitInput: false,
+                cpuOnlyWithLicense: false,
+                useCodeBuild: false,
+            };
+        },
         false,
         false,
         false,
@@ -149,6 +185,33 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         false,
         true,
     ],
+    [
+        "GovCloud, native CAD plus AutoCAD and Revit, host build",
+        "govcloud",
+        "t2852-gov-ar",
+        nativeOn({ codeBuild: false, autoCadRevit: true }),
+        true,
+        false,
+        false,
+    ],
+    [
+        "commercial, native CAD plus AutoCAD and Revit, CPU-only with a licence",
+        "commercial",
+        "t2852-ar-cpu",
+        nativeOn({ codeBuild: false, autoCadRevit: true, cpuOnly: true }),
+        true,
+        false,
+        true,
+    ],
+    [
+        "EU Sovereign, native CAD plus AutoCAD and Revit, CodeBuild",
+        "eusovereign",
+        "t2852-eusc-ar",
+        nativeOn({ codeBuild: true, autoCadRevit: true }),
+        true,
+        true,
+        false,
+    ],
 ];
 
 describe("3D Basic Conversion native CAD synth matrix", () => {
@@ -192,9 +255,14 @@ describe("3D Basic Conversion native CAD synth matrix", () => {
             expect(environment.properties.ComputeResources.MinvCpus).toBe(0);
             for (const type of environment.properties.ComputeResources.InstanceTypes) {
                 expect(type).toMatch(/^g[56]\./);
-                if (template === "govcloud") {
-                    expect(type).toMatch(/\.(4|8|16)xlarge$/);
-                }
+            }
+            if (template !== "commercial") {
+                // AWS GovCloud (US-West) offers no G5 instances; the restricted templates ship g6 only.
+                expect(environment.properties.ComputeResources.InstanceTypes).toEqual([
+                    "g6.4xlarge",
+                    "g6.8xlarge",
+                    "g6.16xlarge",
+                ]);
             }
         }
         const builds = synth

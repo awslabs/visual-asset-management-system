@@ -85,3 +85,12 @@ async def test_get_database_and_get_asset_output_schemas_name_the_bucket_fields(
     asset = tools["get_asset"].output_schema["properties"]
     assert {"bucketStatus", "complianceSchemaName", "complianceAutoEval"} <= set(db)
     assert {"bucketId", "bucketName", "bucketStatus"} <= set(asset)
+
+
+async def test_the_database_tools_describe_the_bucket_layout():
+    # GET /database and GET /database/{databaseId} answer the bucket registration's layout (2.8.0); the tools
+    # pass it through as answered, and their output schema describes it (the description budget has no room).
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    layout = tools["get_database"].output_schema["properties"]["bucketLayout"]
+    assert "{databaseId}/{assetId}" in str(layout)
+    assert "bucketLayout" in results.DatabasePage.model_fields["Items"].description
