@@ -204,6 +204,21 @@ def release_slots(table: Any, query_id: str, slot_keys: Iterable[str]) -> None:
             raise _unavailable(error, "slotRelease") from error
 
 
+def read_user_slot_owners(table: Any, user_id: str, max_per_user: int) -> List[str]:
+    """The query ids that hold the user's slots right now (strongly consistent, one read per slot row, at most
+    ``max_per_user`` reads). Rows whose lease has expired are not listed: ``acquire_slots`` takes those over itself."""
+    owners: List[str] = []
+    for index in range(max_per_user):
+        try:
+            row = table.get_item(Key={"queryKey": user_slot_key(user_id, index)}, ConsistentRead=True).get("Item")
+        except (ClientError, BotoCoreError) as error:
+            raise _unavailable(error, "slotRead") from error
+        owner = (row or {}).get("leaseOwnerQueryId")
+        if isinstance(owner, str) and owner and owner not in owners:
+            owners.append(owner)
+    return owners
+
+
 def read_user_bytes(table: Any, user_id: str, bucket: int) -> int:
     """The bytes the user's queries scanned in the hour, strongly consistent; 0 when no row exists."""
     try:
@@ -246,5 +261,5 @@ __all__ = [
     "QUERY_PREFIX", "SLOT_PREFIX", "USER_SLOT_PREFIX", "USER_BYTES_PREFIX", "LEASE_GRACE_SECONDS",
     "NoSlotAvailable", "SlotsUnavailable", "Lease", "query_key", "hour_bucket", "seconds_to_next_hour",
     "slot_key", "user_slot_key", "user_bytes_key", "acquire_slots", "release_slots", "read_user_bytes",
-    "add_user_bytes", "user_bytes_update", "user_bytes_expiry",
+    "add_user_bytes", "read_user_slot_owners", "user_bytes_update", "user_bytes_expiry",
 ]
