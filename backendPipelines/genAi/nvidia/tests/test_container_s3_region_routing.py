@@ -1,7 +1,8 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The five deployable NVIDIA containers address each asset bucket in the bucket's own Region.
+"""The five deployable NVIDIA containers (GR00T: the N1.7 image) address each asset bucket in
+the bucket's own Region.
 
 An asset bucket may be in another Region than the deployment. The pipeline definition carries a
 ``bucketRegions`` map (bucket name -> Region, deployment-Region buckets left out) that
@@ -35,7 +36,7 @@ CONTAINERS = {
     "predict-v2.5": "cosmos/predict/containerv2.5",
     "reason": "cosmos/reason/container",
     "transfer": "cosmos/transfer/container",
-    "gr00t": "gr00t/container",
+    "gr00t-n1.7": "gr00t/containerN1.7",
 }
 # The functions whose source must not drift between copies.
 ROUTING_HELPERS = ("register_bucket_regions", "bucket_region", "s3_region_args")
@@ -69,7 +70,7 @@ def _load_entrypoint(name):
     """One container's __main__.py under an alias, with its sibling modules resolved from its own
     directory and not left behind for the next container's load."""
     container_dir = os.path.dirname(_path(name, "__main__.py"))
-    siblings = ("inference", "model_manager", "manifest_io", "evaluation", "config_checks")
+    siblings = ("inference", "model_manager", "manifest_io", "evaluation")
     saved = {sibling: sys.modules.get(sibling) for sibling in siblings}
     sys.path.insert(0, container_dir)
     try:
@@ -127,7 +128,7 @@ def _helper_shapes(name):
 
 
 def test_the_covered_set_is_exactly_the_five_deployable_containers():
-    assert set(CONTAINERS) == {"cosmos3", "predict-v2.5", "reason", "transfer", "gr00t"}
+    assert set(CONTAINERS) == {"cosmos3", "predict-v2.5", "reason", "transfer", "gr00t-n1.7"}
     for name in CONTAINERS:
         for module in ASSET_BUCKET_MODULES + (MODEL_CACHE_MODULE,):
             assert os.path.isfile(_path(name, module)), (name, module)
@@ -221,7 +222,7 @@ def test_the_entry_points_download_and_upload_pass_region_for_a_registered_bucke
     local = tmp_path / "f.bin"
     local.write_bytes(b"x")
     with patch.object(entry.subprocess, "run", fake_run):
-        if name == "gr00t":
+        if name in ("gr00t", "gr00t-n1.7"):
             entry.download_asset_from_s3("s3://remote-bkt/xid/asset/", tmp_path / "in", [])
             entry.upload_output_to_s3(tmp_path, "s3://local-bkt/pipelines/out/", "gr00tOutput_1")
         else:
@@ -229,6 +230,6 @@ def test_the_entry_points_download_and_upload_pass_region_for_a_registered_bucke
             entry.upload_to_s3(local, "s3://local-bkt/pipelines/out/clip.mp4")
     assert len(calls) == 2
     remote, local_call = calls
-    assert remote[:3] == ["aws", "s3", "sync" if name == "gr00t" else "cp"]
+    assert remote[:3] == ["aws", "s3", "sync" if name in ("gr00t", "gr00t-n1.7") else "cp"]
     assert remote[-2:] == ["--region", "eu-west-1"]
     assert "--region" not in local_call
