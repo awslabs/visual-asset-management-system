@@ -106,7 +106,14 @@ web/
                             #   railSteps.ts reviewBlockers.ts InputFileSelector, MetadataSourceSelector,
                             #   SelectedInputFilesList + BulkFilePicker + selectedInputFiles.ts (the
                             #   multi-file selection: windowed list, bulk/paste picker, dedupe, 1000 cap),
-                            #   RestrictionSummary, resolveRestrictions.ts resolveTemplate.ts
+                            #   RestrictionSummary, resolveRestrictions.ts (resolveStepConfig /
+                            #   resolveCandidateFilters: until a step's template is chosen the file
+                            #   filters are the union over every template of the pipeline; fed by
+                            #   usePipelineTemplateOverrides in api/queries.ts, which gives null for a list that failed to load
+                            #   and nothing for one still loading; WorkflowPicker.selectionErrorsFor, which gates
+                            #   Continue for files already selected, uses the same resolver and reads the
+                            #   template lists of the offered require-template pipelines and, for a null list, says it could not be read
+                            #   and keeps Continue disabled) resolveTemplate.ts
       types.ts reservedTagKeys.ts
 
     FedAuth/                # Authentication orchestrator
@@ -327,6 +334,7 @@ web/
 
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
+                            #   useDatabaseUnreadable.ts (did GET /database/{databaseId} answer 403 or 404),
                             #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
                             #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
 

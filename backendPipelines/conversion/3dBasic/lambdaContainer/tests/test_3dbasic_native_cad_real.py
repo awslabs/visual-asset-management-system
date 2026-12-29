@@ -121,6 +121,19 @@ def test_a_drawing_converts_to_curves_only_with_curves_on():
     assert document["converter"]["meshes"] == 0 and document["converter"]["curves"] >= 1
 
 
+def test_the_autocad_and_revit_templates_options_run_on_a_drawing():
+    # What the AutoCAD and Revit template writes (metadata on, curves on chosen, a Revit level that a
+    # drawing must not be sent) reaches the real converter and gives curves.
+    s3 = fakes.FakeS3()
+    convert(s3, input_relative="d.dxf", input_content=DXF, environ={"ENABLE_AUTOCAD_REVIT_INPUT": "true"},
+            configuration={"cadTemplate": "autocad-revit", "outputType": ".usdc", "cadUpAxis": "file",
+                           "cadMetadata": "on", "cadCurves": "on", "cadRevitDetail": "2", "cadTessellation": "",
+                           "cadViewLayer": ""})
+    assert listing(s3) == ["d.usdc"]
+    document = json.loads(s3.puts[(fakes.OUTPUT_BUCKET, fakes.RESULTS + native_cad.RESULT_FILENAME)])
+    assert document["converter"]["curves"] >= 1
+
+
 def test_a_drawing_with_curves_off_is_the_named_no_geometry_failure():
     s3 = fakes.FakeS3()
     with pytest.raises(ValueError, match="holds no geometry"):

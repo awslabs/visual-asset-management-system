@@ -20,6 +20,8 @@ import { fetchAllAssets, fetchDatabaseAssets } from "../../../services/APIServic
 jest.mock("../../../services/APIService", () => ({
     fetchAllAssets: jest.fn(),
     fetchDatabaseAssets: jest.fn(),
+    // Every database of these cases is readable.
+    fetchDatabaseWithStatus: jest.fn(() => Promise.resolve([true, {}, 200])),
 }));
 jest.mock("../../../components/modals/AssetDeleteModal", () => ({
     __esModule: true,
