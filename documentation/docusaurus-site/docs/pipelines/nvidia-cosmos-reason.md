@@ -331,14 +331,14 @@ Keeping warm instances running incurs continuous compute costs. A single g5.12xl
 
 ## Metadata Reference
 
-The Cosmos Reason pipeline uses metadata keys to configure the analysis prompt. All metadata must be set on **file-level metadata** (not asset metadata) because Reason operates on a specific video file.
+The Cosmos Reason pipeline reads its analysis prompt from a metadata key. The key can be set on the **video file** or on its **asset**.
 
-| Metadata Key           | Scope             | Description                                                                                                                     | Default                          |
-| ---------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `COSMOS_REASON_PROMPT` | **File metadata** | Analysis prompt describing what to analyze or caption. Set on the **specific video file** that the pipeline will process. | `"Caption the video in detail."` |
+| Metadata Key           | Scope                      | Description                                                                                                                                                                             | Default                          |
+| ---------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `COSMOS_REASON_PROMPT` | **File or asset metadata** | Analysis prompt describing what to analyze or caption. Set it on the video file to use it for that file, or on the asset to use it for each of its files without a prompt of their own. | `"Caption the video in detail."` |
 
-:::warning[File metadata only]
-The `COSMOS_REASON_PROMPT` must be set as **file-level metadata** on the specific video file you want to analyze. Setting it on asset-level metadata will NOT work -- the pipeline reads from `fileMetadata` in the VAMS metadata structure, not `assetMetadata`.
+:::note[File metadata comes first]
+If both are set, the value on the file is used. The `PROMPT` tag of the selected template takes precedence over both.
 :::
 
 **Prompt examples for different use cases:**
