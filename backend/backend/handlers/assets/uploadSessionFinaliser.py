@@ -79,7 +79,7 @@ from common.s3MetadataKeys import (
 )
 from common.s3PathPatterns import max_uploaded_file_key_bytes
 from common.uploadSessionChecks import check_file
-from common.uploadSessionParts import complete_staged_file
+from common.uploadSessionParts import complete_staged_file, fail_changing_file
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 
@@ -122,6 +122,10 @@ ASSET_RECHECK_SECONDS = 5
 LEASE_GRACE_SECONDS = 30
 # The sample the asset type is classified from after files land (same as the queue consumer).
 ASSET_TYPE_DETECTION_SAMPLE_SIZE = 1000
+# A large file whose parts are being rewritten by another client while it is completed (409 partsChanged) is
+# completed again after this delay, up to this many times (about five minutes), then failed.
+PARTS_CHANGED_DELAY_SECONDS = 30
+PARTS_CHANGED_MAX_ROUNDS = 10
 
 _copy_jobs_table = None
 
@@ -743,6 +747,16 @@ def _handle_complete_file(message: dict, deadline: float) -> None:
     status, result = complete_staged_file(s3, uploads_table, files_table, head, item, deadline)
     if status == 202:
         raise Retry("listing the parts did not finish")
+    if status == 409 and result.get("status") == "partsChanged":
+        rounds = us.to_int(message.get("round"), 0) + 1
+        if rounds >= PARTS_CHANGED_MAX_ROUNDS:
+            logger.warning(f"A session file's parts kept changing during {rounds} completions: it is failed")
+            fail_changing_file(s3, uploads_table, files_table, head, item)
+            return
+        # Another client is still sending this file's parts: complete it again once that has had time to stop.
+        _enqueue({"type": us.MESSAGE_COMPLETE_FILE, "uploadId": session_id, "fileId": file_id, "round": rounds},
+                 PARTS_CHANGED_DELAY_SECONDS)
+        return
     if status == 200 and head.get("completionMode") == us.COMPLETION_MODE_AUTO_MOVE \
             and result.get("state") == us.FILE_UPLOADED:
         _enqueue({"type": us.MESSAGE_MOVE_FILES, "uploadId": session_id, "fileIds": [file_id]})
