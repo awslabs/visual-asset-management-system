@@ -560,6 +560,52 @@ class TestLargeFileCompletion:
         assert env.run(env.message("completeFile", sid, fileId=row["fileId"])) == {"batchItemFailures": []}
         assert env.state(sid, row["fileId"]) == "PENDING"
 
+    def _parts_keep_changing(self, env, monkeypatch, sid, fid):
+        """The file's parts are rewritten by another client between every listing and completion."""
+        def changing(**kwargs):
+            raise ClientError({"Error": {"Code": "InvalidPart", "Message": "x"}}, "CompleteMultipartUpload")
+        monkeypatch.setattr(fin.s3, "complete_multipart_upload", changing)
+
+    def test_parts_rewritten_during_completion_are_completed_again_later_not_failed(self, env, monkeypatch):
+        # A second client (an earlier run still alive) re-sends parts on a KMS bucket: each rewrite changes the
+        # part's ETag, so S3 answers InvalidPart twice. The file stays PENDING, its upload is kept, and the
+        # completion is queued again with a delay and the next round number.
+        monkeypatch.setattr(svc.us, "SYNC_COMPLETE_MAX_BYTES", 1)
+        sid = env.create()
+        fid = env.upload_file(sid, "big.bin", b"0123456789", complete=False)
+        self._parts_keep_changing(env, monkeypatch, sid, fid)
+        env.fin_queue.send_message.reset_mock()
+        assert env.run(env.message("completeFile", sid, fileId=fid)) == {"batchItemFailures": []}
+        item = env.file_item(sid, fid)
+        assert item["state"] == "PENDING" and item.get("s3UploadId")
+        again = [call.kwargs for call in env.fin_queue.send_message.call_args_list]
+        assert len(again) == 1 and again[0]["DelaySeconds"] == fin.PARTS_CHANGED_DELAY_SECONDS
+        body = json.loads(again[0]["MessageBody"])
+        assert (body["type"], body["fileId"], body["round"]) == ("completeFile", fid, 1)
+        uploads = env.s3.list_multipart_uploads(Bucket=item["stagedBucket"]).get("Uploads", [])
+        assert any(u["UploadId"] == item["s3UploadId"] for u in uploads), "the staged upload is not aborted"
+
+    def test_parts_that_keep_changing_for_every_round_fail_the_file(self, env, monkeypatch):
+        monkeypatch.setattr(svc.us, "SYNC_COMPLETE_MAX_BYTES", 1)
+        sid = env.create()
+        fid = env.upload_file(sid, "big.bin", b"0123456789", complete=False)
+        self._parts_keep_changing(env, monkeypatch, sid, fid)
+        env.fin_queue.send_message.reset_mock()
+        last = env.message("completeFile", sid, fileId=fid, round=fin.PARTS_CHANGED_MAX_ROUNDS - 1)
+        assert env.run(last) == {"batchItemFailures": []}
+        item = env.file_item(sid, fid)
+        assert item["state"] == "FAILED" and item["error"]["code"] == "partsChanged"
+        assert not env.fin_queue.send_message.call_args_list
+
+    def test_parts_changed_on_the_synchronous_route_answer_409_with_a_clear_message(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "small.bin", b"0123456789", complete=False)
+        monkeypatch.setattr(svc.s3, "complete_multipart_upload", lambda **kwargs: (_ for _ in ()).throw(
+            ClientError({"Error": {"Code": "InvalidPart", "Message": "x"}}, "CompleteMultipartUpload")))
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/complete")
+        assert status == 409 and body["status"] == "partsChanged" and "another upload" in body["message"]
+        assert env.state(sid, fid) == "PENDING"
+
 
 @pytest.mark.unit
 class TestCleanupCheck:
