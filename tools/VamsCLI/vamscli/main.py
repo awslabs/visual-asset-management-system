@@ -14,6 +14,7 @@ from .commands.asset_links import asset_links
 from .commands.file import file
 from .commands.profile import profile
 from .commands.database import database
+from .commands.bucket import bucket
 from .commands.tag import tag
 from .commands.tag_type import tag_type
 from .commands.metadata import metadata
@@ -208,6 +209,7 @@ cli.add_command(asset_links)
 cli.add_command(file)
 cli.add_command(profile)
 cli.add_command(database)
+cli.add_command(bucket)
 cli.add_command(tag)
 cli.add_command(tag_type)
 cli.add_command(metadata)
