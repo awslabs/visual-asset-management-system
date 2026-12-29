@@ -110,7 +110,7 @@ describe("estimateSubnetAddresses: documented example profiles", () => {
             },
             useNvidiaGr00t: {
                 enabled: true,
-                modelsFinetune: { gr00tN1_5_3B: model() },
+                modelsFinetune: { gr00tN1_7_3B: model() },
             },
             useImageTo3d: {
                 enabled: true,
