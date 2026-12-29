@@ -272,4 +272,17 @@ regexes = [
     # as it stands in the file's history (the tree now uses a plain word): a hand-built stub of a viewer
     # key the mocked route returned. Anchored on both quotes.
     '''["]key\-1234567890abcdef["]''',  # pragma: allowlist secret
+
+    # The made-up KMS key id of the run-time bucket tests (backend/tests/handlers/buckets/ and
+    # backend/tests/common/test_bucketAccessPolicy*.py), as one parametrize list of
+    # test_bucketValidation.py held it in the branch history (the tree now names it by a constant). A KMS
+    # key id names a key and authorizes nothing, and this one is a hand-built UUID ending in the digits
+    # 0-9 and a-b. Anchored on both quotes.
+    '''["]0e2c1b3a\-1d2e\-4f5a\-8b9c\-0123456789ab["]''',  # pragma: allowlist secret
+
+    # A keyword argument name read as a secret: `bucketKmsKeyArn=key, duplicateOfBucketId="..."` in the
+    # history of tools/VamsCLI/tests/test_bucket_commands.py (the tree now passes named constants). The
+    # reported "secret" is the text `duplicateOfBucketId=`, a field name of the bucket answer. Anchored on
+    # the whole match.
+    '''key,\ duplicateOfBucketId=["]''',
 ]
