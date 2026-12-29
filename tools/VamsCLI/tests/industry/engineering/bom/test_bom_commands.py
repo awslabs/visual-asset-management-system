@@ -861,16 +861,55 @@ class TestBOMAssembleOneJSONDocument:
         assert result.stdout == ''
 
     def test_token_expired_in_search_reaches_global_handler(
-            self, cli_runner, bom_command_mocks, sample_bom_json, mock_glbassetcombine_result):
+            self, cli_runner, bom_command_mocks, sample_bom_json, tmp_path):
         from vamscli.utils.exceptions import TokenExpiredError
-        bom_command_mocks['api_client'].search_assets.side_effect = TokenExpiredError("Token expired")
-
-        result = _run_bomassemble_with_asset_creation(
-            cli_runner, bom_command_mocks, sample_bom_json, mock_glbassetcombine_result, ['--json-output'],
-            create_asset=False)
+        bom_file = tmp_path / 'bom.json'
+        bom_file.write_text(json.dumps(sample_bom_json))
+        with bom_command_mocks as mocks:
+            mocks['api_client'].search_simple.side_effect = TokenExpiredError("Token expired")
+            result = cli_runner.invoke(cli, [
+                'industry', 'engineering', 'bom', 'bomassemble', '-j', str(bom_file),
+                '-d', 'test-db', '--local-path', str(tmp_path), '--json-output'])
 
         assert result.exit_code == 1
         assert isinstance(result.exception, TokenExpiredError)
+        assert result.stdout == ''
+
+    def test_permission_denial_on_one_part_stops_a_partial_assembly(
+            self, cli_runner, bom_command_mocks, sample_bom_json, tmp_path):
+        from tests.test_glb_combiner_scene_graph import _write_test_glb
+        from vamscli.commands.industry.spatial.glb import export_command
+
+        # One part assembles, the other part's export is refused.
+        sample_bom_json['scene']['nodes'] = sample_bom_json['scene']['nodes'][:3]
+        sample_bom_json['scene']['nodes'][2]['parent_node'] = '1'
+        sample_bom_json['sources'].pop(2)
+        bom_file = tmp_path / 'bom.json'
+        bom_file.write_text(json.dumps(sample_bom_json))
+
+        def export(asset_id, local_path, **kwargs):
+            if asset_id == 'piston_assembly':
+                raise PermissionDeniedError("Access forbidden")
+            folder = Path(local_path) / asset_id
+            folder.mkdir()
+            _write_test_glb(folder / 'part.glb', [(1, 2, 3)])
+            return {'assets': [{'assetid': asset_id, 'assetname': asset_id, 'is_root_lookup_asset': True,
+                                'files': [{'fileName': 'part.glb', 'relativePath': '/part.glb',
+                                           'key': f'{asset_id}/part.glb'}]}],
+                    'relationships': []}
+
+        with (bom_command_mocks as mocks,
+              patch('vamscli.commands.industry.spatial.glb.get_profile_manager_from_context',
+                    return_value=mocks['profile_manager']),
+              patch.object(export_command, 'callback', side_effect=export)):
+            mocks['api_client'].search_simple.side_effect = lambda query: {
+                'hits': {'hits': [{'_source': {'str_assetid': query['assetName']}}]}}
+            result = cli_runner.invoke(cli, [
+                'industry', 'engineering', 'bom', 'bomassemble', '-j', str(bom_file),
+                '-d', 'test-db', '--local-path', str(tmp_path), '--json-output'])
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, PermissionDeniedError)
         assert result.stdout == ''
 
 
