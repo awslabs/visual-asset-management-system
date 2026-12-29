@@ -12,17 +12,17 @@ VAMS supports the **Cosmos-Reason2** model family with 2B and 8B parameter varia
 
 ## Overview
 
-| Property                    | Value                                                                      |
-| --------------------------- | -------------------------------------------------------------------------- |
-| **Model Family**            | Cosmos-Reason2 (Vision Language Model)                                     |
-| **Pipeline ID (2B)**        | `cosmos-reason2-2b`                                                        |
-| **Pipeline ID (8B)**        | `cosmos-reason2-8b`                                                        |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsReason.reason2B.enabled`              |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsReason.reason8B.enabled`              |
-| **Execution type**          | Lambda (asynchronous with callback)                                        |
-| **Supported input formats** | `.mp4`, `.mov` (video)                                                     |
-| **Output**                  | JSON file with structured text analysis stored at `outputS3AssetFilesPath` |
-| **Timeout**                 | 8 hours (AWS Batch job), 8 hours (VAMS workflow task token)                |
+| Property                    | Value                                                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Model Family**            | Cosmos-Reason2 (Vision Language Model)                                                                    |
+| **Pipeline ID (2B)**        | `nvidia-cosmos-reason2-2b`                                                                                |
+| **Pipeline ID (8B)**        | `nvidia-cosmos-reason2-8b`                                                                                |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled` and `app.pipelines.useNvidiaCosmos.modelsReason.reason2B.enabled` |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled` and `app.pipelines.useNvidiaCosmos.modelsReason.reason8B.enabled` |
+| **Execution type**          | Lambda (asynchronous with callback)                                                                       |
+| **Supported input formats** | `.mp4`, `.mov` (video)                                                                                    |
+| **Output**                  | JSON file with structured text analysis stored at `outputS3AssetFilesPath`                                |
+| **Timeout**                 | 8 hours (AWS Batch job), 8 hours (VAMS workflow task token)                                               |
 
 ### Approximate Run Times
 
@@ -134,6 +134,7 @@ You must accept the NVIDIA Cosmos Reason model license on HuggingFace before usi
 -   **GPU Instance Availability** -- The pipeline uses `BEST_FIT_PROGRESSIVE` allocation with multiple fallback instance types. Ensure your AWS Region has capacity for at least one of these types.
     -   **2B model**: Requires 24GB+ VRAM per GPU. Default: `g6e.12xlarge` (4x L40S 48GB), fallback: `g5.12xlarge` (4x A10G 24GB)
     -   **8B model**: Requires 32GB+ VRAM per GPU. Default: `g6e.12xlarge` (4x L40S 48GB), fallback: `g6e.24xlarge` (4x L40S 48GB). **Note:** g5 instances (A10G, 24GB VRAM) do not have sufficient VRAM for the 8B model.
+    -   **AWS GovCloud (US) and AWS European Sovereign Cloud**: neither offers G6e or G5, so with the shipped lists configuration validation refuses both Reason models in those Regions, where their jobs could never start. A list that names a type the Region offers is accepted with a warning, because VAMS has not run the models on one.
 -   **VPC Configuration** -- The pipeline deploys into private subnets with NAT Gateway or public subnets for internet access (required for HuggingFace model downloads on first run). Ensure VPC endpoints are configured for Amazon S3, Amazon EFS, Amazon ECR, and AWS Batch if running in a VPC-only environment.
 -   **Amazon EFS** -- The pipeline uses the shared Amazon EFS file system (created by Cosmos Predict pipeline) for model caching across AWS Batch instances.
 
