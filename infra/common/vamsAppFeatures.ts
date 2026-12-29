@@ -20,4 +20,5 @@ export enum VAMS_APP_FEATURES {
     AUDITLOGSEARCH = "AUDITLOGSEARCH",
     // Usage metrics and favorites (app.usageMetrics.enabled, #3103)
     USAGEMETRICS = "USAGEMETRICS",
+    RUNTIMEBUCKETS = "RUNTIMEBUCKETS",
 }
