@@ -65,12 +65,14 @@ class TestMoveAndRename:
         af.move_file(DB, ASSET, "/x.txt", "/sub/y.txt", CLAIMS)
         moved = _get(table, "/sub/y.txt")
         assert {k: moved[k] for k in COUNTERS} == COUNTERS
-        assert _get(table, "/x.txt") is None
+        marker = _get(table, "/x.txt")
+        assert marker["movedTo"] == "F#/sub/y.txt" and "dlCount" not in marker  # redirect marker, no counters
         assert _get(table, "/sub/x") is not None and _totals_unchanged(table)
 
     def test_a_rename_in_place_carries_the_counters(self, af, table):
         af.move_file(DB, ASSET, "/sub/x", "/sub/renamed", CLAIMS)
-        assert _get(table, "/sub/renamed")["dlCount"] == 7 and _get(table, "/sub/x") is None
+        assert _get(table, "/sub/renamed")["dlCount"] == 7
+        assert _get(table, "/sub/x")["movedTo"] == "F#/sub/renamed"
 
     def test_a_moved_file_without_a_row_creates_none(self, af, table):
         table.delete_item(Key=dict(zip(("pk", "sk"), usage.file_key(DB, ASSET, "/x.txt"))))
