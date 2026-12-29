@@ -175,6 +175,7 @@ describe("Batch/ECS/Fargate pipeline VPC condition blocks", () => {
         "useSplatToolbox",
         "useNvidiaCosmos",
         "useNvidiaCosmos3",
+        "useNvidiaFoundationFlow",
         "useNvidiaGr00t",
     ];
 

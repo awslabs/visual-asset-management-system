@@ -20,6 +20,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from config_checks import MODE_EVALUATE, check_run_config, modality_keys
+
 logger = logging.getLogger(__name__)
 
 GROOT_REPO_DIR = "/workspace"
@@ -405,8 +407,15 @@ def run_evaluation(
     """Evaluate a checkpoint against a dataset. Returns the metrics dict that is also written to disk.
 
     Raises RuntimeError when the eval script fails, so the Batch job exits non-zero and the VAMS
-    execution is recorded as FAILED rather than as a success with no metrics.
+    execution is recorded as FAILED rather than as a success with no metrics. Raises
+    config_checks.ConfigurationError, before the script starts, for a configuration value (or an action
+    group name in the dataset's meta/modality.json) that does not have its field's form.
     """
+    # Every configuration value the command carries is taken in its checked form (config_checks): a name
+    # from its list, a whole number within bounds, or a list of plain action group names. The run fails
+    # here, before anything is written or started, when one has another form.
+    values = check_run_config(config, MODE_EVALUATE)
+
     # The dataset must carry a modality mapping before LeRobotSingleDataset will load it.
     ensure_dataset_modality_file(dataset_path, checkpoint_path)
 
@@ -416,8 +425,10 @@ def run_evaluation(
     if hf_token:
         env["HF_TOKEN"] = hf_token
 
-    trajectories = str(config.get("evalTrajectories", 5))
-    steps = str(config.get("evalSteps", 150))
+    trajectories = values.get("evalTrajectories", 5)
+    steps = values.get("evalSteps", 150)
+    data_config = values.get("dataConfig", "so100_dualcam")
+    embodiment_tag = values.get("embodimentTag", "new_embodiment")
     plot_dir = Path(output_dir) / "plots"
     plot_dir.mkdir(parents=True, exist_ok=True)
 
@@ -425,12 +436,12 @@ def run_evaluation(
         "python", "-u", EVAL_SCRIPT,
         "--model-path", checkpoint_path,
         "--dataset-path", dataset_path,
-        "--data-config", str(config.get("dataConfig", "so100_dualcam")),
-        "--embodiment-tag", str(config.get("embodimentTag", "new_embodiment")),
-        "--video-backend", str(config.get("videoBackend", "torchvision_av")),
-        "--trajs", trajectories,
-        "--steps", steps,
-        "--start-traj", str(config.get("evalStartTrajectory", 0)),
+        "--data-config", data_config,
+        "--embodiment-tag", embodiment_tag,
+        "--video-backend", values.get("videoBackend", "torchvision_av"),
+        "--trajs", str(trajectories),
+        "--steps", str(steps),
+        "--start-traj", str(values.get("evalStartTrajectory", 0)),
         # Without --model-path the script expects an inference SERVER on --host/--port; it is always
         # passed above, so the local-policy path is taken.
     ]
@@ -444,13 +455,11 @@ def run_evaluation(
     if str(config.get("plots", "")).strip().lower() in ("1", "true", "yes"):
         cmd += ["--plot", "--save_plot_path", str(plot_dir)]
     # An explicit template value wins; otherwise derive the keys from the dataset. Falling through to
-    # the upstream default is wrong for any robot other than the one it was written for.
-    modality_keys = config.get("evalModalityKeys")
-    if modality_keys:
-        keys: List[str] = (modality_keys if isinstance(modality_keys, list)
-                           else [k.strip() for k in str(modality_keys).split(",") if k.strip()])
-    else:
-        keys = action_modality_keys(dataset_path)
+    # the upstream default is wrong for any robot other than the one it was written for. The dataset's
+    # group names are held to the same form as an explicit value, since the dataset is asset content too.
+    keys: List[str] = values.get("evalModalityKeys") or []
+    if not keys:
+        keys = modality_keys("meta/modality.json in the dataset", action_modality_keys(dataset_path))
         if keys:
             logger.info(f"Using the dataset's own action modality keys: {keys}")
     for key in keys:
@@ -485,10 +494,10 @@ def run_evaluation(
         "metricDescription": "Mean squared error between predicted and recorded actions.",
         "checkpointPath": checkpoint_path,
         "datasetPath": dataset_path,
-        "trajectoriesEvaluated": len(metrics["perTrajectoryMse"]) or int(trajectories),
-        "stepsPerTrajectory": int(steps),
-        "dataConfig": config.get("dataConfig", "so100_dualcam"),
-        "embodimentTag": config.get("embodimentTag", "new_embodiment"),
+        "trajectoriesEvaluated": len(metrics["perTrajectoryMse"]) or trajectories,
+        "stepsPerTrajectory": steps,
+        "dataConfig": data_config,
+        "embodimentTag": embodiment_tag,
         # Load-bearing: when the eval dataset is the training dataset, this number reflects fit and
         # will look optimistically low. Recording the caveat next to the value keeps it from being
         # read as a generalization score later.
