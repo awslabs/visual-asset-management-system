@@ -880,6 +880,8 @@ class _Commit:
                 updates["failureReason"] = reason
             elif "failureReason" in record:
                 remove.append("failureReason")
+            if "failureDetail" in record:
+                remove.append("failureDetail")  # the text belongs to the earlier failure
             overflow = dict(plan.failed_overflow) if plan else {}
             if overflow:
                 updates["failedFilesUncounted"] = overflow
@@ -889,6 +891,8 @@ class _Commit:
             # A run that raised an unhandled error recorded the generic code and committed nothing; a run that finds
             # nothing to change is the success that returns the asset to ready. Any other code stays.
             remove.append("failureReason")
+            if "failureDetail" in record:
+                remove.append("failureDetail")
         if counts.get("skippedClaimed", 0) > 0 or counts.get("leftForLaterRun", 0) > 0:
             updates["coverageCheckDue"] = True
         if record.get("pendingWholeAssetRunId") == self.run_id:

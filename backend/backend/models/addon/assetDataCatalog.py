@@ -265,7 +265,7 @@ class DataCatalogWrittenByModel(BaseModel, extra="ignore"):
 
 
 _TABLE_KEYS = ("name", "source", "format", "location", "match", "columns", "timeColumn", "timeUnit", "topics",
-               "csv", "description", "definitionsSha256")
+               "derive", "csv", "description", "definitionsSha256")
 
 
 class DataCatalogTableModel(BaseModel, extra="ignore"):
@@ -279,6 +279,8 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
     timeColumn: Optional[constr(strict=True, regex=_IDENT_PATTERN)] = None
     timeUnit: Optional[Literal["ns", "us", "ms", "s", "timestamp"]] = None
     topics: Optional[conlist(constr(strict=True, min_length=1, max_length=512), min_items=1, max_items=256)] = None
+    # A table derived from one ROS transform topic: one row per transform (the pipeline's catalogTransforms).
+    derive: Optional[Literal["tfTransforms"]] = None
     csv: Optional[DataCatalogCsvModel] = None
     description: Optional[constr(strict=True, max_length=1024)] = None
     definitionsSha256: Optional[constr(strict=True, regex=r"^[0-9a-f]{64}$")] = None
@@ -328,6 +330,12 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
             raise ValueError("an mcap, bag or db3 table must be an extract table")
         if values.get("timeColumn") is not None and values.get("timeUnit") is None:
             raise ValueError("timeColumn requires timeUnit")
+        if values.get("derive") is not None:
+            if fmt is not None and fmt not in ("mcap", "bag", "db3"):
+                raise ValueError("a derived table must be mcap, bag or db3")
+            topics = values.get("topics")
+            if not topics or len(topics) != 1:
+                raise ValueError("a derived table names exactly one topic")
         return values
 
 
@@ -1157,6 +1165,10 @@ class DataCatalogAssetStatusResponseModel(BaseModel, extra="ignore"):
     lastCatalogCompletedAt: Optional[StrictStr] = None
     tables: conlist(DataCatalogTableSummaryModel, max_items=65) = Field(default_factory=list)
     failureReason: Optional[StrictStr] = None
+    # The text of the failure, as plain text, when the pipeline recorded one (a ``DataCatalogFolderConflict`` names the
+    # foreign items it found in the asset's catalog/ folder, up to five and a count of the rest). Only with a
+    # ``failureReason``; at most 1,000 characters.
+    failureDetail: Optional[StrictStr] = None
     # Set only when the catalog is ready and no table beyond file_index formed: data files sit directly at the asset
     # root (a root file never forms a table), data files in its folders were skipped by the last run (its catalog
     # report says why), or the asset has no live file outside catalog/ (every file archived or deleted). The counts
