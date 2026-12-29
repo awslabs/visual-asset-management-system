@@ -1,0 +1,85 @@
+{
+    "description": "The access policy steps GET /buckets/{bucketId}/accessPolicy answers for the registration below (backend common/bucketAccessPolicy.py), and per step the AWS CLI commands the web page sets as code (stepSegments, web/src/features/buckets/bucketRegistrations.ts). backend/tests/common/test_bucketAccessPolicy_steps.py holds the texts to the backend; the web suite holds the commands to the page.",
+    "registration": {
+        "accountId": "111122223333",
+        "bucketId": "22222222-2222-4222-8222-222222222222",
+        "bucketName": "team-data",
+        "baseAssetsPrefix": "projects/",
+        "bucketRegion": "us-east-1",
+        "bucketKmsKeyArn": "arn:aws:kms:us-east-1:111122223333:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab"
+    },
+    "groups": {
+        "bucketPolicySteps": [
+            {
+                "step": "Save the bucket policy as policy.json: aws s3api get-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --query Policy --output text > policy.json (NoSuchBucketPolicy means there is none).",
+                "commands": [
+                    "aws s3api get-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --query Policy --output text > policy.json"
+                ]
+            },
+            {
+                "step": "Merge every statement of the policy shown above into the Statement list of policy.json (no policy yet: save the policy shown above as policy.json). Statements whose Sid starts with Vams are VAMS's; replace an older copy of the same Sid.",
+                "commands": []
+            },
+            {
+                "step": "Write it back: aws s3api put-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --policy file://policy.json",
+                "commands": [
+                    "aws s3api put-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --policy file://policy.json"
+                ]
+            }
+        ],
+        "keyPolicySteps": [
+            {
+                "step": "Save the key policy as key-policy.json: aws kms get-key-policy --key-id arn:aws:kms:us-east-1:111122223333:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab --policy-name default --region us-east-1 --query Policy --output text > key-policy.json",
+                "commands": [
+                    "aws kms get-key-policy --key-id arn:aws:kms:us-east-1:111122223333:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab --policy-name default --region us-east-1 --query Policy --output text > key-policy.json"
+                ]
+            },
+            {
+                "step": "Merge the statements shown above into the Statement list of key-policy.json and keep the statements it holds. Every registration of this deployment on this key uses the same two statements with the same Sids, so when another registration on the key added them they are already in place and the policy is complete; replace an older copy of the same Sid.",
+                "commands": []
+            },
+            {
+                "step": "Write it back: aws kms put-key-policy --key-id arn:aws:kms:us-east-1:111122223333:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab --policy-name default --region us-east-1 --policy file://key-policy.json",
+                "commands": [
+                    "aws kms put-key-policy --key-id arn:aws:kms:us-east-1:111122223333:key/0e2c1b3a-1d2e-4f5a-8b9c-0123456789ab --policy-name default --region us-east-1 --policy file://key-policy.json"
+                ]
+            }
+        ],
+        "eventBridgeSteps": [
+            {
+                "step": "Read the bucket's current notification configuration: aws s3api get-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 > notification.json",
+                "commands": [
+                    "aws s3api get-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 > notification.json"
+                ]
+            },
+            {
+                "step": "Add \"EventBridgeConfiguration\": {} to the top level of notification.json and keep every entry it already holds (TopicConfigurations, QueueConfigurations, LambdaFunctionConfigurations).",
+                "commands": []
+            },
+            {
+                "step": "Write it back: aws s3api put-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 --notification-configuration file://notification.json. The call replaces the whole notification configuration, so a file without the existing entries removes them.",
+                "commands": [
+                    "aws s3api put-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 --notification-configuration file://notification.json"
+                ]
+            }
+        ],
+        "corsSteps": [
+            {
+                "step": "Save the bucket's CORS rules as cors.json: aws s3api get-bucket-cors --bucket team-data --expected-bucket-owner 111122223333 > cors.json (NoSuchCORSConfiguration means there are none: save {\"CORSRules\": [the rule shown above]} as cors.json).",
+                "commands": [
+                    "aws s3api get-bucket-cors --bucket team-data --expected-bucket-owner 111122223333 > cors.json"
+                ]
+            },
+            {
+                "step": "Add the rule shown above to the CORSRules list of cors.json and keep the rules it already holds.",
+                "commands": []
+            },
+            {
+                "step": "Write them back: aws s3api put-bucket-cors --bucket team-data --expected-bucket-owner 111122223333 --cors-configuration file://cors.json. The call replaces every CORS rule of the bucket.",
+                "commands": [
+                    "aws s3api put-bucket-cors --bucket team-data --expected-bucket-owner 111122223333 --cors-configuration file://cors.json"
+                ]
+            }
+        ]
+    }
+}

@@ -47,12 +47,14 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common import largeObjectCopy as loc
 from common import uploadStatus
 from common.assetLocations import contains, held_objects, legacy_location_in_key, normalize_location
+from common.bucketRegistrations import STATE_ACTIVE, registration_state
 from common.fileAttribution import nested_locations_for_asset_type
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import (
@@ -91,6 +93,8 @@ try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     # Upload records, where an API upload's copy records its outcome (common.uploadStatus).
     upload_table_name = get_table_name(ResourceKeys.ASSET_UPLOADS_STORAGE_TABLE)
+    # Bucket registrations, read to refuse a copy into one that is no longer connected.
+    buckets_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
     send_email_function_name = os.environ["SEND_EMAIL_FUNCTION_NAME"]
     # Output step function, invoked to finalize an execution whose state machine does not wait.
     process_output_function_name = os.environ["PROCESS_WORKFLOW_OUTPUT_LAMBDA_FUNCTION_NAME"]
@@ -106,6 +110,7 @@ lambda_client = boto3.client("lambda", config=retry_config)
 jobs_table = dynamodb.Table(jobs_table_name)
 asset_table = dynamodb.Table(asset_table_name)
 upload_table = dynamodb.Table(upload_table_name)
+buckets_table = dynamodb.Table(buckets_table_name)
 
 
 def _register_regions(job):
@@ -148,12 +153,34 @@ def _ensure_open(job_id):
 # prepare
 # --------------------------------------------------------------------------------------------- #
 
+def _destination_refusal(job):
+    """loc.REASON_NOT_CONNECTED when the destination asset's bucket registration is not connected (a
+    deployment removed it, or a run-time registration is pending or disabled), as the other upload
+    paths refuse it (`bucketRegistrations.require_connected`); '' otherwise. The registration is the
+    asset's `bucketId`, which must name the destination bucket; an asset without one (an earlier
+    release) or a registration row that is gone is left to the checks that started the job."""
+    asset = asset_table.get_item(Key={"databaseId": job["databaseId"], "assetId": job["assetId"]}).get("Item")
+    bucket_id = (asset or {}).get("bucketId")
+    if not bucket_id:
+        return ""
+    rows = buckets_table.query(KeyConditionExpression=Key("bucketId").eq(bucket_id), Limit=1).get("Items") or []
+    if not rows or rows[0].get("bucketName") != job["dest"].get("bucket"):
+        return ""
+    return loc.REASON_NOT_CONNECTED if registration_state(rows[0]) != STATE_ACTIVE else ""
+
+
 def prepare(job):
     _register_regions(job)
     job_id = job["jobId"]
     _ensure_open(job_id)
     source = job["source"]
     dest = job["dest"]
+
+    # The destination registration may have been disconnected or disabled since the job was queued:
+    # refused before anything is written.
+    refusal = _destination_refusal(job)
+    if refusal:
+        raise loc.CopyRefused(refusal)
 
     # Previews never exceed 5 MB and keep the synchronous path; refuse defensively.
     if job.get("uploadType") == "assetPreview" or PREVIEW_FILE_PATTERN in (job.get("relativeKey") or ""):
@@ -693,7 +720,7 @@ def _reason_from_error(error):
     if name == "SourceChanged":
         return loc.REASON_SOURCE_CHANGED
     if name == "CopyRefused" and message in (loc.REASON_BLOCKED, loc.REASON_TOO_LARGE,
-                                              loc.REASON_CANCELLED):
+                                              loc.REASON_CANCELLED, loc.REASON_NOT_CONNECTED):
         return message
     if name == "CopyRefused":
         return loc.REASON_BLOCKED if "blocked" in message.lower() else loc.REASON_COPY_FAILED
