@@ -83,7 +83,7 @@ vamscli bucket get -b a1b2c3d4-e5f6-7890-abcd-ef1234567890 --json-output
 
 ## bucket register
 
-Register a bucket and prefix of the deployment account at run time.
+Register a bucket and prefix of the deployment account at run time. A bucket of another AWS account cannot be registered at run time; add it to the deployment configuration (see [Before you register a bucket at run time](../../deployment/external-s3-setup.md#before-you-register-a-bucket-at-run-time)).
 
 ```bash
 vamscli bucket register [OPTIONS]
