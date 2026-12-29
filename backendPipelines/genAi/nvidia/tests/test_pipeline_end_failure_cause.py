@@ -29,6 +29,7 @@ PIPELINES = {
     "cosmos-predict": NVIDIA / "cosmos/predict/lambda/pipelineEnd.py",
     "cosmos-reason": NVIDIA / "cosmos/reason/lambda/pipelineEnd.py",
     "cosmos-transfer": NVIDIA / "cosmos/transfer/lambda/pipelineEnd.py",
+    "foundationflow": NVIDIA / "foundationflow/lambda/pipelineEnd.py",
     "gr00t": NVIDIA / "gr00t/lambda/pipelineEnd.py",
 }
 IMAGE_TO_3D = NVIDIA.parent / "imageTo3d/lambda/pipelineEnd.py"
@@ -125,7 +126,8 @@ BATCH_JOB_DOCUMENT = json.dumps({
 ALL_PIPELINES = {**PIPELINES, "imageTo3d": IMAGE_TO_3D}
 LABELS = {
     "cosmos3": "Cosmos 3", "cosmos-predict": "Cosmos Predict", "cosmos-reason": "Cosmos Reason",
-    "cosmos-transfer": "Cosmos Transfer", "gr00t": "GR00T", "imageTo3d": "Image to 3D",
+    "cosmos-transfer": "Cosmos Transfer", "foundationflow": "NVIDIA FoundationFlow", "gr00t": "GR00T",
+    "imageTo3d": "Image to 3D",
 }
 
 
