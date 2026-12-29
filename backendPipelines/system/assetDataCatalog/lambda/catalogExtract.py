@@ -1696,6 +1696,9 @@ def _add_transform_rows(writer: "PartWriter", table: Dict[str, Any], row: Dict[s
     rows, truncated = catalogTransforms.transform_rows(row, topic)
     if truncated:
         stats.transforms_truncated[topic] = stats.transforms_truncated.get(topic, 0) + 1
+        tracker = stats.trackers.get(topic) if stats.trackers is not None else None
+        if tracker is not None:
+            tracker.transforms_cut += 1
     for derived in rows:
         deadline.charge(catalogTransforms.ROW_WEIGHT_BYTES)
         derived.update(base)
