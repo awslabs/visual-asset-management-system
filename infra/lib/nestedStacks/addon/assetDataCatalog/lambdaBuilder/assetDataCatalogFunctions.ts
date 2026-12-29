@@ -1079,6 +1079,9 @@ export function buildAssetDataCatalogPruneFunction(
         config.env.region,
         DATA_CATALOG_CATALOG_WRITE_NAG_REASON
     );
+    // No dynamodb:LeadingKeys condition: the state table's partition key is the asset's databaseId:assetId, a value
+    // of the invocation and not of the role, so a key list cannot name it. The bound is in the code: every delete is
+    // keyed from the invocation's own asset and is conditional (see prune_handler.py).
     fn.addToRolePolicy(
         dynamoStatement(CATALOG_PRUNE_STATE_CALLS, [
             dynamo.assetDataCatalogStateStorageTable.tableArn,
