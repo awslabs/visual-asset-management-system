@@ -70,10 +70,9 @@ test.describe("Data Catalog trajectory on real data (asset tab)", () => {
             ).toBeVisible({ timeout: 240_000 });
         }
         const error = page.getByTestId("trajectory-error");
-        test.skip(
-            await error.isVisible(),
-            `The table has no drawable path: ${await error.textContent()}`
-        );
+        if (await error.isVisible()) {
+            test.skip(true, `The table has no drawable path: ${await error.textContent()}`);
+        }
 
         const summary = (await page.getByTestId("trajectory-summary").textContent()) ?? "";
         const points = Number(/: ([\d,]+) points in /.exec(summary)?.[1].replace(/,/g, ""));
