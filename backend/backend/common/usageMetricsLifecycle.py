@@ -385,10 +385,21 @@ def flush_revives() -> int:
             except Exception as error:
                 logger.warning(f"Usage metrics revives not queued ({type(error).__name__}, {len(pending) - start} left)")
                 break
-            failed = len(response.get("Failed", []) or [])
-            sent += len(entries) - failed
-            if failed:
-                logger.warning(f"Usage metrics revives: the queue refused {failed} of {len(entries)}")
+            refused = {item.get("Id") for item in (response.get("Failed", []) or [])}
+            sent += len(entries) - len(refused)
+            if refused:
+                # The refused entries of this call are sent once more (a throttled batch usually takes them
+                # the second time); what is refused again is only counted in the log.
+                again = [entry for entry in entries if entry["Id"] in refused]
+                try:
+                    retry = client.send_message_batch(QueueUrl=queue_url, Entries=again)
+                    still = len(retry.get("Failed", []) or [])
+                except Exception as error:
+                    logger.warning(f"Usage metrics revive retry not queued ({type(error).__name__})")
+                    still = len(again)
+                sent += len(again) - still
+                if still:
+                    logger.warning(f"Usage metrics revives: the queue refused {still} of {len(entries)} after a retry")
     except Exception as error:
         logger.warning(f"Usage metrics revives not queued ({type(error).__name__})")
     return sent

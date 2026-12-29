@@ -33,7 +33,6 @@ The user id is always the authenticated caller's, taken by the handler from the 
 
 import os
 import random
-import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -44,6 +43,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
+from common.validators import validate_asset_id, validate_id
 from common.usageMetrics import asset_key, record_favorite_rollup
 from customLogging.logger import safeLogger
 
@@ -63,7 +63,6 @@ TRANSACTION_ATTEMPTS = 8
 BATCH_READ_ATTEMPTS = 3
 BATCH_RETRY_SLEEP_SECONDS = 0.1
 
-_ID_PATTERN = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
 
 _client_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 _client = None
@@ -107,10 +106,13 @@ def parse_asset_sort_key(sort_key: str) -> Optional[Tuple[str, str]]:
     """(databaseId, assetId) of an asset favorite's sort key, or None for any other key. Ids hold no `#`."""
     if not isinstance(sort_key, str) or not sort_key.startswith(ASSET_PREFIX):
         return None
-    parts = sort_key[len(ASSET_PREFIX):].split("#")
-    if len(parts) != 2 or not _ID_PATTERN.match(parts[0]) or not _ID_PATTERN.match(parts[1]):
+    # A database id holds no `#`, so the first `#` ends it. An asset id is not a database id: it may hold
+    # spaces, dots, commas and apostrophes, and an id stored by an earlier release may end in `#`. Each part
+    # is checked with the rule of its own kind (the validators the database and asset routes use).
+    database_id, separator, asset_id = sort_key[len(ASSET_PREFIX):].partition("#")
+    if not separator or not validate_id("databaseId", database_id)[0] or not validate_asset_id("assetId", asset_id)[0]:
         return None
-    return parts[0], parts[1]
+    return database_id, asset_id
 
 
 def max_favorites_per_user() -> int:

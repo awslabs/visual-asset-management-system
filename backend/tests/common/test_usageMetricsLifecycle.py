@@ -441,14 +441,18 @@ class TestRedirectMarkers:
 
 
 class _BatchQueue:
-    def __init__(self, fail_calls=(), failed_entries=0):
+    def __init__(self, fail_calls=(), failed_entries=0, refuse_always=False):
         self.calls, self.fail_calls, self.failed_entries = [], set(fail_calls), failed_entries
+        self.refuse_always = refuse_always
 
     def send_message_batch(self, QueueUrl, Entries):
         self.calls.append([json.loads(e["MessageBody"]) for e in Entries])
         if len(self.calls) in self.fail_calls:
             raise RuntimeError("unreachable")
-        return {"Failed": [{"Id": "0"}] * self.failed_entries}
+        # The first call refuses the first `failed_entries` entries; a retry takes them unless `refuse_always`.
+        if len(self.calls) == 1 or self.refuse_always:
+            return {"Failed": [{"Id": str(i)} for i in range(min(self.failed_entries, len(Entries)))]}
+        return {"Failed": []}
 
 
 @pytest.fixture
@@ -492,11 +496,20 @@ class TestReviveBatching:
         assert life.flush_revives() == 0
         assert len(batch_queue.calls) == 1 and life._REVIVE_BUFFER == {}
 
-    def test_refused_entries_are_not_counted_as_sent(self, batch_queue):
+    def test_refused_entries_are_sent_once_more_and_counted_when_taken(self, batch_queue):
         batch_queue.failed_entries = 2
         for i in range(10):
             life.buffer_revive(DB, ASSET, f"/f{i}.bin")
+        assert life.flush_revives() == 10
+        assert [len(call) for call in batch_queue.calls] == [10, 2]
+
+    def test_entries_refused_again_are_not_counted_as_sent_and_not_retried_twice(self, batch_queue):
+        batch_queue.failed_entries = 2
+        batch_queue.refuse_always = True
+        for i in range(10):
+            life.buffer_revive(DB, ASSET, f"/f{i}.bin")
         assert life.flush_revives() == 8
+        assert len(batch_queue.calls) == 2
 
     def test_the_flush_stops_at_its_time_budget(self, batch_queue, monkeypatch):
         for i in range(30):
