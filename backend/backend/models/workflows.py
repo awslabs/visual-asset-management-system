@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
-from common.validators import trim_name
+from common.validators import dot_dot_segment_refusal, trim_name
 from models.pipelines import reject_control_characters
 from customLogging.logger import safeLogger
 
@@ -140,9 +140,9 @@ def _validate_default_output_path_extension(system_config):
     """Validate systemConfig.defaultOutputFileBaseExecutionPathExtension.
 
     Stored UNRESOLVED, so `{{tag}}` placeholders are legal here and only the shape rules that survive
-    templating are enforced: it becomes part of an S3 key, so reject '..' traversal and backslashes,
-    the same two rules the execute request applies to the per-run value. The rendered result is
-    re-checked at launch, when the tags have values."""
+    templating are enforced: it becomes part of an S3 key, so reject a '..' path segment, as written or
+    percent-encoded, and backslashes, the same two rules the execute request applies to the per-run
+    value. The rendered result is re-checked at launch, when the tags have values."""
     if not isinstance(system_config, dict):
         return
     extension = system_config.get("defaultOutputFileBaseExecutionPathExtension")
@@ -155,9 +155,10 @@ def _validate_default_output_path_extension(system_config):
         raise ValueError(
             "systemConfig.defaultOutputFileBaseExecutionPathExtension must be at most 1024 "
             "characters")
-    if ".." in extension:
+    segment_refusal = dot_dot_segment_refusal(extension)
+    if segment_refusal:
         raise ValueError(
-            "systemConfig.defaultOutputFileBaseExecutionPathExtension must not contain '..'")
+            "systemConfig.defaultOutputFileBaseExecutionPathExtension is invalid. " + segment_refusal)
     if "\\" in extension:
         raise ValueError(
             "systemConfig.defaultOutputFileBaseExecutionPathExtension must not contain backslashes")

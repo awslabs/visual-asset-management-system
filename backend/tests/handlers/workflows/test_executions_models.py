@@ -82,6 +82,29 @@ class TestExecuteRequestOutputPathExtension:
         with pytest.raises(Exception):
             ExecuteWorkflowRequestV2Model(outputFileBaseExecutionPathExtension="../escape")
 
+    @pytest.mark.parametrize("value, reason", [
+        ("/../", "Cannot contain a '..' path segment"),
+        ("/{{firstAssetFileFileNameNoExt}}/../", "Cannot contain a '..' path segment"),
+        ("/%2e%2e/", "percent-encoded '..' path segment"),
+        ("/%2E%2e/", "percent-encoded '..' path segment"),
+        ("/runs/..%2fescape/", "percent-encoded '..' path segment"),
+        ("/%252e%252e/", "percent-encoded '..' path segment"),
+        ("/%2e%2e/{{firstAssetFileFileNameNoExt}}/", "percent-encoded '..' path segment"),
+        ("/%2525252e%2525252e/", "nested more than three levels"),
+    ])
+    def test_rejects_a_dot_dot_segment_as_written_or_encoded(self, value, reason):
+        # The rule the output write-back applies to each file key, so a value it would refuse after the
+        # pipelines ran is refused before the launch instead, with or without a template tag.
+        with pytest.raises(Exception, match=reason):
+            ExecuteWorkflowRequestV2Model(outputFileBaseExecutionPathExtension=value)
+
+    @pytest.mark.parametrize("value", [
+        "/runs/2026/", "/v1..2/", "/..hidden/", "/a/%20b/", "/{{firstAssetFileFileNameNoExt}}/",
+    ])
+    def test_accepts_two_dots_inside_a_name(self, value):
+        m = ExecuteWorkflowRequestV2Model(outputFileBaseExecutionPathExtension=value)
+        assert m.outputFileBaseExecutionPathExtension == value
+
     def test_rejects_backslash(self):
         with pytest.raises(Exception):
             ExecuteWorkflowRequestV2Model(outputFileBaseExecutionPathExtension="out\\win")

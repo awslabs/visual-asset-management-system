@@ -49,7 +49,7 @@ dotenv.config({ quiet: true });
 // CloudFormation receives.
 // ============================================================================================
 
-export const VAMS_VERSION = "2.7.0";
+export const VAMS_VERSION = "2.7.1";
 
 export const LAMBDA_PYTHON_RUNTIME = Runtime.PYTHON_3_12;
 export const LAMBDA_NODE_RUNTIME = Runtime.NODEJS_22_X;
@@ -179,8 +179,16 @@ export const ISAAC_LAB_JOB_VCPUS = 8;
 export const ISAAC_LAB_JOB_MEMORY_MIB = 32768;
 export const ISAAC_LAB_JOB_GPUS = 1;
 
+// What one NVIDIA FoundationFlow pair job reserves. The foundationFlow construct passes these to the job
+// definition, and validateFoundationFlowConfig() refuses a configured type too small to hold them:
+// g5.xlarge and g6.xlarge have the 4 vCPUs but register about 15,860 MiB with Amazon ECS, and AWS Batch
+// accepts such a compute environment and leaves the job RUNNABLE with no error.
+export const FOUNDATIONFLOW_JOB_GPUS = 1;
+export const FOUNDATIONFLOW_JOB_VCPUS = 4;
+export const FOUNDATIONFLOW_JOB_MEMORY_MIB = 16384;
+
 // The instance types the Isaac Lab compute environment uses when app.pipelines.useIsaacLabTraining
-// names none. Every one carries one NVIDIA RT-core GPU with 24 GB or more of video memory (L4, A10G
+// names none (GovCloud and EU Sovereign: RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES). Every one carries one NVIDIA RT-core GPU with 24 GB or more of video memory (L4, A10G
 // or L40S; Isaac Sim needs RT cores and 16 GB), at least ISAAC_LAB_JOB_VCPUS vCPUs, and more
 // registered memory than ISAAC_LAB_JOB_MEMORY_MIB. g5.2xlarge and g6.2xlarge are left out: their
 // 32 GiB of installed memory registers below the 32,768 MiB the job asks for. The list is wide on
@@ -198,6 +206,33 @@ export const DEFAULT_ISAAC_LAB_INSTANCE_TYPES: readonly string[] = [
     "g5.8xlarge",
     "g5.16xlarge",
 ];
+
+// The Isaac Lab instance types when app.pipelines.useIsaacLabTraining names none in the AWS GovCloud
+// (US) (aws-us-gov) and AWS European Sovereign Cloud (aws-eusc) partitions, the lists their templates
+// ship: the G6 and Gr6 sizes of DEFAULT_ISAAC_LAB_INSTANCE_TYPES in GovCloud, and the G6 sizes alone in
+// the EU Sovereign Cloud, whose only accelerated family is G6. Neither partition offers G5 or G6e.
+export const RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES: Readonly<
+    Record<string, readonly string[]>
+> = {
+    "aws-us-gov": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge", "gr6.4xlarge", "gr6.8xlarge"],
+    "aws-eusc": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"],
+};
+
+// The Gaussian splat toolbox's GPU instance types in the AWS GovCloud (US) and AWS European Sovereign
+// Cloud partitions: the G6 sizes of BatchGpuPipelineConstruct's default list (g5.4xlarge, g5.8xlarge,
+// g6.4xlarge, g6.8xlarge), because neither partition offers G5. Other partitions keep that default.
+export const RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES: readonly string[] = [
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+
+// The instance types, in the AWS GovCloud (US) and AWS European Sovereign Cloud partitions, of a Cosmos
+// compute environment that no enabled model uses: the Cosmos Predict environment of a deployment that
+// enables only Transfer or Reason models, and the Cosmos 3 Nano environment of one that enables only
+// Super models. Elsewhere they take G6e and G5 types, which neither partition offers, so the environment
+// would list no type its Region offers. g6.12xlarge has the 48 vCPUs the Predict warm-instance floor
+// counts per instance.
+export const RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES: readonly string[] = ["g6.12xlarge"];
 
 // Amazon Bedrock embedding model the vector index is built from when config.json names none, and the
 // vector width that model emits by default. Both reach infrastructure: the model id is handed to the
@@ -466,8 +501,8 @@ export const CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES: ReadonlyArray<{
  * is a single-GPU NVIDIA instance whose memory covers one rung of the job ladder
  * (CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES): 32 GiB (2xlarge), 64 GiB (4xlarge), 128 GiB (8xlarge) and
  * 256 GiB (16xlarge, the fallback when an instance's usable memory falls just short of a rung). AWS
- * Batch picks the cheapest listed type that fits a job. The GovCloud and EU Sovereign templates list the 4xlarge and
- * larger types only.
+ * Batch picks the cheapest listed type that fits a job. The AWS GovCloud (US) and AWS European Sovereign
+ * Cloud partitions take RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES instead.
  */
 export const DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g5.2xlarge",
@@ -475,6 +510,18 @@ export const DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g5.8xlarge",
     "g5.16xlarge",
     "g6.2xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+    "g6.16xlarge",
+];
+
+/**
+ * The converter's instance types when the config names none in the AWS GovCloud (US) (`aws-us-gov`) and
+ * AWS European Sovereign Cloud (`aws-eusc`) partitions, the same list their templates ship: g6 4xlarge and
+ * larger. The Amazon EC2 instance types by Region page lists no G5 in either GovCloud Region or in the EU
+ * Sovereign Cloud, and the 2xlarge sizes are not verified there.
+ */
+export const RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g6.4xlarge",
     "g6.8xlarge",
     "g6.16xlarge",
@@ -793,20 +840,129 @@ const ISAAC_LAB_UNSUPPORTED_FAMILIES: Record<string, string> = {
     p5en: "its NVIDIA H200 GPU has no RT cores, which Isaac Sim needs",
 };
 
-// The instance families in GPU_COUNT_BY_INSTANCE_TYPE whose GPU has 24 GB of memory or less, with that
-// GPU. A family outside that table (for example the fractional-GPU g6f and gr6f) is not checked.
-// A GR00T-N1.5-3B fine-tune job reserves one GPU, and the default fine-tune (loraRank 0, projector and
-// diffusion model tuned, AdamW) runs out of memory at step 0 on a 24 GB A10G even at batch size 2:
-// PyTorch had 21.29 GiB allocated of the 22.06 GiB usable. It runs on a 48 GB L40S (g6e). VAMS has not
-// measured a GPU between those sizes (V100 32 GB in p3dn, A100 40 GB in p4d), so those families are
-// not listed.
-export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
+// The modelsFinetune key of GR00T N1.5, replaced by GR00T N1.7 (gr00tN1_7_3B) in v2.8.0. getConfig() refuses the key
+// when its block and app.pipelines.useNvidiaGr00t are both enabled, and drops the block otherwise. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const RETIRED_GR00T_MODEL_KEY = "gr00tN1_5_3B";
+export const GR00T_N1_5_REMOVED_ERROR =
+    "Configuration Error: app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled, and it is not a " +
+    "supported configuration option: VAMS v2.8.0 replaced GR00T N1.5 fine-tuning with GR00T N1.7. Enable " +
+    "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B instead, and set gr00tN1_5_3B.enabled to false or remove " +
+    "the block. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune your datasets again on N1.7. See " +
+    "pipelines/nvidia-gr00t-finetune.md#upgrading-from-gr00t-n15.";
+
+// The GPU instance families a GR00T-N1.7-3B fine-tune cannot run on, with the reason. N1.7 needs one NVIDIA GPU of
+// the Ampere generation or newer with 40 GB of memory or more: Isaac-GR00T's hardware recommendation for the default
+// fine-tune (projector, diffusion model and VL layer norm tuned) is 40 GB or more, and the image's prebuilt
+// flash-attn 2.8.3 wheel runs on Ampere (sm80) and newer GPUs only. getConfig() refuses an enabled gr00tN1_7_3B list
+// that names one of these: AWS Batch could place a job there, and the job would fail after its instance start. A
+// family outside the table (g6e, p4d, p4de, p5) is not refused. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GR00T_N1_7_UNSUITED_GPU_FAMILIES: Record<string, string> = {
+    g3: "NVIDIA M60, 8 GB",
+    g4ad: "AMD Radeon Pro V520, not an NVIDIA GPU",
     g4dn: "NVIDIA T4, 16 GB",
     g5: "NVIDIA A10G, 24 GB",
+    g5g: "NVIDIA T4G, 16 GB",
     g6: "NVIDIA L4, 24 GB",
+    g6f: "a fraction of an NVIDIA L4",
     gr6: "NVIDIA L4, 24 GB",
+    gr6f: "a fraction of an NVIDIA L4",
+    p2: "NVIDIA K80, 12 GB",
     p3: "NVIDIA V100, 16 GB",
+    p3dn: "NVIDIA V100, 32 GB, older than Ampere",
 };
+
+// The instance families NVIDIA FoundationFlow cannot run on, with their GPU. Its model card supports
+// the Ampere, Ada Lovelace and Hopper architectures only, and the image compiles its correlation
+// kernel for those (compute capability 8.0 to 9.0), so a Turing or Volta GPU would leave the job
+// without its kernel and without bf16. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
+    g4dn: "NVIDIA T4 (Turing)",
+    p3: "NVIDIA V100 (Volta)",
+    p3dn: "NVIDIA V100 (Volta)",
+};
+
+// FoundationFlow's shipped instance types, in preference order: one 24 GB L4, one 24 GB A10G, one
+// 48 GB L40S. Each holds a pair job (FOUNDATIONFLOW_JOB_GPUS, FOUNDATIONFLOW_JOB_VCPUS and
+// FOUNDATIONFLOW_JOB_MEMORY_MIB).
+export const FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES: readonly string[] = [
+    "g6.2xlarge",
+    "g5.2xlarge",
+    "g6e.xlarge",
+];
+
+// FoundationFlow's instance types when the config names none in the AWS GovCloud (US) and AWS European
+// Sovereign Cloud partitions, the lists their templates ship: G6 only, the accelerated family both offer
+// (neither offers G5 or G6e).
+export const RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES: Readonly<
+    Record<string, readonly string[]>
+> = {
+    "aws-us-gov": ["g6.2xlarge", "g6.4xlarge"],
+    "aws-eusc": ["g6.2xlarge", "g6.4xlarge"],
+};
+
+// The GPU instance families (a type name's part before the dot) AWS offers in the Regions of the AWS GovCloud
+// (US) and AWS European Sovereign Cloud partitions, for checkGpuInstanceTypeOfferings(). GovCloud: the Amazon
+// EC2 instance type offerings of each Region, every G and P type, read 2026-12-24 (neither Region offers G5,
+// G6e, P5e or P4de). European Sovereign Cloud: the Amazon EC2 instance types by Region page, which lists G6 as
+// its only accelerated family. A Region missing here is not checked. Add a family when AWS starts to offer it.
+// Mirrored in documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
+    "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
+    "eusc-de-east-1": ["g6"],
+};
+
+// Every GPU instance type list under app.pipelines that becomes an AWS Batch compute environment, as the
+// block whose `instanceTypes` it is, the switches under app.pipelines that must all be on for the environment
+// to exist, a switch that moves the work off the GPU, and, for an NVIDIA model tier, the GPU families its
+// shipped lists are drawn from (the ones it has been run on). Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
+    block: string;
+    switches: readonly string[];
+    offSwitch?: string;
+    sizedFor?: readonly string[];
+}> = [
+    {
+        block: "useConversion3dBasic.nvidiaCadConverter",
+        switches: [
+            "useConversion3dBasic.enabled",
+            "useConversion3dBasic.nvidiaCadConverter.enabled",
+        ],
+        offSwitch: "useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+    },
+    { block: "useIsaacLabTraining", switches: ["useIsaacLabTraining.enabled"] },
+    { block: "useImageTo3d", switches: ["useImageTo3d.enabled"] },
+    ...(
+        [
+            ["useNvidiaCosmos", "modelsPredict.text2world2B_v2", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsPredict.video2world2B_v2", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsPredict.text2world14B_v2", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsPredict.video2world14B_v2", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
+            ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
+        ] as const
+    ).map(([pipeline, tier, sizedFor]) => ({
+        block: `${pipeline}.${tier}`,
+        switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
+        sizedFor,
+    })),
+    // One model, so the block is the tier: its shipped lists are drawn from G6, G5 and G6e.
+    {
+        block: "useNvidiaFoundationFlow",
+        switches: ["useNvidiaFoundationFlow.enabled"],
+        sizedFor: ["g6", "g5", "g6e"],
+    },
+];
 
 /** Strings a CDK context value or environment variable may use to mean true. */
 const TRUTHY_STRINGS = ["true", "1", "yes", "on"];
@@ -858,6 +1014,106 @@ export const ZIP_DOWNLOADS_BOUNDS: Record<
  * (`isFargateCpuMemory`): 4 vCPU 8-30 GiB, 8 vCPU 16-60 GiB in 4 GiB steps, 16 vCPU 32-120 GiB in
  * 8 GiB steps. */
 export const ZIP_DOWNLOADS_COMPUTE_VCPUS: readonly number[] = [4, 8, 16];
+
+/** FoundationFlow's default instance types in a partition. */
+export function defaultFoundationFlowInstanceTypes(partition: string | undefined): string[] {
+    return [
+        ...(RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES[partition ?? ""] ??
+            FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES),
+    ];
+}
+
+/**
+ * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaFoundationFlow`) when it is enabled: the
+ * licence acknowledgement, the instance types (non-empty, strings, one GPU or more, no Turing or Volta
+ * family, room for the pair job's vCPUs and memory), maxVCpus and the upload trigger. Warns in the AWS
+ * GovCloud (US) and AWS European Sovereign Cloud partitions, where the DINOv3 License's trade-control
+ * terms need the operator's attention.
+ */
+export function validateFoundationFlowConfig(model: unknown, partition: string): void {
+    const path = "useNvidiaFoundationFlow";
+    const m = (model ?? {}) as Record<string, unknown>;
+    if (m.acceptNvidiaNonCommercialLicense !== true) {
+        throw new Error(
+            `Configuration Error: ${path} is enabled, but ${path}.acceptNvidiaNonCommercialLicense is ` +
+                "not true. FoundationFlow code and weights are licensed under the NVIDIA License for " +
+                "non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 " +
+                "weights under the DINOv3 License. Read both licences, then set " +
+                `${path}.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use ` +
+                `complies, or set ${path}.enabled to false.`
+        );
+    }
+    const instanceTypes = m.instanceTypes;
+    if (
+        !Array.isArray(instanceTypes) ||
+        instanceTypes.length === 0 ||
+        instanceTypes.some((t) => typeof t !== "string" || t.trim() === "")
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.instanceTypes must be a non-empty list of EC2 instance type ` +
+                "names (for example g6.2xlarge). AWS Batch cannot run the FoundationFlow job without one."
+        );
+    }
+    for (const instanceType of instanceTypes as string[]) {
+        const gpu = FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[instanceType.split(".")[0]];
+        if (gpu !== undefined) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType}, whose ${gpu} GPU ` +
+                    "FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper " +
+                    "GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 " +
+                    "type (for example g6.2xlarge)."
+            );
+        }
+    }
+    validateInstanceTypeGpuCount(
+        instanceTypes as string[],
+        FOUNDATIONFLOW_JOB_GPUS,
+        `${path}.instanceTypes`
+    );
+    // A type the size table (ISAAC_LAB_CAPABLE_INSTANCE_SPECS: g5, g6, gr6, g6e) does not list is not
+    // checked here.
+    for (const instanceType of instanceTypes as string[]) {
+        const spec = ISAAC_LAB_CAPABLE_INSTANCE_SPECS[instanceType];
+        if (spec === undefined) continue;
+        const registeredMiB = estimatedRegisteredMemoryMiB(spec.memoryMiB);
+        if (
+            spec.vcpus < FOUNDATIONFLOW_JOB_VCPUS ||
+            registeredMiB < FOUNDATIONFLOW_JOB_MEMORY_MIB
+        ) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType} (${spec.vcpus} ` +
+                    `vCPUs, about ${registeredMiB} MiB registered with Amazon ECS). A FoundationFlow pair ` +
+                    `job asks for ${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ${FOUNDATIONFLOW_JOB_MEMORY_MIB} ` +
+                    "MiB, so AWS Batch can never place it there. Use g6.2xlarge, g5.2xlarge, g6e.xlarge " +
+                    "or a larger size."
+            );
+        }
+    }
+    if (typeof m.maxVCpus !== "number" || !Number.isInteger(m.maxVCpus) || m.maxVCpus < 1) {
+        throw new Error(
+            `Configuration Error: ${path}.maxVCpus must be a positive whole number (the default is 32).`
+        );
+    }
+    if (
+        m.autoTriggerOnFileExtensionsUpload !== undefined &&
+        typeof m.autoTriggerOnFileExtensionsUpload !== "string"
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.autoTriggerOnFileExtensionsUpload must be a string ` +
+                '(empty for no upload trigger, for example ".zip").'
+        );
+    }
+    if (partition === "aws-us-gov" || partition === "aws-eusc") {
+        console.warn(
+            `Configuration Warning: ${path} is enabled in the ${
+                PARTITION_LABELS[partition] ?? partition
+            }. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use ` +
+                "that is subject to the International Traffic in Arms Regulations (ITAR) and military, " +
+                "warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload " +
+                "is outside those terms before you run the pipeline."
+        );
+    }
+}
 
 /** One embedding model family the backend's embedding adapter serves. */
 export interface EmbeddingModelFamily {
@@ -1540,6 +1796,159 @@ export function resolveConversion3dBasicBatchTier(config: { app: any }): void {
     }
 }
 
+/** The converter's default instance types for `partition` (an unknown or absent partition takes the commercial list). */
+export function defaultNvidiaCadConverterInstanceTypes(partition: string | undefined): string[] {
+    return partition === "aws-us-gov" || partition === "aws-eusc"
+        ? [...RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]
+        : [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
+}
+
+/** Isaac Lab's default instance types for `partition` (an unknown or absent partition takes the commercial list). */
+export function defaultIsaacLabInstanceTypes(partition: string | undefined): string[] {
+    return [
+        ...(RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES[partition ?? ""] ??
+            DEFAULT_ISAAC_LAB_INSTANCE_TYPES),
+    ];
+}
+
+/**
+ * The Gaussian splat toolbox's instance types for `partition`: the G6 list in the AWS GovCloud (US) and
+ * AWS European Sovereign Cloud partitions, and undefined elsewhere, which keeps the Batch GPU construct's
+ * default list.
+ */
+export function splatToolboxInstanceTypes(partition: string | undefined): string[] | undefined {
+    return partition === "aws-us-gov" || partition === "aws-eusc"
+        ? [...RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES]
+        : undefined;
+}
+
+/**
+ * The instance types of a Cosmos compute environment that no enabled model uses: `commercial` (the
+ * construct's own fallback) outside the AWS GovCloud (US) and AWS European Sovereign Cloud partitions,
+ * RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES in them.
+ */
+export function unusedCosmosInstanceTypes(
+    partition: string | undefined,
+    commercial: string[]
+): string[] {
+    return partition === "aws-us-gov" || partition === "aws-eusc"
+        ? [...RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES]
+        : commercial;
+}
+
+/** A GPU family as AWS writes it: `g6e` is G6e, `gr6` Gr6, `p6-b200` P6-B200. */
+function gpuFamilyName(family: string): string {
+    return (
+        family.charAt(0).toUpperCase() +
+        family.slice(1).replace(/-([a-z])/g, (m) => m.toUpperCase())
+    );
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function joinAnd(items: readonly string[]): string {
+    return items.length < 2
+        ? items.join("")
+        : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * Checks each GPU instance type list that becomes a compute environment (GPU_INSTANCE_TYPE_LISTS, when its
+ * switches are on) against the GPU families the deployment Region offers (GPU_FAMILIES_OFFERED_BY_REGION; a
+ * Region not listed there is not checked). A list that names no type the Region offers is an error, because
+ * AWS Batch could never start its jobs there; every such list is reported in one error. Warnings: a list that
+ * also names types the Region does not offer, and a model tier's list that names only families other than
+ * those the tier is sized for. Keyed on the resolved Region, not on app.govCloud.enabled, and run before the
+ * pipelines' token and instance-list checks, so an operator is told first that a tier cannot run there.
+ */
+export function checkGpuInstanceTypeOfferings(config: {
+    env: { partition?: string; region?: string };
+    app: { pipelines: unknown };
+}): void {
+    const region = config.env.region ?? "";
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    if (!offered) return;
+    const partition = config.env.partition ?? "";
+    const where = `${region} (${PARTITION_LABELS[partition] ?? `'${partition}' partition`})`;
+    const at = (path: string): any =>
+        path.split(".").reduce<any>((node, key) => node?.[key], config.app.pipelines);
+    const familyOf = (type: string) => type.split(".")[0];
+    const errors: string[] = [];
+    for (const entry of GPU_INSTANCE_TYPE_LISTS) {
+        if (
+            !entry.switches.every((s) => !!at(s)) ||
+            (entry.offSwitch && at(entry.offSwitch) === true)
+        ) {
+            continue;
+        }
+        const list = at(`${entry.block}.instanceTypes`);
+        // An empty or malformed list is reported by the pipeline's own check.
+        if (!Array.isArray(list) || list.length === 0) continue;
+        const types = list.filter((t): t is string => typeof t === "string");
+        const listed = types.filter((t) => offered.includes(familyOf(t)));
+        const unoffered = types.filter((t) => !offered.includes(familyOf(t)));
+        const block = `app.pipelines.${entry.block}`;
+        const enabledPath = `app.pipelines.${entry.switches[entry.switches.length - 1]}`;
+        const sizedFor = entry.sizedFor ? joinAnd(entry.sizedFor.map(gpuFamilyName)) : "";
+        if (listed.length === 0) {
+            if (entry.sizedFor && !entry.sizedFor.some((f) => offered.includes(f))) {
+                const elsewhere = Object.keys(GPU_FAMILIES_OFFERED_BY_REGION).filter(
+                    (r) =>
+                        r !== region &&
+                        region_info.RegionInfo.get(r).partition === partition &&
+                        entry.sizedFor!.some((f) => GPU_FAMILIES_OFFERED_BY_REGION[r].includes(f))
+                );
+                errors.push(
+                    `Configuration Error: ${block} is enabled while deploying to ${where}. AWS does not ` +
+                        `offer the ${sizedFor} GPU instances this model tier is sized for there${
+                            elsewhere.length ? ` (${joinAnd(elsewhere)} offers them)` : ""
+                        }, and its instanceTypes (${types.join(
+                            ", "
+                        )}) name no type the Region offers, ` +
+                        `so AWS Batch could never start its jobs there. Set ${enabledPath} to false` +
+                        `${
+                            elsewhere.length ? `, or deploy to ${elsewhere.join(" or ")}` : ""
+                        }. A list ` +
+                        `that names a GPU type the Region offers is accepted with a warning, because VAMS ` +
+                        `has not run this tier on one.`
+                );
+            } else {
+                errors.push(
+                    `Configuration Error: ${block}.instanceTypes (${types.join(
+                        ", "
+                    )}) names no type ` +
+                        `that ${where} offers, so AWS Batch could never start its jobs there. List types ` +
+                        `of the GPU families the Region offers (${joinAnd(
+                            offered.map(gpuFamilyName)
+                        )}), ` +
+                        `or set ${enabledPath} to false.`
+                );
+            }
+            continue;
+        }
+        if (unoffered.length > 0) {
+            console.warn(
+                `Configuration Warning: ${block}.instanceTypes names ${unoffered.join(
+                    ", "
+                )}, which ` +
+                    `${where} does not offer. AWS Batch can set a compute environment that lists a type ` +
+                    `its Region does not offer to INVALID, and then it starts no job on any of its types. ` +
+                    `Remove them.`
+            );
+        }
+        if (entry.sizedFor && !listed.some((t) => entry.sizedFor!.includes(familyOf(t)))) {
+            console.warn(
+                `Configuration Warning: ${block}.instanceTypes names ${listed.join(
+                    ", "
+                )}, outside the ` +
+                    `${sizedFor} GPU families this model tier is sized for. VAMS has not run the tier on ` +
+                    `them: check that each carries the GPU count and memory the tier needs, and evaluate ` +
+                    `the tier in a non-production deployment.`
+            );
+        }
+    }
+    if (errors.length > 0) throw new Error(errors.join("\n"));
+}
+
 /**
  * Checks that the converter's GPU instance list can run the largest job `batchTier.maxMemoryGiB` allows.
  * Throws when no listed type has the memory for that rung (jobs would wait in RUNNABLE until the state
@@ -1596,7 +2005,9 @@ export function validateNvidiaCadConverterInstanceFitness(
  *   VAMS neither checks nor supplies the licence.
  * - `useCodeBuild`: absent or null is false; a JSON boolean otherwise. On, the `batch-cad` image (about
  *   2.4 GB) is built in AWS CodeBuild instead of on the deploying host.
- * - `instanceTypes`: absent or null takes DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES; otherwise a
+ * - `instanceTypes`: absent or null takes `defaultNvidiaCadConverterInstanceTypes(config.env.partition)`
+ *   (g6 4xlarge and larger in `aws-us-gov` and `aws-eusc`, DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES
+ *   elsewhere); otherwise a
  *   non-empty array of instance type names for the GPU compute environment. Ignored with `cpuOnlyWithLicense`.
  *   With the converter enabled in GPU mode, at least one type must have the memory for the largest job
  *   `batchTier.maxMemoryGiB` allows, and every type must be in the g or p families (an unlisted g or p type
@@ -1609,7 +2020,10 @@ export function validateNvidiaCadConverterInstanceFitness(
  *
  * Call after resolveConversion3dBasicBatchTier, which supplies `batchTier`.
  */
-export function resolveConversion3dBasicNvidiaCadConverter(config: { app: any }): void {
+export function resolveConversion3dBasicNvidiaCadConverter(config: {
+    app: any;
+    env?: { partition?: string };
+}): void {
     const block = config.app.pipelines.useConversion3dBasic;
     const prefix = "app.pipelines.useConversion3dBasic.";
     const renamed: Array<[string, string]> = [
@@ -1654,7 +2068,7 @@ export function resolveConversion3dBasicNvidiaCadConverter(config: { app: any })
     const cpuOnly = readBoolean("cpuOnlyWithLicense");
     readBoolean("useCodeBuild");
     if (converter.instanceTypes === undefined || converter.instanceTypes === null) {
-        converter.instanceTypes = [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
+        converter.instanceTypes = defaultNvidiaCadConverterInstanceTypes(config.env?.partition);
     } else if (
         !Array.isArray(converter.instanceTypes) ||
         converter.instanceTypes.length === 0 ||
@@ -2006,6 +2420,25 @@ export function getConfig(app: cdk.App): Config {
             );
         }
     }
+    //GR00T N1.5 fine-tuning (app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B) is replaced by GR00T N1.7
+    //(gr00tN1_7_3B) in v2.8.0. While app.pipelines.useNvidiaGr00t.enabled is exactly `true`, an N1.5 block whose
+    //`enabled` is exactly `true` fails validation, because no stack deploys N1.5 any more. Otherwise the block deploys
+    //nothing: it is removed here and never read, so a config.json that still carries it deploys as it is.
+    const rawGr00t = rawPipelines.useNvidiaGr00t as
+        | { enabled?: unknown; modelsFinetune?: Record<string, unknown> }
+        | null
+        | undefined;
+    const rawGr00tModels = rawGr00t?.modelsFinetune;
+    if (rawGr00tModels && typeof rawGr00tModels === "object") {
+        const retiredGr00t = rawGr00tModels[RETIRED_GR00T_MODEL_KEY] as
+            | { enabled?: unknown }
+            | null
+            | undefined;
+        if (rawGr00t?.enabled === true && retiredGr00t?.enabled === true) {
+            throw new Error(GR00T_N1_5_REMOVED_ERROR);
+        }
+        delete rawGr00tModels[RETIRED_GR00T_MODEL_KEY];
+    }
     const config: Config = <Config>configPublic;
 
     //Debugging Variables
@@ -2259,7 +2692,7 @@ export function getConfig(app: cdk.App): Config {
             useCodeBuild: false,
             autoRegisterWithVAMS: true,
             keepWarmInstance: false,
-            instanceTypes: [...DEFAULT_ISAAC_LAB_INSTANCE_TYPES],
+            instanceTypes: defaultIsaacLabInstanceTypes(config.env.partition),
         };
     }
 
@@ -2276,9 +2709,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     if (config.app.pipelines.useIsaacLabTraining.instanceTypes == undefined) {
-        config.app.pipelines.useIsaacLabTraining.instanceTypes = [
-            ...DEFAULT_ISAAC_LAB_INSTANCE_TYPES,
-        ];
+        config.app.pipelines.useIsaacLabTraining.instanceTypes = defaultIsaacLabInstanceTypes(
+            config.env.partition
+        );
     }
 
     // Every instance type must be able to run the job: Batch otherwise accepts the compute
@@ -2837,7 +3270,7 @@ export function getConfig(app: cdk.App): Config {
             useWarmInstances: false,
             warmInstanceCount: 1,
             modelsFinetune: {
-                gr00tN1_5_3B: {
+                gr00tN1_7_3B: {
                     enabled: false,
                     autoRegisterWithVAMS: true,
                     instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
@@ -2848,6 +3281,45 @@ export function getConfig(app: cdk.App): Config {
     }
     if (config.app.pipelines.useNvidiaGr00t.enabled == undefined) {
         config.app.pipelines.useNvidiaGr00t.enabled = false;
+    }
+    //A configuration written before GR00T N1.7 (v2.8.0) has no gr00tN1_7_3B block: it gets the block off.
+    if (config.app.pipelines.useNvidiaGr00t.modelsFinetune == undefined) {
+        config.app.pipelines.useNvidiaGr00t.modelsFinetune =
+            {} as typeof config.app.pipelines.useNvidiaGr00t.modelsFinetune;
+    }
+    if (config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B == undefined) {
+        config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B = {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
+            maxVCpus: 192,
+        };
+    }
+
+    // NVIDIA FoundationFlow defaults. A config written before the block existed has none: it is added
+    // with the pipeline off, and a partial block gets the keys it leaves out.
+    const foundationFlowDefaults =
+        (): ConfigPublic["app"]["pipelines"]["useNvidiaFoundationFlow"] => ({
+            enabled: false,
+            acceptNvidiaNonCommercialLicense: false,
+            huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
+            useCodeBuild: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
+            maxVCpus: 32,
+        });
+    if (config.app.pipelines.useNvidiaFoundationFlow == undefined) {
+        config.app.pipelines.useNvidiaFoundationFlow = foundationFlowDefaults();
+    } else {
+        const foundationFlow = config.app.pipelines.useNvidiaFoundationFlow as unknown as Record<
+            string,
+            unknown
+        >;
+        for (const [key, value] of Object.entries(foundationFlowDefaults())) {
+            if (foundationFlow[key] == undefined) foundationFlow[key] = value;
+        }
     }
 
     // Image to 3D defaults
@@ -3161,7 +3633,8 @@ export function getConfig(app: cdk.App): Config {
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.super64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superText2Image64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superImage2Video64B);
-    defaultAutoRegisterFlags(config.app.pipelines.useNvidiaGr00t.modelsFinetune?.gr00tN1_5_3B);
+    defaultAutoRegisterFlags(config.app.pipelines.useNvidiaGr00t.modelsFinetune?.gr00tN1_7_3B);
+    defaultAutoRegisterFlags(config.app.pipelines.useNvidiaFoundationFlow);
     defaultAutoRegisterFlags(config.app.pipelines.useImageTo3d);
 
     //The upload trigger ships with the VamsSchemaRegistration custom resource, which is created only
@@ -3660,6 +4133,7 @@ export function getConfig(app: cdk.App): Config {
             "useNvidiaCosmos",
             "useNvidiaCosmos3",
             "useNvidiaGr00t",
+            "useNvidiaFoundationFlow",
             "useGenAiVideoSopBom",
             "useImageTo3d",
         ];
@@ -3820,6 +4294,8 @@ export function getConfig(app: cdk.App): Config {
         vpcRequiringFeatures.push("pipelines.useNvidiaCosmos3");
     if (config.app.pipelines.useNvidiaGr00t.enabled)
         vpcRequiringFeatures.push("pipelines.useNvidiaGr00t");
+    if (config.app.pipelines.useNvidiaFoundationFlow.enabled)
+        vpcRequiringFeatures.push("pipelines.useNvidiaFoundationFlow");
     if (config.app.pipelines.useImageTo3d?.enabled)
         vpcRequiringFeatures.push("pipelines.useImageTo3d");
     if (config.app.pipelines.useConversionCoordinateTransform.enabled)
@@ -3843,6 +4319,9 @@ export function getConfig(app: cdk.App): Config {
                 ". Set app.useGlobalVpc.enabled to true, or disable these features."
         );
     }
+
+    // GPU instance type lists that name no type, or some types, the deployment Region does not offer.
+    checkGpuInstanceTypeOfferings(config);
 
     // Cosmos Predict/Transfer validation
     if (config.app.pipelines.useNvidiaCosmos.enabled) {
@@ -4062,51 +4541,60 @@ export function getConfig(app: cdk.App): Config {
 
     // Gr00t Fine-Tuning validation
     if (config.app.pipelines.useNvidiaGr00t.enabled) {
-        const gr00tModels = config.app.pipelines.useNvidiaGr00t.modelsFinetune;
-        const anyGr00tModelEnabled = gr00tModels.gr00tN1_5_3B.enabled;
-
-        if (!anyGr00tModelEnabled) {
+        const model = config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B;
+        if (!model?.enabled) {
             throw new Error(
                 "Configuration Error: useNvidiaGr00t is enabled but no model types are enabled. " +
-                    "Enable at least one model in useNvidiaGr00t.modelsFinetune."
+                    "Enable useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B."
             );
         }
 
+        //GR00T N1.7 downloads nvidia/GR00T-N1.7-3B and its gated nvidia/Cosmos-Reason2-2B backbone from Hugging
+        //Face, so the token's account must have accepted that model's licence.
         validateHuggingFaceTokenSource("useNvidiaGr00t", config.app.pipelines.useNvidiaGr00t, true);
 
-        if (
-            gr00tModels.gr00tN1_5_3B.enabled &&
-            (!Array.isArray(gr00tModels.gr00tN1_5_3B.instanceTypes) ||
-                gr00tModels.gr00tN1_5_3B.instanceTypes.length === 0)
-        ) {
+        const key = "gr00tN1_7_3B";
+        if (!Array.isArray(model.instanceTypes) || model.instanceTypes.length === 0) {
             throw new Error(
-                "Configuration Error: useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes must be a non-empty array."
+                `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.instanceTypes must be a non-empty array.`
             );
         }
-
-        // A warning, not an error: a run with LoRA or a smaller set of tuned components may fit a
-        // 24 GB GPU, and a configuration that names one on purpose must keep deploying.
-        const undersized = gr00tModels.gr00tN1_5_3B.enabled
-            ? gr00tModels.gr00tN1_5_3B.instanceTypes.filter(
-                  (t) =>
-                      typeof t === "string" &&
-                      GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]] !== undefined
-              )
-            : [];
-        if (undersized.length > 0) {
-            const named = undersized
-                .map((t) => `${t} (${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES[t.split(".")[0]]})`)
+        if (typeof model.maxVCpus !== "number" || !(model.maxVCpus > 0)) {
+            throw new Error(
+                `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.maxVCpus must be a number greater than 0.`
+            );
+        }
+        const unsuited = model.instanceTypes.filter(
+            (t) =>
+                typeof t === "string" &&
+                GR00T_N1_7_UNSUITED_GPU_FAMILIES[t.split(".")[0]] !== undefined
+        );
+        if (unsuited.length > 0) {
+            const named = unsuited
+                .map((t) => `${t} (${GR00T_N1_7_UNSUITED_GPU_FAMILIES[t.split(".")[0]]})`)
                 .join(", ");
-            console.warn(
-                `Configuration Warning: useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes ` +
-                    `includes ${named}. Each fine-tune job uses one GPU, and the default fine-tune ` +
-                    `(loraRank 0, projector and diffusion model tuned) runs out of GPU memory at step 0 ` +
-                    `on a 24 GB GPU, even at batch size 2. AWS Batch (BEST_FIT_PROGRESSIVE) can place ` +
-                    `a job on any listed type, and it prefers the type with the lowest cost per vCPU, ` +
-                    `which can be one of these. Remove them and use GPUs with 48 GB (for example ` +
-                    `g6e.4xlarge), unless you have checked that your fine-tune settings fit.`
+            throw new Error(
+                `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes ${named}. ` +
+                    `GR00T N1.7 fine-tuning needs one NVIDIA GPU of the Ampere generation or newer with 40 GB ` +
+                    `of memory or more (Isaac-GR00T's hardware recommendation, and the image's prebuilt ` +
+                    `flash-attn wheel). Remove them, and use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 ` +
+                    `(H100) types where the Region offers them.`
             );
         }
+    }
+
+    // NVIDIA FoundationFlow validation: the licence acknowledgement, the instance types and maxVCpus, and
+    // the Hugging Face token its checkpoint download needs (the model is gated on Hugging Face).
+    if (config.app.pipelines.useNvidiaFoundationFlow.enabled) {
+        validateFoundationFlowConfig(
+            config.app.pipelines.useNvidiaFoundationFlow,
+            config.env.partition ?? ""
+        );
+        validateHuggingFaceTokenSource(
+            "useNvidiaFoundationFlow",
+            config.app.pipelines.useNvidiaFoundationFlow,
+            true
+        );
     }
 
     // Image to 3D validation
@@ -4870,6 +5358,7 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useNvidiaCosmos.enabled ||
             config.app.pipelines.useNvidiaCosmos3?.enabled ||
             config.app.pipelines.useNvidiaGr00t.enabled ||
+            config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
             config.app.pipelines.useImageTo3d?.enabled
         ) {
             if (
@@ -7511,13 +8000,30 @@ export interface ConfigPublic {
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
                 modelsFinetune: {
-                    gr00tN1_5_3B: {
+                    gr00tN1_7_3B: {
                         enabled: boolean;
                         autoRegisterWithVAMS: boolean;
                         instanceTypes: string[];
                         maxVCpus: number;
                     };
                 };
+            };
+            /**
+             * NVIDIA FoundationFlow scene flow, an NVIDIA Isaac research model (not a Cosmos model) in its
+             * own nested stack. Its code and weights are licensed for non-commercial research or evaluation
+             * use only, so enabling it requires `acceptNvidiaNonCommercialLicense: true`.
+             */
+            useNvidiaFoundationFlow: {
+                enabled: boolean;
+                acceptNvidiaNonCommercialLicense: boolean;
+                huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
+                useCodeBuild: boolean;
+                autoRegisterWithVAMS: boolean;
+                autoTriggerOnFileExtensionsUpload: string;
+                instanceTypes: string[];
+                maxVCpus: number;
             };
             useImageTo3d: {
                 enabled: boolean;
