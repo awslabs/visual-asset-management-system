@@ -64,20 +64,26 @@ const mappings = (s: SynthResult) =>
     );
 
 describe("UsageMetricsStorageTable", () => {
-    test.each(ALL_TEMPLATES)("%s: keyed pk and sk, no stream, no TTL, no index", (name) => {
-        const table = metricsTable(synthTemplate(name));
-        expect(
-            [...(table.properties.AttributeDefinitions as any[])].sort((a, b) =>
-                a.AttributeName.localeCompare(b.AttributeName)
-            )
-        ).toEqual([
-            { AttributeName: "pk", AttributeType: "S" },
-            { AttributeName: "sk", AttributeType: "S" },
-        ]);
-        expect(table.properties.StreamSpecification).toBeUndefined();
-        expect(table.properties.TimeToLiveSpecification).toBeUndefined();
-        expect(table.properties.GlobalSecondaryIndexes).toBeUndefined();
-    });
+    test.each(ALL_TEMPLATES)(
+        "%s: keyed pk and sk, no stream, TTL on expiresAt only, no index",
+        (name) => {
+            const table = metricsTable(synthTemplate(name));
+            expect(
+                [...(table.properties.AttributeDefinitions as any[])].sort((a, b) =>
+                    a.AttributeName.localeCompare(b.AttributeName)
+                )
+            ).toEqual([
+                { AttributeName: "pk", AttributeType: "S" },
+                { AttributeName: "sk", AttributeType: "S" },
+            ]);
+            expect(table.properties.StreamSpecification).toBeUndefined();
+            expect(table.properties.TimeToLiveSpecification).toEqual({
+                AttributeName: "expiresAt",
+                Enabled: true,
+            });
+            expect(table.properties.GlobalSecondaryIndexes).toBeUndefined();
+        }
+    );
 
     test.each(ALL_TEMPLATES)(
         "%s: retained, auto-named, on-demand, point-in-time recovery",

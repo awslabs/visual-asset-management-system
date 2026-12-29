@@ -3147,8 +3147,9 @@ export function storageResourcesBuilder(
     // keyed by its SHA-256), database `D#<databaseId>` / `#D`. The attributes are named by the metric
     // registry (backend common/usageMetricsRegistry.py, infra/common/usageMetricsRegistry.json:
     // `<id>Count`, `last<Id>At`, `last<Id>By`); none is a key, so a new metric adds attributes only.
-    // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. No stream and
-    // no TTL: the table is isolated from the asset, file and database streams, so a counter write
+    // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. No stream. TTL on
+    // `expiresAt` (epoch seconds) removes the redirect markers a file move leaves at the old path of a file
+    // (they live 24 hours; no other row carries the attribute). The table is isolated from the asset, file and database streams, so a counter write
     // never reaches an indexer or the compliance trigger. Deployed whatever app.usageMetrics.enabled
     // says (an empty on-demand table costs nothing, and turning the switch off and on again reuses
     // it). RETAIN and auto-named like every VAMS table.
@@ -3156,6 +3157,7 @@ export function storageResourcesBuilder(
         ...dynamodbDefaultProps,
         partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
         sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
+        timeToLiveAttribute: "expiresAt",
     });
 
     // User Favorites (#3103) — one item per favorite. PK userId (the authenticated caller, never from a
