@@ -6,8 +6,9 @@
 - The fallback database for a direct write is the row's `defaultSyncDatabaseId`; the function's
   DEFAULT_DATABASE_ID is used only for a row that does not carry the field yet.
 - A function deployed for one registration (ASSET_BUCKET_NAME set) reads it by its configured bucket and
-  prefix, as before. A function that serves any registration finds it by bucket name and the longest
-  prefix that holds the key (bucketNameGSI, cached).
+  prefix, as before. The run-time function (no ASSET_BUCKET_NAME) finds it by bucket name and the longest
+  prefix that holds the key (bucketNameGSI, cached), and serves only active run-time rows (#1735; the
+  drop rules themselves are pinned in test_sqsBucketSync_runtime_ingest.py).
 """
 
 import hashlib
@@ -66,6 +67,11 @@ class _BucketsTable:
 
 def _row(bucket_id, prefix, **extra):
     return {'bucketId': bucket_id, 'bucketName': 'customer-bucket', 'baseAssetsPrefix': prefix, **extra}
+
+
+def _runtime(bucket_id, prefix, **extra):
+    """An active run-time row, the only kind the run-time function serves (#1735)."""
+    return _row(bucket_id, prefix, source='runtime', status='active', **extra)
 
 
 def _auto_id(stem, bucket='customer-bucket', prefix='assets/'):
@@ -160,8 +166,8 @@ class TestRegistrationOfAnEvent:
         return table, extract
 
     def test_a_function_for_any_registration_takes_the_longest_prefix(self, m, monkeypatch):
-        rows = [_row('root', '/'), _row('team', 'team1/'), _row('sub', 'team1/sub/'),
-                _row('old', 'team1/sub/x/', retired=True)]
+        rows = [_runtime('root', '/'), _runtime('team', 'team1/'), _runtime('sub', 'team1/sub/'),
+                _runtime('old', 'team1/sub/x/', retired=True)]
         table, extract = self._wire(m, monkeypatch, rows, None, None)
         get_bucket_id = MagicMock()
         monkeypatch.setattr(m, 'get_bucket_id', get_bucket_id)
@@ -176,17 +182,19 @@ class TestRegistrationOfAnEvent:
         assert m.s3_buckets_cache.get('sub:versioning') is False
 
     def test_registrations_of_a_bucket_are_read_once_per_cache_window(self, m, monkeypatch):
-        table, _ = self._wire(m, monkeypatch, [_row('root', '/')], None, None)
+        table, _ = self._wire(m, monkeypatch, [_runtime('root', '/')], None, None)
         m.process_s3_record(_record('a/f.glb'))
         m.process_s3_record(_record('b/f.glb'))
         assert table.queried == [{'bucketName': 'customer-bucket'}]
 
-    def test_a_key_no_active_registration_holds_is_skipped_and_forwarded(self, m, monkeypatch):
-        _, extract = self._wire(m, monkeypatch, [_row('team', 'team1/'), _row('old', 'team2/', retired=True)],
-                                None, None)
+    def test_a_key_no_active_registration_holds_is_dropped_not_forwarded(self, m, monkeypatch):
+        # Before #1735 this mode forwarded such a key to the indexers; the run-time function serves only
+        # active run-time registrations, so it is dropped (and counted).
+        _, extract = self._wire(m, monkeypatch, [_runtime('team', 'team1/'),
+                                                 _runtime('old', 'team2/', retired=True)], None, None)
         ok, forward, message = m.process_s3_record(_record('team2/a/f.glb'))
-        assert (ok, forward) == (False, True)
-        assert 'No bucket ID found' in message
+        assert (ok, forward) == (True, False)
+        assert 'No active run-time registration' in message
         extract.assert_not_called()
 
     def test_a_function_for_one_registration_reads_it_by_its_configured_prefix(self, m, monkeypatch):
