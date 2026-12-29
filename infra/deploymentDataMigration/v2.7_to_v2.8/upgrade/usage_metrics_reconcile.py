@@ -17,7 +17,9 @@ Sub-commands (each is a dry run unless ``--apply`` is given; ``all`` runs the re
                             ``--include-databases`` the database rows of databases that no longer exist.
   orphan-file-rows          (d2) the file rows of assets that still exist whose file is no longer at that path
                             (rows left by a move, rename or permanent delete from before the file operations kept
-                            their rows with the file). Needs read access to the asset buckets; a file that cannot
+                            their rows with the file). A redirect marker a move leaves (``movedTo``, expires after 24 hours) is
+                            expected while it is live and is an orphan once its ``expiresAt`` has passed (DynamoDB
+                            removes it later). Needs read access to the asset buckets; a file that cannot
                             be checked is reported as unverified and never deleted. An archived file counts as
                             existing. Deleted only with ``--apply --delete-orphans``.
   database-favorite-counts  (b) each database row's ``favCount`` = the sum of its assets' ``favCount``.
@@ -554,7 +556,8 @@ def orphan_file_rows(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> D
     that nothing is at the key (twice, the second time without the cache) and the row still holds the counters it
     held when read."""
     counters = Counters(("rows-scanned", "orphan-file-rows", "unverified", "hashed-skipped", "deleted",
-                         "changed-during-run", "download-counts-removed", "errors"))
+                         "changed-during-run", "download-counts-removed", "errors",
+                         "redirect-markers-live", "redirect-markers-expired", "redirect-markers-deleted"))
     if ctx.file_checker is None:
         ctx.file_checker = S3FileChecker(ctx)
     checker = ctx.file_checker
@@ -593,6 +596,20 @@ def orphan_file_rows(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> D
             counters.add("changed-during-run")
             ctx.report.write(step="orphan-file-rows", event="changed-during-run", key=item["pk"])
 
+    def delete_expired_marker(item: dict) -> None:
+        """Delete a redirect marker only while it is still the expired marker that was read."""
+        try:
+            ctx.limiter.acquire(1)
+            ctx.client.delete_item(
+                TableName=ctx.metrics_name, Key=_metrics_key(item["pk"], item["sk"]),
+                ConditionExpression="attribute_exists(movedTo) AND expiresAt = :e",
+                ExpressionAttributeValues={":e": {"N": str(int(item["expiresAt"]))}})
+            counters.add("redirect-markers-deleted")
+        except ClientError as error:
+            if not common.is_conditional_failure(error):
+                raise
+            counters.add("changed-during-run")
+
     def page(items: List[dict]) -> None:
         for item in items:
             pk, sk = item.get("pk"), item.get("sk")
@@ -601,6 +618,18 @@ def orphan_file_rows(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> D
                 continue
             counters.add("rows-scanned")
             try:
+                if item.get("movedTo"):
+                    # A redirect marker of a moved file holds no counters. Live: expected, the aggregator
+                    # follows it. Expired: nothing refers to it any more, an orphan.
+                    if common.number(item, "expiresAt") > time.time():
+                        counters.add("redirect-markers-live")
+                        continue
+                    counters.add("redirect-markers-expired")
+                    ctx.note_drift(counters, "orphan-file-rows", event="expired-redirect-marker",
+                                   databaseId=pair[0], assetId=pair[1], kind="file")
+                    if ctx.apply:
+                        delete_expired_marker(item)
+                    continue
                 if sk.startswith(FILE_SORT_PREFIX + "sha256:"):
                     counters.add("hashed-skipped")  # a long path is stored as a hash: the path is unknown
                     continue
@@ -623,7 +652,7 @@ def orphan_file_rows(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> D
                 logger.error("orphan-file-rows: a row failed (%s)", type(error).__name__)
 
     common.scan_segments(ctx.metrics, ctx.args.segments, checkpoint, page, ctx.limiter,
-                         ProjectionExpression="pk, sk, dlCount")
+                         ProjectionExpression="pk, sk, dlCount, movedTo, expiresAt")
     return counters.snapshot()
 
 

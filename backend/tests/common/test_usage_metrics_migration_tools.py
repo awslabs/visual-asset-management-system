@@ -1323,3 +1323,24 @@ def test_rollups_keep_the_totals_of_a_permanently_deleted_asset_as_history(world
             if command == "download-rollups" else world.reconcile(capsys, command, *APPLY, "--skip-queue-check")
         assert code == 0 and lines[-1]["history-kept"] > 0 and lines[-1]["fixed"] == 0
     assert (world.num("D#db1", "#D", "ulCount"), world.num("D#db1", "#D", "dlCount")) == (7, 4)
+
+
+def test_orphan_file_rows_expect_a_live_redirect_marker_and_remove_an_expired_one(world, capsys):
+    """A moved file leaves a marker (movedTo, expiresAt) at its old path: live is expected, expired is an orphan
+    that is deleted only with --apply --delete-orphans, and the row the marker points to is untouched."""
+    import time
+    _file_world(world)
+    world.metrics_row("A#db1#live", "F#/old-live.glb", movedTo="F#/here.glb", movedAt="2026-12-29T00:00:00.000Z",
+                      expiresAt=int(time.time()) + 3600)
+    world.metrics_row("A#db1#live", "F#/old-expired.glb", movedTo="F#/here.glb", movedAt="2026-12-27T00:00:00.000Z",
+                      expiresAt=int(time.time()) - 3600)
+    before = world.snapshot()
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets")
+    assert code == 0 and world.snapshot() == before
+    assert lines[-1]["redirect-markers-live"] == 1 and lines[-1]["redirect-markers-expired"] == 1
+    assert lines[-1]["orphan-file-rows"] == 1  # only /moved.glb: a marker is never counted as a missing file
+    code, lines = world.reconcile(capsys, "orphan-file-rows", "--buckets-table", "buckets", *APPLY,
+                                  "--delete-orphans")
+    assert code == 0 and lines[-1]["redirect-markers-deleted"] == 1
+    assert world.get("A#db1#live", "F#/old-expired.glb") is None
+    assert world.get("A#db1#live", "F#/old-live.glb") and world.get("A#db1#live", "F#/here.glb")
