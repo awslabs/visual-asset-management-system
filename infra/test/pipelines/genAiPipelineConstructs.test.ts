@@ -4,7 +4,7 @@
  */
 
 /**
- * Locks in three properties of the NVIDIA GenAI pipelines that fail silently, or fail late, at runtime.
+ * Locks in four properties of the NVIDIA GenAI pipelines that fail silently, or fail late, at runtime.
  *
  *   1. Cosmos/Gr00t: the HuggingFace token must never appear in the synthesized template. The
  *      secret is created empty and populated by a custom resource carrying the value in its code
@@ -13,6 +13,9 @@
  *      duration, and the role must be able to describe/terminate the `.sync` job it submitted.
  *   3. Cosmos CodeBuild: each family's opt-in is scoped to that family, so a family left on the
  *      local Docker build never receives a CodeBuild-built ECR image.
+ *   4. The GPU job definitions built in the table below leave NCCL_SOCKET_IFNAME unset, so NCCL picks
+ *      the host interface itself under Batch's host network mode; the Cosmos Transfer job environment
+ *      is pinned in full.
  */
 
 import * as fs from "fs";
@@ -128,6 +131,28 @@ const stateMachineDefinitions = (template: Template): Record<string, string> => 
     return out;
 };
 
+const buildCosmosTransfer = (h: Harness) =>
+    new CosmosTransferConstruct(h.stack, "CosmosTransferPipeline", {
+        config: h.config,
+        storageResources: h.storage,
+        vpc: h.vpc,
+        pipelineSubnets: h.subnets,
+        pipelineSecurityGroups: h.securityGroups,
+        lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
+        importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
+        modelCacheBucket: h.modelCacheBucket,
+        efsFileSystem: h.efsFileSystem,
+        efsSecurityGroup: h.efsSecurityGroup,
+        codeBuildImageUri: "123456789012.dkr.ecr.us-east-1.amazonaws.com/transfer:latest",
+    });
+
+const enableCosmosTransfer = (c: Config.Config) => {
+    c.app.pipelines.useNvidiaCosmos.enabled = true;
+    c.app.pipelines.useNvidiaCosmos.huggingFaceToken = HF_TOKEN;
+    c.app.pipelines.useNvidiaCosmos.modelsTransfer!.transfer2B.enabled = true;
+    c.app.pipelines.useNvidiaCosmos.modelsTransfer!.transfer2B.autoRegisterWithVAMS = false;
+};
+
 const actionsOf = (statement: any): string[] =>
     Array.isArray(statement.Action) ? statement.Action : [statement.Action];
 
@@ -212,29 +237,7 @@ describe.each([
             c.app.pipelines.useNvidiaCosmos.modelsReason!.reason2B.autoRegisterWithVAMS = false;
         },
     ],
-    [
-        "CosmosTransfer",
-        (h: Harness) =>
-            new CosmosTransferConstruct(h.stack, "CosmosTransferPipeline", {
-                config: h.config,
-                storageResources: h.storage,
-                vpc: h.vpc,
-                pipelineSubnets: h.subnets,
-                pipelineSecurityGroups: h.securityGroups,
-                lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
-                importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
-                modelCacheBucket: h.modelCacheBucket,
-                efsFileSystem: h.efsFileSystem,
-                efsSecurityGroup: h.efsSecurityGroup,
-                codeBuildImageUri: "123456789012.dkr.ecr.us-east-1.amazonaws.com/transfer:latest",
-            }),
-        (c: Config.Config) => {
-            c.app.pipelines.useNvidiaCosmos.enabled = true;
-            c.app.pipelines.useNvidiaCosmos.huggingFaceToken = HF_TOKEN;
-            c.app.pipelines.useNvidiaCosmos.modelsTransfer!.transfer2B.enabled = true;
-            c.app.pipelines.useNvidiaCosmos.modelsTransfer!.transfer2B.autoRegisterWithVAMS = false;
-        },
-    ],
+    ["CosmosTransfer", buildCosmosTransfer, enableCosmosTransfer],
     [
         "Gr00tFinetune",
         (h: Harness) =>
@@ -254,8 +257,8 @@ describe.each([
         (c: Config.Config) => {
             c.app.pipelines.useNvidiaGr00t.enabled = true;
             c.app.pipelines.useNvidiaGr00t.huggingFaceToken = HF_TOKEN;
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.autoRegisterWithVAMS = false;
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.autoRegisterWithVAMS = false;
         },
     ],
     [
@@ -339,6 +342,22 @@ describe.each([
         }
     });
 
+    test("no Batch job definition fixes NCCL's socket interface", () => {
+        // Batch runs EC2 jobs in host network mode, so the container sees the host's interfaces, and
+        // the ECS_AL2023_NVIDIA AMI does not name one eth0. A fixed NCCL_SOCKET_IFNAME that matches no
+        // host interface leaves NCCL's bootstrap with none.
+        const jobDefinitions = Object.values(
+            template.findResources("AWS::Batch::JobDefinition")
+        ) as any[];
+        expect(jobDefinitions.length).toBeGreaterThan(0);
+        for (const jobDefinition of jobDefinitions) {
+            const names = (jobDefinition.Properties.ContainerProperties?.Environment ?? []).map(
+                (e: { Name: string }) => e.Name
+            );
+            expect(names).not.toContain("NCCL_SOCKET_IFNAME");
+        }
+    });
+
     test("state machine role can describe and terminate the .sync Batch job", () => {
         const actions = roleActions(template, "StateMachineRoleDefaultPolicy");
         expect(actions).toContain("batch:SubmitJob");
@@ -368,6 +387,38 @@ describe.each([
             expect(props.tokenVersion).toMatch(/^[0-9a-f]{64}$/);
             expect(props.tokenVersion).not.toContain(HF_TOKEN);
         }
+    });
+});
+
+describe("Cosmos Transfer job definition environment", () => {
+    test("carries exactly the model, driver and NCCL logging variables", () => {
+        const h = makeHarness("CosmosTransferEnvTestStack", enableCosmosTransfer);
+        buildCosmosTransfer(h);
+        const jobDefinitions = Object.values(
+            Template.fromStack(h.stack).findResources("AWS::Batch::JobDefinition")
+        ) as any[];
+        expect(jobDefinitions).toHaveLength(1);
+
+        const environment: { Name: string; Value: unknown }[] =
+            jobDefinitions[0].Properties.ContainerProperties.Environment;
+        const byName = Object.fromEntries(environment.map((e) => [e.Name, e.Value]));
+        expect(Object.keys(byName).sort()).toEqual(
+            [
+                "AWS_REGION",
+                "CONTROL_TYPE",
+                "HF_CACHE_STALE_MINUTES",
+                "LD_LIBRARY_PATH",
+                "MODEL_TYPE",
+                "NCCL_DEBUG",
+                "NVIDIA_DRIVER_CAPABILITIES",
+                "S3_MODEL_BUCKET",
+            ].sort()
+        );
+        expect(byName.MODEL_TYPE).toBe("transfer");
+        expect(byName.CONTROL_TYPE).toBe("edge");
+        expect(byName.AWS_REGION).toBe(REGION);
+        expect(byName.NVIDIA_DRIVER_CAPABILITIES).toBe("compute,utility");
+        expect(byName.NCCL_DEBUG).toBe("WARN");
     });
 });
 

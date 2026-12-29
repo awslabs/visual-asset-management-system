@@ -42,7 +42,11 @@ import { StateMachineRoleSourceAccountInjector } from "./aspects/state-machine-r
 import * as s3AssetBuckets from "./helper/s3AssetBuckets";
 import { Aspects } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
-import { generateUniqueNameHash, suppressCdkNagLambdaFrameworkResources } from "./helper/security";
+import {
+    generateUniqueNameHash,
+    recordRuntimeBucketSwitch,
+    suppressCdkNagLambdaFrameworkResources,
+} from "./helper/security";
 import { ApiOriginVerifySecretRef } from "./helper/apiOriginVerify";
 import { CfnStack } from "aws-cdk-lib";
 
@@ -84,6 +88,10 @@ export class CoreVAMSStack extends cdk.Stack {
         // Every state machine role built by CDK keeps aws:SourceAccount beside its wildcard aws:SourceArn.
         // Registered before any construct is built: it acts when each role is constructed.
         cdk.PropertyInjectors.of(this).add(new StateMachineRoleSourceAccountInjector());
+
+        // The asset-bucket grant helpers take no configuration: they read the run-time bucket switch from
+        // here to decide whether to give a role the access tags (#1735). Recorded before anything is built.
+        recordRuntimeBucketSwitch(this, props.config);
 
         //Add tags to stack with cdk.json "environment" settings (if defined)
         //Modify roles with cdk.json "aws" settings (if defined)
@@ -300,14 +308,18 @@ export class CoreVAMSStack extends cdk.Stack {
             apiBuilder2NestedStack.addStackDependency(apiBuilderNestedStack);
 
             //Deploy Backend API framework - third stack (nested stack), only when audit log search is on
-            //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template).
-            //Holds the audit log search Lambda and its /audit routes (kept out of ApiBuilder2 to leave
-            //that template headroom under the 1,000,000 byte limit). It needs only the storage tables
-            //and the resource-name parameters, not the other API stacks. With the switch off the stack,
-            //its Lambda, routes and IAM, and the handle table in the storage stack, are not built.
+            //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template) or
+            //buckets can be registered at run time (app.assetBuckets.runtimeRegistration.enabled,
+            //default false). Holds the audit log search Lambda and its /audit routes and the bucket
+            //registration Lambda and its /buckets/register and /buckets/{bucketId} routes (kept out of
+            //ApiBuilder2 to leave that template headroom under the 1,000,000 byte limit). It needs only
+            //the storage tables and the resource-name parameters, not the other API stacks. With both
+            //switches off the stack is not built; with one off, that service's Lambda, routes and IAM
+            //are not built (nor, for audit search, the handle table in the storage stack).
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
+            const runtimeBucketsEnabled = Config.isRuntimeBucketsEnabled(props.config);
             let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
-            if (auditSearchEnabled) {
+            if (auditSearchEnabled || runtimeBucketsEnabled) {
                 apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
                     config: props.config,
                     registry: apiRouteRegistry,
@@ -315,10 +327,17 @@ export class CoreVAMSStack extends cdk.Stack {
                     lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
                     vpc: this.vpc,
                     subnets: this.subnetsIsolated,
+                    auditSearchEnabled: auditSearchEnabled,
+                    runtimeBucketsEnabled: runtimeBucketsEnabled,
                 });
                 apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
                 apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
+            }
+            if (auditSearchEnabled) {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
+            }
+            if (runtimeBucketsEnabled) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.RUNTIMEBUCKETS);
             }
 
             //Deploy OpenSearch Serverless (nested stack)
@@ -420,11 +439,14 @@ export class CoreVAMSStack extends cdk.Stack {
             // does not build. The value is a plain string, so it adds no cross-stack reference.
             // The audit log search switch (a core feature gated like an add-on, so its /audit routes
             // leave the listings when it is off) is carried in the same list.
-            // Natural-language search (app.vectorSearch.enabled) is the other such core feature: its
-            // POST /search/nlp route exists only when it is on (SearchBuilderNestedStack).
+            // Natural-language search (app.vectorSearch.enabled) is another such core feature: its
+            // POST /search/nlp route exists only when it is on (SearchBuilderNestedStack). So is
+            // run-time bucket registration (app.assetBuckets.runtimeRegistration.enabled): its
+            // /buckets/register and /buckets/{bucketId} routes exist only when it is on (ApiBuilder3).
             const addonFeaturesEnabled = [
                 ...addonBuilderNestedStack.enabledFeatures,
                 ...(auditSearchEnabled ? [VAMS_APP_FEATURES.AUDITLOGSEARCH] : []),
+                ...(runtimeBucketsEnabled ? [VAMS_APP_FEATURES.RUNTIMEBUCKETS] : []),
                 ...(props.config.app.vectorSearch.enabled ? [VAMS_APP_FEATURES.VECTORSEARCH] : []),
             ].join(",");
             for (const listingFunction of [
