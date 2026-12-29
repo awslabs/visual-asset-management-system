@@ -1397,7 +1397,8 @@ def list_routes(ctx: click.Context, json_output: bool):
 
 @routes.command(name='allowed')
 @click.option('-d', '--database-id',
-              help='Decide each route with a {databaseId} segment for this database (may be GLOBAL)')
+              help='Decide each route with a {databaseId} segment, and POST /assets, for this '
+                   'database (may be GLOBAL)')
 @click.option('-a', '--asset-id',
               help='Also decide {assetId} segments for this asset in the database (requires --database-id)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
@@ -1410,7 +1411,8 @@ def allowed_routes(ctx: click.Context, database_id: str, asset_id: str, json_out
     Returns the API routes (and the HTTP methods on each) permitted by the
     current user's authorization constraints. Without options each {param}
     path segment is checked as a placeholder; with --database-id (and
-    --asset-id) routes that name a database are decided for those ids.
+    --asset-id) routes that name a database, and POST /assets, are decided
+    for those ids.
 
     Examples:
         vamscli auth routes allowed

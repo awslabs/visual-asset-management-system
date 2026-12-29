@@ -31,6 +31,28 @@ const SECRET_ARN_BY_TEMPLATE: Record<TemplateName, string> = {
         "arn:aws-eusc:secretsmanager:eusc-de-east-1:123456789012:secret:team/hf-token-AbC123",
 };
 
+// AWS KMS names the service in kms:ViaService with the `.amazonaws.com` suffix in every partition,
+// not with the partition's own DNS suffix (`amazonaws.eu` in the European Sovereign Cloud).
+const VIA_SECRETS_MANAGER: Record<TemplateName, string> = {
+    commercial: "secretsmanager.us-east-1.amazonaws.com",
+    govcloud: "secretsmanager.us-gov-west-1.amazonaws.com",
+    eusovereign: "secretsmanager.eusc-de-east-1.amazonaws.com",
+};
+
+/** Every statement that lets a role decrypt one secret only through Secrets Manager. */
+function tokenDecryptStatements(s: SynthResult): { policy: string; statement: any }[] {
+    const found: { policy: string; statement: any }[] = [];
+    for (const policy of s.ofType("AWS::IAM::Policy")) {
+        for (const st of policy.properties.PolicyDocument?.Statement ?? []) {
+            const eq = st.Condition?.StringEquals ?? {};
+            if (eq["kms:EncryptionContext:SecretARN"] === undefined) continue;
+            if (eq["kms:ViaService"] === undefined) continue;
+            found.push({ policy: policy.logicalId, statement: st });
+        }
+    }
+    return found;
+}
+
 describe("validateHuggingFaceTokenSource", () => {
     it("accepts the literal alone", () => {
         expect(() =>
@@ -214,8 +236,21 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])(
             }
             expect(decrypts.length).toBeGreaterThanOrEqual(6);
             for (const st of decrypts) {
-                expect(st.Condition.StringEquals["kms:ViaService"]).toBeDefined();
+                expect(st.Condition.StringEquals["kms:ViaService"]).toBe(
+                    VIA_SECRETS_MANAGER[templateName]
+                );
                 expect(([] as string[]).concat(st.Action)).toEqual(["kms:Decrypt"]);
+            }
+        });
+
+        it("with the token in the stack, every decrypt names Secrets Manager by its .amazonaws.com name, Image to 3D included", () => {
+            const decrypts = tokenDecryptStatements(literal);
+            expect(decrypts.some((d) => /ImageTo3d/i.test(d.policy))).toBe(true);
+            for (const { policy, statement } of decrypts) {
+                expect([policy, statement.Condition.StringEquals["kms:ViaService"]]).toEqual([
+                    policy,
+                    VIA_SECRETS_MANAGER[templateName],
+                ]);
             }
         });
 

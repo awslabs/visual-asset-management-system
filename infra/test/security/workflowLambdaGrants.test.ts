@@ -898,6 +898,23 @@ describe("workflow-service internal invoke grants", () => {
         expect(actions).toContain("lambda:InvokeFunction");
     });
 
+    // pipelineService passes the pipeline-Lambda role to lambda:CreateFunction and nowhere else; the
+    // condition limits which service may receive the role and does not change any other grant.
+    test("may pass the pipeline-Lambda role only to Lambda", () => {
+        const { template } = pipelineServiceSynth();
+        const passRole = statementsOnRole(template, "pipelineService").filter((s) =>
+            ([] as string[]).concat(s.Action ?? []).includes("iam:PassRole")
+        );
+        expect(passRole).toHaveLength(1);
+        expect(passRole[0].Condition).toEqual({
+            StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" },
+        });
+        // The grants that create and invoke functions are not narrowed by that condition.
+        const actions = actionsOnRole(template, "pipelineService");
+        expect(actions).toContain("lambda:CreateFunction");
+        expect(actions).toContain("lambda:InvokeFunction");
+    });
+
     test("executeWorkflow gains no deploy or iam:PassRole permission", () => {
         const actions = actionsOnRole(executeSynth().template, "executeWorkflow");
         for (const action of [
@@ -949,12 +966,14 @@ describe("workflowService state machine version grants", () => {
             );
         });
 
-    test("grants publish, list and delete version on the deployment's state machines only", () => {
+    test("grants publish, list and delete version, and tag, on the deployment's state machines only", () => {
         const { template } = synthed();
         for (const action of [
             "states:PublishStateMachineVersion",
             "states:ListStateMachineVersions",
             "states:DeleteStateMachineVersion",
+            // A new state machine is tagged VAMS:createdBy and VAMS:stack, best effort
+            "states:TagResource",
         ]) {
             const entries = resourceEntries(template, "workflowService", action);
             expect(entries).toContain("arn:aws:states:us-east-1:123456789012:stateMachine:*vams*");

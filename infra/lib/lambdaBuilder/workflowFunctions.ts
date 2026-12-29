@@ -33,6 +33,7 @@ import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
+import { recordPassedRole } from "../helper/iamRoleBundle";
 import { RuleScopedSqsTarget } from "../helper/eventRuleSqsTarget";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
@@ -2069,6 +2070,9 @@ export function buildWorkflowServiceV2Function(
             effect: iam.Effect.ALLOW,
             actions: [
                 "states:CreateStateMachine",
+                // A new state machine is tagged VAMS:createdBy and VAMS:stack, best effort, so it can
+                // be found after the stack is deleted
+                "states:TagResource",
                 "states:DescribeStateMachine",
                 "states:UpdateStateMachine",
                 "states:PublishStateMachineVersion",
@@ -2093,6 +2097,7 @@ export function buildWorkflowServiceV2Function(
             },
         })
     );
+    recordPassedRole(fun.role, workflowRole);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);

@@ -40,7 +40,8 @@ from .....utils.decorators import requires_setup_and_auth, get_profile_manager_f
 
 # Import JSON output utilities
 from .....utils.json_output import (
-    output_status, output_result, output_error, output_info, output_warning, invoke_nested_command
+    output_status, output_result, output_error, output_info, output_warning, invoke_nested_command,
+    NestedCommandError
 )
 
 # Import API client
@@ -249,7 +250,8 @@ def get_asset_id_by_name(ctx: click.Context, database_id: str,
 
 def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id: str, 
                           node_data: Dict[str, Any], temp_dir: str,
-                          json_output: bool) -> Optional[str]:
+                          json_output: bool,
+                          skipped_parts: Optional[List[Dict[str, str]]] = None) -> Optional[str]:
     """
     Get combined GLB file for a stored node using glbassetcombine.
     
@@ -263,6 +265,7 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
         node_data: Node data dictionary
         temp_dir: Temporary directory for downloads
         json_output: Whether JSON output mode is enabled
+        skipped_parts: Collect per-source combine failures for the assembly result
         
     Returns:
         Path to combined GLB file, or None if failed
@@ -287,7 +290,7 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
         # This handles any child assets and combines them with proper transforms
         try:
             combine_result = invoke_nested_command(
-                ctx, json_output, glbassetcombine,
+                ctx, json_output, glbassetcombine, raise_on_error=True,
                 database_id=database_id,
                 asset_id=asset_id,
                 local_path=str(asset_temp_dir),
@@ -299,6 +302,12 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
                 asset_create_name=None,  # Don't create new asset
                 delete_temporary_files=False,  # Keep files for BOM assembly
             )
+        except NestedCommandError as e:
+            # Each root node's pass downloads every stored source again, so list a source once.
+            if skipped_parts is not None and not any(p['source'] == source_name for p in skipped_parts):
+                skipped_parts.append({'source': source_name, 'error': str(e), 'error_type': e.error_type})
+            output_warning(f"Left part '{source_name}' out of the assembly: {e}", json_output)
+            return None
         except click.ClickException as e:
             output_warning(f"glbassetcombine Click exception for {source_name}: {e.message}", json_output)
             return None
@@ -335,7 +344,8 @@ def download_all_glbs_for_tree(ctx: click.Context,
                                database_id: str,
                                temp_dir: str,
                                sources: List[Dict[str, Any]],
-                               json_output: bool) -> Dict[str, str]:
+                               json_output: bool,
+                               skipped_parts: Optional[List[Dict[str, str]]] = None) -> Dict[str, str]:
     """
     Download all GLB files for stored nodes in the tree (non-recursive).
     
@@ -347,6 +357,7 @@ def download_all_glbs_for_tree(ctx: click.Context,
         temp_dir: Temporary directory
         sources: List of source definitions with storage status
         json_output: Whether JSON output mode is enabled
+        skipped_parts: Collect per-source combine failures for the assembly result
         
     Returns:
         Dictionary mapping source names to GLB file paths
@@ -374,7 +385,7 @@ def download_all_glbs_for_tree(ctx: click.Context,
         
         if node_data:
             glb_path = download_glb_for_node(
-                ctx, api_client, database_id, node_data, temp_dir, json_output
+                ctx, api_client, database_id, node_data, temp_dir, json_output, skipped_parts
             )
             if glb_path:
                 glb_cache[source_name] = glb_path
@@ -459,7 +470,8 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
                                     database_id: str,
                                     temp_dir: str,
                                     sources: List[Dict[str, Any]],
-                                    json_output: bool) -> Optional[str]:
+                                    json_output: bool,
+                                    skipped_parts: Optional[List[Dict[str, str]]] = None) -> Optional[str]:
     """
     Optimized BOM hierarchy combining using tree-first approach.
     
@@ -478,6 +490,7 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
         temp_dir: Temporary directory
         sources: List of source definitions with storage status
         json_output: Whether JSON output mode is enabled
+        skipped_parts: Collect per-source combine failures for the assembly result
         
     Returns:
         Path to combined GLB file for the root node, or None if failed
@@ -491,7 +504,7 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
         # Step 1: Download all GLB files for stored sources
         output_status("Downloading all required GLB files...", json_output)
         glb_cache = download_all_glbs_for_tree(
-            ctx, node_tree, api_client, database_id, temp_dir, sources, json_output
+            ctx, node_tree, api_client, database_id, temp_dir, sources, json_output, skipped_parts
         )
         
         if not glb_cache:
@@ -649,6 +662,7 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
         
         # Step 5: Process each root node using optimized tree-first approach
         results = []
+        skipped_parts = []
         
         for root_id in root_nodes:
             output_status(f"Processing root node: {root_id}", json_output)
@@ -656,7 +670,7 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
             try:
                 combined_glb = combine_bom_hierarchy_optimized(
                     ctx, node_tree, root_id, api_client,
-                    database_id, temp_dir, sources, json_output
+                    database_id, temp_dir, sources, json_output, skipped_parts
                 )
                 
                 if combined_glb:
@@ -699,6 +713,9 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
             'optimization': 'tree-first approach (optimized)'
         }
         
+        if skipped_parts:
+            result['skipped_parts'] = skipped_parts
+
         # Step 7: Optionally create asset and upload all GLB files
         new_asset_info = None
         if asset_create_name:

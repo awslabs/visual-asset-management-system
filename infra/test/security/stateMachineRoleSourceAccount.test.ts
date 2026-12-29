@@ -7,7 +7,8 @@
  * The role a `StateMachine` creates when it is given no `role` trusts `states.amazonaws.com` under
  * `ArnLike aws:SourceArn` with a wildcard state machine name, and CDK writes no
  * `StringEquals aws:SourceAccount` beside it. `StateMachineRoleSourceAccountInjector` adds it, so every
- * VAMS state machine role names its account in both conditions.
+ * VAMS state machine role names its account in both conditions and the IAM roles tool's trust guard
+ * accepts it.
  *
  * - Unit: the injector adds `aws:SourceAccount` (a literal account, or `AWS::AccountId` for an
  *   environment-agnostic stack) to a default role's trust and keeps `aws:SourceArn`; with pre-created

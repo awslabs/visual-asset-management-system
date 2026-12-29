@@ -1,0 +1,10 @@
+{
+  "Resources": {
+    "CognitoUserPool279BBD48": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-gov-west-1/AuthBuilder/Cognito/UserPool/Resource"
+      },
+      "Type": "AWS::Cognito::UserPool"
+    }
+  }
+}

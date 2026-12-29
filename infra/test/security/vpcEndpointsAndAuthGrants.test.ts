@@ -152,7 +152,7 @@ describe("Bedrock Runtime and Transcribe VPC interface endpoint gating", () => {
 });
 
 describe("Batch/ECS/Fargate pipeline VPC condition blocks", () => {
-    // The three condition blocks are subnet creation, the Batch/ECR endpoint block, and the ECS
+    // The three condition blocks are subnet creation (the shared predicate in lib/helper/vpcSubnetLayout.ts), the Batch/ECR endpoint block, and the ECS
     // endpoint block. Which of them a Batch/ECS/Fargate pipeline flag appears in is set out below.
     const source = fs.readFileSync(
         path.join(__dirname, "..", "../lib/nestedStacks/vpc/vpcBuilder-nestedStack.ts"),
@@ -191,10 +191,18 @@ describe("Batch/ECS/Fargate pipeline VPC condition blocks", () => {
         "useConversion3dBasic.batchTier",
     ];
 
+    // The private and public subnet condition lives in one shared predicate (#2581).
+    const layoutSource = fs.readFileSync(
+        path.join(__dirname, "..", "../lib/helper/vpcSubnetLayout.ts"),
+        "utf8"
+    );
+    const predicateStart = layoutSource.indexOf("export function vpcHasPrivateAndPublicSubnets");
     // The three blocks, keyed by an anchor unique to each.
     const blocks = (() => {
-        const subnetStart = source.indexOf("subnetConfigurations.push(subnetPublicConfig)");
-        const subnetBlock = source.slice(source.lastIndexOf("if (", subnetStart), subnetStart);
+        const subnetBlock = layoutSource.slice(
+            predicateStart,
+            layoutSource.indexOf("\n}\n", predicateStart)
+        );
         const batchStart = source.indexOf('"BatchEndpoint"');
         const batchBlock = source.slice(source.lastIndexOf("if (", batchStart), batchStart);
         const ecsStart = source.indexOf("const needsEcsIsolated");
@@ -243,7 +251,7 @@ describe("Batch/ECS/Fargate pipeline VPC condition blocks", () => {
     // with the fargate runtime, and the AgentCore data-plane endpoint is gated on the other runtime.
     test("useGenAiCadStepAgent appears in all three blocks, each time only with the fargate runtime", () => {
         const fargateGate =
-            /useGenAiCadStepAgent\?\.enabled &&\s+props\.config\.app\.pipelines\.useGenAiCadStepAgent\.runtime === "fargate"/;
+            /useGenAiCadStepAgent\?\.enabled &&\s+(?:props\.)?config\.app\.pipelines\.useGenAiCadStepAgent\.runtime === "fargate"/;
         for (const block of Object.values(blocks)) {
             expect(block).toMatch(fargateGate);
             expect(block.match(/useGenAiCadStepAgent\?\.enabled/g)).toHaveLength(1);

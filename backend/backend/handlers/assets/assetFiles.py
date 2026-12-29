@@ -78,6 +78,7 @@ from common.auth.apiEvent import normalize_event
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
@@ -87,7 +88,8 @@ from models.assetsV3 import (
     CopyFileRequestModel, ArchiveFileRequestModel, UnarchiveFileRequestModel, DeleteFileRequestModel,
     FileOperationResponseModel, RevertFileVersionRequestModel, RevertFileVersionResponseModel,
     SetPrimaryFileRequestModel, SetPrimaryFileResponseModel, CreateFolderRequestModel, CreateFolderResponseModel,
-    DeleteAssetPreviewResponseModel, DeleteAuxiliaryPreviewAssetFilesRequestModel, DeleteAuxiliaryPreviewAssetFilesResponseModel
+    DeleteAssetPreviewResponseModel, DeleteAuxiliaryPreviewAssetFilesRequestModel, DeleteAuxiliaryPreviewAssetFilesResponseModel,
+    MAX_DOWNLOAD_RESPONSE_BYTES
 )
 from handlers.assets.assetVersions import validate_asset_version_exists, get_all_asset_versions
 from common.compliance.quarantineGuard import (
@@ -831,6 +833,9 @@ def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
             )
         return True
     except Exception as e:
+        if raise_metadata_refusal:
+            # A base file's copy; a preview copy that is refused keeps returning False
+            raise_if_storage_access_denied(e, "a file copy")
         if raise_metadata_refusal and is_metadata_refusal(e):
             logger.warning(f"Object metadata refused copying S3 object to {dest_key}: {type(e).__name__}")
             raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
@@ -1484,6 +1489,9 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
 
         return True
     except Exception as e:
+        if raise_metadata_refusal:
+            # A base file's move; a preview move that is refused keeps returning False
+            raise_if_storage_access_denied(e, "a file move")
         if raise_metadata_refusal and is_metadata_refusal(e):
             logger.warning(f"Object metadata refused moving S3 object to {dest_key}: {type(e).__name__}")
             raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
@@ -3551,6 +3559,7 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
     except ClientError as e:
         if _is_missing_object_error(e):
             raise VAMSGeneralErrorResponse(f"Source file not found.")
+        raise_if_storage_access_denied(e, "a file copy source check")
         raise VAMSGeneralErrorResponse(f"Error checking source file.")
     
     # Check if destination already exists using the helper function
@@ -3696,6 +3705,7 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
                 raise VAMSGeneralErrorResponse("Cannot move or rename archived file. Unarchive it first.")
             else:
                 raise VAMSGeneralErrorResponse("Source file not found.")
+        raise_if_storage_access_denied(e, "a file move source check")
         raise VAMSGeneralErrorResponse("Error checking source file.")
     
     # Check if file is archived (even if it exists)
@@ -5147,6 +5157,8 @@ def handle_copy_file(event, context) -> APIGatewayProxyResponseV2:
         return quarantine_refusal(refusal, event)
     except BucketNotConnectedError as v:
         return bucket_not_connected_error(v, event)
+    except StorageAccessDeniedError:
+        return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5243,6 +5255,8 @@ def handle_move_file(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except BucketNotConnectedError as v:
         return bucket_not_connected_error(v, event)
+    except StorageAccessDeniedError:
+        return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5939,6 +5953,15 @@ def handle_set_primary_file(event, context) -> APIGatewayProxyResponseV2:
         logger.exception(f"Internal error: {e}")
         return internal_error(event=event)
 
+LIST_FILES_TOO_LARGE_MESSAGE = "File list too large; request a smaller pageSize"
+
+
+def list_files_response_bytes(response) -> int:
+    """The size of a file list response as the Lambda proxy sends it: the JSON body, escaped once more
+    inside the proxy envelope (non-ASCII characters of a key cost six bytes each as \\uXXXX escapes)."""
+    return len(json.dumps(json.dumps(response.dict(), default=str)))
+
+
 def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
     """Handle GET /listFiles requests
     
@@ -6020,6 +6043,13 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
             show_archived=show_archived
         )
         
+        # Long non-ASCII keys can push a full page over the Lambda response limit, which API Gateway
+        # reports as an opaque 502. Refuse with a 400 the caller can act on, as bulk download does.
+        if list_files_response_bytes(response) > MAX_DOWNLOAD_RESPONSE_BYTES:
+            logger.warning("File list response over the response budget; request refused",
+                           extra={'itemCount': len(response.items)})
+            return validation_error(body={'message': LIST_FILES_TOO_LARGE_MESSAGE}, event=event)
+
         log_action(event, "fileList", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
                    item_count=len(response.items),
                    request_parameters={**query_params, "showArchived": show_archived})

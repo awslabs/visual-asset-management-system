@@ -627,9 +627,11 @@ Reads treat a row whose `expiresAt` has passed as absent, since DynamoDB removes
 | Table                 | Partition Key | Sort Key                                    |
 | --------------------- | ------------- | ------------------------------------------- |
 | RolesStorageTable     | `roleName`    | --                                          |
-| UserRolesStorageTable | `userId`      | `roleName`                                  |
+| UserRolesStorageTable | `userId`      | `roleName` (GSI: `UserRolesByCreatedOnGSI`) |
 | UserStorageTable      | `userId`      | --                                          |
 | ApiKeyStorageTable    | `apiKeyId`    | -- (GSIs: `apiKeyHashIndex`, `userIdIndex`) |
+
+`UserRolesByCreatedOnGSI` (partition key `allListPartition`, sort key `userListKey`, all attributes projected) serves `GET /user-roles` as one paged query. Every user-role row carries the constant `allListPartition` = `userRole` and a `userListKey` of the form `<createdOn>#<userId>`, the same on all of a user's rows, so the rows of one user are adjacent and users come back in the order of that key. A row written without these attributes is left out of the index; the listing adds them to such rows and lists from the index only once it has found none. Each instance of the user-roles function repeats that check at most once an hour, so a row written to the table outside VAMS (a table copy, a hand edit) is listed within an hour (see the user-role listing in the [API reference](../api/auth.md)). The deployment seeds the `admin` role of `SYSTEM_USER` and of `app.adminUserId` with a key whose time part never changes (`2026-12-03T00:00:00.000Z`) and keeps the key of a seeded row that already has one. A user whose rows carry different keys (two first roles created at the same moment, a seeded row next to roles the user already held, or rows split by a write outside VAMS) is moved to the smallest key by the next request that changes that user's roles and by the listing check; the listing also moves the seeded users on every request and lists them from their rows in the table, so a user is listed once with all of its roles.
 
 ### Classification Tables
 

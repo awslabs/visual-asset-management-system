@@ -20,10 +20,12 @@ import re
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError as PydanticValidationError
 
 os.environ.setdefault("AUDIT_LOG_AUTHORIZATION", "test-auditAuthorization")
 
 import backend.backend.handlers.authz as authz_module  # noqa: E402
+from backend.backend.models.assetsV3 import CreateAssetRequestModel  # noqa: E402
 from backend.backend.handlers.auth import authConstraintsTemplateService as svc  # noqa: E402
 from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
 from common.auth import scopedListingChecks as sc  # noqa: E402
@@ -260,6 +262,26 @@ ROLES["custom-database-scoped"] = lambda: _custom_role(
     "db-scoped", [f"/database/{OWN}/", f"/compliance/state/{OWN}"], _OWN_DATABASE)
 ROLES["custom-asset-scoped"] = lambda: _custom_role(
     "asset-scoped", [f"/database/{OWN}/assets/{ASSET}"], _OWN_DATABASE)
+# The database-scoped role, also allowed the create route, whose body names the database.
+ROLES["custom-database-scoped-creator"] = lambda: _custom_role(
+    "db-creator", [f"/database/{OWN}/", "/assets"], _OWN_DATABASE)
+
+
+def _tag_rule_role():
+    """Every route under /database/ and /assets and every object of any database, but asset actions
+    only on an asset tagged "open"."""
+    constraints = _custom_role(
+        "tag-rule", ["/database/", "/assets"], [{"field": "databaseId", "operator": "contains", "value": ".*"}])
+    for constraint in constraints:
+        if constraint["objectType"] == "asset":
+            constraint["criteriaOr"] = [{"field": "tags", "operator": "is_one_of", "value": "open"}]
+    return constraints
+
+
+ROLES["custom-tag-rule"] = _tag_rule_role
+# Roles with an asset rule on a field the scope cannot give (the asset's tags): their asset routes keep
+# the unscoped answer.
+TAG_RULE_ROLES = {"database-user+deny-tagged-assets", "custom-tag-rule"}
 
 
 def _concrete_path(template, database_id, asset_id):
@@ -371,7 +393,7 @@ class TestScopedListingNeverOffersWhatTheApiRefuses:
                             wrong.append(f"{scope}: {method} {route.path} tags={tags}")
         assert wrong == []
 
-    @pytest.mark.parametrize("role", sorted(set(ROLES) - {"database-user+deny-tagged-assets"}))
+    @pytest.mark.parametrize("role", sorted(set(ROLES) - TAG_RULE_ROLES))
     def test_every_scoped_listing_matches_the_api_for_rules_on_the_database(self, role_answers, role):
         """Roles whose object rules read only the database id: a scoped answer is the API's answer,
         except where the scope cannot know it (named below)."""
@@ -550,6 +572,173 @@ class TestScopedListingExamples:
                  "route__path": f"/database/{OTHER}/assets/{ASSET}"}, "PUT") in run.denials
 
 
+# ---------------------------------------------------------------------------------------------------
+# Creating an asset: the scope's database decides POST /assets, whose body names the database
+# ---------------------------------------------------------------------------------------------------
+
+CREATE = ("/assets", "POST")
+# A database id the scope accepts and the create's request model refuses (shorter than four characters).
+SHORT_DATABASE = "abc"
+_CREATE_SCOPES = {"database": OWN, "other-database": OTHER, "global": "GLOBAL", "short": SHORT_DATABASE}
+BODY_DATABASE_ROUTES = set(sc.SCOPED_BODY_DATABASE_CHECKS)
+
+
+def _create_request_accepted(database_id):
+    """Whether the create handler's request model accepts the database id in the body."""
+    try:
+        CreateAssetRequestModel(databaseId=database_id, assetName="an asset", description="an asset",
+                                isDistributable=True)
+    except (PydanticValidationError, ValueError):
+        return False
+    return True
+
+
+def _api_allows_create(service, database_id, tags=()):
+    """The create handler's answer for a new asset in ``database_id``: its request model, Tier 1 on
+    /assets, then asset PUT on the new asset as the handler builds it."""
+    if not _create_request_accepted(database_id):
+        return False
+    if not service.enforce({"object__type": "api", "route__path": "/assets"}, "POST"):
+        return False
+    return service.enforce({"object__type": "asset", "databaseId": database_id, "assetName": "an asset",
+                            "tags": list(tags)}, "PUT")
+
+
+@pytest.fixture
+def create_answers(listing):
+    """For a role: whether its unscoped listing and each scope's listing list POST /assets, and an
+    enforcer service for the API's answer."""
+    def build(role):
+        constraints = ROLES[role]()
+        run = listing(constraints)
+        unscoped = run()
+        if unscoped["statusCode"] != 200:
+            return None
+        listed = {"unscoped": CREATE in _listed(unscoped)}
+        for name, database_id in _CREATE_SCOPES.items():
+            listed[name] = CREATE in _listed(run({"databaseId": database_id}))
+        listed["asset"] = CREATE in _listed(run({"databaseId": OWN, "assetId": ASSET}))
+        authz_module.casbin_user_policy_map = {}
+        authz_module.casbin_user_enforcer_map = {}
+        with patch.object(authz_module.CasbinEnforcerService, "_read_current_user_roles_from_table",
+                          return_value=[{"userId": USER_ID, "roleName": ROLE_NAME}]), \
+                patch.object(authz_module.CasbinEnforcerService, "_read_policies_batch_optimized",
+                             side_effect=lambda role_names: constraints):
+            service = authz_module.CasbinEnforcerService(USER_ID, True)
+        return listed, service
+    return build
+
+
+@pytest.mark.unit
+class TestScopedCreateAsset:
+
+    def test_database_user_is_offered_create_in_its_own_database_only(self, create_answers):
+        listed, service = create_answers("database-user.json")
+        assert listed["database"] and listed["asset"]
+        assert not listed["other-database"]
+        # The control: Tier 1 allows the route, so the unscoped listing names it, and the create in
+        # the other database is refused by the asset check.
+        assert listed["unscoped"]
+        assert not _api_allows_create(service, OTHER)
+
+    def test_database_admin_is_offered_create_in_its_own_database_only(self, create_answers):
+        listed, _ = create_answers("database-admin.json")
+        assert listed["database"] and not listed["other-database"]
+
+    @pytest.mark.parametrize("role", ["database-readonly.json", "global-readonly.json"])
+    def test_a_read_only_role_is_never_offered_create(self, create_answers, role):
+        listed, _ = create_answers(role)
+        assert not any(listed.values())
+
+    def test_a_role_allowed_every_database_is_offered_create_wherever_the_request_is_accepted(self, listing):
+        every = _custom_role("every", ["/database/", "/assets"],
+                             [{"field": "databaseId", "operator": "contains", "value": ".*"}])
+        run = listing(every)
+        for database_id in (OWN, OTHER, "x" * 63, "abcd"):
+            assert CREATE in _listed(run({"databaseId": database_id})), database_id
+        # GLOBAL holds no assets, and the request model refuses an id shorter than four characters.
+        for database_id in ("GLOBAL", SHORT_DATABASE):
+            assert not _create_request_accepted(database_id)
+            assert CREATE not in _listed(run({"databaseId": database_id})), database_id
+        # The control: the unscoped listing keeps the route.
+        assert CREATE in _listed(run())
+
+    def test_the_handler_action_decides_the_create(self, listing):
+        """The create checks asset PUT, not the route's POST."""
+        post_only = _custom_role("post-only", [f"/database/{OWN}/", "/assets"], _OWN_DATABASE, ("GET", "POST"))
+        put_only = _custom_role("put-only", [f"/database/{OWN}/", "/assets"], _OWN_DATABASE, ("GET", "PUT"))
+        # Both roles hold every method on the routes, so Tier 1 allows the route's POST to each.
+        assert CREATE not in _listed(listing(post_only)({"databaseId": OWN}))
+        assert CREATE in _listed(listing(put_only)({"databaseId": OWN}))
+
+    @pytest.mark.parametrize("role", sorted(TAG_RULE_ROLES))
+    def test_a_tag_rule_keeps_the_unscoped_answer(self, create_answers, role):
+        """A rule on the new asset's tags cannot be decided from the database id: the create keeps the
+        unscoped answer in every database the request model accepts, also where the create is refused."""
+        listed, _ = create_answers(role)
+        assert listed["unscoped"]
+        assert listed["database"] and listed["other-database"] and listed["asset"]
+        assert not listed["global"] and not listed["short"]
+
+    @pytest.mark.parametrize("role", sorted(ROLES))
+    def test_the_scope_never_offers_a_create_the_api_refuses(self, create_answers, role):
+        """For every shipped template and the custom roles: a scope lists POST /assets only when the
+        unscoped listing does, and, for a role whose asset rules read only the database id, exactly
+        when the API accepts the create in that database, with or without tags."""
+        answers = create_answers(role)
+        if answers is None:
+            pytest.skip("the role may not call the listing route")
+        listed, service = answers
+        wrong = []
+        for scope, database_id in [*_CREATE_SCOPES.items(), ("asset", OWN)]:
+            if listed[scope] and not listed["unscoped"]:
+                wrong.append(f"{scope}: listed, but not in the unscoped listing")
+            if role in TAG_RULE_ROLES:
+                expected = listed["unscoped"] and _create_request_accepted(database_id)
+                if listed[scope] != expected:
+                    wrong.append(f"{scope}: listed={listed[scope]}, unscoped answer {expected}")
+                continue
+            for tags in ((), ("locked",)):
+                allowed = _api_allows_create(service, database_id, tags)
+                if listed[scope] != allowed:
+                    wrong.append(f"{scope} tags={tags}: listed={listed[scope]} api={allowed}")
+        assert wrong == []
+
+
+@pytest.mark.unit
+class TestScopedListingDecidesNoOtherRoute:
+
+    @pytest.mark.parametrize("role", sorted(ROLES))
+    def test_a_route_with_no_database_segment_and_no_body_entry_keeps_the_unscoped_answer(self, listing, role):
+        """Every route a scope does not decide (no {databaseId} segment, no body-database entry, such as
+        GET /assets) is answered as the unscoped listing answers it, in every scope."""
+        run = listing(ROLES[role]())
+        unscoped = run()
+        if unscoped["statusCode"] != 200:
+            pytest.skip("the role may not call the listing route")
+        decided = {(route.path, method) for route, method in DATABASE_ROUTES} | BODY_DATABASE_ROUTES
+
+        def others(response):
+            return {key for key in _listed(response) if key not in decided}
+
+        expected = others(unscoped)
+        for query in ({"databaseId": OWN}, {"databaseId": OTHER}, {"databaseId": "GLOBAL"},
+                      {"databaseId": OWN, "assetId": ASSET}):
+            assert others(run(query)) == expected, query
+
+
+@pytest.mark.unit
+class TestUnscopedListingUnchangedForCustomRoles:
+    """The unscoped listing is the reference listing for the custom roles too."""
+
+    @pytest.mark.parametrize("role", sorted(set(ROLES) - set(TEMPLATES)))
+    def test_body_equals_the_reference_listing(self, listing, role):
+        constraints = ROLES[role]()
+        response = listing(constraints)()
+        assert response["statusCode"] == 200
+        assert response["body"] == _reference_unscoped_body(constraints)
+
+
 @pytest.mark.unit
 class TestScopedCheckTable:
 
@@ -563,10 +752,23 @@ class TestScopedCheckTable:
         assert sc.ARCHIVED_DATABASE_ID_SUFFIX == authz_module.ARCHIVED_DATABASE_ID_SUFFIX
 
     def test_the_handler_cases_are_one_per_table_entry(self):
-        """Each entry is driven through its handler by a test_scoped_listing_checks_*.py module."""
+        """Each entry of both tables is driven through its handler by a test_scoped_listing_checks_*.py
+        module."""
         routes = [(case.template, case.method) for case in HANDLER_CASES]
         assert len(routes) == len(set(routes))
-        assert set(routes) == set(sc.SCOPED_TIER_TWO_CHECKS)
+        assert set(routes) == set(sc.SCOPED_TIER_TWO_CHECKS) | BODY_DATABASE_ROUTES
+
+    def test_every_body_database_entry_is_a_route_whose_path_names_no_database(self):
+        from common.apiRoutes import ALL_API_ROUTES
+        routes = {(route.path, method) for route in ALL_API_ROUTES for method in route.methods}
+        assert BODY_DATABASE_ROUTES
+        assert BODY_DATABASE_ROUTES <= routes
+        assert not BODY_DATABASE_ROUTES & set(sc.SCOPED_TIER_TWO_CHECKS)
+        for (path, _), entry in sc.SCOPED_BODY_DATABASE_CHECKS.items():
+            assert "{databaseId}" not in path.split("/"), path
+            assert entry.checks and all(check.record == sc.RECORD_LIVE for check in entry.checks), path
+            # A scope database id has at least three characters (the ID validator).
+            assert entry.min_database_id_length >= 3, path
 
     def test_every_handler_case_directory_has_its_test_module(self):
         handlers_dir = pathlib.Path(__file__).resolve().parent.parent

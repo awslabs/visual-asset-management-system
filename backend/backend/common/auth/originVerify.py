@@ -15,7 +15,7 @@ constant-time. The accepted values are cached per execution environment for
 ``CACHE_TTL_SECONDS``; a value that matches none of them re-reads the secret at most once per
 ``MISMATCH_REFRESH_INTERVAL_SECONDS``, so a rotation is picked up without a cold start. When the
 secret cannot be read, no value is accepted; the client's short timeouts bound a read that cannot
-reach Secrets Manager to a few seconds. Nothing here logs a value or raises.
+reach Secrets Manager to ``READ_DEADLINE_SECONDS`` in total. Nothing here logs a value or raises.
 
 The header name is mirrored in ``infra/config/config.ts`` (``API_ORIGIN_VERIFY_HEADER_NAME``) and
 in ``customLogging/logger.py`` ``SENSITIVE_KEYS``.
@@ -29,6 +29,7 @@ from typing import Iterable, Optional, Tuple
 import boto3
 from botocore.config import Config as BotoConfig
 
+from common.boundedCall import call_with_deadline
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -44,8 +45,9 @@ MISMATCH_REFRESH_INTERVAL_SECONDS = 5
 
 # Short timeouts and few retries, so that when Secrets Manager cannot be reached (for example from a
 # VPC with no Secrets Manager endpoint or NAT route) a read fails within seconds and the caller falls
-# back to the TCP peer, well inside the REST authorizer's own timeout. botocore counts max_attempts as
-# retries after the first request: at most three attempts of 2 + 2 seconds each.
+# back to the TCP peer, well inside the REST authorizer's own timeout. botocore applies these timeouts
+# and the retry count per resolved address, so READ_DEADLINE_SECONDS bounds the whole read.
+READ_DEADLINE_SECONDS = 4.0
 retry_config = BotoConfig(
     connect_timeout=2,
     read_timeout=2,
@@ -91,7 +93,7 @@ def _fetch_accepted_values(secret_arn: str) -> Tuple[str, ...]:
 
 def _refresh(secret_arn: str) -> None:
     try:
-        _cache["values"] = _fetch_accepted_values(secret_arn)
+        _cache["values"] = call_with_deadline(_fetch_accepted_values, READ_DEADLINE_SECONDS, secret_arn)
     except Exception as e:
         # Keep the last values read, if any, and retry no sooner than the next refresh window.
         logger.warning(f"Could not read the origin verification secret: {type(e).__name__}")

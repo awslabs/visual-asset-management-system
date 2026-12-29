@@ -208,8 +208,11 @@ test.describe("Roles page", () => {
         ).toBeVisible({
             timeout: 45_000,
         });
-        test.skip((await row.count()) === 0, "This deployment has no seeded admin role");
-        await selectRow(page, "admin");
+        // Filtering wraps matches in their own elements, even inside a longer description.
+        // The selection label uses the full role name without highlight markup.
+        const seeded = page.getByRole("checkbox", { name: "Select admin", exact: true });
+        test.skip(!(await seeded.count()), "This deployment has no seeded admin role");
+        await seeded.check();
         await page.getByRole("button", { name: "Edit", exact: true }).click();
         const edit = page.getByRole("dialog", { name: "Update Role" });
         await expect(edit.getByText("Default role")).toBeVisible();

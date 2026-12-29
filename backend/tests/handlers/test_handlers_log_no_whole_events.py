@@ -172,9 +172,6 @@ ALLOWED_SITES = {
     ("common/compliance/quarantineGuard.py", "quarantine_refusal", "11648e92"):
         "passes the event to a route helper that returns the method and concrete path of a refused "
         "download, copy or workflow launch (identifiers); no request text is logged",
-    ("handlers/indexing/sqsBucketSync.py", "parse_event", "c072afb1"):
-        "the Message field of an SQS or SNS wrapper around an S3 event notification (bucket and key "
-        "names), logged when its JSON cannot be parsed; not typed user text",
     ("customResources/getVpcEndpointIps.py", "lambda_handler", "93b15aea"):
         "the CloudFormation custom-resource event of the deployment (infrastructure values); "
         "not a user request",
@@ -302,6 +299,7 @@ BAD_FORMS = [
     "logger.info(request_model.searchTerm)",
     "logger.info(f'p {requestBody}')",
     "logger.info(payload)",
+    "logger.warning(f\"not JSON: {e}. Message content: {parsed_body['Message']}\")",
 ]
 
 SAFE_FORMS = [
@@ -315,6 +313,7 @@ SAFE_FORMS = [
     "logger.info(f\"Asset {record['assetId']} of {item.get('databaseId')}\")",
     "logger.info(f'Created {request_model.assetLinkId}')",
     "logger.info(f'{type(event)} {sorted(event)}')",
+    "logger.warning(f\"not JSON ({len(parsed_body['Message'])} characters): {e}\")",
 ]
 
 

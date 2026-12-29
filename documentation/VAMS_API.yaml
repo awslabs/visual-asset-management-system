@@ -1,7 +1,7 @@
 openapi: "3.0.1"
 info:
     title: "Amazon Visual Asset Management System API"
-    description: "REST API (v1) for the Visual Asset Management System (VAMS). All endpoints are secured by a custom Lambda authorizer that validates JWT tokens from Amazon Cognito or external OAuth providers, and enforces two-tier ABAC/RBAC authorization. Surrounding whitespace is removed from a submitted `description` or version `comment` before any length constraint is applied and before the value is stored, so the value returned by a subsequent read is the trimmed one; a padded value whose trimmed length falls below the declared minLength is rejected. This applies to asset, asset version, database, tag, tag type, role, permission constraint and API key requests, and to compliance requests, whose schema names, database and asset ids, descriptions and reasons are trimmed the same way. Pipeline, pipeline template and workflow descriptions are stored as submitted. File paths, S3 keys, echoed upload tokens and search terms are never trimmed, because a surrounding space is part of the key or changes which rows match. With AWS WAF enabled (`app.useWaf`), any operation can answer `403` before the request reaches VAMS when the deployment's web ACL blocks it at the API Gateway stage; that answer is the `RequestBlocked` response (`#/components/responses/RequestBlocked`), whose body carries `message`, `blockedBy: waf` and `requestId`, API Gateway's extended request ID, while a `403` from an authorization denial carries no `blockedBy`. Any authenticated operation answers `401` (the `Unauthorized` response, `#/components/responses/Unauthorized`) when the custom authorizer does not accept the credential (missing, expired or invalid token; unknown, disabled or expired API key, or an API key record with an unreadable expiration date or no user ID), and `403` when it accepts the credential and refuses the request (source IP not allowed, an API key whose user has no roles)."
+    description: "REST API (v1) for the Visual Asset Management System (VAMS). All endpoints are secured by a custom Lambda authorizer that validates JWT tokens from Amazon Cognito or external OAuth providers, and enforces two-tier ABAC/RBAC authorization. Surrounding whitespace is removed from a submitted `description` or version `comment` before any length constraint is applied and before the value is stored, so the value returned by a subsequent read is the trimmed one; a padded value whose trimmed length falls below the declared minLength is rejected. This applies to asset, asset version, database, tag, tag type, role, permission constraint and API key requests, and to compliance requests, whose schema names, database and asset ids, descriptions and reasons are trimmed the same way. Pipeline, pipeline template and workflow descriptions are stored as submitted. File paths, S3 keys, echoed upload tokens and search terms are never trimmed, because a surrounding space is part of the key or changes which rows match. With AWS WAF enabled (`app.useWaf`), any operation can answer `403` before the request reaches VAMS when the deployment's web ACL blocks it at the API Gateway stage; that answer is the `RequestBlocked` response (`#/components/responses/RequestBlocked`), whose body carries `message`, `blockedBy: waf` and `requestId`, API Gateway's extended request ID, while a `403` from an authorization denial carries no `blockedBy`. A request for an asset whose storage bucket Amazon S3 refuses on the registered `bucketAccountId` (the bucket is owned by another account) answers `403` with the fixed message `Access to the asset's storage location was denied. Contact an administrator.` on every route that reads or writes the asset's bucket, in place of that route's own `400` or `404`; the message names no bucket and no account. A request that Amazon S3 refuses because the role lacks a bucket or AWS KMS key permission (upload initialization, file copy and move, and the file check before a download URL) answers `403` with the fixed message `The storage encryption key or bucket permission is not available. Contact an administrator.`. Any authenticated operation answers `401` (the `Unauthorized` response, `#/components/responses/Unauthorized`) when the custom authorizer does not accept the credential (missing, expired or invalid token; unknown, disabled or expired API key, or an API key record with an unreadable expiration date or no user ID), and `403` when it accepts the credential and refuses the request (source IP not allowed, an API key whose user has no roles)."
     version: "2.7.1"
 servers:
     - url: "{apiGatewayUrl}"
@@ -1063,11 +1063,11 @@ paths:
     /auth/routes/api/allowed:
         get:
             summary: "List the API routes the current user is authorized to call."
-            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly. With databaseId (and optionally assetId), every route with a {databaseId} segment is decided for those ids instead: the route's path with {databaseId} (and {assetId}) filled in (the asset id in the form the web interface sends it on that route), and the authorization checks the route's handler runs on that database or asset, evaluated from the ids alone (no record is read). A check that depends on more than the database id (a rule on an asset's name, type or tags, or on a record the request does not name) leaves that route with its unscoped answer unless the path check for the scope refuses it. {workflowDatabaseId} and {pipelineDatabaseId} are not filled in: they name a workflow's or pipeline's own database. Without a parameter the response is unchanged."
+            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly. With databaseId (and optionally assetId), every route with a {databaseId} segment is decided for those ids instead: the route's path with {databaseId} (and {assetId}) filled in (the asset id in the form the web interface sends it on that route), and the authorization checks the route's handler runs on that database or asset, evaluated from the ids alone (no record is read). A check that depends on more than the database id (a rule on an asset's name, type or tags, or on a record the request does not name) leaves that route with its unscoped answer unless the path check for the scope refuses it. POST /assets, whose request body names the database, is decided for databaseId too: listed only when the route and the create's check on the new asset (PUT on an asset of that database) allow it, never for GLOBAL or a database id shorter than four characters, and with its unscoped answer under a rule on any other field of the new asset, such as its name, type or tags. {workflowDatabaseId} and {pipelineDatabaseId} are not filled in: they name a workflow's or pipeline's own database. Without a parameter the response is unchanged."
             parameters:
                 - name: databaseId
                   in: query
-                  description: "Decide each route with a {databaseId} segment for this database. GLOBAL is accepted when assetId is not given."
+                  description: "Decide each route with a {databaseId} segment, and POST /assets, for this database. GLOBAL is accepted when assetId is not given."
                   required: false
                   schema:
                       $ref: "#/components/schemas/id_regex"
@@ -4697,8 +4697,9 @@ paths:
                 array reports the non-fatal observations - a pipeline declaring a metadata type the run
                 named no source for, an entity bounded by the per-entity metadata limits, an entity
                 emptied by the total per-execution metadata bound, a metadata-source database whose
-                metadata could not be read, and a metadataSourceDatabaseId the run did not use because
-                it also supplied input files.
+                metadata could not be read, a pipelineExecutionParameters key that names no pipeline
+                of the workflow (its parameters are not used), and a metadataSourceDatabaseId the run
+                did not use because it also supplied input files.
             requestBody:
                 required: true
                 content:
@@ -4799,7 +4800,9 @@ paths:
                                     description: >
                                         Per-pipeline execution parameters, keyed by pipelineId. At most 100
                                         entries, matching the workflow's own cap on specifiedPipelines. Each key
-                                        must be a valid pipeline identifier and each value an object.
+                                        must be a valid pipeline identifier and each value an object. A key that
+                                        names no pipeline of the workflow is not used, and the response warnings
+                                        name it.
                                     additionalProperties:
                                         type: object
                                         properties:
@@ -8035,7 +8038,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /user-roles:
         get:
             summary: "List all user roles."
-            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users are ordered by `createdOn`, then `userId`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
+            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users come back in a fixed order, and a user's `createdOn` is that of the first role in its `roleName`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
             responses:
                 "200":
                     description: User roles retrieved successfully.
@@ -8057,6 +8060,17 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
                 "500":
                     description: Error processing request.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The user role listing is still being prepared after an upgrade (`The user role listing is being prepared after an upgrade. Try again in 10 seconds; each attempt prepares more of it.`). The answer carries a `Retry-After` header of 10 seconds; ask again."
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before asking again.
+                            schema:
+                                type: integer
                     content:
                         application/json:
                             schema:
@@ -8193,11 +8207,11 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/initializeUploadResponse"
                 "400":
-                    description: "Invalid parameters, or the request is over a per-request limit: more than 1000 files, more than 1500 total parts, or an estimated presigned-URL response over 5 MiB, which is refused with 'Upload request too large; split the files across several requests'. Long keys of non-ASCII characters can reach the response limit below 1500 parts. A file whose key (its asset's location followed by its relativeKey) is over the upload bound, 998 bytes of UTF-8 in a bucket registered at its root and the length of the bucket's base prefix less than that otherwise, is refused with 'VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes', where N is the bound for the asset's bucket; no multipart upload is created for any file in the request. A request whose Amazon S3 object metadata (database ID, asset ID and user ID, non-ASCII values sent as RFC 2047 encoded words) would be over the 2 KB limit is refused with a message containing 'The file could not be stored: its asset ID, file path or user name is too long for the object metadata Amazon S3 allows', also before any multipart upload exists. A missing asset also answers 400."
+                    description: "Invalid parameters, or the request is over a per-request limit: more than 1000 files, more than 1500 total parts, or an estimated presigned-URL response over 5 MiB, which is refused with 'Upload request too large; split the files across several requests'. Long keys of non-ASCII characters can reach the response limit below 1500 parts. A file whose key (its asset's location followed by its relativeKey) is over the upload bound, 998 bytes of UTF-8 in a bucket registered at its root and the length of the bucket's base prefix less than that otherwise, is refused with 'VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes', where N is the bound for the asset's bucket; no multipart upload is created for any file in the request. A request whose Amazon S3 object metadata (database ID, asset ID and user ID, non-ASCII values sent as RFC 2047 encoded words) would be over the 2 KB limit is refused with a message containing 'The file could not be stored: its asset ID, file path or user name is too long for the object metadata Amazon S3 allows', also before any multipart upload exists. A request with files whose extension is blocked is refused with a message that starts 'VAMS General Error: Files contain an unsupported file extension:' and names the blocked extensions and how many files use them, never a file name, and the body adds refusedFileIndexes, the refused files' positions in the request's files list. A missing asset also answers 400."
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/error'
+                                $ref: '#/components/schemas/initializeUploadError'
                 "403":
                     description: Not authorized to upload to this asset.
                     content:
@@ -8206,6 +8220,18 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
                 "429":
                     description: Rate limit exceeded. Maximum 20 upload initializations per user per minute.
+                    headers:
+                        Retry-After:
+                            description: "Number of seconds to wait before retrying"
+                            schema:
+                                type: integer
+                                example: 60
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: The per-user upload initialization limit could not be evaluated, so the request is refused.
                     headers:
                         Retry-After:
                             description: "Number of seconds to wait before retrying"
@@ -16277,6 +16303,19 @@ components:
                     type: string
             required:
                 - message
+        initializeUploadError:
+            description: "The error body of POST /uploads. A refusal for blocked file extensions adds refusedFileIndexes; every other 400 carries message only."
+            allOf:
+                - $ref: "#/components/schemas/error"
+                - type: object
+                  properties:
+                      refusedFileIndexes:
+                          type: array
+                          description: "Zero-based positions, in the request's files list, of the files refused for a blocked extension, in request order. The message names only the blocked extensions and the count, so a client names its own files from these positions."
+                          items:
+                              type: integer
+                              minimum: 0
+                          example: [1, 3]
         mirisStreamError:
             type: object
             properties:
@@ -20834,7 +20873,7 @@ components:
                 primaryTypeOther:
                     type: string
                     maxLength: 30
-                    description: "Custom primary type when primaryType is 'other'"
+                    description: "Custom primary type when primaryType is 'other'. A value holding a control character, or '=?' followed later by '?=' (the RFC 2047 encoded-word form), is refused with 400."
             required:
                 - filePath
                 - primaryType

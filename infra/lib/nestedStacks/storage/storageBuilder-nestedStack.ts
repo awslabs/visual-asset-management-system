@@ -10,7 +10,6 @@ import * as sns from "aws-cdk-lib/aws-sns";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as s3not from "aws-cdk-lib/aws-s3-notifications";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as events from "aws-cdk-lib/aws-events";
 import * as cdk from "aws-cdk-lib";
@@ -49,6 +48,7 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
 const VECTOR_ATTRIBUTE_NAME = "embedding";
@@ -493,6 +493,25 @@ export function storageResourcesBuilder(
                     enabled: true,
                     abortIncompleteMultipartUploadAfter: Duration.days(7),
                 },
+                // Staged uploads (temp-uploads/<upload tag>/<final key>) that were never finalized: an
+                // upload's record is completable for 7 days and an accepted large file is copied
+                // from its staged object within that window, so the expiry leaves a wide margin. The
+                // bucket is versioned, so the expiry only writes a delete marker: the noncurrent
+                // expiry reclaims the storage and the expired delete markers go with it. The prefix
+                // is reserved for new assets since 2.6.8; an asset created there by an earlier release
+                // loses its files to this rule, and the migration's bucketsAndAssetLifecycleReport step
+                // lists such assets (stagingPrefixAsset).
+                {
+                    enabled: true,
+                    prefix: Config.UPLOAD_STAGING_PREFIX,
+                    expiration: Duration.days(30),
+                    noncurrentVersionExpiration: Duration.days(1),
+                },
+                {
+                    enabled: true,
+                    prefix: Config.UPLOAD_STAGING_PREFIX,
+                    expiredObjectDeleteMarker: true,
+                },
             ],
             serverAccessLogsBucket: accessLogsBucket,
             serverAccessLogsPrefix: "asset-bucket-logs/",
@@ -761,24 +780,24 @@ export function storageResourcesBuilder(
             // Add event notifications using the bucket-specific topics
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_CREATED,
-                new s3not.SnsDestination(createdTopic)
+                topicDestinationFor(createdTopic, record.accountId)
             );
 
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_REMOVED,
-                new s3not.SnsDestination(removedTopic)
+                topicDestinationFor(removedTopic, record.accountId)
             );
         } else {
             // Add event notifications using the bucket-specific topics
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_CREATED,
-                new s3not.SnsDestination(createdTopic),
+                topicDestinationFor(createdTopic, record.accountId),
                 { prefix: prefix }
             );
 
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_REMOVED,
-                new s3not.SnsDestination(removedTopic),
+                topicDestinationFor(removedTopic, record.accountId),
                 { prefix: prefix }
             );
         }
@@ -2409,6 +2428,24 @@ export function storageResourcesBuilder(
         },
     });
 
+    // User listing GSI. Every user-role row carries a constant partition attribute
+    // (allListPartition = "userRole") and a per-user sort attribute (userListKey =
+    // "<createdOn>#<userId>", the same on all of a user's rows), so GET /user-roles is a single
+    // QUERY per page. A row written without them is left out of the index; the listing Lambda
+    // adds the attributes to such rows (backend/common/userRoleListing.py).
+    userRolesStorageTable.addGlobalSecondaryIndex({
+        indexName: "UserRolesByCreatedOnGSI",
+        partitionKey: {
+            name: "allListPartition",
+            type: dynamodb.AttributeType.STRING,
+        },
+        sortKey: {
+            name: "userListKey",
+            type: dynamodb.AttributeType.STRING,
+        },
+        projectionType: dynamodb.ProjectionType.ALL,
+    });
+
     const userStorageTable = new dynamodb.Table(scope, "UserStorageTable", {
         ...dynamodbDefaultProps,
         partitionKey: {
@@ -3064,9 +3101,9 @@ export function storageResourcesBuilder(
     // there is one. Auto-named and removed with the stack: nothing depends on it once the stack is
     // gone, and a token issued under an earlier value is refused, so the client restarts its listing.
     // The CMK is passed by ARN, not as the key object: with the object, CDK adds a key-policy statement
-    // conditioned on a `secretsmanager.<region>.amazonaws.com` kms:ViaService value, which is not the
-    // service's name in every partition. The key policy's account statement already lets IAM decide,
-    // and the reading Lambdas hold kms:Decrypt on the key (kmsKeyLambdaPermissionAddToResourcePolicy).
+    // for the secret that this stack does not need. The key policy's account statement already lets
+    // IAM decide, and the reading Lambdas hold kms:Decrypt on the key
+    // (kmsKeyLambdaPermissionAddToResourcePolicy).
     const pagingTokenSecret = new secretsmanager.Secret(scope, "PagingTokenSecret", {
         description: "Key material for the continuation tokens of the VAMS API listings",
         encryptionKey:

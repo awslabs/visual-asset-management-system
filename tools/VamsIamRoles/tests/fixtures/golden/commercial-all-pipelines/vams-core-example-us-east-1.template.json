@@ -1,0 +1,11 @@
+{
+  "Description": "(SO9299) (uksb-1608h3hqer) (VAMS-CORE) (version:2.7.0) Primary Components for the Visual Asset Management Systems",
+  "Resources": {
+    "StorageResourcesBuilderNestedStackStorageResourcesBuilderNestedStackResourceA451A880": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder.NestedStack/StorageResourcesBuilder.NestedStackResource"
+      },
+      "Type": "AWS::CloudFormation::Stack"
+    }
+  }
+}

@@ -18,6 +18,7 @@ import {
 import {
     SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
     AUTH_DEFAULTS_SEED_TIMESTAMP,
+    SEED_USER_LIST_KEY_TIME,
 } from "../../../helper/seedCustomResource";
 import { Construct } from "constructs";
 import { Config } from "../../../../config/config";
@@ -308,9 +309,21 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     object__type: {
                         S: "userRole",
                     },
+                    // Keys of the user-role listing index (backend/common/userRoleListing.py).
+                    allListPartition: {
+                        S: "userRole",
+                    },
+                    userListKey: {
+                        S: `${SEED_USER_LIST_KEY_TIME}#${SYSTEM_USER_ID}`,
+                    },
                 },
-                //ConditionExpression: "attribute_not_exists(userId)",
+                // A row that already carries its listing key keeps it: the user's key is the one its
+                // other rows share, and a re-put with the seed key would split the user in the index.
+                // The key's time part never changes (SEED_USER_LIST_KEY_TIME), and the listing moves a
+                // seeded user whose other rows carry another key onto one.
+                ConditionExpression: "attribute_not_exists(userListKey)",
             },
+            ignoreErrorCodesMatching: "ConditionalCheckFailedException",
             physicalResourceId: PhysicalResourceId.of(
                 props.storageResources.dynamo.userRolesStorageTable.tableName +
                     `_SystemUserInitialization`
@@ -342,9 +355,21 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     object__type: {
                         S: "userRole",
                     },
+                    // Keys of the user-role listing index (backend/common/userRoleListing.py).
+                    allListPartition: {
+                        S: "userRole",
+                    },
+                    userListKey: {
+                        S: `${SEED_USER_LIST_KEY_TIME}#${props.config.app.adminUserId}`,
+                    },
                 },
-                //ConditionExpression: "attribute_not_exists(userId)",
+                // A row that already carries its listing key keeps it: the user's key is the one its
+                // other rows share, and a re-put with the seed key would split the user in the index.
+                // The key's time part never changes (SEED_USER_LIST_KEY_TIME), and the listing moves a
+                // seeded user whose other rows carry another key onto one.
+                ConditionExpression: "attribute_not_exists(userListKey)",
             },
+            ignoreErrorCodesMatching: "ConditionalCheckFailedException",
             physicalResourceId: PhysicalResourceId.of(
                 props.storageResources.dynamo.userRolesStorageTable.tableName +
                     `_${roleNameIDCleanAdmin}initialization`

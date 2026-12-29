@@ -54,3 +54,25 @@ class TestTheModelAcceptsAnEmptyLambdaTarget:
         parameters = inspect.signature(_validate_execution_config).parameters
         assert list(parameters) == ["execution_config"], list(parameters)
         assert "require_lambda_resource_id" not in (_validate_execution_config.__doc__ or "")
+
+
+def test_target_refusals_name_the_outside_pipeline_rule():
+    """The Lambda resourceId and SQS queueUrl refusals tell the caller how an outside target is reached."""
+    import pytest
+    from models import pipelines as pipeline_models
+
+    with pytest.raises(ValueError, match="externalPipelineBridges"):
+        pipeline_models._validate_execution_config(
+            {"executionType": "Lambda", "lambda": {"resourceId": "bad name!"}})
+    with pytest.raises(ValueError, match="externalPipelineBridges"):
+        pipeline_models._validate_execution_config({"executionType": "SQS", "sqs": {}})
+
+
+def test_outside_target_hint_matches_the_workflow_role_rule():
+    """The hint names the deployment name for every target type and the vams- prefix for functions only."""
+    from models import pipelines as pipeline_models
+
+    hint = pipeline_models._OUTSIDE_TARGET_NAME_HINT
+    assert "contains the deployment name" in hint
+    assert "event bus" in hint and "start with 'vams-'" in hint
+    assert "contains 'vams'" not in hint

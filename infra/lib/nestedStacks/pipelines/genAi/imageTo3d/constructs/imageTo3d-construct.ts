@@ -380,7 +380,7 @@ export class ImageTo3dConstruct extends Construct {
                         resources: [props.storageResources.encryption.kmsKey.keyArn],
                         conditions: {
                             StringEquals: {
-                                "kms:ViaService": Service("SECRETSMANAGER", false).Endpoint,
+                                "kms:ViaService": Service("SECRETSMANAGER").ViaServiceName,
                                 "kms:EncryptionContext:SecretARN": hfTokenSecret.secretArn,
                             },
                         },

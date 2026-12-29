@@ -31,6 +31,7 @@ export const BEDROCK_INFERENCE_PROFILE_PREFIXES: Readonly<
     au: { partitions: ["aws"] },
     jp: { partitions: ["aws"] },
     in: { partitions: ["aws"] },
+    ca: { partitions: ["aws"] },
 };
 
 export const BEDROCK_INFERENCE_PROFILE_PREFIX = new RegExp(

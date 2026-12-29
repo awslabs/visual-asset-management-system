@@ -55,8 +55,9 @@ from botocore.exceptions import ClientError, ParamValidationError
 # encode_metadata (replace_metadata_copy_args and folder_marker_metadata do it for
 # theirs), and every reader of a value that can be encoded reads it through
 # decode_metadata or decode_metadata_value.
-# shortcut: an ASCII value written exactly as an encoded word of non-ASCII text (only
-#   a file path could be) reads back decoded; escape such a value on write if one appears.
+# shortcut: an ASCII value written exactly as an encoded word of non-ASCII text (a file
+#   path could be; SetPrimaryFileRequestModel refuses a primary type in that form) reads
+#   back decoded; escape such a value on write if one appears.
 # ---------------------------------------------------------------------------
 _ENCODED_WORD = re.compile(r"=\?([A-Za-z0-9_.:-]+)\?(?:([Bb])\?([A-Za-z0-9+/]*={0,2})|([Qq])\?([!->@-~]*))\?=")
 _ENCODED_WORDS = re.compile(rf"{_ENCODED_WORD.pattern}(?:[ \t]+{_ENCODED_WORD.pattern})*")

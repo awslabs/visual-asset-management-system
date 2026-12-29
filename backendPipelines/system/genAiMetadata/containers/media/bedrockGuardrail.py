@@ -15,8 +15,9 @@ The media branch image carries a byte-identical copy of this module (a container
 """
 
 import json
+import time
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 GUARDRAIL_IDENTIFIER_VAR = "BEDROCK_GUARDRAIL_IDENTIFIER"
 GUARDRAIL_VERSION_VAR = "BEDROCK_GUARDRAIL_VERSION"
@@ -53,6 +54,15 @@ _APPLY_GUARDRAIL_SIDES = {APPLY_GUARDRAIL_SOURCE: "input", APPLY_GUARDRAIL_SOURC
 # units and ten blocks; a single text longer than the character budget travels in a call of its own.
 APPLY_GUARDRAIL_BATCH_MAX_CHARS = 20_000
 APPLY_GUARDRAIL_BATCH_MAX_BLOCKS = 10
+# The ApplyGuardrail calls of one process are paced to that default quota: a call waits until the text units sent
+# in the last second leave room for it, so the batches of one file go out at most 25 text units per second instead
+# of back to back. The quota is higher in some Regions (200 text units per second in us-east-1, us-east-2,
+# us-west-1, us-west-2 and eu-west-1); 25 is the lowest default and holds everywhere. A call never waits when the
+# wait would leave the Lambda less than APPLY_GUARDRAIL_PACING_RESERVE_MS: it is sent at once and the client's
+# own retries handle a throttle, as before.
+APPLY_GUARDRAIL_TEXT_UNIT_CHARS = 1_000
+APPLY_GUARDRAIL_TEXT_UNITS_PER_SECOND = 25
+APPLY_GUARDRAIL_PACING_RESERVE_MS = 60_000
 # The policy sections of a guardrail assessment and the filter list each carries.
 _ASSESSMENT_FILTER_LISTS = (
     ("topicPolicy", "topics"),
@@ -260,7 +270,65 @@ def guarded_filters(verdicts: List[GuardedText]) -> dict:
     return {"input": distinct} if distinct else {}
 
 
+def text_units(texts: List[str]) -> int:
+    """The guardrail text units ``texts`` count as: 1,000 characters per unit, rounded up, at least one per text."""
+    return sum(max(1, -(-len(text or "") // APPLY_GUARDRAIL_TEXT_UNIT_CHARS)) for text in texts)
+
+
+class ApplyGuardrailPacer:
+    """Paces the ApplyGuardrail calls of one process to ``units_per_second``: a token bucket that holds one second
+    of text units, starts full and refills continuously. A call waits until the bucket holds its units (or a full
+    bucket, for a call larger than one second's worth) and then takes them, so a larger call leaves a debt the next
+    call waits out. ``remaining_ms``, when set (the Lambda context's ``get_remaining_time_in_millis``), skips a
+    wait that would leave less than ``reserve_ms`` of the invocation."""
+
+    def __init__(self, units_per_second: float = APPLY_GUARDRAIL_TEXT_UNITS_PER_SECOND,
+                 reserve_ms: int = APPLY_GUARDRAIL_PACING_RESERVE_MS,
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+        self.units_per_second = float(units_per_second)
+        self.reserve_ms = reserve_ms
+        self.clock = clock
+        self.sleep = sleep
+        self.remaining_ms: Optional[Callable[[], int]] = None
+        self._tokens = self.units_per_second
+        self._updated = None
+
+    def _refill(self) -> None:
+        now = self.clock()
+        if self._updated is not None:
+            self._tokens = min(self.units_per_second,
+                               self._tokens + (now - self._updated) * self.units_per_second)
+        self._updated = now
+
+    def acquire(self, units: int) -> float:
+        """Wait, if needed, until ``units`` may be sent, take them, and return the seconds waited."""
+        self._refill()
+        needed = min(float(units), self.units_per_second)
+        waited = 0.0
+        if self._tokens < needed:
+            wait = (needed - self._tokens) / self.units_per_second
+            remaining = None
+            if self.remaining_ms is not None:
+                try:
+                    remaining = self.remaining_ms()
+                except Exception:
+                    remaining = None
+                if isinstance(remaining, bool) or not isinstance(remaining, (int, float)):
+                    remaining = None
+            if remaining is None or remaining - wait * 1000 >= self.reserve_ms:
+                self.sleep(wait)
+                waited = wait
+                self._refill()
+        self._tokens -= units
+        return waited
+
+
+# The pacer every ApplyGuardrail call of this process goes through.
+APPLY_GUARDRAIL_PACER = ApplyGuardrailPacer()
+
+
 def _apply_guardrail(client, guardrail_config: dict, texts: List[str], source: str = APPLY_GUARDRAIL_SOURCE) -> dict:
+    APPLY_GUARDRAIL_PACER.acquire(text_units(texts))
     return client.apply_guardrail(
         guardrailIdentifier=guardrail_config["guardrailIdentifier"],
         guardrailVersion=guardrail_config["guardrailVersion"],

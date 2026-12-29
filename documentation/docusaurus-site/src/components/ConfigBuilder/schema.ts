@@ -170,7 +170,7 @@ function makeModelFields(
             section: "pipelines-gpu",
             advanced: true,
             placeholder: ".mp4,.mov,.jpg",
-            help: "Comma-separated extensions; leave empty to disable auto-trigger.",
+            help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
         });
     }
     return fields;
@@ -586,7 +586,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "security",
         advanced: true,
-        help: "Advanced. Use custom VAMS stack IAM role mappings from config/policy/iamRoleConfig.json.",
+        help: "Advanced. Use custom VAMS stack IAM role mappings from config/policy/iamRoleConfig.json. The vams-iam-roles tool (docs: Deployment > IAM roles tool) builds the role plan and mapping from cdk.out.",
     },
 
     // ===== Networking (VPC) =====
@@ -604,6 +604,36 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "networking",
         placeholder: "10.1.0.0/16",
         help: "CIDR for the VAMS-created VPC. Ignored when importing an external VPC.",
+        visibleWhen: (c) => !!getByPath(c, "app.useGlobalVpc.enabled"),
+    },
+    {
+        path: "app.useGlobalVpc.isolatedSubnetCidrMask",
+        label: "Isolated subnet mask (/n)",
+        input: "number",
+        section: "networking",
+        advanced: true,
+        min: 16,
+        help: "Mask of each isolated subnet (Lambda functions, VPC endpoints and the pipelines that run without internet access). Default 23, from 16 to 28. Ignored when importing an external VPC. Changing it for a group that is already deployed replaces that group's subnets.",
+        visibleWhen: (c) => !!getByPath(c, "app.useGlobalVpc.enabled"),
+    },
+    {
+        path: "app.useGlobalVpc.privateSubnetCidrMask",
+        label: "Private subnet mask (/n)",
+        input: "number",
+        section: "networking",
+        advanced: true,
+        min: 16,
+        help: "Mask of each private subnet (pipeline compute that reaches the internet through a NAT gateway). Default 26, from 16 to 28. Ignored when importing an external VPC. Changing it for a group that is already deployed replaces that group's subnets.",
+        visibleWhen: (c) => !!getByPath(c, "app.useGlobalVpc.enabled"),
+    },
+    {
+        path: "app.useGlobalVpc.publicSubnetCidrMask",
+        label: "Public subnet mask (/n)",
+        input: "number",
+        section: "networking",
+        advanced: true,
+        min: 16,
+        help: "Mask of each public subnet (NAT gateways and an internet-facing ALB, which needs /27 or larger). Default 26, from 16 to 28. Ignored when importing an external VPC. Changing it for a group that is already deployed replaces that group's subnets.",
         visibleWhen: (c) => !!getByPath(c, "app.useGlobalVpc.enabled"),
     },
     {
@@ -1210,6 +1240,61 @@ const CORE_FIELDS: FieldMeta[] = [
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.enabled") &&
             !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+        label: "3D basic conversion — NVIDIA converter (native CAD input)",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. By default the jobs run on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. A CAD file is refused naming this key while it is off. The Native CAD to USD template is registered only while this is on.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.enabled") &&
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+        label: "3D basic conversion — AutoCAD and Revit input",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Also read DWG, DXF, RVT and RFA through the NVIDIA converter. Requires the NVIDIA converter. A DWG, DXF or Revit file is refused naming this key while it is off.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+        label: "3D basic conversion — run the NVIDIA converter on CPU only (needs an NVIDIA licence)",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Off (default): the converter runs on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. On: it runs on CPU-only AWS Fargate, which may need a licence from NVIDIA. In VAMS's reading that is an NVIDIA enterprise licence: procure it before you turn this on. VAMS does not check or supply it.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes",
+        label: "3D basic conversion — NVIDIA converter GPU instance types",
+        input: "string-array",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "EC2 instance types of the GPU compute environment the NVIDIA converter runs on. Each must be a single-GPU NVIDIA instance type with at least 32 GiB of memory (the smallest job asks for 30 GiB). AWS Batch picks the cheapest listed type that fits a job. Ignored while the converter runs on CPU only.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") &&
+            !getByPath(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense"
+            ),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
+        label: "3D basic conversion — build the NVIDIA converter image via CodeBuild",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Build the NVIDIA converter image (about 2.4 GB) in AWS CodeBuild instead of on the deploying host.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
     },
     {
         path: "app.pipelines.useConversionCoordinateTransform.enabled",

@@ -807,6 +807,7 @@ const ModernSearchContainer: React.FC<
                         preferences={preferences}
                         onCreateAsset={showBulkActions ? handleCreateAsset : undefined}
                         onDeleteSelected={showBulkActions ? () => {} : undefined}
+                        assetActionDisabledReasons={assetActionDisabledReasons}
                         totalItems={totalResults}
                         totalItemsIsLowerBound={isTotalLowerBound(displayedResult)}
                     />

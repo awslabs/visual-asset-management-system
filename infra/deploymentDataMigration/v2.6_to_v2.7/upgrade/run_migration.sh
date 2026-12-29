@@ -110,9 +110,23 @@ $PYTHON_CMD v2.6_to_v2.7_migration.py --config "$CONFIG_FILE" "${EXTRA_ARGS[@]}"
 # The pipeline's own status is tee's, so read the migration's status from PIPESTATUS.
 MIGRATION_STATUS=${PIPESTATUS[0]}
 
-if [ "$MIGRATION_STATUS" -eq 0 ]; then
+# Exit 2 with the lifecycle report's summary line: no step failed, and the report lists assets located under
+# temp-uploads/, whose files 2.8.0 deletes. Any other exit 2 (an invalid limit or any other command-line error) is a
+# failure.
+STAGING_LISTED=0
+if [ "$MIGRATION_STATUS" -eq 2 ] && grep -qF "bucketsAndAssetLifecycleReport: completed; it lists assets located under temp-uploads/" "$LOG_FILE"; then
+    STAGING_LISTED=1
+fi
+
+if [ "$MIGRATION_STATUS" -eq 0 ] || [ "$STAGING_LISTED" -eq 1 ]; then
     echo ""
-    echo "Migration completed successfully."
+    if [ "$STAGING_LISTED" -eq 1 ]; then
+        echo "Migration completed, and the bucketsAndAssetLifecycleReport step lists assets located under temp-uploads/"
+        echo "(exit 2). Move each listed asset's files out before deploying 2.8.0: see the stagingPrefixAsset lines of"
+        echo "its report."
+    else
+        echo "Migration completed successfully."
+    fi
     echo ""
     if [ "$REAL_RUN" -eq 1 ]; then
         echo "Next steps:"
@@ -163,3 +177,6 @@ fi
 
 echo ""
 echo "Log file: $LOG_FILE"
+if [ "$STAGING_LISTED" -eq 1 ]; then
+    exit "$MIGRATION_STATUS"
+fi

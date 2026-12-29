@@ -14,9 +14,16 @@ const STATES_SERVICE = "states.amazonaws.com";
  * no `role`.
  *
  * CDK writes that role's trust as `states.amazonaws.com` under `ArnLike aws:SourceArn` with a wildcard
- * state machine name and no `aws:SourceAccount` condition. Every VAMS state machine role carries both
- * conditions, each naming the account. The value is the account of the stack that holds the state
- * machine.
+ * state machine name and no `aws:SourceAccount` condition. The IAM roles tool's trust guard
+ * (`tools/VamsIamRoles/vams_iam_roles/trust.py`) refuses a wildcard `aws:SourceArn` without
+ * `aws:SourceAccount` in the same statement, so every VAMS state machine role carries both. The value is
+ * the account of the stack that holds the state machine.
+ *
+ * CDK dropped the condition in 2.279.0 (aws/aws-cdk#39562) because it broke state machine tasks that run
+ * with cross-account `credentials`: Step Functions then assumes the role with the other account as
+ * `aws:SourceAccount`, which the condition refuses. No VAMS task sets `credentials`.
+ * shortcut: a task that sets cross-account `credentials` fails under this trust, so its state machine
+ * needs a role of its own (passed in through `role`) before such a task is added.
  *
  * This is a property injector on `iam.Role` rather than an aspect: with pre-created roles
  * (`iam.Role.customizeRoles`), CDK records a role's trust in the IAM policy report while the role is

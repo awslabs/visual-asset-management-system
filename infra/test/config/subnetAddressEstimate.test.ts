@@ -1,0 +1,257 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The free addresses a subnet needs, derived from the configuration (#2581). The figures are the ones of
+ * "IP Addresses by Option" and "Does Each Subnet Fit?" in docs/architecture/networking.md; the profile
+ * tests pin the function to the totals that page documents (subnet total = options + 5 reserved).
+ */
+
+import * as fs from "fs";
+import * as path from "path";
+import {
+    availabilityZoneCount,
+    estimateSubnetAddresses,
+    RESERVED_SUBNET_ADDRESSES,
+} from "../../scripts/subnetAddressEstimate";
+
+const E = { enabled: true };
+
+function config(
+    vpc: object = {},
+    app: object = {},
+    pipelines: object = {},
+    extra: object = {}
+): any {
+    return {
+        env: { region: "us-east-1" },
+        app: {
+            useGlobalVpc: { enabled: true, addVpcEndpoints: true, ...vpc },
+            openSearch: { useServerless: { enabled: true, allowPublic: true } },
+            vectorSearch: { enabled: true },
+            pipelines,
+            ...app,
+            ...extra,
+        },
+    };
+}
+
+/** Documented subnet totals (options + the 5 AWS reserves). */
+function totals(c: any, group: "isolated" | "private" | "public" = "isolated") {
+    const n = estimateSubnetAddresses(c)[group];
+    return [n.low + RESERVED_SUBNET_ADDRESSES, n.high + RESERVED_SUBNET_ADDRESSES];
+}
+
+const privateServerless = { openSearch: { useServerless: { enabled: true, allowPublic: false } } };
+
+const fargatePipelines = {
+    useConversion3dBasic: { enabled: true, batchTier: E },
+    usePreview3dThumbnail: { enabled: true, computeTiers: { standard: { vcpu: 4 } } },
+    useMediaPreviews: E,
+    useSystemGenAiMetadata: { enabled: true, useFargateRenderer: true },
+    usePreviewPcPotreeViewer: E,
+    useConversionCoordinateTransform: E,
+    useCogConversion: E,
+    useGenAiVideoSopBom: E,
+    useZipDownloads: { enabled: true, computeVcpu: 16 },
+};
+
+describe("estimateSubnetAddresses: documented example profiles", () => {
+    it("Minimal: the common endpoints only", () => {
+        expect(totals(config())).toEqual([14, 23]);
+    });
+
+    it("Standard with search: useForAllLambdas and a private Serverless collection", () => {
+        expect(totals(config({ useForAllLambdas: true }, privateServerless))).toEqual([103, 201]);
+    });
+
+    it("Standard with Amazon OpenSearch Service (Provisioned), no useForAllLambdas", () => {
+        const c = config(
+            {},
+            { openSearch: { useProvisioned: { enabled: true, availabilityZoneCount: 2 } } }
+        );
+        expect(totals(c)).toEqual([27, 49]);
+    });
+
+    it("Standard with search and the isolated-subnet Fargate pipelines", () => {
+        const c = config({ useForAllLambdas: true }, privateServerless, fargatePipelines);
+        expect(totals(c)).toEqual([266, 527]);
+    });
+
+    it("Full: every pipeline with every model, Deadline Cloud and the add-ons", () => {
+        const model = (extra: object = {}) => ({ enabled: true, maxVCpus: 192, ...extra });
+        const pipelines = {
+            ...fargatePipelines,
+            useSplatToolbox: E,
+            useRapidPipeline: { useEcs: E, useEks: { enabled: true, desiredNodes: 2 } },
+            useModelOps: E,
+            useIsaacLabTraining: E,
+            useNvidiaCosmos: {
+                enabled: true,
+                modelsPredict: {
+                    text2world2B_v2: model(),
+                    video2world2B_v2: model(),
+                    text2world14B_v2: model(),
+                    video2world14B_v2: model(),
+                },
+                modelsTransfer: { transfer2B: model() },
+                modelsReason: { reason2B: model(), reason8B: model() },
+            },
+            useNvidiaCosmos3: {
+                enabled: true,
+                modelsOmni: {
+                    nano16B: model(),
+                    super64B: model(),
+                    superText2Image64B: model(),
+                    superImage2Video64B: model(),
+                },
+            },
+            useNvidiaGr00t: {
+                enabled: true,
+                modelsFinetune: { gr00tN1_5_3B: model() },
+            },
+            useImageTo3d: {
+                enabled: true,
+                maxVCpus: 48,
+                models: { blenderagent: E },
+            },
+            useGenAiCadStepAgent: { enabled: true, runtime: "fargate" },
+            deadlineCloudExecutionTypeEnabled: true,
+        };
+        const c = config({ useForAllLambdas: true }, privateServerless, pipelines);
+        c.app.addons = { useGarnetFramework: E, usePhysnaSync: E };
+        expect(totals(c, "isolated")).toEqual([282, 559]);
+        expect(totals(c, "private")).toEqual([206, 407]);
+        expect(totals(c, "public")).toEqual([5, 5]);
+    });
+
+    it("an internet-facing Application Load Balancer adds 9 / 18 to the public subnets", () => {
+        const c = config({}, { useAlb: { enabled: true, usePublicSubnet: true } });
+        expect(estimateSubnetAddresses(c).public).toEqual({ low: 9, high: 18 });
+        expect(estimateSubnetAddresses(c).isolated).toEqual({ low: 9, high: 18 });
+    });
+
+    it("an internal Application Load Balancer takes its addresses in the isolated subnets", () => {
+        const c = config({}, { useAlb: { enabled: true, usePublicSubnet: false } });
+        expect(estimateSubnetAddresses(c).public.low).toBe(0);
+        expect(estimateSubnetAddresses(c).isolated).toEqual({ low: 18, high: 36 });
+    });
+});
+
+describe("estimateSubnetAddresses: single options and switches", () => {
+    it("is zero without a VPC", () => {
+        const c = config({ enabled: false });
+        expect(estimateSubnetAddresses(c).isolated).toEqual({ low: 0, high: 0 });
+    });
+
+    it("counts no interface endpoint with addVpcEndpoints=false, but keeps the Lambda pairings", () => {
+        expect(estimateSubnetAddresses(config({ addVpcEndpoints: false })).isolated.low).toBe(0);
+        const c = config({ addVpcEndpoints: false, useForAllLambdas: true });
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(87);
+    });
+
+    it("counts no interface endpoint when addVpcEndpoints is absent (no default, as in the VPC builder)", () => {
+        const c = config({ useForAllLambdas: true });
+        delete c.app.useGlobalVpc.addVpcEndpoints;
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(87);
+    });
+
+    it("counts the AWS KMS endpoint, and two with FIPS", () => {
+        const kms = { useKmsCmkEncryption: E };
+        expect(estimateSubnetAddresses(config({}, kms)).isolated.low).toBe(10);
+        expect(estimateSubnetAddresses(config({}, { ...kms, useFips: true })).isolated.low).toBe(
+            11
+        );
+    });
+
+    it("counts the execute-api endpoint of a private REST API", () => {
+        const c = config({}, { api: { apiGatewayRest: { endpointType: "PRIVATE" } } });
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(10);
+    });
+
+    it("counts one cross-Region Amazon S3 endpoint per other Region", () => {
+        const buckets = [
+            { bucketRegion: "us-east-1" },
+            { bucketRegion: "eu-west-1" },
+            { bucketRegion: "eu-west-1" },
+            { bucketRegion: "ap-south-1" },
+        ];
+        const app = { assetBuckets: { externalAssetBuckets: buckets } };
+        expect(estimateSubnetAddresses(config({}, app)).isolated.low).toBe(11);
+        const off = config({ addCrossRegionS3Endpoints: false }, app);
+        expect(estimateSubnetAddresses(off).isolated.low).toBe(9);
+    });
+
+    it("counts the Bedrock endpoint for the Video SOP/BOM pipeline and Transcribe with it", () => {
+        const c = config({}, {}, { useGenAiVideoSopBom: E });
+        // 9 common + Bedrock + Transcribe + 3 shared Batch endpoints + 32 tasks
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 1 + 1 + 3 + 32);
+    });
+
+    it("scales Download as Zip with computeVcpu", () => {
+        const at = (computeVcpu: number) =>
+            estimateSubnetAddresses(
+                config({}, {}, { useZipDownloads: { enabled: true, computeVcpu } })
+            ).isolated.low - 12;
+        expect(at(16)).toBe(8);
+        expect(at(8)).toBe(16);
+        expect(at(4)).toBe(32);
+    });
+
+    it("does not count a pipeline that is switched off", () => {
+        const c = config({}, {}, { useZipDownloads: { enabled: false, computeVcpu: 4 } });
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(9);
+    });
+
+    it("puts GPU pipelines in the private subnets with the Amazon ECS endpoint", () => {
+        const c = config({}, {}, { useSplatToolbox: E });
+        expect(estimateSubnetAddresses(c).private).toEqual({ low: 2 + 1, high: 6 });
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 3);
+    });
+
+    it("always gives the high-end as twice the low-end", () => {
+        const c = config({ useForAllLambdas: true }, privateServerless, fargatePipelines);
+        for (const g of Object.values(estimateSubnetAddresses(c))) expect(g.high).toBe(g.low * 2);
+    });
+});
+
+describe("estimateSubnetAddresses: three Availability Zones", () => {
+    const provisioned3 = (pipelines: object = {}) =>
+        config(
+            {},
+            { openSearch: { useProvisioned: { enabled: true, availabilityZoneCount: 3 } } },
+            pipelines
+        );
+
+    it("reads the zone count from Provisioned OpenSearch", () => {
+        expect(availabilityZoneCount(provisioned3())).toBe(3);
+        expect(availabilityZoneCount(config())).toBe(2);
+    });
+
+    it("keeps the per-zone figures of endpoints and the domain, which are the same in every zone", () => {
+        expect(estimateSubnetAddresses(provisioned3()).isolated.low).toBe(27 - 5);
+    });
+
+    it("spreads tasks over three zones (two thirds of the two-zone figure, rounded up)", () => {
+        const c = provisioned3({ useZipDownloads: { enabled: true, computeVcpu: 16 } });
+        // 9 common + 10 search and Bedrock + 3 domain + 3 Batch endpoints + ceil(8 * 2 / 3) tasks
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 9 + 1 + 3 + 3 + 6);
+    });
+});
+
+describe("the documented example profiles", () => {
+    it("are the ones the page lists", () => {
+        const page = fs.readFileSync(
+            path.join(
+                __dirname,
+                "../../../documentation/docusaurus-site/docs/architecture/networking.md"
+            ),
+            "utf8"
+        );
+        for (const text of ["14 / 23", "103 / 201", "27 / 49", "266 / 527", "282 / 559"]) {
+            expect(page).toContain(text);
+        }
+    });
+});

@@ -54,13 +54,15 @@ Per-document scan targets:
 
 11. **`tools/VamsMCP/CLAUDE.md`**: Scan `tools/VamsMCP/vams_mcp/` for modules and `server.py` and `addon_tools/` for the tools in each gate section. Update the directory tree and tool sections, and check the version pair (`pyproject.toml` and `vams_mcp/__init__.py`).
 
-12. **`documentation/CLAUDE.md`**: Scan `documentation/docusaurus-site/docs/` for page counts per section and `src/components/` for custom components. Update the structure tree and the key-files cross-reference table. Check the lane table in `docs/developer/customizing-vams.md` ("How the Extension Points Work") against the core, add-on and custom files that exist, and the add-on table in `docs/developer/addons-overview.md` against `infra/lib/nestedStacks/addon/` and `addonViewerConfig.json`.
+12. **`tools/VamsIamRoles/CLAUDE.md`**: Scan `tools/VamsIamRoles/vams_iam_roles/` for modules and `tests/` for test files and `tests/fixtures/golden/` for golden cells. Update the directory tree and the rules (exit codes, the trust guard, the format list in `bundle.py`), and check that `vams_iam_roles/__init__.py` `__version__` equals VAMS_VERSION. Mirror every change into `.kiro/steering/IAM_ROLES_TOOL.md`.
 
-13. **Add-on-local `CLAUDE.md` files** (beside an add-on's code: `backend/backend/handlers/addon/<addon>/`, `infra/lib/nestedStacks/addon/<addon>/`, `web/src/addons/<addon>/`) **and their `.kiro/steering/ADDON_*.md` mirrors**: Scan the add-on's handler, stack, web and CLI and MCP lane files. Update its layout tables, the test names its invariants cite, and the `fileMatchPattern` of its Kiro mirror, which must cover every add-on path the files describe.
+13. **`documentation/CLAUDE.md`**: Scan `documentation/docusaurus-site/docs/` for page counts per section and `src/components/` for custom components. Update the structure tree and the key-files cross-reference table. Check the lane table in `docs/developer/customizing-vams.md` ("How the Extension Points Work") against the core, add-on and custom files that exist, and the add-on table in `docs/developer/addons-overview.md` against `infra/lib/nestedStacks/addon/` and `addonViewerConfig.json`.
 
-14. **`tools/VamsAgentSkill/SKILL.md`**: Verify only the structural rules — entity creation/deletion ordering, identifier semantics, permission scoping, and mutating categories. It self-discovers commands via `vamscli --help`, so command additions need no edit here.
+14. **Add-on-local `CLAUDE.md` files** (beside an add-on's code: `backend/backend/handlers/addon/<addon>/`, `infra/lib/nestedStacks/addon/<addon>/`, `web/src/addons/<addon>/`) **and their `.kiro/steering/ADDON_*.md` mirrors**: Scan the add-on's handler, stack, web and CLI and MCP lane files. Update its layout tables, the test names its invariants cite, and the `fileMatchPattern` of its Kiro mirror, which must cover every add-on path the files describe.
 
-15. **Kiro steering mirrors (`.kiro/steering/`)**: If any factual updates above changed a rule, pattern, or convention (not just a file list), make the equivalent change in the corresponding Kiro steering document per the mapping in root `CLAUDE.md` Rule 11.
+15. **`tools/VamsAgentSkill/SKILL.md`**: Verify only the structural rules — entity creation/deletion ordering, identifier semantics, permission scoping, and mutating categories. It self-discovers commands via `vamscli --help`, so command additions need no edit here.
+
+16. **Kiro steering mirrors (`.kiro/steering/`)**: If any factual updates above changed a rule, pattern, or convention (not just a file list), make the equivalent change in the corresponding Kiro steering document per the mapping in root `CLAUDE.md` Rule 11.
 
 ### Verification
 
@@ -70,7 +72,7 @@ After updating, briefly confirm:
 -   No major new directories are missing from trees
 -   Every `CLAUDE.md` found by the glob has a row in the root `CLAUDE.md` Rule 11 mapping table, and every row names a document that exists
 -   Every `<file>` + quoted-"Section Title" pointer in `.claude/commands/*.md` and `.kiro/steering/*.md` resolves to a Markdown heading that exists in that file — a moved section leaves a pointer to nothing
--   Version numbers match source files (`infra/config/config.ts` for VAMS_VERSION, `tools/VamsCLI/vamscli/version.py` for CLI version, `tools/VamsMCP/pyproject.toml` + `vams_mcp/__init__.py` for the MCP version)
+-   Version numbers match source files (`infra/config/config.ts` for VAMS_VERSION, `tools/VamsCLI/vamscli/version.py` for CLI version, `tools/VamsMCP/pyproject.toml` + `vams_mcp/__init__.py` for the MCP version, `tools/VamsIamRoles/vams_iam_roles/__init__.py` for the IAM roles tool)
 
 Report a summary of what changed in each file.
 

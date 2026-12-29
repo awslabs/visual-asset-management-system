@@ -419,7 +419,8 @@ SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test" 
 @pytest.fixture
 def secret_client(monkeypatch):
     """The process reads its key from this Secrets Manager stand-in, as a cold Lambda would."""
-    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, failure=None)
+    monkeypatch.setattr(pagingToken, "KEY_FAILURE_RETRY_SECONDS", 0.0)
     monkeypatch.setenv(pagingToken.SECRET_ARN_ENV, SECRET_ARN)
     client = MagicMock()
     client.get_secret_value.return_value = {"SecretString": "k" * 64}

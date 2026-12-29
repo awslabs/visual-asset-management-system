@@ -49,6 +49,8 @@ import type { GridProps } from "@cloudscape-design/components/grid";
 
 // The API route the badge reads; the badge is fetched only when the caller may call it.
 const COMPLIANCE_STATE_API_ROUTE = "/compliance/state/{databaseId}/{assetId}";
+// The route Edit saves with.
+const ASSET_UPDATE_API_ROUTE = "/database/{databaseId}/assets/{assetId}";
 
 // The routes the subscribe toggle calls, and why it is unavailable when it is.
 const SUBSCRIPTIONS_API_ROUTE = "/subscriptions";
@@ -132,6 +134,14 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         can: canCallRoute,
         userId,
     } = useAllowedRoutes({ databaseId, assetId });
+    // Edit saves with PUT on the asset route. The listing is scoped to this asset, so a grant for one
+    // database or asset is reported; a rule on the asset's name, type or tags keeps the unscoped answer.
+    const updateDisabledReason = routeDisabledReason(
+        routesLoading,
+        routesFailed,
+        canCallRoute("PUT", ASSET_UPDATE_API_ROUTE),
+        `Your role does not allow editing this ${Synonyms.asset}.`
+    );
     // Compliance badge state
     const canReadCompliance = canCallRoute("GET", COMPLIANCE_STATE_API_ROUTE);
     // The badge is read for the asset the route names (`databaseId`, `assetId`), not for the loaded
@@ -394,9 +404,13 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     >
                                         Delete
                                     </Button>
-                                    {/* Not gated, by the owner's choice for #2451; a refused save
-                                        shows the API's reason in the Edit dialog. */}
-                                    <Button onClick={onOpenUpdateAsset}>Edit</Button>
+                                    <Button
+                                        onClick={onOpenUpdateAsset}
+                                        disabled={!!updateDisabledReason}
+                                        disabledReason={updateDisabledReason}
+                                    >
+                                        Edit
+                                    </Button>
                                     {asset && (
                                         <Button
                                             iconAlign="right"

@@ -172,7 +172,7 @@ export class EdhWorkstationsBuilderNestedStack extends NestedStack {
                     resources: ["*"],
                     conditions: {
                         StringEquals: {
-                            "kms:ViaService": Service("SECRETSMANAGER", false).Endpoint,
+                            "kms:ViaService": Service("SECRETSMANAGER").ViaServiceName,
                         },
                         ArnLike: {
                             "kms:EncryptionContext:SecretARN": Service("SECRETSMANAGER").ARN(

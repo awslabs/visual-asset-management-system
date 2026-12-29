@@ -1,0 +1,16 @@
+{
+  "Resources": {
+    "IsaacLabTrainingConstructTrainingEfsAccessPointE2FB9F74": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/IsaacLabTrainingNestedStack/IsaacLabTrainingConstruct/TrainingEfsAccessPoint/Resource"
+      },
+      "Type": "AWS::EFS::AccessPoint"
+    },
+    "IsaacLabTrainingConstructTrainingEfsC73EE984": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/IsaacLabTrainingNestedStack/IsaacLabTrainingConstruct/TrainingEfs/Resource"
+      },
+      "Type": "AWS::EFS::FileSystem"
+    }
+  }
+}

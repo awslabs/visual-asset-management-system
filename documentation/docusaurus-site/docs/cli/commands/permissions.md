@@ -143,6 +143,8 @@ vamscli role user list
 vamscli role user list --auto-paginate --json-output
 ```
 
+While the listing is still being prepared after an upgrade the API answers `503` with a `Retry-After` header. The command asks again after that wait, up to three more times. With `--auto-paginate`, a `503` that outlasts those retries on a later page returns the pages already read with `incomplete` set to `true` and the `NextToken` to resume from, and the command exits with status 1. Without `--json-output`, the command prints the note and that `NextToken`, also when the pages read held no assignment.
+
 ---
 
 ## role user create

@@ -174,6 +174,8 @@ VAMS does not ship a Stack A to Stack B table copy script. Copy each DynamoDB ta
 
 4. Copy each table into the Stack B table with the same `dynamoTables/<key>` parameter name, with two exceptions that Stack B's own deployment writes before any copy and rewrites on every deploy. Skip `dynamoTables/appFeatureEnabledStorage` entirely: it holds Stack B's feature switches, derived from Stack B's configuration, and a copy would replace them with Stack A's until the next deploy. Copy `rolesStorage` (the `admin` and `basicReadOnly` roles), `constraintsStorage` (the `initial_admin_*` and `initial_basicro_*` constraints), `userStorage` and `userRolesStorage` (the `SYSTEM_USER` and `app.adminUserId` records and their `admin` role assignments) and `metadataSchemaStorageV2` (the default schemas, when an `app.metadataSchema.autoLoad*` flag is on) with a writer that overwrites or skips an existing key. Every other destination table is empty until the copy writes it; if a copy of one of those fails, clear that destination table and retry.
 
+    The user-role listing (`GET /user-roles`, the **Users in Roles** page) shows copied role assignments within an hour of the copy: each instance of Stack B's user-roles function checks for rows written outside VAMS at most once an hour. Wait that long before you edit a user on the **Users in Roles** page, so that the edit starts from all of the user's roles.
+
 5. Sync the S3 buckets ([S3 Bucket Migration](#s3-bucket-migration)).
 
 6. If Stack B runs a newer VAMS version than Stack A, run the [Version Upgrade Scripts](#version-upgrade-scripts) for each version step against Stack B after the copy.

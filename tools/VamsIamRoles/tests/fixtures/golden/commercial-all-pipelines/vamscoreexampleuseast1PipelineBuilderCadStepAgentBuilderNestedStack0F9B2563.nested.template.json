@@ -1,0 +1,13 @@
+{
+  "Resources": {
+    "CadStepAgentPipelineCadStepAgentAgentCoreRuntimeDA49FA5E": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/CadStepAgentBuilderNestedStack/CadStepAgentPipeline/CadStepAgentAgentCore/Runtime"
+      },
+      "Properties": {
+        "AgentRuntimeName": "vams_cad_step_agent_ab734c0501"
+      },
+      "Type": "AWS::BedrockAgentCore::Runtime"
+    }
+  }
+}

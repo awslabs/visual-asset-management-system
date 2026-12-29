@@ -94,6 +94,15 @@ def _drop_local_modules():
         sys.modules.pop(name, None)
 
 
+def _unpace_guardrail():
+    """The ApplyGuardrail pacer of the freshly loaded bedrockGuardrail waits with a no-op: suites that screen many
+    chunks would otherwise sleep for real. The pacer's own tests build a pacer with a fake clock and sleep."""
+    guardrail = sys.modules.get("bedrockGuardrail")
+    pacer = getattr(guardrail, "APPLY_GUARDRAIL_PACER", None)
+    if pacer is not None:
+        pacer.sleep = lambda seconds: None
+
+
 def load_handler(stem, env=None):
     """This pipeline's ``<stem>.py`` executed fresh under a suite-private name.
 
@@ -123,6 +132,7 @@ def load_handler(stem, env=None):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+    _unpace_guardrail()
     loaded = os.path.normcase(os.path.normpath(os.path.abspath(mod.__file__)))
     assert loaded == os.path.normcase(os.path.normpath(path)), (
         f"module shadow: loaded {mod.__file__}, expected {path}")
@@ -139,6 +149,7 @@ def load_local(name):
         mod = importlib.import_module(name)
     finally:
         sys.path.remove(LAMBDA_DIR)
+    _unpace_guardrail()
     expected_dir = os.path.normcase(os.path.normpath(LAMBDA_DIR))
     assert os.path.normcase(os.path.normpath(mod.__file__)).startswith(expected_dir), mod.__file__
     return mod
