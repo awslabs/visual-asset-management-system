@@ -61,6 +61,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 import usage_metrics_common as common
@@ -127,7 +128,9 @@ class S3FileChecker:
                 self._buckets_table = self.ctx.tables.table(getattr(self.ctx.args, "buckets_table", None),
                                                             ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)[1]
             self.ctx.limiter.acquire(1)
-            row = self._buckets_table.get_item(Key={"bucketId": bucket_id}).get("Item") or {}
+            # The registrations table has a sort key (`bucketName:baseAssetsPrefix`), so read by partition key
+            items = self._buckets_table.query(KeyConditionExpression=Key("bucketId").eq(bucket_id), Limit=1).get("Items")
+            row = items[0] if items else {}
             self._buckets[bucket_id] = row.get("bucketName")
         return self._buckets[bucket_id]
 

@@ -804,9 +804,11 @@ def _file_world(world):
     """Asset `live` at `live/` in bucket `vams-b1` (registered as bucket id `reg`), with files /here.glb and
     /archived.glb (archived: a delete marker) in S3; rows exist for those and for /moved.glb (no file)."""
     world.ddb.create_table(TableName="buckets", BillingMode="PAY_PER_REQUEST",
-                           AttributeDefinitions=[_attr("bucketId")],
-                           KeySchema=[{"AttributeName": "bucketId", "KeyType": "HASH"}])
-    world.ddb.put_item(TableName="buckets", Item={"bucketId": {"S": "reg"}, "bucketName": {"S": "vams-b1"}})
+                           AttributeDefinitions=[_attr("bucketId"), _attr("bucketName:baseAssetsPrefix")],
+                           KeySchema=[{"AttributeName": "bucketId", "KeyType": "HASH"},
+                                      {"AttributeName": "bucketName:baseAssetsPrefix", "KeyType": "RANGE"}])
+    world.ddb.put_item(TableName="buckets", Item={"bucketId": {"S": "reg"}, "bucketName:baseAssetsPrefix": {"S": "vams-b1:/"},
+                                                  "bucketName": {"S": "vams-b1"}})
     world.ddb.put_item(TableName="assets", Item={
         "databaseId": {"S": "db1"}, "assetId": {"S": "live"}, "bucketId": {"S": "reg"},
         "assetLocation": {"M": {"Key": {"S": "live/"}}}})
