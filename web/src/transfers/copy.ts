@@ -249,6 +249,9 @@ export const FAILED_ACTIONS_COPY = {
 
 export type EndingAction = "submit" | "abort" | "dismiss";
 
+/** Shown in the confirmation of an ending action while the server's file states are read. */
+export const ENDING_CHECKING_COPY = `Checking which files are already in the ${Synonyms.asset}...`;
+
 /** What the confirmation of an ending action says: the title, the sentences, the confirm button. */
 export interface EndingCopy {
     title: string;
