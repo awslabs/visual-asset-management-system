@@ -179,6 +179,14 @@ export const ISAAC_LAB_JOB_VCPUS = 8;
 export const ISAAC_LAB_JOB_MEMORY_MIB = 32768;
 export const ISAAC_LAB_JOB_GPUS = 1;
 
+// What one NVIDIA FoundationFlow pair job reserves. The foundationFlow construct passes these to the job
+// definition, and validateFoundationFlowConfig() refuses a configured type too small to hold them:
+// g5.xlarge and g6.xlarge have the 4 vCPUs but register about 15,860 MiB with Amazon ECS, and AWS Batch
+// accepts such a compute environment and leaves the job RUNNABLE with no error.
+export const FOUNDATIONFLOW_JOB_GPUS = 1;
+export const FOUNDATIONFLOW_JOB_VCPUS = 4;
+export const FOUNDATIONFLOW_JOB_MEMORY_MIB = 16384;
+
 // The instance types the Isaac Lab compute environment uses when app.pipelines.useIsaacLabTraining
 // names none (GovCloud and EU Sovereign: RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES). Every one carries one NVIDIA RT-core GPU with 24 GB or more of video memory (L4, A10G
 // or L40S; Isaac Sim needs RT cores and 16 GB), at least ISAAC_LAB_JOB_VCPUS vCPUs, and more
@@ -856,6 +864,36 @@ export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     p3: "NVIDIA V100, 16 GB",
 };
 
+// The instance families NVIDIA FoundationFlow cannot run on, with their GPU. Its model card supports
+// the Ampere, Ada Lovelace and Hopper architectures only, and the image compiles its correlation
+// kernel for those (compute capability 8.0 to 9.0), so a Turing or Volta GPU would leave the job
+// without its kernel and without bf16. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
+    g4dn: "NVIDIA T4 (Turing)",
+    p3: "NVIDIA V100 (Volta)",
+    p3dn: "NVIDIA V100 (Volta)",
+};
+
+// FoundationFlow's shipped instance types, in preference order: one 24 GB L4, one 24 GB A10G, one
+// 48 GB L40S. Each holds a pair job (FOUNDATIONFLOW_JOB_GPUS, FOUNDATIONFLOW_JOB_VCPUS and
+// FOUNDATIONFLOW_JOB_MEMORY_MIB).
+export const FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES: readonly string[] = [
+    "g6.2xlarge",
+    "g5.2xlarge",
+    "g6e.xlarge",
+];
+
+// FoundationFlow's instance types when the config names none in the AWS GovCloud (US) and AWS European
+// Sovereign Cloud partitions, the lists their templates ship: G6 only, the accelerated family both offer
+// (neither offers G5 or G6e).
+export const RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES: Readonly<
+    Record<string, readonly string[]>
+> = {
+    "aws-us-gov": ["g6.2xlarge", "g6.4xlarge"],
+    "aws-eusc": ["g6.2xlarge", "g6.4xlarge"],
+};
+
 // The partitions in which checkGpuInstanceTypeOfferings() refuses a list that names no type the Region offers
 // and keeps a partly offered list as given. In the commercial partition the first is used as given and the
 // second loses its unoffered types, each with a warning.
@@ -1080,6 +1118,12 @@ export const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
         switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
         sizedFor,
     })),
+    // One model, so the block is the tier: its shipped lists are drawn from G6, G5 and G6e.
+    {
+        block: "useNvidiaFoundationFlow",
+        switches: ["useNvidiaFoundationFlow.enabled"],
+        sizedFor: ["g6", "g5", "g6e"],
+    },
 ];
 
 /** Strings a CDK context value or environment variable may use to mean true. */
@@ -1132,6 +1176,106 @@ export const ZIP_DOWNLOADS_BOUNDS: Record<
  * (`isFargateCpuMemory`): 4 vCPU 8-30 GiB, 8 vCPU 16-60 GiB in 4 GiB steps, 16 vCPU 32-120 GiB in
  * 8 GiB steps. */
 export const ZIP_DOWNLOADS_COMPUTE_VCPUS: readonly number[] = [4, 8, 16];
+
+/** FoundationFlow's default instance types in a partition. */
+export function defaultFoundationFlowInstanceTypes(partition: string | undefined): string[] {
+    return [
+        ...(RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES[partition ?? ""] ??
+            FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES),
+    ];
+}
+
+/**
+ * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaFoundationFlow`) when it is enabled: the
+ * licence acknowledgement, the instance types (non-empty, strings, one GPU or more, no Turing or Volta
+ * family, room for the pair job's vCPUs and memory), maxVCpus and the upload trigger. Warns in the AWS
+ * GovCloud (US) and AWS European Sovereign Cloud partitions, where the DINOv3 License's trade-control
+ * terms need the operator's attention.
+ */
+export function validateFoundationFlowConfig(model: unknown, partition: string): void {
+    const path = "useNvidiaFoundationFlow";
+    const m = (model ?? {}) as Record<string, unknown>;
+    if (m.acceptNvidiaNonCommercialLicense !== true) {
+        throw new Error(
+            `Configuration Error: ${path} is enabled, but ${path}.acceptNvidiaNonCommercialLicense is ` +
+                "not true. FoundationFlow code and weights are licensed under the NVIDIA License for " +
+                "non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 " +
+                "weights under the DINOv3 License. Read both licences, then set " +
+                `${path}.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use ` +
+                `complies, or set ${path}.enabled to false.`
+        );
+    }
+    const instanceTypes = m.instanceTypes;
+    if (
+        !Array.isArray(instanceTypes) ||
+        instanceTypes.length === 0 ||
+        instanceTypes.some((t) => typeof t !== "string" || t.trim() === "")
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.instanceTypes must be a non-empty list of EC2 instance type ` +
+                "names (for example g6.2xlarge). AWS Batch cannot run the FoundationFlow job without one."
+        );
+    }
+    for (const instanceType of instanceTypes as string[]) {
+        const gpu = FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[instanceType.split(".")[0]];
+        if (gpu !== undefined) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType}, whose ${gpu} GPU ` +
+                    "FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper " +
+                    "GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 " +
+                    "type (for example g6.2xlarge)."
+            );
+        }
+    }
+    validateInstanceTypeGpuCount(
+        instanceTypes as string[],
+        FOUNDATIONFLOW_JOB_GPUS,
+        `${path}.instanceTypes`
+    );
+    // A type the size table (ISAAC_LAB_CAPABLE_INSTANCE_SPECS: g5, g6, gr6, g6e) does not list is not
+    // checked here.
+    for (const instanceType of instanceTypes as string[]) {
+        const spec = ISAAC_LAB_CAPABLE_INSTANCE_SPECS[instanceType];
+        if (spec === undefined) continue;
+        const registeredMiB = estimatedRegisteredMemoryMiB(spec.memoryMiB);
+        if (
+            spec.vcpus < FOUNDATIONFLOW_JOB_VCPUS ||
+            registeredMiB < FOUNDATIONFLOW_JOB_MEMORY_MIB
+        ) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType} (${spec.vcpus} ` +
+                    `vCPUs, about ${registeredMiB} MiB registered with Amazon ECS). A FoundationFlow pair ` +
+                    `job asks for ${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ${FOUNDATIONFLOW_JOB_MEMORY_MIB} ` +
+                    "MiB, so AWS Batch can never place it there. Use g6.2xlarge, g5.2xlarge, g6e.xlarge " +
+                    "or a larger size."
+            );
+        }
+    }
+    if (typeof m.maxVCpus !== "number" || !Number.isInteger(m.maxVCpus) || m.maxVCpus < 1) {
+        throw new Error(
+            `Configuration Error: ${path}.maxVCpus must be a positive whole number (the default is 32).`
+        );
+    }
+    if (
+        m.autoTriggerOnFileExtensionsUpload !== undefined &&
+        typeof m.autoTriggerOnFileExtensionsUpload !== "string"
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.autoTriggerOnFileExtensionsUpload must be a string ` +
+                '(empty for no upload trigger, for example ".zip").'
+        );
+    }
+    if (partition === "aws-us-gov" || partition === "aws-eusc") {
+        console.warn(
+            `Configuration Warning: ${path} is enabled in the ${
+                PARTITION_LABELS[partition] ?? partition
+            }. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use ` +
+                "that is subject to the International Traffic in Arms Regulations (ITAR) and military, " +
+                "warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload " +
+                "is outside those terms before you run the pipeline."
+        );
+    }
+}
 
 /** One embedding model family the backend's embedding adapter serves. */
 export interface EmbeddingModelFamily {
@@ -3453,6 +3597,32 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaGr00t.enabled = false;
     }
 
+    // NVIDIA FoundationFlow defaults. A config written before the block existed has none: it is added
+    // with the pipeline off, and a partial block gets the keys it leaves out.
+    const foundationFlowDefaults =
+        (): ConfigPublic["app"]["pipelines"]["useNvidiaFoundationFlow"] => ({
+            enabled: false,
+            acceptNvidiaNonCommercialLicense: false,
+            huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
+            useCodeBuild: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: defaultFoundationFlowInstanceTypes(config.env.partition),
+            maxVCpus: 32,
+        });
+    if (config.app.pipelines.useNvidiaFoundationFlow == undefined) {
+        config.app.pipelines.useNvidiaFoundationFlow = foundationFlowDefaults();
+    } else {
+        const foundationFlow = config.app.pipelines.useNvidiaFoundationFlow as unknown as Record<
+            string,
+            unknown
+        >;
+        for (const [key, value] of Object.entries(foundationFlowDefaults())) {
+            if (foundationFlow[key] == undefined) foundationFlow[key] = value;
+        }
+    }
+
     // Image to 3D defaults
     if (config.app.pipelines.useImageTo3d == undefined) {
         config.app.pipelines.useImageTo3d = {
@@ -3765,6 +3935,7 @@ export function getConfig(app: cdk.App): Config {
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superText2Image64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos3.modelsOmni?.superImage2Video64B);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaGr00t.modelsFinetune?.gr00tN1_5_3B);
+    defaultAutoRegisterFlags(config.app.pipelines.useNvidiaFoundationFlow);
     defaultAutoRegisterFlags(config.app.pipelines.useImageTo3d);
 
     //The upload trigger ships with the VamsSchemaRegistration custom resource, which is created only
@@ -4263,6 +4434,7 @@ export function getConfig(app: cdk.App): Config {
             "useNvidiaCosmos",
             "useNvidiaCosmos3",
             "useNvidiaGr00t",
+            "useNvidiaFoundationFlow",
             "useGenAiVideoSopBom",
             "useImageTo3d",
         ];
@@ -4423,6 +4595,8 @@ export function getConfig(app: cdk.App): Config {
         vpcRequiringFeatures.push("pipelines.useNvidiaCosmos3");
     if (config.app.pipelines.useNvidiaGr00t.enabled)
         vpcRequiringFeatures.push("pipelines.useNvidiaGr00t");
+    if (config.app.pipelines.useNvidiaFoundationFlow.enabled)
+        vpcRequiringFeatures.push("pipelines.useNvidiaFoundationFlow");
     if (config.app.pipelines.useImageTo3d?.enabled)
         vpcRequiringFeatures.push("pipelines.useImageTo3d");
     if (config.app.pipelines.useConversionCoordinateTransform.enabled)
@@ -4740,6 +4914,20 @@ export function getConfig(app: cdk.App): Config {
                     `g6e.4xlarge), unless you have checked that your fine-tune settings fit.`
             );
         }
+    }
+
+    // NVIDIA FoundationFlow validation: the licence acknowledgement, the instance types and maxVCpus, and
+    // the Hugging Face token its checkpoint download needs (the model is gated on Hugging Face).
+    if (config.app.pipelines.useNvidiaFoundationFlow.enabled) {
+        validateFoundationFlowConfig(
+            config.app.pipelines.useNvidiaFoundationFlow,
+            config.env.partition ?? ""
+        );
+        validateHuggingFaceTokenSource(
+            "useNvidiaFoundationFlow",
+            config.app.pipelines.useNvidiaFoundationFlow,
+            true
+        );
     }
 
     // Image to 3D validation
@@ -5503,6 +5691,7 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useNvidiaCosmos.enabled ||
             config.app.pipelines.useNvidiaCosmos3?.enabled ||
             config.app.pipelines.useNvidiaGr00t.enabled ||
+            config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
             config.app.pipelines.useImageTo3d?.enabled
         ) {
             if (
@@ -8151,6 +8340,23 @@ export interface ConfigPublic {
                         maxVCpus: number;
                     };
                 };
+            };
+            /**
+             * NVIDIA FoundationFlow scene flow, an NVIDIA Isaac research model (not a Cosmos model) in its
+             * own nested stack. Its code and weights are licensed for non-commercial research or evaluation
+             * use only, so enabling it requires `acceptNvidiaNonCommercialLicense: true`.
+             */
+            useNvidiaFoundationFlow: {
+                enabled: boolean;
+                acceptNvidiaNonCommercialLicense: boolean;
+                huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
+                useCodeBuild: boolean;
+                autoRegisterWithVAMS: boolean;
+                autoTriggerOnFileExtensionsUpload: string;
+                instanceTypes: string[];
+                maxVCpus: number;
             };
             useImageTo3d: {
                 enabled: boolean;
