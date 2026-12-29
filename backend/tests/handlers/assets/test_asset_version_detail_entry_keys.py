@@ -87,14 +87,19 @@ class TestTheOtherReadersOfTheSharedHelper:
                 assert av.resolve_file_version_from_asset_version(DB, ASSET, "1", requested) == "v-1"
 
     def test_a_revert_reports_a_skipped_legacy_entry_without_its_slash(self, table):
+        # A second file is restored: a revert that restores none of a version's files is refused (#3098).
         _put(table, "/gone.txt", version_id="v-gone")
+        _put(table, "kept.txt", version_id="v-kept")
         request = av.RevertAssetVersionRequestModel(assetVersionId="1", comment="back")
         with patch.object(av, "get_asset_with_permissions", return_value={"assetId": ASSET}), \
                 patch.object(av, "get_asset_s3_location", return_value=("bucket", PREFIX)), \
                 patch.object(av, "nested_locations_for", return_value=MagicMock(keep=lambda key: True)), \
                 patch.object(av, "get_asset_version_metadata", return_value={"assetVersionId": "1"}), \
                 patch.object(av, "reserve_next_asset_version", return_value="2"), \
-                patch.object(av, "does_file_version_exist", return_value=False), \
+                patch.object(av, "does_file_version_exist",
+                             side_effect=lambda bucket, key, version_id: version_id != "v-gone"), \
+                patch.object(av, "copy_s3_object_version", return_value="v-new"), \
+                patch.object(av, "delete_assetAuxiliary_files"), \
                 patch.object(av, "save_asset_file_versions", return_value=True), \
                 patch.object(av, "save_asset_metadata_version", return_value=True), \
                 patch.object(av, "stamp_asset_version_provenance"), \

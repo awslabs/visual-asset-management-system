@@ -45,6 +45,7 @@ from common.addonApiRoutes import *  # noqa: F401,F403
 from common.addonApiRoutes import ADDON_ROUTES
 from common.addonFeatures import (
     CORE_FEATURE_AUDIT_LOG_SEARCH,
+    CORE_FEATURE_RUNTIME_BUCKETS,
     CORE_FEATURE_VECTOR_SEARCH,
     addon_feature_deployed,
 )
@@ -70,6 +71,30 @@ API_DATABASE_BY_ID = ApiRoute("/database/{databaseId}", (GET, PUT, DELETE), "dat
 API_BUCKETS = ApiRoute("/buckets", (GET,), "databases")
 
 DATABASE_ROUTES: Tuple[ApiRoute, ...] = (API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS)
+
+# ---------------------------------------------------------------------------
+# Asset buckets registered at run time (handlers/buckets/bucketService.py). Deployed only when
+# app.assetBuckets.runtimeRegistration.enabled is true, so each route carries the RUNTIMEBUCKETS switch
+# and the listings leave it out when the switch is off. GET /buckets (above) stays untagged: it serves
+# the database pickers and the read-only bucket list with the switch off. Registering is its own path
+# because a second route constant on /buckets would split one path's methods across two entries.
+# ---------------------------------------------------------------------------
+API_BUCKETS_REGISTER = ApiRoute(
+    "/buckets/register", (POST,), "buckets", addon_feature=CORE_FEATURE_RUNTIME_BUCKETS
+)
+API_BUCKET_BY_ID = ApiRoute(
+    "/buckets/{bucketId}", (GET, PUT, DELETE), "buckets", addon_feature=CORE_FEATURE_RUNTIME_BUCKETS
+)
+API_BUCKET_VALIDATE = ApiRoute(
+    "/buckets/{bucketId}/validate", (POST,), "buckets", addon_feature=CORE_FEATURE_RUNTIME_BUCKETS
+)
+
+# The bucket policy, key-policy statements, EventBridge step and CORS rule a registration needs.
+API_BUCKET_ACCESS_POLICY = ApiRoute(
+    "/buckets/{bucketId}/accessPolicy", (GET,), "buckets", addon_feature=CORE_FEATURE_RUNTIME_BUCKETS
+)
+BUCKET_ROUTES: Tuple[ApiRoute, ...] = (API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE,
+                                       API_BUCKET_ACCESS_POLICY)
 
 # ---------------------------------------------------------------------------
 # Assets
@@ -671,6 +696,7 @@ AUDIT_ROUTES: Tuple[ApiRoute, ...] = (
 ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
     CONFIG_ROUTES
     + DATABASE_ROUTES
+    + BUCKET_ROUTES
     + ASSET_ROUTES
     + ZIP_DOWNLOAD_ROUTES
     + ASSET_FILE_ROUTES
@@ -703,7 +729,8 @@ def get_public_api_routes() -> Tuple[ApiRoute, ...]:
 
     Internal cross-call routes are left out, and so is an add-on route whose add-on (or optional
     add-on feature) the deployment did not enable, and the route of a core feature that is switched
-    off (audit log search, natural-language search) (``ApiRoute.addon_feature``,
+    off (audit log search, natural-language search, run-time bucket registration)
+    (``ApiRoute.addon_feature``,
     ``common/addonFeatures.py``): API Gateway serves no such route, so neither the route listing nor
     the allowed-route check offers or evaluates it.
     """
