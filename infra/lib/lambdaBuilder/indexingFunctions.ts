@@ -29,6 +29,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import { searchLambdasInVpc } from "../helper/searchPlacement";
+import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
 
 // The single orchestration-bus event sqsBucketSync publishes (publish_to_orchestration_bus in
 // backend/backend/handlers/indexing/sqsBucketSync.py): Source is the deployment's event-source prefix
@@ -117,6 +118,12 @@ export function buildSqsBucketSyncFunction(
             },
         })
     );
+
+    // Usage metrics (#3103): the created-file handler counts a file written straight into the bucket as
+    // an upload; the deleted-file handler records nothing.
+    if (handlerType === "created") {
+        grantUsageMetricsProducer(fun, storageResources, config);
+    }
 
     grantReadWritePermissionsToAllAssetBuckets(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);

@@ -89,3 +89,17 @@ class TestRegistryExportParity:
                 if entry[key]:
                     attrs.add(entry[key])
         assert attrs == set(registry.all_attribute_names())
+
+
+@pytest.mark.unit
+class TestFirstAtAttribute:
+    def test_only_uploads_keep_a_first_time(self):
+        from common import usageMetricsRegistry as registry
+        assert [m.metric_id for m in registry.USAGE_METRICS if m.has_first_at] == ["ul"]
+        assert registry.get_metric("ul").first_at_attr == "ulFirstAt"
+        assert registry.get_metric("dl").first_at_attr is None
+
+    def test_it_is_not_part_of_the_exported_registry_or_the_counter_list(self):
+        from common import usageMetricsRegistry as registry
+        assert "ulFirstAt" not in registry.all_attribute_names()
+        assert "ulFirstAt" not in json.dumps(registry.export_registry())

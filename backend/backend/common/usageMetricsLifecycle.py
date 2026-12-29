@@ -323,7 +323,8 @@ def _plain_item(item) -> dict:
 def revive_file_row(database_id: str, asset_id: str, path: str, at: Optional[str] = None) -> bool:
     """A file was created at `path` (any write path: the bucket sync calls this for every created object):
     queue the clearing of the archive flag its row may still carry from an earlier archive of the same
-    path, so the live file shows again in `GET .../metrics/files`. One queue message per created object;
+    path, so the live file shows again in `GET .../metrics/files`. One queue message per created object, sent
+    at once (the bucket sync uses `buffer_revive` and `flush_revives` instead, which batch the sends);
     nothing is read or written here. No-op with the switch off. True when queued. Never raises."""
     try:
         if not usage_metrics_enabled() or not path or path.endswith("/"):
@@ -332,6 +333,80 @@ def revive_file_row(database_id: str, asset_id: str, path: str, at: Optional[str
     except Exception as error:
         logger.warning(f"A usage metrics revive was not queued ({type(error).__name__})")
         return False
+
+
+# Revives collected during one invocation of the bucket sync (see `buffer_revive`): (database id, asset id,
+# normalized path) -> newest event time. Flushed in batches of 10 by `flush_revives`.
+_REVIVE_BUFFER: dict = {}
+SEND_BATCH_SIZE = 10
+# The sync is not a user request, but a flush still ends: no further batch starts after this many seconds
+# and the first unreachable queue stops it (a revive lost this way leaves a row flagged archived, which the
+# reconcile tool reports).
+REVIVE_FLUSH_BUDGET_SECONDS = 10.0
+
+
+def buffer_revive(database_id: str, asset_id: str, path: str, at: Optional[str] = None) -> bool:
+    """Collect the revive of a file created at `path` for `flush_revives` (the bucket sync calls this for
+    every created object and flushes once at the end of the invocation, so 10,000 created files cost 1,000
+    `SendMessageBatch` calls, not 10,000 `SendMessage` calls). A path created twice in one invocation is
+    one message with the newest time. No-op with the switch off. True when collected. Never raises."""
+    try:
+        if not usage_metrics_enabled() or not path or path.endswith("/"):
+            return False
+        key = (database_id, asset_id, normalize_history_file_path(path))
+        when = at or _now()
+        if _REVIVE_BUFFER.get(key, "") < when:
+            _REVIVE_BUFFER[key] = when
+        return True
+    except Exception as error:
+        logger.warning(f"A usage metrics revive was not collected ({type(error).__name__})")
+        return False
+
+
+def flush_revives() -> int:
+    """Send the collected revives with `SendMessageBatch` (10 per call) and empty the buffer. Stops at the
+    first batch the queue cannot be reached for or after `REVIVE_FLUSH_BUDGET_SECONDS`; entries a call
+    reports as failed are counted in the log (no content). Returns the number of messages the queue took.
+    Never raises."""
+    pending = list(_REVIVE_BUFFER.items())
+    _REVIVE_BUFFER.clear()
+    if not pending:
+        return 0
+    sent = 0
+    try:
+        client, queue_url = _get_client_and_queue()
+        started = time.monotonic()
+        for start in range(0, len(pending), SEND_BATCH_SIZE):
+            if time.monotonic() - started > REVIVE_FLUSH_BUDGET_SECONDS:
+                logger.warning(f"Usage metrics revives stopped at the time budget ({len(pending) - start} left)")
+                break
+            chunk = pending[start:start + SEND_BATCH_SIZE]
+            entries = [{"Id": str(index),
+                        "MessageBody": file_op_body(FILE_OP_REVIVE, db, asset, path, when, None)}
+                       for index, ((db, asset, path), when) in enumerate(chunk)]
+            try:
+                response = client.send_message_batch(QueueUrl=queue_url, Entries=entries)
+            except Exception as error:
+                logger.warning(f"Usage metrics revives not queued ({type(error).__name__}, {len(pending) - start} left)")
+                break
+            refused = {item.get("Id") for item in (response.get("Failed", []) or [])}
+            sent += len(entries) - len(refused)
+            if refused:
+                # The refused entries of this call are sent once more (a throttled batch usually takes them
+                # the second time); what is refused again is only counted in the log.
+                again = [entry for entry in entries if entry["Id"] in refused]
+                try:
+                    retry = client.send_message_batch(QueueUrl=queue_url, Entries=again)
+                    still = len(retry.get("Failed", []) or [])
+                except Exception as error:
+                    logger.warning(f"Usage metrics revive retry not queued ({type(error).__name__})")
+                    still = len(again)
+                sent += len(again) - still
+                if still:
+                    logger.warning(f"Usage metrics revives: the queue refused {still} of {len(entries)} after a retry")
+    except Exception as error:
+        logger.warning(f"Usage metrics revives not queued ({type(error).__name__})")
+    return sent
 
 
 def reset_database_row(database_id: str) -> bool:

@@ -383,6 +383,7 @@ export function buildUploadFileFunction(
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 
@@ -642,6 +643,7 @@ export function buildSqsUploadFileLargeFunction(
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 
@@ -1300,6 +1302,7 @@ export function buildLargeObjectCopyEngine(
 
     const stateMachine = buildCopyStateMachine(scope, fun, storage, config);
     buildCopyStatusChangeRule(scope, fun, config, reconcileDlq);
+    grantUsageMetricsProducer(fun, storage, config);
     return { stateMachine, engineFunction: fun };
 }
 

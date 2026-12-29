@@ -20,17 +20,18 @@ import {
     statementsOf,
     synthTemplate,
 } from "../support/templateSynth";
+import {
+    ALL_QUEUE_SENDERS,
+    DOWNLOAD_PRODUCERS,
+    FILE_ROW_PRODUCERS,
+    FAVORITES_PRODUCERS,
+} from "../support/usageMetricsProducers";
 
 jest.setTimeout(900_000);
 
-const PRODUCERS = [
-    "handlers.assets.downloadAsset.lambda_handler",
-    "handlers.assets.streamAsset.lambda_handler",
-    "handlers.assets.zipDownloadService.lambda_handler",
-    "handlers.assets.assetExportService.lambda_handler",
-    // Hands the rest of a folder-wide archive or delete of file rows to the queue.
-    "handlers.assets.assetFiles.lambda_handler",
-];
+// The download producers and the asset files function, which hands the rest of a folder-wide
+// archive or delete of file rows to the queue.
+const PRODUCERS = [...DOWNLOAD_PRODUCERS, ...FILE_ROW_PRODUCERS];
 const AGGREGATOR = "handlers.usageMetrics.usageMetricsAggregator.lambda_handler";
 const SERVICE_HANDLER = "handlers.usageMetrics.usageMetricsService.lambda_handler";
 const READERS = [
@@ -71,12 +72,14 @@ describe("producers", () => {
     test.each(ALL_TEMPLATES)("%s: no other function can send to the queue", (name) => {
         const s = synthTemplate(name);
         for (const fn of lambdas(s)) {
+            // One shared allow-list (support/usageMetricsProducers.ts): downloads, uploads and
+            // workflow runs, and the favorites roll-up writers (favoritesInfra.test.ts pins those).
             // The aggregator queues the next page of a folder-wide file operation.
-            if (PRODUCERS.includes(fn.properties.Handler) || fn.properties.Handler === AGGREGATOR)
+            if (
+                ALL_QUEUE_SENDERS.includes(fn.properties.Handler) ||
+                fn.properties.Handler === AGGREGATOR
+            )
                 continue;
-            // The favorites service and the cleanup consumer send the database roll-up event only
-            // (test/platform/favoritesInfra.test.ts pins their statements).
-            if (FAVORITES_WRITERS.includes(fn.properties.Handler)) continue;
             if (!fn.properties.Role?.["Fn::GetAtt"]) continue;
             expect({
                 handler: fn.properties.Handler,
@@ -203,10 +206,7 @@ describe("readers", () => {
     );
 });
 
-const FAVORITES_WRITERS = [
-    "handlers.usageMetrics.favoritesService.lambda_handler",
-    "handlers.usageMetrics.favoritesCleanup.lambda_handler",
-];
+const FAVORITES_WRITERS = FAVORITES_PRODUCERS;
 
 describe("write grants are limited to the rows the function touches", () => {
     const leadingKeysOf = (statements: any[], action: string) =>

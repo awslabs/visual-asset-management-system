@@ -49,6 +49,7 @@ import {
 } from "../helper/security";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { NagSuppressions } from "cdk-nag";
+import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
 
 // Workflow state machines and auto-provisioned pipeline Lambdas are named at runtime by the
 // backend with a fixed lowercase 'vams-' prefix that does not embed config.name, so both the
@@ -1044,6 +1045,7 @@ export function buildExecuteWorkflowV2Function(
             ],
         })
     );
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 

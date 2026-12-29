@@ -21,6 +21,7 @@ import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
+import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Template } from "aws-cdk-lib/assertions";
 import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
@@ -150,6 +151,8 @@ const synthWorkflowLambda = (
             actions: logGroup("ActionsAuditLogGroup"),
             errors: logGroup("ErrorsAuditLogGroup"),
         },
+        // The usage metrics producer grant (#3103) reads the queue.
+        sqs: { usageMetricsQueue: new sqs.Queue(stack, "UsageMetricsQueue") },
         dynamo,
     } as unknown as storageResources;
 

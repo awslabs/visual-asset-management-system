@@ -1047,6 +1047,29 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 -   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
 -   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
 
+### v2.8.0 and later: usage metrics upload backfill and reconcile
+
+Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. Two tools in `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/` bring an existing deployment in line. Both are dry runs unless `--apply` is given (with `--confirm-account <account id>`), idempotent, resumable with `--resume`, rate limited, and safe to run while VAMS is live. The README beside the tools (`infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/v2.7_to_v2.8_migration_README.md` in the repository) lists every argument, the IAM actions and the dry run output.
+
+1.  **Upload backfill (once, after the deploy).** Gives each asset the upload count and last upload from the file version history. `--cutover` is required: the time the live counters began counting, which is the end of the stack update that deployed the aggregator. Run the backfill promptly after that update. When unsure choose the earlier time: a later cutover counts uploads twice, an earlier one only undercounts. A dry run flags the assets whose live counters show counting started before the cutover and `--apply` is refused until you fix it or give `--skip-flagged` or `--accept-double-count-risk`; the check sees only assets whose newest live upload is before the cutover, so it is a partial safeguard, not a guarantee (`--find-first-live-count` explains what its output can and cannot prove).
+
+    ```bash
+    cd infra/deploymentDataMigration/v2.7_to_v2.8/upgrade
+    python usage_upload_backfill.py --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --cutover 2026-12-30T08:00:00Z
+    python usage_upload_backfill.py --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --cutover 2026-12-30T08:00:00Z --apply --confirm-account <account id>
+    ```
+
+2.  **Reconcile (after the upload backfill, and again when needed).** Repairs favorite counts, each user's favorites counter, rows of assets that no longer exist, and the database roll-ups. **It is a release prerequisite of the favorites feature.** Run it after turning `app.usageMetrics.enabled` off and on again, after a favorite count looks wrong, and before a release (`--fail-on-drift` makes a dry run exit 3 when anything drifted).
+
+    ```bash
+    python usage_metrics_reconcile.py all --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region>
+    python usage_metrics_reconcile.py all --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --apply --confirm-account <account id>
+    ```
+
+    The roll-up repairs need the usage metrics queue to be empty. A second dry run must report no drift.
+
+-   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply` when it reports orphan rows. Without that flag the apply command above runs as written when there are no orphan rows, and exits with code 2 before writing anything when there are.
+
 ### v2.8.0 and later: permissions for usage metrics and favorites
 
 The usage metrics and favorites routes are new, and the update changes no existing role. A role keeps the constraints it was created with, so what a role can do with the new routes depends on the permission template it was built from. Every role also keeps what it had: no role loses access to an existing route. Each metrics route and the favorite mark still check `GET` on the asset, so a role sees counters and marks favorites only for assets it can read, and it sees the names of the users who acted last only where it also holds `PUT` on the asset.
