@@ -427,7 +427,26 @@ class TestRedirectMarkers:
         _put(table, "/a.glb")
         life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
         assert life.apply_revive(DB, ASSET, "/a.glb", life._now()) is True
-        assert _get(table, "/a.glb") is None and _get(table, "/b.glb")["dlCount"] == 7
+        cleared = _get(table, "/a.glb")
+        assert not any(k in cleared for k in ("movedTo", "movedAt", "expiresAt")) and not metrics.is_redirect_row(cleared)
+        assert _get(table, "/b.glb")["dlCount"] == 7
+
+    def test_the_cleared_row_takes_counts_again(self, table):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        life.apply_revive(DB, ASSET, "/a.glb", life._now())
+        pk, sk = metrics.file_key(DB, ASSET, "/a.glb")
+        table.update_item(Key={"pk": pk, "sk": sk}, UpdateExpression="ADD dlCount :one",
+                          ExpressionAttributeValues={":one": 1})
+        assert _get(table, "/a.glb")["dlCount"] == 1
+
+    def test_the_revive_never_calls_delete_item(self, table, monkeypatch):
+        _put(table, "/a.glb")
+        life.rekey_file_rows(DB, ASSET, [("/a.glb", "/b.glb")])
+        def refuse(*args, **kwargs):
+            raise AssertionError("delete_item is not granted to the aggregator")
+        monkeypatch.setattr(table, "delete_item", refuse, raising=False)
+        assert life.apply_revive(DB, ASSET, "/a.glb", life._now()) is True
 
     def test_a_revive_older_than_the_move_leaves_the_marker(self, table):
         _put(table, "/a.glb")
