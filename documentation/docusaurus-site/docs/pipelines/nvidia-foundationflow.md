@@ -111,11 +111,12 @@ The compute environment always scales to zero between jobs; the block has no war
 -   neither or both of `huggingFaceToken` and `huggingFaceTokenSecretArn` are set;
 -   `app.useGlobalVpc.enabled` is not `true`;
 -   `instanceTypes` is empty, or holds an entry that is not a non-empty string;
--   `instanceTypes` names a `g4dn` (NVIDIA T4, Turing), `p3` or `p3dn` (NVIDIA V100, Volta) type, which FoundationFlow's correlation kernel does not support, or a type with no GPU;
+-   `instanceTypes` names a `g4dn` (NVIDIA T4, Turing), `p3` or `p3dn` (NVIDIA V100, Volta) type, which FoundationFlow's correlation kernel does not support;
+-   `instanceTypes` names a G5, G6, GR6 or G6e type too small for the pair job's 4 vCPUs and 16,384 MiB of memory. Too small: `g5.xlarge` and `g6.xlarge`, which register only about 15,860 MiB with Amazon ECS. `g6e.xlarge` is large enough;
 -   `maxVCpus` is not a positive whole number;
 -   `autoTriggerOnFileExtensionsUpload` is not a string.
 
-It warns about a type it does not know, and, in AWS GovCloud (US) and the AWS European Sovereign Cloud, about the DINOv3 License's trade-control terms.
+It warns about a type whose GPU count it cannot verify, such as a type with no GPU, and, in AWS GovCloud (US) and the AWS European Sovereign Cloud, about the DINOv3 License's trade-control terms.
 
 ## Input forms
 

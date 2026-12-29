@@ -179,6 +179,14 @@ export const ISAAC_LAB_JOB_VCPUS = 8;
 export const ISAAC_LAB_JOB_MEMORY_MIB = 32768;
 export const ISAAC_LAB_JOB_GPUS = 1;
 
+// What one NVIDIA FoundationFlow pair job reserves. The foundationFlow construct passes these to the job
+// definition, and validateFoundationFlowConfig() refuses a configured type too small to hold them:
+// g5.xlarge and g6.xlarge have the 4 vCPUs but register about 15,860 MiB with Amazon ECS, and AWS Batch
+// accepts such a compute environment and leaves the job RUNNABLE with no error.
+export const FOUNDATIONFLOW_JOB_GPUS = 1;
+export const FOUNDATIONFLOW_JOB_VCPUS = 4;
+export const FOUNDATIONFLOW_JOB_MEMORY_MIB = 16384;
+
 // The instance types the Isaac Lab compute environment uses when app.pipelines.useIsaacLabTraining
 // names none (GovCloud and EU Sovereign: RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES). Every one carries one NVIDIA RT-core GPU with 24 GB or more of video memory (L4, A10G
 // or L40S; Isaac Sim needs RT cores and 16 GB), at least ISAAC_LAB_JOB_VCPUS vCPUs, and more
@@ -859,7 +867,8 @@ export const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
 };
 
 // FoundationFlow's shipped instance types, in preference order: one 24 GB L4, one 24 GB A10G, one
-// 48 GB L40S. A pair job reserves one GPU, 4 vCPUs and 16 GiB.
+// 48 GB L40S. Each holds a pair job (FOUNDATIONFLOW_JOB_GPUS, FOUNDATIONFLOW_JOB_VCPUS and
+// FOUNDATIONFLOW_JOB_MEMORY_MIB).
 export const FOUNDATIONFLOW_DEFAULT_INSTANCE_TYPES: readonly string[] = [
     "g6.2xlarge",
     "g5.2xlarge",
@@ -999,8 +1008,9 @@ export function defaultFoundationFlowInstanceTypes(partition: string | undefined
 /**
  * Checks NVIDIA FoundationFlow's settings (`app.pipelines.useNvidiaFoundationFlow`) when it is enabled: the
  * licence acknowledgement, the instance types (non-empty, strings, one GPU or more, no Turing or Volta
- * family), maxVCpus and the upload trigger. Warns in the AWS GovCloud (US) and AWS European Sovereign Cloud
- * partitions, where the DINOv3 License's trade-control terms need the operator's attention.
+ * family, room for the pair job's vCPUs and memory), maxVCpus and the upload trigger. Warns in the AWS
+ * GovCloud (US) and AWS European Sovereign Cloud partitions, where the DINOv3 License's trade-control
+ * terms need the operator's attention.
  */
 export function validateFoundationFlowConfig(model: unknown, partition: string): void {
     const path = "useNvidiaFoundationFlow";
@@ -1037,7 +1047,30 @@ export function validateFoundationFlowConfig(model: unknown, partition: string):
             );
         }
     }
-    validateInstanceTypeGpuCount(instanceTypes as string[], 1, `${path}.instanceTypes`);
+    validateInstanceTypeGpuCount(
+        instanceTypes as string[],
+        FOUNDATIONFLOW_JOB_GPUS,
+        `${path}.instanceTypes`
+    );
+    // A type the size table (ISAAC_LAB_CAPABLE_INSTANCE_SPECS: g5, g6, gr6, g6e) does not list is not
+    // checked here.
+    for (const instanceType of instanceTypes as string[]) {
+        const spec = ISAAC_LAB_CAPABLE_INSTANCE_SPECS[instanceType];
+        if (spec === undefined) continue;
+        const registeredMiB = estimatedRegisteredMemoryMiB(spec.memoryMiB);
+        if (
+            spec.vcpus < FOUNDATIONFLOW_JOB_VCPUS ||
+            registeredMiB < FOUNDATIONFLOW_JOB_MEMORY_MIB
+        ) {
+            throw new Error(
+                `Configuration Error: ${path}.instanceTypes includes ${instanceType} (${spec.vcpus} ` +
+                    `vCPUs, about ${registeredMiB} MiB registered with Amazon ECS). A FoundationFlow pair ` +
+                    `job asks for ${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ${FOUNDATIONFLOW_JOB_MEMORY_MIB} ` +
+                    "MiB, so AWS Batch can never place it there. Use g6.2xlarge, g5.2xlarge, g6e.xlarge " +
+                    "or a larger size."
+            );
+        }
+    }
     if (typeof m.maxVCpus !== "number" || !Number.isInteger(m.maxVCpus) || m.maxVCpus < 1) {
         throw new Error(
             `Configuration Error: ${path}.maxVCpus must be a positive whole number (the default is 32).`

@@ -2348,7 +2348,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "string-array",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Must be non-empty when FoundationFlow is enabled: one GPU or more, NVIDIA Ampere, Ada Lovelace or Hopper (no g4dn, p3 or p3dn).",
+        help: "Must be non-empty when FoundationFlow is enabled: one GPU or more, NVIDIA Ampere, Ada Lovelace or Hopper (no g4dn, p3 or p3dn), and room for the pair job's 4 vCPUs and 16,384 MiB (no g5.xlarge or g6.xlarge).",
         visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
     },
     {

@@ -12,7 +12,10 @@
  *   FoundationFlow model.
  * - Enabling it requires `acceptNvidiaNonCommercialLicense: true` (non-commercial NVIDIA License and the
  *   DINOv3 License), a Hugging Face token (literal or secret ARN), a VPC, a non-empty list of instance type
- *   names, no Turing or Volta family, and a positive whole maxVCpus; a type VAMS does not know warns.
+ *   names, no Turing or Volta family, no type too small for the pair job's vCPUs or registered memory
+ *   (g5.xlarge, g6.xlarge), and a positive whole maxVCpus; a type VAMS does not know warns. The
+ *   ConfigBuilder mirrors the size refusal and the warning, and the shipped lists of all four config
+ *   files pass.
  * - GovCloud and the EU Sovereign Cloud warn about the DINOv3 trade-control terms and default to G6 types.
  *
  * getConfig() reads config/config.json from disk, so the file is served from a mocked fs.readFileSync, as
@@ -23,6 +26,8 @@ import * as fs from "fs";
 import * as Config from "../../config/config";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
+import { evaluateRules } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation";
+import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import { newTestApp } from "../support/testApp";
 
 const realReadFileSync = jest.requireActual("fs").readFileSync;
@@ -173,6 +178,60 @@ describe("NVIDIA FoundationFlow configuration", () => {
         );
     });
 
+    it.each(["g6.xlarge", "g5.xlarge"])(
+        "refuses %s, too small for the pair job's registered memory",
+        (type) => {
+            expect(
+                foundationFlowOn((block) => (block.instanceTypes = ["g6.2xlarge", type]))
+            ).toThrow(
+                new RegExp(
+                    `useNvidiaFoundationFlow\\.instanceTypes includes ${type.replace(
+                        ".",
+                        "\\."
+                    )} \\(4 vCPUs, about 15860 MiB registered with Amazon ECS\\)\\. A FoundationFlow pair job asks for 4 vCPUs and 16384 MiB`
+                )
+            );
+        }
+    );
+
+    it("accepts g6e.xlarge, the smallest type that holds the pair job", () => {
+        expect(foundationFlowOn((block) => (block.instanceTypes = ["g6e.xlarge"]))).not.toThrow();
+    });
+
+    it("sizes the job definition from the constants the check reads", () => {
+        expect(Config.FOUNDATIONFLOW_JOB_GPUS).toBe(1);
+        expect(Config.FOUNDATIONFLOW_JOB_VCPUS).toBe(4);
+        expect(Config.FOUNDATIONFLOW_JOB_MEMORY_MIB).toBe(16384);
+        const construct = jest
+            .requireActual("fs")
+            .readFileSync(
+                `${__dirname}/../../lib/nestedStacks/pipelines/genAi/nvidia/foundationflow/constructs/foundationFlow-construct.ts`,
+                "utf-8"
+            ) as string;
+        expect(construct).toContain("vcpus: Config.FOUNDATIONFLOW_JOB_VCPUS");
+        expect(construct).toContain("memory: Config.FOUNDATIONFLOW_JOB_MEMORY_MIB");
+        expect(construct).toContain("String(Config.FOUNDATIONFLOW_JOB_GPUS)");
+    });
+
+    it.each([
+        ["config.json", "aws"],
+        ["config.template.commercial.json", "aws"],
+        ["config.template.govcloud.json", "aws-us-gov"],
+        ["config.template.eusovereign.json", "aws-eusc"],
+    ])("passes the shipped instance types of %s", (file, partition) => {
+        const shipped = JSON.parse(
+            jest.requireActual("fs").readFileSync(`${__dirname}/../../config/${file}`, "utf-8")
+        );
+        const block = {
+            ...shipped.app.pipelines.useNvidiaFoundationFlow,
+            enabled: true,
+            acceptNvidiaNonCommercialLicense: true,
+        };
+        expect(block.instanceTypes.length).toBeGreaterThan(0);
+        expect(() => Config.validateFoundationFlowConfig(block, partition)).not.toThrow();
+        expect(warnings().some((w) => /whose GPU count/.test(w))).toBe(false);
+    });
+
     it("warns for a type whose GPU count VAMS cannot verify", () => {
         expect(foundationFlowOn((block) => (block.instanceTypes = ["g7.2xlarge"]))).not.toThrow();
         expect(warnings().some((w) => /g7\.2xlarge, whose GPU count/.test(w))).toBe(true);
@@ -266,5 +325,55 @@ describe("NVIDIA FoundationFlow configuration", () => {
         const parsed: Record<string, string> = {};
         for (const match of block![1].matchAll(/(\w+): "([^"]+)"/g)) parsed[match[1]] = match[2];
         expect(parsed).toEqual(Config.FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES);
+    });
+
+    it("keeps ConfigBuilder's copy of the pair job's size equal to config.ts", () => {
+        const source = jest
+            .requireActual("fs")
+            .readFileSync(
+                `${__dirname}/../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts`,
+                "utf-8"
+            ) as string;
+        const value = (name: string) =>
+            Number(new RegExp(`const ${name} = (\\d+);`).exec(source)?.[1]);
+        expect(value("FOUNDATIONFLOW_JOB_GPUS")).toBe(Config.FOUNDATIONFLOW_JOB_GPUS);
+        expect(value("FOUNDATIONFLOW_JOB_VCPUS")).toBe(Config.FOUNDATIONFLOW_JOB_VCPUS);
+        expect(value("FOUNDATIONFLOW_JOB_MEMORY_MIB")).toBe(Config.FOUNDATIONFLOW_JOB_MEMORY_MIB);
+    });
+
+    describe("ConfigBuilder", () => {
+        const builderConfig = (instanceTypes: string[]) => {
+            const cfg: any = makeDefaultConfig("commercial");
+            const block = cfg.app.pipelines.useNvidiaFoundationFlow;
+            block.enabled = true;
+            block.acceptNvidiaNonCommercialLicense = true;
+            block.instanceTypes = instanceTypes;
+            return cfg;
+        };
+        const ruleIds = (instanceTypes: string[]) =>
+            evaluateRules(builderConfig(instanceTypes)).map((rule) => rule.id);
+
+        it.each(["g6.xlarge", "g5.xlarge"])("refuses %s as getConfig() does", (type) => {
+            const results = evaluateRules(builderConfig(["g6.2xlarge", type]));
+            const size = results.find((rule) => rule.id === "foundationflow-instancetypes-size");
+            expect(size?.severity).toBe("error");
+            expect(size?.message).toContain(`includes ${type}, too small`);
+        });
+
+        it("accepts g6e.xlarge and the shipped list", () => {
+            expect(ruleIds(["g6e.xlarge"])).not.toContain("foundationflow-instancetypes-size");
+            expect(ruleIds(["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"])).not.toContain(
+                "foundationflow-instancetypes-size"
+            );
+        });
+
+        it("warns for a type whose GPU count it cannot verify, as getConfig() does", () => {
+            expect(ruleIds(["g7.2xlarge"])).toContain(
+                "foundationflow-instancetypes-gpu-unverified"
+            );
+            expect(ruleIds(["g6.2xlarge"])).not.toContain(
+                "foundationflow-instancetypes-gpu-unverified"
+            );
+        });
     });
 });

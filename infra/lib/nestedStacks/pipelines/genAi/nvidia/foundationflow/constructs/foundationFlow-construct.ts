@@ -60,12 +60,6 @@ export const FOUNDATIONFLOW_PIPELINE_ID = "nvidia-foundationflow-v1";
  */
 export const FOUNDATIONFLOW_ALLOWED_INPUT_EXTENSIONS = ".zip,.png,.jpg,.jpeg,.npy,.txt,.json";
 
-// One pair job: one GPU, 4 vCPUs, 16 GiB. Fits every shipped type (g6.2xlarge and g5.2xlarge have 8
-// vCPUs and register about 31.7 GiB with Amazon ECS, g6e.xlarge 4 vCPUs and the same memory).
-const JOB_GPUS = 1;
-const JOB_VCPUS = 4;
-const JOB_MEMORY_MIB = 16384;
-
 export interface FoundationFlowConstructProps extends cdk.StackProps {
     config: Config.Config;
     storageResources: storageResources;
@@ -393,12 +387,15 @@ chown -R 10000:10000 /mnt/efs/foundationflow-models
             type: "container",
             containerProperties: {
                 image: containerImageName,
-                vcpus: JOB_VCPUS,
-                memory: JOB_MEMORY_MIB,
+                // One pair job's reservation; getConfig() refuses an instance type too small for it.
+                vcpus: Config.FOUNDATIONFLOW_JOB_VCPUS,
+                memory: Config.FOUNDATIONFLOW_JOB_MEMORY_MIB,
                 jobRoleArn: containerJobRole.roleArn,
                 executionRoleArn: containerExecutionRole.roleArn,
                 command: ["python", "__main__.py"],
-                resourceRequirements: [{ type: "GPU", value: String(JOB_GPUS) }],
+                resourceRequirements: [
+                    { type: "GPU", value: String(Config.FOUNDATIONFLOW_JOB_GPUS) },
+                ],
                 linuxParameters: { sharedMemorySize: 8192 },
                 environment: [
                     { name: "MODEL_TYPE", value: "foundationflow" },

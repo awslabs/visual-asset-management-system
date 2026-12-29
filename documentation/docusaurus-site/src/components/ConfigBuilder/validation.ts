@@ -455,6 +455,11 @@ const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
     p3dn: "NVIDIA V100 (Volta)",
 };
 const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
+// What one FoundationFlow pair job reserves, mirroring FOUNDATIONFLOW_JOB_GPUS, FOUNDATIONFLOW_JOB_VCPUS
+// and FOUNDATIONFLOW_JOB_MEMORY_MIB in infra/config/config.ts.
+const FOUNDATIONFLOW_JOB_GPUS = 1;
+const FOUNDATIONFLOW_JOB_VCPUS = 4;
+const FOUNDATIONFLOW_JOB_MEMORY_MIB = 16384;
 
 /** True when FoundationFlow is enabled (config.ts validateFoundationFlowConfig). */
 function foundationFlowEnabled(cfg: ConfigShape): boolean {
@@ -470,6 +475,24 @@ function foundationFlowUnsupportedTypes(cfg: ConfigShape): string[] {
             typeof t === "string" &&
             FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[t.split(".")[0]] !== undefined
     );
+}
+
+/**
+ * FoundationFlow's instanceTypes entries too small for the pair job (config.ts
+ * validateFoundationFlowConfig, "A FoundationFlow pair job asks for"). A type the size table does not
+ * list is not checked.
+ */
+function foundationFlowUndersizedTypes(cfg: ConfigShape): string[] {
+    const types = g(cfg, `${FOUNDATIONFLOW}.instanceTypes`);
+    if (!Array.isArray(types)) return [];
+    return types.filter((t): t is string => {
+        const spec = typeof t === "string" ? ISAAC_LAB_CAPABLE_INSTANCE_SPECS[t] : undefined;
+        return (
+            spec !== undefined &&
+            (spec.vcpus < FOUNDATIONFLOW_JOB_VCPUS ||
+                estimatedRegisteredMemoryMiB(spec.memoryMiB) < FOUNDATIONFLOW_JOB_MEMORY_MIB)
+        );
+    });
 }
 
 /** True if any Cosmos 3 model is enabled (config.ts: "Enable at least one model in useNvidiaCosmos3.modelsOmni."). */
@@ -1959,6 +1982,34 @@ const CORE_RULES: Rule[] = [
             foundationFlowEnabled(c) && foundationFlowUnsupportedTypes(c).length > 0,
         message:
             "useNvidiaFoundationFlow.instanceTypes includes a g4dn (NVIDIA T4, Turing), p3 or p3dn (NVIDIA V100, Volta) instance type, which FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 type (for example g6.2xlarge).",
+    },
+    {
+        id: "foundationflow-instancetypes-gpu-unverified",
+        severity: "warning",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            unverifiedGpuInstanceTypes(c, `${FOUNDATIONFLOW}.instanceTypes`).length > 0,
+        message:
+            `useNvidiaFoundationFlow.instanceTypes includes an instance type whose GPU count cannot be ` +
+            `verified here. Its pair job reserves ${FOUNDATIONFLOW_JOB_GPUS} GPU; confirm the type ` +
+            `carries at least that many.`,
+    },
+    {
+        id: "foundationflow-instancetypes-size",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) => foundationFlowEnabled(c) && foundationFlowUndersizedTypes(c).length > 0,
+        describe: (c) =>
+            `useNvidiaFoundationFlow.instanceTypes includes ${foundationFlowUndersizedTypes(c).join(
+                ", "
+            )}, too small for a FoundationFlow pair job (${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ` +
+            `${FOUNDATIONFLOW_JOB_MEMORY_MIB} MiB), so AWS Batch can never place it there. Use ` +
+            `g6.2xlarge, g5.2xlarge, g6e.xlarge or a larger size.`,
+        message:
+            `useNvidiaFoundationFlow.instanceTypes includes a type too small for a FoundationFlow pair ` +
+            `job (${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ${FOUNDATIONFLOW_JOB_MEMORY_MIB} MiB), so AWS ` +
+            `Batch can never place it there. Use g6.2xlarge, g5.2xlarge, g6e.xlarge or a larger size.`,
     },
     {
         id: "foundationflow-maxvcpus",

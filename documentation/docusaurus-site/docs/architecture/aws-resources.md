@@ -735,7 +735,7 @@ deleted on stack teardown.
 | `FoundationFlowModelEfs` | NVIDIA FoundationFlow checkpoint cache | `useNvidiaFoundationFlow` | DESTROY        | No          |
 | `TrainingEfs`            | Isaac Lab training checkpoints         | `useIsaacLabTraining`     | DESTROY        | No          |
 
-All three are encrypted at rest. With `app.useKmsCmkEncryption.enabled` set they use the shared
+All four are encrypted at rest. With `app.useKmsCmkEncryption.enabled` set they use the shared
 customer-managed key; otherwise they use the AWS-managed EFS key.
 
 :::warning Changing a file system's KMS key replaces it

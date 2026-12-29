@@ -877,10 +877,6 @@ In AWS GovCloud (US), the policy accepts six ciphers: `TLS_AES_128_GCM_SHA256` a
 
 The Isaac Lab training, NVIDIA Cosmos (Cosmos 3, Predict 2.5, Reason and Transfer), NVIDIA FoundationFlow and GR00T container builds install their pinned security updates (glibc in all of them, shadow in Isaac Lab, Cosmos and FoundationFlow) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for these images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys any of these pipelines, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
 
-### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
-
-The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaFoundationFlow`, in its own nested stack) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).
-
 ### v2.7.0 and later: compliance roles built from pre-release templates
 
 This applies only to a deployment that ran the compliance feature before v2.7.0 and built compliance roles from an earlier copy of the templates. Such a role may lack the pipeline-rule run rights and keeps a wider web-route grant; the steps below add the first and narrow the second. A role built from Compliance Admin 2.0 or Compliance Global Admin 1.0 cannot save pipeline rules until it holds the constraints that 2.1 and 1.1 add (the execute route and `GET` on the scope's workflows and pipelines; no workflow or pipeline write). A compliance role imported before schemas and cascades carried a database (`databaseId`) keeps its earlier reach (every schema and cascade) until it is re-imported from the current template.
@@ -1050,6 +1046,10 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 -   **New grants.** The workflow service role gains `states:TagResource` on `arn:<partition>:states:<region>:<account>:stateMachine:vams-*` and `arn:<partition>:states:<region>:<account>:stateMachine:*<name>*` (the configuration's top-level `name`, `vams` in the templates), the resources of its `states:CreateStateMachine` grant, and the subscription service role gains `sns:TagResource` on `arn:<partition>:sns:<region>:<account>:AssetTopic*`, the resource of its `sns:CreateTopic` grant. A deployment with pre-created roles (`app.iamRoleConfig.useCustomVamsStackRoles`) adds both statements to those two roles before it deploys, as [Updating with pre-created roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes; the mapped synthesis report and the role tool's `diff` list them.
 -   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
 -   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
+
+### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
+
+The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaFoundationFlow`, in its own nested stack) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).
 
 ### v2.6 to v2.7
 
