@@ -15,6 +15,9 @@ export interface DataCatalogApiFailure {
     requestId?: string;
     /** Set only when no response came back (isNetworkFailure). */
     unanswered?: true;
+    /** A summary across assets above one statement: the limit and the readable holders in range. */
+    maxAssetsPerSummary?: number;
+    assetsInScope?: number;
 }
 export type DataCatalogResult<T> = [true, T] | [false, DataCatalogApiFailure];
 export type DataCatalogQueryBody = Record<string, unknown>;
@@ -45,6 +48,13 @@ export interface DataCatalogColumn {
 export interface DataCatalogSchemaTable {
     table: string;
     source?: string;
+    /**
+     * Database schema route only: how many assets the caller may read hold this logical table.
+     * Unset for `file_index` and on the asset schema route.
+     */
+    assetCount?: number;
+    /** With `assetCount`: the count is a lower bound (the API's time budget stopped the read). */
+    assetCountTruncated?: boolean;
     columns: DataCatalogColumn[];
 }
 export interface DataCatalogQueryStatus {
@@ -92,6 +102,10 @@ export function toDataCatalogFailure(error: unknown): DataCatalogApiFailure {
         if (typeof body?.retryAfterSeconds === "number") {
             failure.retryAfterSeconds = body.retryAfterSeconds;
         }
+        if (typeof body?.maxAssetsPerSummary === "number") {
+            failure.maxAssetsPerSummary = body.maxAssetsPerSummary;
+        }
+        if (typeof body?.assetsInScope === "number") failure.assetsInScope = body.assetsInScope;
         if (failure.blocked && typeof body?.requestId === "string") {
             failure.requestId = body.requestId;
         }
@@ -191,6 +205,8 @@ export const getDatabaseDataCatalogSchema = (
         catalogedAssetCount: number;
         /** True only when the per-query asset cap or the time budget stopped the count (a lower bound). */
         catalogedAssetCountTruncated?: boolean;
+        /** True when the time budget stopped table discovery: the logical table list may be missing some. */
+        logicalTablesTruncated?: boolean;
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
@@ -198,7 +214,21 @@ export const getDatabaseDataCatalogSchema = (
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
-): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+): Promise<
+    DataCatalogResult<{
+        queryId: string;
+        status: string;
+        warnings: string[];
+        /**
+         * A logical-table query only: the assets the statement reads and the assets it leaves out by
+         * reason (counts, never ids). `assetsReadable` is the optional total of assets the caller may
+         * read that hold the table.
+         */
+        assetsIncluded?: number | null;
+        assetsExcluded?: Record<string, number> | null;
+        assetsReadable?: number | null;
+    }>
+> =>
     call(() =>
         apiClient.post(databasePath(databaseId, "queries"), { body, retryOnThrottle: false })
     );
