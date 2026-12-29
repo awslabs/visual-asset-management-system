@@ -91,6 +91,7 @@ from .dataCatalogState import (
     catalog_state_key,
     catalog_state_table_name,
     current_catalog_instance_id,
+    catalog_failure_detail,
     derive_catalog_status,
     tables_are_registered,
     iso_at,
@@ -347,6 +348,7 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
         lastCatalogExecutionId=(record or {}).get("lastCatalogExecutionId"),
         lastCatalogCompletedAt=(record or {}).get("lastCatalogCompletedAt"),
         tables=tables, failureReason=failure_reason,
+        failureDetail=catalog_failure_detail(record, failure_reason),
         noTableReason=no_table_reason,
         rootDataFileCount=root_files if root_files else None,
         folderDataFileCount=folder_files if folder_files else None)
