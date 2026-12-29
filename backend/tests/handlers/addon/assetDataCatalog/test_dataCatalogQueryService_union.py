@@ -261,3 +261,20 @@ def test_a_summary_above_one_statement_names_the_limit_and_how_to_narrow(world, 
     assert answer["maxAssetsPerSummary"] == 2 and answer["assetsInScope"] == 3
     assert "shorter time range" in answer["message"] and "asset_id" in answer["message"]
     assert world.athena.started == [] and world.rows("SLOT#") == []
+
+
+def test_a_union_start_of_a_user_at_the_cap_is_refused_before_the_union_is_planned(world, monkeypatch):
+    from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryService as svc
+
+    three(world)
+    world.asset()
+    for _ in range(svc.MAX_CONCURRENT_QUERIES_PER_USER):
+        assert world.start()[0]["statusCode"] == 200
+
+    def not_planned(*args, **kwargs):
+        raise AssertionError("a refused start must not plan the union of the database's assets")
+
+    monkeypatch.setattr(svc, "_start_union_query", not_planned)
+    response = world.run(a6(ROWS))
+    assert response["statusCode"] == 429 and response["headers"]["Retry-After"] == "5"
+    assert body_of(response)["code"] == "DATA_CATALOG_CONCURRENCY_LIMIT"
