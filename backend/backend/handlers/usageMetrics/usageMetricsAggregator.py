@@ -40,6 +40,12 @@ a new metric are dropped without a trace in the dead-letter queue). An event tim
 `MAX_FUTURE_SKEW_SECONDS` ahead of the aggregator's clock is replaced by the clock's time, so a wrong
 clock cannot pin the last actor.
 
+A file row that is a redirect marker (`movedTo`: the file was moved and its row re-keyed, see
+`common/usageMetricsLifecycle.py`) is never written. The conditional write fails and returns the old
+item, the same increment is applied to the row named by `movedTo` (a chain of moves is followed for at
+most `MAX_REDIRECT_HOPS`), so a download counted before a move is applied to the file's new path even
+when its event reaches the aggregator after the move. Only the failed condition costs a second write.
+
 A record whose body carries `fileOp` is not an event batch: it is the rest of a folder-wide archive,
 unarchive or permanent delete of file rows (`common/usageMetricsLifecycle.py`). After the events of the
 batch are written, each such record is applied page by page under the same time bound; when time is up
@@ -62,7 +68,14 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
-from common.usageMetrics import asset_key, database_key, file_key
+from common.usageMetrics import (
+    MAX_REDIRECT_HOPS,
+    MOVED_TO_ATTRIBUTE,
+    asset_key,
+    database_key,
+    file_key,
+    is_file_row_key,
+)
 from common.usageMetricsLifecycle import apply_prefix_page, apply_revive, send_file_op
 from common.usageMetricsRegistry import (
     ENTITY_ASSET,
@@ -275,6 +288,28 @@ class _OutOfTime(Exception):
     pass
 
 
+class _Moved(Exception):
+    """The file row of a key is a redirect marker: the file moved to `target_sk` (same partition)."""
+
+    def __init__(self, target_sk: str):
+        super().__init__("moved")
+        self.target_sk = target_sk
+
+
+# A file row is written only while it is not a redirect marker (a moved file's old path).
+NOT_MOVED = f"attribute_not_exists({MOVED_TO_ATTRIBUTE})"
+
+
+def _moved_target(error: Exception) -> Optional[str]:
+    """The `movedTo` of the row a failed conditional write found (the write asked for the old item back),
+    or None when the row is not a marker."""
+    if not isinstance(error, ClientError):
+        return None
+    attribute = (error.response.get("Item") or {}).get(MOVED_TO_ATTRIBUTE)
+    value = attribute.get("S") if isinstance(attribute, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 def _is_condition_failure(error: Exception) -> bool:
     return isinstance(error, ClientError) and \
         error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
@@ -282,11 +317,12 @@ def _is_condition_failure(error: Exception) -> bool:
 
 def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts: int,
                      last: Optional[Dict[str, Tuple[str, str, str, Optional[str]]]] = None,
-                     first: Optional[Dict[str, str]] = None):
+                     first: Optional[Dict[str, str]] = None, guard_moved: bool = False):
     """One `UpdateItem` with the counters' ADD. With `last` it also carries the SET of each metric's
     last-time and last-actor attributes, guarded by a condition that every one of them is absent or
     older than the batch's newest event. A failed condition writes nothing (not even the ADD) and
-    raises `ConditionalCheckFailedException` to the caller; it is never retried here."""
+    raises `ConditionalCheckFailedException` to the caller; it is never retried here. With `guard_moved` (a
+    file row) the write also requires the row not to be a redirect marker; a marker raises `_Moved`."""
     names = {}
     values = {}
     parts = []
@@ -315,6 +351,9 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
         kwargs["ConditionExpression"] = " AND ".join(conditions)
     if sets:
         expression = "SET " + ", ".join(sets) + " " + expression
+    if guard_moved:
+        kwargs["ConditionExpression"] = " AND ".join([NOT_MOVED] + (conditions if last else []))
+        kwargs["ReturnValuesOnConditionCheckFailure"] = "ALL_OLD"
     attempt = 0
     while True:
         try:
@@ -328,6 +367,8 @@ def _update_counters(pk: str, sk: str, counters: Dict[str, int], extra_attempts:
             )
             return
         except Exception as error:
+            if guard_moved and _is_condition_failure(error) and _moved_target(error):
+                raise _Moved(_moved_target(error)) from error
             if _is_condition_failure(error) or attempt >= extra_attempts:
                 raise
             time.sleep(DATABASE_RETRY_SLEEP_SECONDS * (2 ** attempt))
@@ -359,7 +400,28 @@ def _floor_at_zero(pk: str, sk: str, counters: Dict[str, int]) -> None:
 
 
 def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int = 0) -> Dict[str, int]:
-    """Write one key. The usual case is ONE `UpdateItem`: the counters' ADD and the last-actor SET
+    """Write one key; a file row that is a redirect marker (the file moved) sends the same update to the
+    row it names, following a chain of moves up to `MAX_REDIRECT_HOPS` (more are logged and dropped, the
+    reconcile tool repairs). A marker is found by the failed write itself, so a normal key costs no
+    extra call; the redirected write is the only extra call. See `_write_key_once`."""
+    pk, sk = key
+    hops = 0
+    while True:
+        try:
+            result = _write_key_once((pk, sk), entry, deadline, extra_attempts)
+            result["redirects"] = hops
+            return result
+        except _Moved as moved:
+            hops += 1
+            if hops > MAX_REDIRECT_HOPS:
+                logger.warning("Usage metrics file row redirect chain too long; the count is dropped")
+                return {"writes": 0, "lastSkipped": 0, "redirects": hops}
+            sk = moved.target_sk
+
+
+def _write_key_once(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int = 0) -> Dict[str, int]:
+    """Write one key. Raises `_Moved` when the key is a file row that is a redirect marker and nothing was
+    written. The usual case is ONE `UpdateItem`: the counters' ADD and the last-actor SET
     together, guarded by "every last-time is absent or older". When that condition fails (a late
     batch) nothing was written, so the counters are applied alone with a plain ADD and each metric's
     last-actor attributes are then tried on their own, conditionally, so one metric whose stored time
@@ -369,6 +431,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
     if time.monotonic() > deadline:
         raise _OutOfTime()
     pk, sk = key
+    guard = is_file_row_key(pk, sk)
     writes = 0
     skipped_last = 0
     remaining_last = dict(entry.last)
@@ -376,7 +439,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         applied_with_last = False
         if remaining_last:
             try:
-                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last, entry.first)
+                _update_counters(pk, sk, entry.counters, extra_attempts, remaining_last, entry.first, guard)
                 applied_with_last = True
             except Exception as error:
                 if not _is_condition_failure(error):
@@ -384,7 +447,7 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
         if applied_with_last:
             remaining_last = {}
         else:
-            _update_counters(pk, sk, entry.counters, extra_attempts, None, entry.first)
+            _update_counters(pk, sk, entry.counters, extra_attempts, None, entry.first, guard)
         writes += 1
         _floor_at_zero(pk, sk, entry.counters)
     for _metric_id, (when, user_id, at_attr, by_attr) in remaining_last.items():
@@ -400,7 +463,8 @@ def write_key(key: Key, entry: KeyUpdate, deadline: float, extra_attempts: int =
                 TableName=usage_metrics_table_name,
                 Key={"pk": {"S": pk}, "sk": {"S": sk}},
                 UpdateExpression=assignment,
-                ConditionExpression="attribute_not_exists(#at) OR #at < :t",
+                ConditionExpression=("attribute_not_exists(#at) OR #at < :t" if not guard else
+                                     f"{NOT_MOVED} AND (attribute_not_exists(#at) OR #at < :t)"),
                 ExpressionAttributeNames=names,
                 ExpressionAttributeValues=values,
             )
@@ -419,7 +483,7 @@ def apply_plan(plan: Dict[Key, KeyUpdate], deadline: float,
                extra_attempts: int = 0) -> Tuple[Set[str], Dict[str, int]]:
     """Write every key of a plan. Returns the record ids that touched a failed key, and totals."""
     failed_records: Set[str] = set()
-    totals = {"keys": len(plan), "writes": 0, "lastSkipped": 0, "failedKeys": 0}
+    totals = {"keys": len(plan), "writes": 0, "lastSkipped": 0, "failedKeys": 0, "redirects": 0}
     if not plan:
         return failed_records, totals
 
@@ -435,6 +499,7 @@ def apply_plan(plan: Dict[Key, KeyUpdate], deadline: float,
             if error is None:
                 totals["writes"] += result["writes"]
                 totals["lastSkipped"] += result["lastSkipped"]
+                totals["redirects"] += result.get("redirects", 0)
             else:
                 totals["failedKeys"] += 1
                 failed_records |= entry.records
@@ -478,6 +543,6 @@ def lambda_handler(event, context):
         f"writes={asset_totals['writes'] + database_totals['writes'] + file_totals['writes']} "
         f"lastSkipped={asset_totals['lastSkipped'] + database_totals['lastSkipped'] + file_totals['lastSkipped']} "
         f"failedKeys={asset_totals['failedKeys'] + database_totals['failedKeys']} "
-        f"lostFileKeys={file_totals['failedKeys']} failedRecords={len(failed)}"
+        f"lostFileKeys={file_totals['failedKeys']} fileRedirects={file_totals['redirects']} failedRecords={len(failed)}"
     )
     return {"batchItemFailures": [{"itemIdentifier": record_id} for record_id in sorted(failed) if record_id]}

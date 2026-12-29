@@ -27,7 +27,7 @@ from common.validators import (
 )
 from common.eventLogSummary import event_log_summary
 from common.usageMetrics import EXTERNAL_WRITE_ACTOR, record_upload
-from common.usageMetricsLifecycle import revive_file_row
+from common.usageMetricsLifecycle import buffer_revive, flush_revives
 from models.usageMetrics import parse_event_time
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
@@ -3300,13 +3300,13 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
 
         # Usage metrics: a file written at a path whose usage row was flagged archived (the file was
         # archived and written again) shows again. Every write path ends in this event, so the clear is
-        # queued here for each created object (best effort, never raises, a no-op with the switch off).
+        # collected here for each created object and sent in batches at the end of the invocation (best effort, never raises, a no-op with the switch off).
         if isinstance(database_id_to_use, str) and not database_id_to_use.endswith("#deleted"):
             try:
                 written_at = parse_event_time(record.get("eventTime")) if record.get("eventTime") else None
             except Exception:
                 written_at = None
-            revive_file_row(database_id_to_use, owner_asset_id, relative_path, written_at)
+            buffer_revive(database_id_to_use, owner_asset_id, relative_path, written_at)
 
         if not _written_by_vams(object_metadata):
             _log_sync("fileSync", "created", database_id=database_id_to_use, asset_id=owner_asset_id,
@@ -3741,6 +3741,9 @@ def lambda_handler_created(event, context):
         # Which records reached the indexers is unknown, so every message is redriven.
         failures = failures + all_batch_item_failures(event)
 
+    # Usage metrics: send the revives collected for the created files, 10 per SendMessageBatch call (best
+    # effort, never raises, and nothing was collected with the switch off).
+    flush_revives()
     return with_batch_item_failures({}, event, merge_failures(failures, redrive_failures(event, redrives)))
 
 

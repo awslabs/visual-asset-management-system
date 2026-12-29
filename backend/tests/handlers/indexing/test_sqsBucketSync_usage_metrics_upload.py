@@ -79,11 +79,11 @@ class TestBucketSyncUploadCount:
 
 @pytest.mark.unit
 class TestBucketSyncRevivesArchivedRows:
-    """Every created object (any write path) queues the clearing of an archive flag on its usage row."""
+    """Every created object (any write path) collects the clearing of an archive flag on its usage row."""
 
     def _revive(self, monkeypatch, m):
         revive = MagicMock(return_value=True)
-        monkeypatch.setattr(m, "revive_file_row", revive)
+        monkeypatch.setattr(m, "buffer_revive", revive)
         return revive
 
     @pytest.mark.parametrize("metadata", [{}, {"vams-changesource": "upload"}, {"vams-changesource": "copy"}])
@@ -110,3 +110,16 @@ class TestBucketSyncRevivesArchivedRows:
         self._revive(monkeypatch, m).side_effect = RuntimeError("queue down")
         _handle(m, "a1/model.glb")
         assert m.sns_client.publish.called
+
+
+@pytest.mark.unit
+class TestBucketSyncFlushesRevives:
+    def test_the_created_handler_flushes_once_after_the_batch(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        from tests.handlers.indexing.test_indexer_event_logging import _load_bucket_sync, _sqs_s3_event
+        from unittest.mock import patch
+        sbs = _load_bucket_sync()
+        flush = MagicMock(return_value=0)
+        monkeypatch.setattr(sbs, "flush_revives", flush)
+        with patch.object(sbs, "process_s3_record", return_value=(True, False, "skipped for test")):
+            sbs.lambda_handler_created(_sqs_s3_event("x-asset1/part.glb"), MagicMock())
+        flush.assert_called_once_with()

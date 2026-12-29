@@ -94,6 +94,30 @@ def file_key(database_id: str, asset_id: str, file_path: str) -> Tuple[str, str]
     return f"A#{database_id}#{asset_id}", sort_key
 
 
+# A moved file leaves a redirect marker at its old path (see common/usageMetricsLifecycle.py): a row with
+# no counters that names the new sort key (same partition) and expires. The aggregator follows it so a
+# count still queued for the old path lands on the file's new path.
+MOVED_TO_ATTRIBUTE = "movedTo"
+MOVED_AT_ATTRIBUTE = "movedAt"
+# DynamoDB TTL attribute of the table (epoch seconds). Only redirect markers carry it.
+EXPIRES_AT_ATTRIBUTE = "expiresAt"
+# How long a marker lives. The queue alarm fires at 15 minutes of message age and a message is retried
+# for at most a few visibility timeouts, so a count older than a day is an incident, not a redirect case.
+REDIRECT_TTL_SECONDS = 24 * 3600
+# Most markers one count follows before it is dropped (logged, the reconcile tool repairs).
+MAX_REDIRECT_HOPS = 5
+
+
+def is_file_row_key(pk: str, sk: str) -> bool:
+    """True for the key of a per-file row (`A#...` partition, `F#...` sort key)."""
+    return isinstance(pk, str) and isinstance(sk, str) and pk.startswith("A#") and sk.startswith("F#")
+
+
+def is_redirect_row(row) -> bool:
+    """True for a redirect marker row (it carries no counters and is never a file's metrics)."""
+    return isinstance(row, dict) and bool(row.get(MOVED_TO_ATTRIBUTE))
+
+
 # ---------------------------------------------------------------------------
 # Producer
 # ---------------------------------------------------------------------------
