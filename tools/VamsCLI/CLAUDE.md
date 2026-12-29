@@ -680,6 +680,7 @@ Treat a command whose output includes another command's output as this bug until
 | `isolate_logging_globals`  | autouse  | Restores `_verbose_mode` / `_logger` per test  |
 | `isolate_aws_credentials`  | autouse  | Dummy AWS credentials; clears `AWS_PROFILE`    |
 | `redirect_log_dir`         | autouse  | Points `get_log_dir` at a temp directory       |
+| `redirect_profile_dir`     | autouse  | Points `get_config_dir` at a temp directory    |
 | `CoroutineClosingMock`     | class    | `asyncio.run` mock that closes the coroutine   |
 | `mock_logging`             | autouse  | Prevents file system operations during tests   |
 | `cli_runner`               | function | Pre-configured `CliRunner` instance            |
