@@ -55,4 +55,5 @@ class TestSecureConfigCapabilities:
     def test_the_shipped_registry_lists_nothing_and_the_other_fields_are_unchanged(self, config_event):
         body = json.loads(_get(config_event)["body"])
         assert body["assetCapabilities"] == []
-        assert set(body) == {"featuresEnabled", "locationServiceApiUrl", "webDeployedUrl", "assetCapabilities"}
+        assert set(body) == {"featuresEnabled", "locationServiceApiUrl", "webDeployedUrl", "runtimeBucketRegions",
+                             "assetCapabilities"}

@@ -135,6 +135,9 @@ DELIBERATE_DEPARTURES = {
     # One apiKeyService Invoke per EDH session key: a retried create would mint a second key that no
     # session row names, so the single attempt is bounded by its own timeouts instead.
     ("handlers/addon/edh/common/edhSessionBootstrap.py", "cross_call_config"),
+    # The asset buckets table populator's stack status read decides whether a deploy is a rollback; a
+    # throttled DescribeStacks would run the forward overlap check on a rollback, so it gets ten attempts.
+    ("handlers/buckets/crPopulateS3AssetBucketsTable.py", "CLOUDFORMATION_CLIENT_CONFIG"),
     # The EDH client's fire-and-forget Invoke of the root key sync runs inside the caller's EDH budget;
     # one short attempt, since a lost request is made again on the next rejected credential.
     ("handlers/addon/edh/common/edhRootKeySyncTrigger.py", "_LAMBDA_CLIENT_CONFIG"),

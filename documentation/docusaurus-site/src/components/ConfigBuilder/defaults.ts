@@ -214,6 +214,11 @@ const COMMERCIAL: ConfigShape = {
             tagSyncedObjects: true,
             autoCreateAssets: true,
             autoCreateDatabases: false,
+            runtimeRegistration: {
+                enabled: false,
+                regions: [],
+                maxBuckets: 25,
+            },
             externalAssetBuckets: null,
         },
         adminUserId: "administrator",
