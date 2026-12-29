@@ -19,12 +19,20 @@ jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => 
     useAllowedRoutes: jest.fn(),
 }));
 
+jest.mock("../../../services/APIService", () => ({
+    ...jest.requireActual("../../../services/APIService"),
+    fetchDatabase: jest.fn(() =>
+        Promise.resolve({ databaseId: "db1", allowedAssetCapabilities: ["dataCatalogued"] })
+    ),
+}));
 jest.mock("../useIncludedAssets", () => ({ useIncludedAssets: jest.fn() }));
 jest.mock("../useAssetNames", () => ({ useAssetNames: jest.fn() }));
 const mockIncluded = useIncludedAssets as jest.Mock;
 const mockNames = useAssetNames as jest.Mock;
 const mockSchema = getDatabaseDataCatalogSchema as jest.Mock;
 const mockRoutes = useAllowedRoutes as jest.Mock;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const mockFetchDatabase = require("../../../services/APIService").fetchDatabase as jest.Mock;
 
 const renderPage = () =>
     render(
@@ -231,6 +239,8 @@ test("opens on Query when assets are cataloged, and on Overview when none are", 
     await settle();
     expect(screen.getByRole("button", { name: "Query" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Run" })).toBeTruthy();
+    // The Query view says in one line what a query here searches.
+    expect(screen.getByTestId("data-catalog-query-scope").textContent).toMatch(/file index/);
 });
 
 test("opens on Overview for a database with no cataloged assets", async () => {
@@ -385,4 +395,23 @@ test("restoring a recent query that held the Assets filter restores the filter",
         "Searching all assets."
     );
     window.sessionStorage.clear();
+});
+
+describe("a database that does not allow Data Catalog", () => {
+    test("says so, from the database record the API returned", async () => {
+        mockFetchDatabase.mockResolvedValueOnce({
+            databaseId: "db1",
+            allowedAssetCapabilities: [],
+        });
+        renderPage();
+        expect(await screen.findByTestId("data-catalog-database-not-allowed")).toBeTruthy();
+        expect(screen.getByText(/does not allow Data Catalog/)).toBeTruthy();
+    });
+
+    test("shows nothing extra when the database allows it or its record cannot be read", async () => {
+        mockFetchDatabase.mockResolvedValueOnce(false);
+        renderPage();
+        await act(async () => {});
+        expect(screen.queryByTestId("data-catalog-database-not-allowed")).toBeNull();
+    });
 });

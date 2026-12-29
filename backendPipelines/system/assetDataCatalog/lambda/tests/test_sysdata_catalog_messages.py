@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Decode bounds of catalogMessages and the extractor's guard ."""
+"""Decode bounds of catalogMessages and the extractor's deadline and memory guard (``_Deadline``)."""
 
 import random
 import string
