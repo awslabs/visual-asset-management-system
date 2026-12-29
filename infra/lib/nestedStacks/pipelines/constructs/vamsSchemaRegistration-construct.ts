@@ -55,6 +55,17 @@ export interface VamsSchemaRegistrationProps {
      */
     idOverrides?: { [key: string]: string };
     /**
+     * File names under `templates/` (for example `convert-native-cad-to-usd.json`) that this deployment does
+     * not register: they are not uploaded, not named in the import request and not part of the schema hash.
+     * Use it for a template that needs a deployment switch, so a deployment without the switch never holds it.
+     *
+     * The importer only creates and updates templates; it never deletes one. A template registered by an
+     * earlier deploy therefore stays in the template table when it is added to this list later (a switch
+     * turned off), as an unreferenced row an administrator can delete. Absent or empty registers every
+     * template of the bundle, exactly as before.
+     */
+    excludeTemplateFiles?: string[];
+    /**
      * Deploy-time enable for the bundle's fileUpload trigger (the pipeline's
      * `autoRegisterAutoTriggerOnFileUpload` config). When set, it overrides the trigger's `enabled`
      * flag in the schema so a built-in ships its trigger definition but only auto-fires when the
@@ -105,8 +116,23 @@ export class VamsSchemaRegistration extends Construct {
         const prefix = `vamsSchema/${registrationHash}`;
 
         // Upload the whole vamsSchema dir; the import lambda reads only the keys we compute below.
+        const excludedTemplates = new Set(props.excludeTemplateFiles ?? []);
+        for (const name of excludedTemplates) {
+            if (name !== path.basename(name) || !name.endsWith(".json")) {
+                throw new Error(
+                    `VamsSchemaRegistration: excludeTemplateFiles entry '${name}' must be a file name under templates/`
+                );
+            }
+        }
         const deployment = new s3deployment.BucketDeployment(this, "SchemaDeploy", {
-            sources: [s3deployment.Source.asset(dir)],
+            sources: [
+                s3deployment.Source.asset(
+                    dir,
+                    excludedTemplates.size > 0
+                        ? { exclude: [...excludedTemplates].map((name) => `templates/${name}`) }
+                        : undefined
+                ),
+            ],
             destinationBucket: props.artefactsBucket,
             destinationKeyPrefix: prefix,
             prune: false,
@@ -135,7 +161,12 @@ export class VamsSchemaRegistration extends Construct {
         if (fs.existsSync(templatesDir) && fs.statSync(templatesDir).isDirectory()) {
             const templateFiles = fs
                 .readdirSync(templatesDir)
-                .filter((f) => f.endsWith(".json") && !f.endsWith(".webform.json"))
+                .filter(
+                    (f) =>
+                        f.endsWith(".json") &&
+                        !f.endsWith(".webform.json") &&
+                        !excludedTemplates.has(f)
+                )
                 .sort();
             if (templateFiles.length > 0) {
                 bundleS3Keys.templates = templateFiles.map((f) => `${prefix}/templates/${f}`);
@@ -161,7 +192,8 @@ export class VamsSchemaRegistration extends Construct {
             props.resourceOverrides,
             props.idOverrides,
             props.triggerEnabled,
-            props.executionConfigOverrides
+            props.executionConfigOverrides,
+            excludedTemplates
         );
         const executionConfigOverrides = this.definedOverrides(props.executionConfigOverrides);
 
@@ -213,7 +245,8 @@ export class VamsSchemaRegistration extends Construct {
         resourceOverrides?: { [key: string]: string },
         idOverrides?: { [key: string]: string },
         triggerEnabled?: boolean,
-        executionConfigOverrides?: ExecutionConfigOverrides
+        executionConfigOverrides?: ExecutionConfigOverrides,
+        excludedTemplates: ReadonlySet<string> = new Set()
     ): string {
         const hash = crypto.createHash("sha256");
         // The file's path relative to the bundle dir, so an identical bundle hashes the same from any
@@ -241,7 +274,12 @@ export class VamsSchemaRegistration extends Construct {
             // *.webform.json UI companions. A nested directory is skipped rather than read as a file.
             for (const f of fs
                 .readdirSync(templatesDir)
-                .filter((f) => f.endsWith(".json") && !f.endsWith(".webform.json"))
+                .filter(
+                    (f) =>
+                        f.endsWith(".json") &&
+                        !f.endsWith(".webform.json") &&
+                        !excludedTemplates.has(f)
+                )
                 .sort()) {
                 // Synth-time read of the pipeline's own vamsSchema directory (a __dirname-relative
                 // constant from the calling construct) and its fixed file names; nothing here comes
