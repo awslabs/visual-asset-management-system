@@ -8636,7 +8636,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /uploads/sessions/{uploadId}/files:
         post:
             summary: "Register files in a session."
-            description: "Registers up to 100 files per call (hard cap 200). Each file is checked (blocked type, the database's extension rule, reserved path segments, asset path and key length) and written with one conditional put, so a retried batch is a no-op and never regresses a file; a same-key file with a different size is a per-file conflict. No S3 call is made: the multipart upload is created at the first part-URL request. The call stops starting work at about 20 seconds and lists the files it did not attempt as notAttempted. The file and declared-byte caps are reserved with a conditional update; a file over a cap answers status limit. Requires POST on the asset."
+            description: "Registers up to 100 files per call (hard cap 200). Each file is checked (blocked type, the database's extension rule, a key that starts in a VAMS system folder, asset path and key length) and written with one conditional put, so a retried batch is a no-op and never regresses a file; a same-key file with a different size is a per-file conflict. No S3 call is made: the multipart upload is created at the first part-URL request. The call stops starting work at about 20 seconds and lists the files it did not attempt as notAttempted. The file and declared-byte caps are reserved with a conditional update; a file over a cap answers status limit. Requires POST on the asset."
             parameters:
                 - name: "uploadId"
                   in: path
@@ -20406,17 +20406,10 @@ components:
                             fileId: {type: string}
                             status: {type: string, enum: [registered, exists, conflict, rejected, limit, notAttempted, error]}
                             reason: {type: string}
+                            segment: {type: string, description: "With reason reservedPath: the VAMS system folder (pipeline, preview, temp-uploads ...) the key starts in. Never the key or the file name."}
                             partCount: {type: integer}
                             partSizeBytes: {type: integer}
                             state: {type: string}
-                            notices:
-                                type: array
-                                description: "Present when the path holds a folder named like VAMS system data (pipeline(s), preview(s), temp-upload(s), workspace(s)). The file is stored; such files are not indexed, searchable or started by workflow triggers."
-                                items:
-                                    type: object
-                                    properties:
-                                        code: {type: string, enum: [reservedFolderNotIndexed]}
-                                        segment: {type: string, description: "The folder name. Never the key or the file name."}
         uploadSessionFilesResponse:
             type: object
             properties:
@@ -20434,14 +20427,6 @@ components:
                             state: {type: string}
                             updatedAt: {type: string}
                             clientFileId: {type: string}
-                            notices:
-                                type: array
-                                description: "Present when the path holds a folder named like VAMS system data (pipeline(s), preview(s), temp-upload(s), workspace(s)). The file is stored; such files are not indexed, searchable or started by workflow triggers."
-                                items:
-                                    type: object
-                                    properties:
-                                        code: {type: string, enum: [reservedFolderNotIndexed]}
-                                        segment: {type: string, description: "The folder name. Never the key or the file name."}
                             error:
                                 type: object
                                 properties:
