@@ -42,6 +42,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+import catalogTransforms
 from catalogSchema import EXTRACTOR_COLUMNS, CatalogSchemaInvalid, parse_catalog_schema
 from dataCatalogGlueTypes import MAX_NESTING_DEPTH, MAX_STRUCT_FIELDS, HiveTypeError, parse_hive_type
 from dataCatalogKeys import EMPTY_SEGMENT_REASON, has_empty_segment
@@ -1629,9 +1630,11 @@ def _sidecar_for(folder: str, sidecars: Dict[str, ListedFile], readers: _Readers
 def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], readers: _Readers,
                       deadline: Callable[[], None], skipped: _SkipLog, limit: int,
                       sidecars: Optional[Dict[str, ListedFile]] = None
-                      ) -> Tuple[List[Tuple[str, _Candidate]], bool]:
+                      ) -> Tuple[List[Tuple[str, _Candidate]], bool, List[str]]:
     """One candidate per topic, in order of first appearance across the folder's (sampled) files, at most
-    ``limit`` of them. The second value is True when a topic beyond the limit was seen (it is only counted)."""
+    ``limit`` of them. The second value is True when a topic beyond the limit was seen (it is only counted). The
+    third lists the topics whose ``transforms`` column is a list of transforms (``catalogTransforms``): the
+    caller adds their derived tables after every other table, so adding them never renames a table."""
     sample = sorted(kind_files, key=lambda item: item.relative_key)[:MCAP_FILE_LIMIT]
     order: List[str] = []
     merged: Dict[str, Dict[str, Any]] = {}
@@ -1677,7 +1680,9 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
             # The extractor reads the sidecar only when it is the file inference saw (it compares this digest).
             table["definitionsSha256"] = sidecar.digest
         result.append((topic, _Candidate(table, False)))
-    return result, beyond
+    transform_topics = [topic for topic in order
+                        if catalogTransforms.is_transform_list(merged[topic].get(catalogTransforms.TRANSFORMS_COLUMN))]
+    return result, beyond, transform_topics
 
 
 def _overlaps(first: Dict[str, Any], second: Dict[str, Any]) -> bool:
@@ -1787,6 +1792,8 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
 
     ordered = sorted(groups, key=lambda key: (-key[0].count("/"), key[0], key[1]))
     document_full = False
+    transform_tables: List[Dict[str, Any]] = []
+    derived_pending: List[Tuple[Dict[str, Any], List[ListedFile]]] = []
     for folder, kind in ordered:
         group = groups[(folder, kind)]
         total_deadline()
@@ -1799,9 +1806,12 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
         beyond = False
         try:
             if kind in ("mcap", "bag", "db3"):
-                candidates, beyond = _container_tables(kind, folder, group, readers, total_deadline, skipped,
-                                                       MAX_TABLES - len(tables), sidecars)
+                candidates, beyond, transform_topics = _container_tables(
+                    kind, folder, group, readers, total_deadline, skipped, MAX_TABLES - len(tables), sidecars)
                 named = [(name_for(topic), candidate) for topic, candidate in candidates]
+                for topic, candidate in candidates:
+                    if topic in transform_topics:
+                        transform_tables.append(candidate.table)
             else:
                 build = {"parquet": _parquet_table, "csv": _csv_table, "jsonl": _jsonl_table}[kind]
                 candidate = build(folder, group, readers, total_deadline, skipped)
@@ -1831,6 +1841,30 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
             tables.append(candidate.table)
             in_place_ok.append(candidate.in_place_ok)
             table_files.append(group)
+            if any(candidate.table is pending for pending in transform_tables):
+                derived_pending.append((candidate.table, group))
+
+    # The derived transforms table of each transform topic, after every other table (so a new one never takes
+    # the name of a table an earlier run registered), while the table limit and the document budget allow.
+    for topic_table, group in derived_pending:
+        total_deadline()
+        derived = catalogTransforms.derived_table(topic_table)
+        reason = None
+        if len(tables) >= MAX_TABLES:
+            reason = REASON_TABLE_LIMIT
+        else:
+            derived["name"] = sanitise_table_name(
+                catalogTransforms.raw_table_name(topic_table["name"], TABLE_NAME_LIMIT), taken)
+            if len(serialise_schema({"schemaVersion": 1, "tables": tables + [derived]})) > DOCUMENT_BYTES_BUDGET:
+                reason = REASON_DOCUMENT_TOO_LARGE
+        if reason is not None:
+            for item in group:
+                skipped.add(item.relative_key, reason)
+            continue
+        taken.add(derived["name"])
+        tables.append(derived)
+        in_place_ok.append(False)
+        table_files.append(group)
 
     # A table the schema would refuse is dropped with its files reported (never an exception).
     kept = []
