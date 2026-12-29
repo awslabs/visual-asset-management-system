@@ -121,6 +121,17 @@ async function openPanel(page: Page): Promise<void> {
     await expect(panel(page)).toBeVisible();
 }
 
+/**
+ * After a reload the app opens the panel by itself once it has restored an upload that needs the user,
+ * so a click on the Transfers button then would close it again. Give the panel that moment first.
+ */
+async function openPanelAfterReload(page: Page): Promise<void> {
+    await panel(page)
+        .waitFor({ state: "visible", timeout: 10_000 })
+        .catch(() => undefined);
+    await openPanel(page);
+}
+
 async function assetKeys(api: any, databaseId: string, assetName: string): Promise<string[]> {
     const assets = itemsOf((await api.get(`/database/${databaseId}/assets`)).body);
     const asset = assets.find((a: any) => a.assetName === assetName);
@@ -264,7 +275,7 @@ test.describe("Transfer queue", () => {
         await page.waitForTimeout(3_000);
         await page.unroute(PART_PUT);
         await page.reload();
-        await openPanel(page);
+        await openPanelAfterReload(page);
         await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
         await row(page, "needsFiles")
             .locator('input[type="file"]')
@@ -466,7 +477,7 @@ test.describe("Transfer queue: a file that changed", () => {
             // One file changes on disk (new bytes, new size, new time); the other is untouched.
             fs.writeFileSync(paths[0], "the second version, longer than the first");
             await page.reload();
-            await openPanel(page);
+            await openPanelAfterReload(page);
             await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
             await row(page, "needsFiles")
                 .locator('input[type="file"]')
@@ -538,7 +549,7 @@ test.describe("Transfer queue at scale", () => {
             await page.waitForTimeout(3_000);
             await page.unroute(PART_PUT);
             await page.reload();
-            await openPanel(page);
+            await openPanelAfterReload(page);
             await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
             await row(page, "needsFiles")
                 .locator('input[type="file"]')

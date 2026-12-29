@@ -1220,8 +1220,8 @@ export class TransferEngine {
      * decides; a missing field never means success (the server leaves out `httpStatus` for a file it
      * could not get to yet, and sends `retry` for it). Statuses of the batch route: completed, queued
      * (the server assembles a large file itself), pending and retry and error (ask again later),
-     * incomplete and reupload (parts are missing: send them), mismatch and notCompletable and
-     * notFound (the file failed).
+     * incomplete and reupload (parts are missing: send them), partsChanged (another upload rewrote parts
+     * while completing: ask again later), mismatch and notCompletable and notFound (the file failed).
      */
     private async completeFiles(
         item: TransferItem,
@@ -1267,6 +1267,9 @@ export class TransferEngine {
             case "pending":
             case "retry":
             case "error":
+            // Another upload of this file was still sending parts while it was completed (#1528 D2): the
+            // parts are all stored, so it is completed again after a wait.
+            case "partsChanged":
             case undefined:
                 sets.settle.add(file);
                 return;
