@@ -1,0 +1,29 @@
+{
+    "pipelineName": "NVIDIA Gr00t N1.7 3B Fine-Tuning",
+    "category": "VLA Training",
+    "description": "NVIDIA Gr00t N1.7 3B Fine-Tuning - Fine-tune the GR00T N1.7 vision-language-action model on custom robot manipulation datasets (GR00T LeRobot v2) for embodied AI",
+    "executionConfig": {
+        "executionType": "Lambda",
+        "waitForCallback": "Enabled",
+        "taskTimeout": "28800",
+        "taskHeartbeatTimeout": "",
+        "lambda": {}
+    },
+    "systemConfig": {
+        "inputFileArity": "one",
+        "assetScope": {
+            "wholeAsset": true
+        },
+        "metadataInputs": {
+            "assetMetadata": true,
+            "fileMetadata": false,
+            "fileAttributes": false
+        },
+        "requireTemplate": false,
+        "allowCustomTemplateOverride": true,
+        "inputFileFilters": {
+            "allow": [],
+            "exclude": []
+        }
+    }
+}

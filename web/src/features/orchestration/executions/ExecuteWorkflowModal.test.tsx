@@ -20,6 +20,7 @@ jest.mock("../api/queries", () => ({
     // The wizard body mounts inside this dialog once Continue is pressed (or a workflow is preset),
     // so its hooks must exist here too. Prefetching only warms caches; a no-op is faithful.
     usePrefetchPipelineTemplates: jest.fn(),
+    usePipelineTemplateOverrides: jest.fn().mockReturnValue({}),
     useTemplates: jest.fn(() => ({ data: [], isLoading: false, isSuccess: true })),
     useTemplate: jest.fn(() => ({ data: undefined, isLoading: false })),
 }));

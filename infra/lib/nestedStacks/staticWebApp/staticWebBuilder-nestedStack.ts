@@ -214,6 +214,24 @@ export class StaticWebBuilderNestedStack extends NestedStack {
         //Set public variable to bucket
         this.webAppBucket = webAppBucket;
 
+        // With run-time bucket registration on, the names of the web app's bucket and its access-log
+        // bucket as deploy-time values: the bucket routes and the validation (ApiBuilder3, built before
+        // this stack) refuse to register either as an asset bucket.
+        if (Config.isRuntimeBucketsEnabled(props.config)) {
+            publishLateCoreResourceName(
+                this,
+                props.config,
+                RESOURCE_PARAM_KEYS.web.bucketName,
+                webAppBucket.bucketName
+            );
+            publishLateCoreResourceName(
+                this,
+                props.config,
+                RESOURCE_PARAM_KEYS.web.accessLogsBucketName,
+                webAppAccessLogsBucket.bucketName
+            );
+        }
+
         //Generate CSP
         //Generate Auth Domain and Global CSP policy
         //Cognito hosted UI domain suffix (commercial-only; config validation rejects SAML and
