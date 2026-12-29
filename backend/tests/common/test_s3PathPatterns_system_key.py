@@ -63,3 +63,35 @@ class TestIsSystemKeyInBucket:
         assert is_system_key_in_bucket("assets/pipelines/x", ["assets/", "other/"])
         assert not is_system_key_in_bucket("assets/a1/pipeline/x", ["assets/", "other/"])
         assert is_system_key_in_bucket("other/temp-uploads/t/x", ["assets/", "other/"])
+
+
+@pytest.mark.unit
+class TestIsSystemKeyInBucketWithSeveralRegistrations:
+    """The registered prefix that holds the key decides; another registration's prefix never does."""
+
+    PREFIXES = ["workspace/team-a/", "other/"]
+
+    def test_a_prefix_that_starts_with_a_reserved_name_does_not_exclude_its_files(self):
+        assert not is_system_key_in_bucket("workspace/team-a/a1/model.glb", self.PREFIXES)
+        assert not is_system_key_in_bucket("workspace/team-a/db1/a1/src/pipeline/run.py", self.PREFIXES)
+
+    def test_system_folders_under_each_prefix_are_system_data(self):
+        assert is_system_key_in_bucket("workspace/team-a/pipelines/wf/out.glb", self.PREFIXES)
+        assert is_system_key_in_bucket("workspace/team-a/temp-uploads/abc/x", self.PREFIXES)
+        assert is_system_key_in_bucket("other/previews/a1/t.png", self.PREFIXES)
+        assert not is_system_key_in_bucket("other/a1/workspace/s.bin", self.PREFIXES)
+
+    def test_a_key_outside_every_prefix_is_tested_by_its_own_first_segment(self):
+        assert is_system_key_in_bucket("pipelines/x", self.PREFIXES)
+        assert not is_system_key_in_bucket("elsewhere/pipelines/x", self.PREFIXES)
+
+    def test_a_root_registration_beside_a_prefixed_one_uses_the_longest_holder(self):
+        prefixes = ["", "workspace/team-a/"]
+        assert not is_system_key_in_bucket("workspace/team-a/a1/m.glb", prefixes)
+        assert is_system_key_in_bucket("workspace/team-a/pipelines/x", prefixes)
+        assert is_system_key_in_bucket("workspace/a1/m.glb", prefixes)
+        assert not is_system_key_in_bucket("a1/pipeline/x.py", prefixes)
+
+    def test_the_root_prefix_spelled_with_a_slash_holds_every_key(self):
+        assert is_system_key_in_bucket("pipelines/x", ["/"])
+        assert not is_system_key_in_bucket("a1/pipelines/x", ["/"])

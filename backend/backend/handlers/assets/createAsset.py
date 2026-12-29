@@ -1012,8 +1012,8 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
             logger.error(f"bucketExistingKey {s3_key} is not inside the folder of database {databaseId}")
             raise VAMSGeneralErrorResponse(DATABASE_FOLDER_EXISTING_KEY_MESSAGE)
 
-        # A key inside a VAMS system folder (the first folder under the base prefix) holds system data, never an asset's files. Refused before any
-        # S3 read, with a message that names no other record.
+        # A key inside a VAMS system folder (the first folder under the base prefix) holds system data,
+        # never an asset's files. Refused before any S3 read, with a message that names no other record.
         if is_reserved_existing_key(s3_key, s3_bucket_prefix):
             logger.error(f"bucketExistingKey {s3_key} is inside a reserved VAMS system folder")
             raise VAMSGeneralErrorResponse(RESERVED_EXISTING_KEY_MESSAGE)

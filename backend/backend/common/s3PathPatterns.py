@@ -388,10 +388,18 @@ def is_system_key(object_key: str, prefix: str = "", reserved=None) -> bool:
 
 def is_system_key_in_bucket(object_key: str, prefixes: Iterable[str] = (), reserved=None) -> bool:
     """``is_system_key`` for a consumer that knows the bucket's registered prefixes, not the one the key sits
-    under: True when any of them (or, with none, the bucket root) says the key is system data. Registered
-    prefixes of one bucket do not overlap, so at most one of them holds the key."""
-    candidates = list(prefixes or ()) or [""]
-    return any(is_system_key(object_key, candidate, reserved) for candidate in candidates)
+    under. The prefix that holds the key decides (the longest, when a root registration also holds it). Only
+    when none of them holds the key is it tested as a key outside any prefix: its own first segment. With no
+    registered prefix the key is tested as a bucket-root key."""
+    key = (object_key or "").lstrip("/")
+    holding = []
+    for candidate in prefixes or ():
+        normalized = (candidate or "").strip("/")
+        if not normalized or key.startswith(normalized + "/"):
+            holding.append(normalized)
+    if holding:
+        return is_system_key(object_key, max(holding, key=len), reserved)
+    return is_system_key(object_key, "", reserved)
 
 
 # ---------------------------------------------------------------------------
