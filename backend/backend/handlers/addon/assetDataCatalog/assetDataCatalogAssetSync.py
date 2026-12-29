@@ -97,6 +97,7 @@ lambda_client = boto3.client("lambda", config=invoke_config)
 RECONCILE_TYPE_ASSET = "asset"
 RECONCILE_TYPE_FILE = "file"
 DELETE_SUPERSEDED_KIND = "deleteSuperseded"
+CONTINUE_RUN_KIND = "continueRun"
 
 DESIRED_ENABLED = "enabled"
 DESIRED_DEREGISTERED = "deregistered"
@@ -1236,6 +1237,23 @@ def _handle_delete_superseded(raw_body: Any, body: Dict[str, Any]) -> None:
         raise PruneHandoverFailed(f"prune {DELETE_SUPERSEDED_KIND} was not accepted")
 
 
+def _handle_continue_run(body: Dict[str, Any]) -> None:
+    """A capped catalog run left files for a later run (``{kind: "continueRun", databaseId, assetId}``): request the
+    asset's next whole-asset run now instead of waiting for the reconcile sweep. A missing, deregistering or
+    deregistered record launches nothing. The request is deduplicated by the asset's waiting-run marker."""
+    database_id, asset_id = body.get("databaseId"), body.get("assetId")
+    if not _valid_database_id(database_id) or not _valid_asset_id(asset_id):
+        raise InvalidAssetSyncMessage("continueRun carries no valid ids")
+    clients = asset_sync_clients()
+    record = dataCatalogState.get_asset_record(clients.state_table, database_id, asset_id)
+    if not record or record.get("state") in (dataCatalogState.STATE_DEREGISTERING, dataCatalogState.STATE_DEREGISTERED):
+        return
+    try:
+        _send_run(clients, database_id, asset_id, "coalesced")
+    except dataCatalogState.CatalogRecordMissingError:
+        return
+
+
 def _top_level_kind(record: Any) -> Tuple[bool, Any, Optional[Dict[str, Any]]]:
     """``(has_kind, body_text, body)`` of an SQS record whose body is a JSON object with a top-level ``kind``."""
     raw = record.get("body") if isinstance(record, dict) else None
@@ -1275,9 +1293,12 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, A
             failed.update(item["itemIdentifier"] for item in walked)
             continue
         try:
-            if body.get("kind") != DELETE_SUPERSEDED_KIND:
+            if body.get("kind") == CONTINUE_RUN_KIND:
+                _handle_continue_run(body)
+            elif body.get("kind") != DELETE_SUPERSEDED_KIND:
                 raise InvalidAssetSyncMessage("unknown kind")
-            _handle_delete_superseded(raw, body)
+            else:
+                _handle_delete_superseded(raw, body)
         except Exception as error:  # noqa: BLE001 - the queue redelivers the record
             logger.error(f"Record {identifier or '(no id)'} failed: {exception_log_summary(error)}")
             failed.add(identifier)
