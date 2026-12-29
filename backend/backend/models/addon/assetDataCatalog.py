@@ -1160,6 +1160,10 @@ class DataCatalogAssetStatusResponseModel(BaseModel, extra="ignore"):
     lastCatalogCompletedAt: Optional[StrictStr] = None
     tables: conlist(DataCatalogTableSummaryModel, max_items=65) = Field(default_factory=list)
     failureReason: Optional[StrictStr] = None
+    # The text of the failure, as plain text, when the pipeline recorded one (a ``DataCatalogFolderConflict`` names the
+    # foreign items it found in the asset's catalog/ folder, up to five and a count of the rest). Only with a
+    # ``failureReason``; at most 1,000 characters.
+    failureDetail: Optional[StrictStr] = None
     # Set only when the catalog is ready and no table beyond file_index formed: data files sit directly at the asset
     # root (a root file never forms a table), data files in its folders were skipped by the last run (its catalog
     # report says why), or the asset has no live file outside catalog/ (every file archived or deleted). The counts
