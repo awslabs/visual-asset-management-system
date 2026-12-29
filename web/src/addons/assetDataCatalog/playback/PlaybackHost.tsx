@@ -116,6 +116,18 @@ export default function PlaybackHost({
         [ownClock, clockProp]
     );
 
+    // A hidden view or browser tab stops the clock, so the panes stop fetching and decoding for nobody.
+    useEffect(() => {
+        if (!isActive) ownClock.pause("playback-host");
+    }, [isActive, ownClock]);
+    useEffect(() => {
+        const onVisibility = () => {
+            if (document.visibilityState === "hidden") ownClock.pause("playback-host");
+        };
+        document.addEventListener("visibilitychange", onVisibility);
+        return () => document.removeEventListener("visibilitychange", onVisibility);
+    }, [ownClock]);
+
     const { loading, failed, can } = useAllowedRoutes({ databaseId, assetId });
     const listReason = routeDisabledReason(
         loading,

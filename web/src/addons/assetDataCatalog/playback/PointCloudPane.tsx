@@ -171,7 +171,7 @@ export default function PointCloudPane({
                                 width={CANVAS_WIDTH}
                                 height={CANVAS_HEIGHT}
                                 tabIndex={0}
-                                role="img"
+                                role="group"
                                 aria-label={`Point cloud at ${formatEpochNs(
                                     frame!.time
                                 )}. ${describeCloud(cloud, cloud.count)} ${CLOUD_KEYS_HELP}`}

@@ -51,7 +51,10 @@ export default function PlaybackControls({
     const state = usePlayheadState(clock);
     const range = state?.range ?? null;
     const speeds = SPEED_STEPS.map((s) => ({ value: String(s), label: speedLabel(s) }));
-    const selected = speeds.find((o) => Number(o.value) === state?.speed) ?? speeds[2];
+    const selected =
+        speeds.find((o) => Number(o.value) === state?.speed) ??
+        speeds.find((o) => Number(o.value) === 1) ??
+        speeds[0];
     return (
         <SpaceBetween size="xs" data-testid="playback-controls">
             <SpaceBetween size="s" direction="horizontal" alignItems="center">

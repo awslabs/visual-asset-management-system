@@ -27,6 +27,9 @@ export interface LasPoints {
     max: [number, number, number];
 }
 
+/** The largest finite float32: the cloud is stored in a Float32Array. */
+const FLOAT32_MAX = 3.4028234663852886e38;
+
 export class LasRefused extends Error {
     constructor(public readonly reason: string) {
         super(reason);
@@ -86,7 +89,15 @@ export function readLas(buffer: ArrayBuffer, maxPoints: number = MAX_DRAWN_POINT
         const x = view.getInt32(at, true) * scale[0] + offset[0];
         const y = view.getInt32(at + 4, true) * scale[1] + offset[1];
         const z = view.getInt32(at + 8, true) * scale[2] + offset[2];
-        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+        // A value above the float32 range would be stored as Infinity while min and max stay finite.
+        if (
+            !(
+                Math.abs(x) <= FLOAT32_MAX &&
+                Math.abs(y) <= FLOAT32_MAX &&
+                Math.abs(z) <= FLOAT32_MAX
+            )
+        )
+            continue;
         const o = count * 3;
         xyz[o] = x;
         xyz[o + 1] = y;

@@ -82,6 +82,15 @@ describe("LAS reader on hostile input", () => {
         expect(reason(() => readLas(scale.buffer))).toBe("scaleInvalid");
     });
 
+    it("drops points above the float32 range instead of storing Infinity", () => {
+        const wide = good();
+        new DataView(wide.buffer).setFloat64(131, 1e300, true); // finite in a double, Infinity as a float32
+        const cloud = readLas(wide.buffer);
+        expect(cloud.count).toBeLessThan(cloud.total);
+        expect(Array.from(cloud.xyz).every(Number.isFinite)).toBe(true);
+        expect(Number.isFinite(cloud.max[0]) || cloud.count === 0).toBe(true);
+    });
+
     it("drops points whose coordinates are not finite instead of drawing them", () => {
         const huge = good();
         new DataView(huge.buffer).setFloat64(131, Number.MAX_VALUE, true);

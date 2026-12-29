@@ -5,6 +5,7 @@
 
 import React from "react";
 import Box from "@cloudscape-design/components/box";
+import LiveRegion from "@cloudscape-design/components/live-region";
 import Select from "@cloudscape-design/components/select";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import type { FileIndex, TopicFiles } from "./playbackIndex";
@@ -49,9 +50,11 @@ export function IndexNotes({ state }: { state: IndexState }): JSX.Element | null
         notes.push(`The job ended early (${state.incompleteReason}); later times have no data.`);
     if (notes.length === 0) return null;
     return (
-        <Box color="text-status-warning" fontSize="body-s" data-testid="playback-index-notes">
-            {notes.join(" ")}
-        </Box>
+        <LiveRegion>
+            <StatusIndicator type="warning">
+                <span data-testid="playback-index-notes">{notes.join(" ")}</span>
+            </StatusIndicator>
+        </LiveRegion>
     );
 }
 

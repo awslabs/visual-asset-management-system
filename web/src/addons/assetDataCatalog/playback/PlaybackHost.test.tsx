@@ -219,4 +219,44 @@ describe("playback host", () => {
         await waitFor(() => expect(mockListJobs).toHaveBeenCalled());
         unmount();
     });
+
+    it("pauses the clock when its view is hidden and when the browser tab is hidden", async () => {
+        mockListJobs.mockResolvedValue([true, { jobs: [job()] }]);
+        const clock = createPlayheadClock();
+        const view = renderHost(clock, true);
+        await screen.findByTestId("playback-scrub");
+        fireEvent.click(screen.getByTestId("playback-play"));
+        expect(clock.getState().playing).toBe(true);
+        view.rerender(
+            <PlaybackHost
+                databaseId="db"
+                assetId="a1"
+                catalogStatus="ready"
+                isDistributable
+                isActive={false}
+                clock={clock}
+            />
+        );
+        expect(clock.getState().playing).toBe(false);
+
+        view.rerender(
+            <PlaybackHost
+                databaseId="db"
+                assetId="a1"
+                catalogStatus="ready"
+                isDistributable
+                isActive
+                clock={clock}
+            />
+        );
+        clock.play("test");
+        expect(clock.getState().playing).toBe(true);
+        const original = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(clock.getState().playing).toBe(false);
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+        if (original) Object.defineProperty(Document.prototype, "visibilityState", original);
+        clock.dispose();
+    });
 });

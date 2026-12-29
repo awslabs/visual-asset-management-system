@@ -49,7 +49,7 @@ export interface FileIndex {
     truncated: boolean;
 }
 
-const CAMERA_FRAME = /^([A-Za-z0-9._-]{1,80})\/frame_(\d{19})_(\d{6})\.(png|jpg)$/;
+const CAMERA_FRAME = /^([A-Za-z0-9][A-Za-z0-9._-]{0,79})\/frame_(\d{19})_(\d{6})\.(png|jpg)$/;
 const CLOUD_FILE = /^(t\d{3}-[A-Za-z0-9_-]{0,40})\/(\d{6})-(\d{1,19})\.las$/;
 
 const byTime = (a: TimedFile, b: TimedFile): number =>

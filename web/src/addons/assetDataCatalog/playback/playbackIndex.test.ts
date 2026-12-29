@@ -76,13 +76,15 @@ describe("camera output index", () => {
     it("ignores names that are not the writer's, including path tricks", () => {
         const index = indexCameraOutputs([
             { key: "../x/frame_0000000000000000001_000001.png", bytes: 1 },
+            { key: "../frame_0000000000000000001_000001.png", bytes: 1 },
+            { key: "./frame_0000000000000000001_000001.png", bytes: 1 },
             { key: `${FRONT}/frame_1_000001.png`, bytes: 1 },
             { key: `${FRONT}/sub/frame_0000000000000000001_000001.png`, bytes: 1 },
             { key: `${FRONT}/frame_0000000000000000001_000001.gif`, bytes: 1 },
             { key: 7 as unknown as string, bytes: 1 },
         ]);
         expect(index.topics).toEqual([]);
-        expect(index.ignored).toBe(5);
+        expect(index.ignored).toBe(7);
     });
 
     it("stops indexing at the bound and says so", () => {
