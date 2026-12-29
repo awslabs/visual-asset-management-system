@@ -49,7 +49,7 @@ from common.indexing.documentIds import MAX_OPENSEARCH_DOCUMENT_ID_BYTES, build_
 from common.indexing.openSearchDocumentWrites import delete_document, index_document
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, list_key_versions_to_newest_version, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import (
-    RESERVED_S3_PREFIX_FOLDERS,
+    is_system_key,
     PREVIEW_FILE_PATTERN,
     preview_file_has_allowed_extension,
 )
@@ -74,7 +74,6 @@ retry_config = Config(
 )
 
 #Excluded patterns or prefixes from file paths to exclude
-excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 excluded_patterns = [] # PREVIEW_FILE_PATTERN not included here as the fileIndexer processes these in a special way
 
 # HeadObject error codes for a key or version that does not exist. A HeadObject error
@@ -1569,23 +1568,24 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
                 operation="skip"
             )
 
-        # Check if any path component is a reserved excluded folder (after any bucket prefix).
-        path_parts = s3_key.split('/')
-        for part in path_parts:
-            if part in excluded_prefixes:
-                logger.info(f"Ignoring excluded patterns or prefixes (pipeline, preview, temp-upload file, etc.) from indexing: {s3_key}")
-                return IndexOperationResponse(
-                    success=True,
-                    message="Skipped excluded patterns or prefix files",
-                    indexName=opensearch_file_index,
-                    operation="skip"
-                )
+        # VAMS system data (pipeline run I/O, previews, upload staging, workspaces) is not indexed. A reserved
+        # folder name is reserved only as the first segment below the bucket's registered prefix; the same name
+        # inside an asset's folders is asset data (#650).
+        if is_system_key(s3_key, resolve_registered_bucket_prefix(
+                bucket_name, s3_key, event_record.get('ASSET_BUCKET_PREFIX')) or ''):
+            logger.info(f"Ignoring VAMS system folder file (pipelines, previews, temp-uploads, workspaces) from indexing: {s3_key}")
+            return IndexOperationResponse(
+                success=True,
+                message="Skipped VAMS system folder file",
+                indexName=opensearch_file_index,
+                operation="skip"
+            )
 
         # Special case: .previewFile. changes should trigger re-indexing of the base file
         # so the base file's str_previewfilekey field stays in sync.
         # This covers both creation and deletion of preview files.
-        # Placed after excluded_prefixes check so preview files under excluded
-        # prefixes (e.g. pipelines/) are still ignored.
+        # Placed after the system-folder check so preview files under system
+        # folders (e.g. pipelines/) are still ignored.
         is_preview_rewrite = False
         if PREVIEW_FILE_PATTERN in s3_key:
             base_file_key = s3_key.split(PREVIEW_FILE_PATTERN)[0]

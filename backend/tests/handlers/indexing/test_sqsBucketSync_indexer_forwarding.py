@@ -285,24 +285,14 @@ class TestReservedPipelinePrefixIsExcluded:
 
 @pytest.mark.unit
 class TestReservedSegmentIsPrefixAware:
-    """A reserved segment is recognised wherever it sits, and whatever the bucket's prefix is.
+    """A reserved folder name is system data only as the first segment below the bucket's prefix (#650).
 
-    The check used to test only the EXTRACTED ASSET ID -- the first path segment after the configured
-    `baseAssetsPrefix`. That is narrower than the contract `s3PathPatterns` documents ("any S3 key with
-    one of these as a path segment is system data") and narrower than the two consumers downstream of
-    this handler: `fileIndexer` and `workflowTriggerDispatch` both walk every segment. So bucket sync
-    was the most permissive link in the chain.
+    VAMS writes system data (`temp-uploads/`, `previews/`, `pipelines/`) at the first segment of the area
+    it owns in a bucket. The same name inside an asset's folders (`{assetId}/src/pipeline/run.py`) is asset
+    data: bucket sync records it and forwards it to the indexers and the fileUpload trigger.
 
-    Two shapes it missed, both reachable once a bucket carries a non-root prefix:
-
-      * a reserved folder BELOW an asset id (`{prefix}/{assetId}/preview/...`) -- the first segment is a
-        real asset id, so the narrow test saw an ordinary file;
-      * a key that does not start with the configured prefix -- `extract_asset_id_from_key` returns None
-        there, so the narrow test never ran and the record fell through the "asset id unresolvable"
-        branch instead of the system-data branch.
-
-    Why it matters beyond wasted work: anything treated as an asset file is attributed, typed, tagged
-    and forwarded, so mis-classified system data would reach the indexers and the fileUpload trigger.
+    A key outside the configured prefix whose own first segment is reserved is still system data, so it is
+    never read as an asset file.
     """
 
     def _created_record(self, key, bucket="asset-bucket"):
@@ -327,15 +317,13 @@ class TestReservedSegmentIsPrefixAware:
     @pytest.mark.parametrize("prefix,key,label", [
         # Pipeline run I/O under a bucket whose VAMS area is NOT the root.
         ("myprefix/", "myprefix/pipelines/wf/output/e1/files/model.glb", "prefixed pipelines"),
-        # A reserved folder nested BELOW an asset id — invisible to a first-segment test.
-        ("myprefix/", "myprefix/a1/preview/PotreeViewer/octree.bin", "reserved below the asset id"),
-        ("", "a1/preview/PotreeViewer/octree.bin", "reserved below the asset id, root bucket"),
-        # A key that does not line up with the configured prefix at all.
+        ("myprefix/", "myprefix/temp-uploads/abc123def456/myprefix/a1/f.bin", "prefixed upload staging"),
+        ("myprefix/", "myprefix/previews/a1/thumb.png", "prefixed previews"),
+        ("", "workspaces/u1/scratch.bin", "root bucket workspaces"),
+        # A key that does not line up with the configured prefix, in a system folder of the bucket root.
         ("myprefix/", "pipelines/wf/output/e1/files/model.glb", "key misaligned with the prefix"),
-        # Singular spellings are reserved too.
-        ("myprefix/", "myprefix/a1/workspace/scratch.bin", "singular workspace"),
     ])
-    def test_reserved_segment_reaches_neither_sink(self, prefix, key, label):
+    def test_a_system_folder_reaches_neither_sink(self, prefix, key, label):
         m = _load()
         self._wire(m, prefix)
         m.lambda_handler_created({"Records": [self._created_record(key)]}, MagicMock())
@@ -349,9 +337,18 @@ class TestReservedSegmentIsPrefixAware:
         ("", "a1/model.glb"),
         # A segment that merely CONTAINS a reserved name is not reserved.
         ("myprefix/", "myprefix/a1/pipelinesdata/model.glb"),
+        # A reserved name below the asset id is asset data (#650).
+        ("myprefix/", "myprefix/a1/src/pipeline/pipeline.py"),
+        ("myprefix/", "myprefix/a1/preview/PotreeViewer/octree.bin"),
+        ("", "a1/preview/notes.txt"),
+        ("", "a1/workspace/scratch.bin"),
+        ("myprefix/", "myprefix/a1/temp-upload/part.bin"),
+        # A prefix that itself holds a reserved name is the registration's choice, not a system folder.
+        ("exports/workspace/", "exports/workspace/a1/model.glb"),
     ])
-    def test_an_ordinary_file_still_reaches_both_sinks(self, prefix, key):
-        """Control. Without it every assertion above is satisfied by a handler that forwards nothing,
+    def test_an_ordinary_file_reaches_both_sinks(self, prefix, key):
+        """Includes the files #650 reported as silently skipped: a source tree under `src/pipeline/`.
+        Without the control cases every assertion above is satisfied by a handler that forwards nothing,
         and the substring case guards against the segment test being loosened into a substring test."""
         m = _load()
         self._wire(m, prefix)
@@ -359,35 +356,20 @@ class TestReservedSegmentIsPrefixAware:
         m.publish_to_file_indexer_sns.assert_called_once()
         m.publish_to_orchestration_bus.assert_called_once()
 
-    def test_bucket_sync_agrees_with_its_downstream_consumers(self):
-        """The three implementations must answer the same question.
+    def test_bucket_sync_agrees_with_the_shared_predicate(self):
+        """Bucket sync's own check is the shared `is_system_key` plus the prepared-downloads folder."""
+        from common.s3PathPatterns import is_system_key
 
-        Stated as a property over the SAME keys rather than by reading each call site, because the
-        defect was precisely that they disagreed and nothing noticed. `fileIndexer` and
-        `workflowTriggerDispatch` walk every segment; this asserts the shared helper does too.
-        """
-        from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, key_has_reserved_segment
-
-        def downstream_says_reserved(s3_key):
-            # The exact form fileIndexer and workflowTriggerDispatch use.
-            return any(part in RESERVED_S3_PREFIX_FOLDERS for part in s3_key.split("/"))
-
-        keys = [
-            "pipelines/wf/output/e1/f.glb",
-            "myprefix/pipelines/wf/output/e1/f.glb",
-            "myprefix/a1/preview/PotreeViewer/octree.bin",
-            "a1/model.glb",
-            "myprefix/a1/model.glb",
-            "myprefix/a1/pipelinesdata/model.glb",
-            "a1/temp-upload/part.bin",
-        ]
-        disagreements = [
-            k for k in keys
-            if key_has_reserved_segment(k, "myprefix/") != downstream_says_reserved(k)
-        ]
-        assert disagreements == [], (
-            "bucket sync and its downstream consumers disagree on these keys, which is how system "
-            f"data reaches one and not the other: {disagreements}")
+        m = _load()
+        for key, prefix in [
+            ("pipelines/wf/output/e1/f.glb", ""),
+            ("myprefix/pipelines/wf/output/e1/f.glb", "myprefix/"),
+            ("myprefix/a1/preview/PotreeViewer/octree.bin", "myprefix/"),
+            ("a1/model.glb", ""),
+            ("a1/temp-upload/part.bin", ""),
+        ]:
+            assert m._is_system_key(key, prefix) == is_system_key(key, prefix), key
+        assert m._is_system_key("vams.preparedDownloads/db/a/u/r/f.zip", "") is True
 
 
 class TestAutoCreateNeverReachesASystemFolder:
@@ -420,9 +402,9 @@ class TestAutoCreateNeverReachesASystemFolder:
 
     @pytest.mark.parametrize("prefix,key", [
         ("", "pipelines/wf/output/e1/files/model.glb"),
-        ("", "a1/preview/PotreeViewer/octree.bin"),
+        ("", "preview/PotreeViewer/octree.bin"),
         ("myprefix/", "myprefix/temp-uploads/u1/part.bin"),
-        ("myprefix/", "myprefix/a1/workspace/scratch.bin"),
+        ("myprefix/", "myprefix/workspace/scratch.bin"),
     ])
     def test_a_key_in_a_reserved_folder_creates_no_asset(self, prefix, key):
         m = _load()
@@ -440,6 +422,18 @@ class TestAutoCreateNeverReachesASystemFolder:
         m.lambda_handler_created({"Records": [self._created_record(key)]}, MagicMock())
         m.create_new_asset.assert_not_called()
         m.publish_to_file_indexer_sns.assert_not_called()
+
+    @pytest.mark.parametrize("prefix,key", [
+        ("", "a1/src/pipeline/pipeline.py"),
+        ("myprefix/", "myprefix/a1/workspace/scratch.bin"),
+    ])
+    def test_a_reserved_name_below_the_asset_folder_does_not_stop_the_asset_being_created(self, prefix, key):
+        """#650: the folder is below the asset folder, so the file belongs to asset a1."""
+        m = _load()
+        self._wire(m, prefix)
+        m.lambda_handler_created({"Records": [self._created_record(key)]}, MagicMock())
+        m.create_new_asset.assert_called_once()
+        m.publish_to_file_indexer_sns.assert_called_once()
 
     def test_control_a_new_top_level_folder_is_auto_created(self):
         m = _load()

@@ -34,9 +34,9 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
 )
 from common.batchItemFailures import batch_item_identifier, with_batch_item_failures
-from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of
+from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of, is_system_object
 from common.indexerEvents import stamped_bucket_id
-from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.s3PathPatterns import EXCLUDED_FILE_PATH_PATTERNS, is_system_key
 from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
@@ -105,7 +105,6 @@ def _is_trusted_envelope(envelope):
         return False
     return True
 
-_excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 _excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
 
 # AWS error codes of a read a later attempt can complete: throttling, capacity and service-side faults.
@@ -133,16 +132,17 @@ def is_retryable_read_error(error):
     return code in RETRYABLE_READ_ERROR_CODES or status == 429 or status >= 500
 
 
-def _should_skip_key(s3_key):
-    """Skip folder markers, VAMS-reserved prefixes, and excluded patterns."""
+def _should_skip_key(s3_key, bucket_name=""):
+    """Skip folder markers, VAMS system data, and excluded patterns. System data is a key whose first
+    segment below the bucket's registered prefix is a reserved folder (`s3PathPatterns.is_system_key`);
+    without a bucket name the key is tested as a bucket-root key."""
     if not s3_key or s3_key.endswith("/"):
         return True
     if any(pattern in s3_key for pattern in _excluded_patterns):
         return True
-    for part in s3_key.split("/"):
-        if part in _excluded_prefixes:
-            return True
-    return False
+    if bucket_name:
+        return is_system_object(s3_asset_buckets_table, bucket_name, s3_key)
+    return is_system_key(s3_key)
 
 
 def _list_fileupload_triggers():
@@ -339,7 +339,7 @@ def _dispatch_uploaded_file(bucket_name, s3_key, trigger_rows, version_id="", bi
     of workflows launched. version_id pins the run to the object version that was uploaded (empty on
     an unversioned bucket, where the run reads the current object); binding is the record's
     `vamsBinding`, absent on an event published before bucket sync carried it."""
-    if _should_skip_key(s3_key):
+    if _should_skip_key(s3_key, bucket_name):
         return 0
     resolved = _resolve_asset_relative_key(bucket_name, s3_key, version_id, binding)
     if not resolved:
@@ -500,7 +500,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 for bucket_name, raw_key, version_id, binding, registration_bucket_id in objects:
                     files_seen += 1
                     s3_key = urllib.parse.unquote_plus(raw_key)
-                    if _should_skip_key(s3_key):
+                    if _should_skip_key(s3_key, bucket_name):
                         continue
                     # Per-file isolation: an unexpected failure resolving one file must not drop
                     # trigger dispatch for the rest of the batch (best-effort contract).

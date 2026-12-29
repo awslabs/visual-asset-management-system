@@ -493,11 +493,12 @@ The permission object types, their constraint fields and the upload blocklists i
 
 ### S3 Path Patterns
 
-`common/s3PathPatterns.py` is the single source of truth for the reserved S3 folder names and the file-level preview file pattern. The indexers, bucket sync, workflow auto-trigger, and add-on syncs (Garnet, Physna) all consume these values when deciding which S3 keys to skip.
+`common/s3PathPatterns.py` is the single source of truth for the reserved S3 folder names and the file-level preview file pattern. The indexers, bucket sync, workflow auto-trigger, and add-on syncs (Garnet, Physna) all consume these values when deciding which S3 keys to skip. A reserved name is system data only as the first path segment below the bucket's `baseAssetsPrefix`; `is_system_key(key, base_prefix)` is the one test, and `is_system_key_in_bucket` and `fileAttribution.is_system_object` serve consumers that do not carry the prefix. The same name deeper in an asset's folders is asset data.
 
 ```python
 from common.s3PathPatterns import (
     RESERVED_S3_PREFIX_FOLDERS,       # frozenset: pipeline(s), preview(s), temp-upload(s), workspace(s)
+    is_system_key,                    # True when the first segment below the base prefix is one of them
     EXCLUDED_FILE_PATH_PATTERNS,      # patterns excluded from generic file processing
     PREVIEW_FILE_PATTERN,             # '.previewFile.' marker substring
     ALLOWED_PREVIEW_FILE_EXTENSIONS,  # ('.png', '.jpg', '.jpeg', '.svg', '.gif', '.webp', '.bmp')

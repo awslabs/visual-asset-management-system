@@ -16,7 +16,7 @@ import pytest
 from backend.backend.common.s3PathPatterns import (
     TEMPORARY_UPLOAD_PREFIX,
     UPLOAD_STAGING_KEY_OVERHEAD_BYTES,
-    key_has_reserved_segment,
+    is_system_key,
     legacy_staged_upload_key,
     max_uploaded_file_key_bytes,
     staged_upload_key,
@@ -54,7 +54,7 @@ class TestTheStagingKey:
     def test_the_key_is_system_data_for_every_consumer_that_skips_it(self, base):
         key = staged_upload_key(base, UPLOAD_ID, f"{base}asset-1/scans/pump.glb")
         assert key.startswith(f"{base}{TEMPORARY_UPLOAD_PREFIX}")
-        assert key_has_reserved_segment(key, base)
+        assert is_system_key(key, base)
 
 
 @pytest.mark.unit

@@ -163,13 +163,22 @@ class TestAFolderKeyIsAccepted:
 class TestTheEarlierChecksRunFirst:
     @pytest.mark.parametrize("key,message", [
         ("pipelines/wf1/output/model.glb", RESERVED),
-        ("projects/preview/thumb.png", RESERVED),
+        ("previews/projects/thumb.png", RESERVED),
+        ("temp-uploads/abc123def456/projects/m.glb", RESERVED),
     ])
     def test_a_reserved_file_key_gets_the_reserved_message_before_any_s3_read(self, key, message):
         m = _wire(_load(fresh=True), head_hits=True)
         _, error = _create(m, key)
         assert error is not None and error.endswith(message), error
         m.check_s3_key_exists.assert_not_called()
+
+    @pytest.mark.parametrize("key", ["projects/preview/", "projects/src/pipeline/", "projects/workspace/scenes/"])
+    def test_a_reserved_name_below_the_first_folder_is_an_ordinary_location(self, key):
+        """#650: only the first folder under the base prefix is VAMS system data."""
+        m = _wire(_load(fresh=True), head_hits=False, folder_has_objects=True)
+        row, error = _create(m, key)
+        assert error is None, error
+        assert row["assetLocation"] == {"Key": key}
 
     def test_the_root_and_a_key_outside_the_base_prefix_keep_their_messages(self):
         m = _wire(_load(fresh=True), base_prefix="vams-area/", head_hits=True)

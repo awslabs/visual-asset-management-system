@@ -274,7 +274,7 @@ The file indexer converts VAMS file records to `VAMSFile` NGSI-LD entities, enri
 The file indexer reads the state of the Amazon S3 key that an event names rather than trusting the event. A live key is described by its current version. A key whose current version is a delete marker (an archived file, including each file of an archived asset) is described by its newest remaining version, with `isArchived` set to `true`. A key with no remaining version (a permanently deleted file) leaves its entity unchanged; see [Limitations](#limitations). An Amazon S3 `HeadObject` error other than not-found fails the record so that it is redriven.
 
 :::note
-The file indexer automatically skips folder markers, preview files (`.previewFile.*`), and files in excluded directories such as `pipeline/`, `preview/`, `temp-upload/`, and `workspace/`.
+The file indexer automatically skips folder markers, preview files (`.previewFile.*`), and VAMS system data (`pipelines/`, `previews/`, `temp-uploads/` and `workspaces/` as the first folder under the bucket's base prefix). A folder of that name inside an asset is asset data and is indexed.
 :::
 
 ### Custom Metadata Mapping

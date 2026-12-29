@@ -3,6 +3,8 @@
 
 import os
 
+import pytest
+
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_REGION", "us-east-1")
 
@@ -20,3 +22,12 @@ os.environ.setdefault("ASSET_LINKS_STORAGE_TABLE_V2_NAME", "test-asset-links")
 os.environ.setdefault("ASSET_LINKS_METADATA_STORAGE_TABLE_NAME", "test-asset-links-meta")
 os.environ.setdefault("ASSET_VERSIONS_STORAGE_TABLE_NAME", "test-asset-versions")
 os.environ.setdefault("SYNC_TRACKING_OUTBOUND_STORAGE_TABLE_NAME", "test-sync-tracking")
+
+
+@pytest.fixture(autouse=True)
+def _no_registration_read_for_system_key_test(monkeypatch):
+    """The consumers of a forwarded S3 record test a key against the bucket's registered prefixes
+    (`fileAttribution.is_system_object`). These suites give no registrations table; the key is then tested as
+    a bucket-root key. A test that needs registered prefixes patches `read_prefixes_registrations` itself."""
+    from common import fileAttribution
+    monkeypatch.setattr(fileAttribution, "read_prefixes_registrations", lambda table, bucket_name: [])

@@ -32,10 +32,10 @@ from botocore.exceptions import ClientError
 
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
-from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.s3PathPatterns import EXCLUDED_FILE_PATH_PATTERNS, is_system_key
 from common.s3MetadataKeys import VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_SOURCE_RELOCATION_VALUES
 from common.assetLocations import object_key_for_path
-from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
+from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, is_system_object, stored_location
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
 from common.s3 import region_routing_s3_client
 from common.syncTracking import (
@@ -75,7 +75,6 @@ from .physnaCommon import (
 logger = safeLogger(service_name="PhysnaFileSync")
 
 # Reuse the same skip set as Garnet
-_EXCLUDED_PREFIXES = RESERVED_S3_PREFIX_FOLDERS
 _EXCLUDED_PATTERNS = EXCLUDED_FILE_PATH_PATTERNS
 
 _s3 = region_routing_s3_client()
@@ -94,15 +93,17 @@ PHYSNA_MAX_SYNC_FILE_BYTES = int(2.4 * 1024**3)
 _S3_VERSION_PROBE_PAGE_SIZE = 1000
 
 
-def _should_skip_s3_key(s3_key: str) -> bool:
+def _should_skip_s3_key(s3_key: str, bucket_name: str = "") -> bool:
+    """Skip folder markers, preview files and VAMS system data: a key whose first segment below the bucket's
+    registered prefix is a reserved folder. A reserved name deeper in an asset's folders is asset data.
+    Without a bucket name the key is tested as a bucket-root key."""
     if s3_key.endswith("/"):
         return True
     if any(p in s3_key for p in _EXCLUDED_PATTERNS):
         return True
-    for part in s3_key.split("/"):
-        if part in _EXCLUDED_PREFIXES:
-            return True
-    return False
+    if bucket_name:
+        return is_system_object(_physna_common.s3_asset_buckets_table, bucket_name, s3_key)
+    return is_system_key(s3_key)
 
 
 def _head_object_with_encoding_fallback(
@@ -1171,10 +1172,10 @@ def _handle_s3_record(record: Dict[str, Any]) -> bool:
     if not bucket or not raw_key:
         return False
     s3_key = urllib.parse.unquote_plus(raw_key)
-    if _should_skip_s3_key(s3_key):
+    if _should_skip_s3_key(s3_key, bucket):
         logger.info(
-            f"Skipping S3 event for excluded path (pipeline/preview/workspace/"
-            f"temp-upload prefix or .previewFile.* pattern): bucket={bucket}, "
+            f"Skipping S3 event for excluded path (a VAMS system folder: pipeline/preview/workspace/"
+            f"temp-upload, or .previewFile.* pattern): bucket={bucket}, "
             f"s3Key={s3_key}, eventName={event_name}"
         )
         return True

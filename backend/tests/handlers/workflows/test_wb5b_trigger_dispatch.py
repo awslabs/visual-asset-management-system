@@ -173,6 +173,30 @@ class TestDispatcher:
         assert wd._should_skip_key("folder/") is True
         assert wd._should_skip_key("a1/model.glb") is False
 
+    def test_a_reserved_first_folder_is_skipped_and_a_deeper_one_is_not(self):
+        """#650: only the first folder below the bucket's prefix is VAMS system data."""
+        assert wd._should_skip_key("pipelines/wf/output/e1/files/m.glb") is True
+        assert wd._should_skip_key("temp-uploads/abc/a1/m.glb") is True
+        assert wd._should_skip_key("a1/src/pipeline/pipeline.py") is False
+        assert wd._should_skip_key("a1/workspace/scene.usd") is False
+
+    def test_the_registered_prefix_of_the_bucket_decides(self):
+        rows = [registration("bk1", "b1", "assets/")]
+        with patch.object(_fa, "read_prefixes_registrations", lambda table, name: rows):
+            assert wd._should_skip_key("assets/pipelines/wf/out.glb", "b1") is True
+            assert wd._should_skip_key("assets/a1/src/pipeline/pipeline.py", "b1") is False
+
+    def test_dispatch_launches_a_file_in_a_folder_named_like_a_system_folder(self):
+        trigger = {"triggerType": "fileUpload", "workflowDatabaseId": "GLOBAL", "workflowId": "wfG",
+                   "enabled": True, "triggerConfig": {"inputFileFilters": {"allow": [".py"]},
+                                                      "defaultTemplateIds": {}}}
+        with patch(f"{DMOD}._resolve_asset_relative_key",
+                   return_value=("db1", "a1", "/src/pipeline/pipeline.py", "", "")), \
+             patch(f"{DMOD}._invoke_execute", return_value=True) as m_invoke:
+            launched = wd._dispatch_uploaded_file("b1", "a1/src/pipeline/pipeline.py", [trigger])
+        assert launched == 1
+        m_invoke.assert_called_once()
+
     def test_dispatch_launches_matching_triggers(self):
         trigger = {"triggerType": "fileUpload", "workflowDatabaseId": "GLOBAL", "workflowId": "wfG",
                    "enabled": True, "triggerConfig": {"inputFileFilters": {"allow": [".glb"]},

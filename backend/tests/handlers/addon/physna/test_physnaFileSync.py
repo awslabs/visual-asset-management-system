@@ -104,16 +104,33 @@ class TestFileUpload:
 @pytest.mark.unit
 class TestShouldSkipS3Key:
     """Exclusion of reserved folders must match whole path segments, not
-    filename prefixes. A base file named e.g. `preview.jpg` shares a prefix
+    filename prefixes, and only the first folder below the bucket's prefix (#650).
+    A base file named e.g. `preview.jpg` shares a prefix
     with the reserved `preview` folder but must NOT be excluded.
     """
 
-    def test_reserved_folder_segment_is_skipped(self):
+    def test_reserved_first_folder_is_skipped(self):
         from backend.backend.handlers.addon.physna import physnaFileSync
 
-        assert physnaFileSync._should_skip_s3_key("asset-1/preview/thumb.png") is True
-        assert physnaFileSync._should_skip_s3_key("asset-1/pipelines/foo/out.step") is True
-        assert physnaFileSync._should_skip_s3_key("asset-1/temp-upload/part.step") is True
+        assert physnaFileSync._should_skip_s3_key("preview/thumb.png") is True
+        assert physnaFileSync._should_skip_s3_key("pipelines/foo/out.step") is True
+        assert physnaFileSync._should_skip_s3_key("temp-upload/part.step") is True
+
+    def test_reserved_name_inside_an_asset_is_synced(self):
+        from backend.backend.handlers.addon.physna import physnaFileSync
+
+        assert physnaFileSync._should_skip_s3_key("asset-1/preview/thumb.png") is False
+        assert physnaFileSync._should_skip_s3_key("asset-1/pipelines/foo/out.step") is False
+        assert physnaFileSync._should_skip_s3_key("asset-1/temp-upload/part.step") is False
+
+    def test_the_registered_prefix_of_the_bucket_decides(self):
+        from backend.backend.handlers.addon.physna import physnaFileSync
+        from common import fileAttribution
+
+        rows = [{"bucketId": "b1", "bucketName": "bkt", "baseAssetsPrefix": "assets/"}]
+        with patch.object(fileAttribution, "read_prefixes_registrations", lambda table, name: rows):
+            assert physnaFileSync._should_skip_s3_key("assets/pipelines/wf/out.step", "bkt") is True
+            assert physnaFileSync._should_skip_s3_key("assets/asset-1/pipeline/run.py", "bkt") is False
 
     def test_filename_sharing_reserved_prefix_is_not_skipped(self):
         from backend.backend.handlers.addon.physna import physnaFileSync
@@ -150,7 +167,7 @@ class TestShouldSkipS3Key:
     def test_folder_marker_is_skipped(self):
         from backend.backend.handlers.addon.physna import physnaFileSync
 
-        assert physnaFileSync._should_skip_s3_key("asset-1/preview/") is True
+        assert physnaFileSync._should_skip_s3_key("asset-1/preview/") is True  # folder marker
 
 
 @pytest.mark.unit
@@ -187,7 +204,7 @@ class TestSkipLogging:
 
         # Key starts with the excluded "pipelines/" prefix
         s3_record = _s3_put_record(
-            "bucket-1", "prefix/db-1/asset-1/pipelines/foo/out.step"
+            "bucket-1", "pipelines/foo/out.step"
         )
 
         with patch.object(physnaFileSync.logger, "info") as log_info:

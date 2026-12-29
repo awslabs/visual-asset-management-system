@@ -34,7 +34,7 @@ from common.s3MetadataKeys import (
     normalize_history_file_path,
 )
 from common.s3PathPatterns import (
-    AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, key_has_reserved_segment,
+    AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, is_system_key,
 )
 from common.s3 import is_object_version_archived, region_routing_s3_client
 from common.bucketRegistrations import (
@@ -97,8 +97,9 @@ PREPARED_DOWNLOADS_FOLDERS = frozenset({AUXILIARY_PREPARED_DOWNLOADS_PREFIX.stri
 
 
 def _is_system_key(object_key: str, prefix: str) -> bool:
-    """Whether a key is VAMS system data: a reserved folder or the prepared-downloads folder as a segment."""
-    return key_has_reserved_segment(object_key, prefix, RESERVED_S3_PREFIX_FOLDERS | PREPARED_DOWNLOADS_FOLDERS)
+    """Whether a key is VAMS system data: a reserved folder or the prepared-downloads folder as the first
+    segment below the bucket's prefix. The same name deeper in an asset's folders is asset data."""
+    return is_system_key(object_key, prefix, RESERVED_S3_PREFIX_FOLDERS | PREPARED_DOWNLOADS_FOLDERS)
 
 # Initialize AWS clients
 retry_config = BotoConfig(retries={'max_attempts': 5, 'mode': 'adaptive'})
@@ -2882,14 +2883,12 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
 
         # 1.c Check if the key is VAMS system data and must be skipped.
         #
-        # Tested over EVERY path segment of the whole key, matching fileIndexer and
-        # workflowTriggerDispatch. The previous form tested only the extracted asset id -- the first
-        # segment after the configured prefix -- which missed a reserved folder nested below an asset
-        # id, and could not run at all for a key that does not start with the configured prefix
-        # (extraction returns None above).
+        # A reserved folder name is reserved only as the first segment below the configured prefix, where
+        # VAMS writes its system data; the same name inside an asset's folders is ordinary asset data (#650).
+        # Runs for a key outside the configured prefix too (extraction returns None above for it).
         if _is_system_key(object_key, prefix):
-            logger.info(f"Key {object_key} contains a reserved VAMS folder segment, skipping")
-            return False, False, f"Key {object_key} contains a reserved VAMS folder segment"
+            logger.info(f"Key {object_key} is in a reserved VAMS system folder, skipping")
+            return False, False, f"Key {object_key} is in a reserved VAMS system folder"
 
         # 1.c' An object of an imported folder belongs to the asset that imported it.
         import_owner = record.get(IMPORT_RECORD_FIELD)
@@ -3828,10 +3827,9 @@ def lambda_handler_deleted(event, context):
                         indexable_records.append(record)
                         continue
 
-                    # Skip VAMS system data (never indexed). Segment-wise over the whole key for the
-                    # same reasons as the created path above.
+                    # Skip VAMS system data (never indexed), by the same rule as the created path above.
                     if _is_system_key(object_key, prefix):
-                        logger.info(f"Key {object_key} contains a reserved VAMS folder segment, skipping")
+                        logger.info(f"Key {object_key} is in a reserved VAMS system folder, skipping")
                         continue
 
                     # The asset that holds the key, read once: its first folder (BucketIdGSI, live

@@ -67,8 +67,9 @@ PROVENANCE_COLUMNS = (
     ('vams-changeassetfilepathfrom', 'changeAssetFilePathFrom'),
     ('vams-changeassetfileversionfrom', 'changeAssetFileVersionFrom'),
 )
-# Mirrors common.s3PathPatterns.RESERVED_S3_PREFIX_FOLDERS: a key with one of these path segments is VAMS
-# system data, which bucket sync never records.
+# Mirrors common.s3PathPatterns.RESERVED_S3_PREFIX_FOLDERS: a key whose first path segment below the
+# registration's base prefix is one of these is VAMS system data, which bucket sync never records. The same
+# name deeper in an asset's folders is asset data.
 RESERVED_S3_PREFIX_FOLDERS = frozenset({
     'pipeline', 'pipelines', 'preview', 'previews', 'temp-upload', 'temp-uploads', 'workspace', 'workspaces'})
 # The file version history table's index of one asset's rows (storageBuilder-nestedStack.ts).
@@ -134,8 +135,14 @@ def owner_of(locations: Optional[file_to_folder.BucketLocations], key: str) -> T
     return ('found', chosen[0]) if len(chosen) == 1 else ('ambiguous', None)
 
 
-def is_system_key(key: str) -> bool:
-    return any(part in RESERVED_S3_PREFIX_FOLDERS for part in key.split('/'))
+def is_system_key(key: str, prefix: str = '') -> bool:
+    """Mirrors common.s3PathPatterns.is_system_key: the first segment below ``prefix`` (the whole key when it
+    does not start with the prefix) names a reserved folder."""
+    key = key.lstrip('/')
+    base = (prefix or '').strip('/')
+    if base and key.startswith(base + '/'):
+        key = key[len(base) + 1:]
+    return key.split('/', 1)[0] in RESERVED_S3_PREFIX_FOLDERS
 
 
 _MOVE_FIELDS = ('changeSource', 'changeUserId', 'changeAssetIdFrom', 'changeDatabaseIdFrom',
@@ -291,10 +298,11 @@ def backfill_asset(dynamodb_client, s3_client, cfg: Dict, row: Dict,
         else:
             found['already-recorded'] += 1
 
+    base_prefix = registrations.get(file_to_folder._s(row, 'bucketId'), ('', ''))[1]
     pending_markers = []  # (key, file path, entry) of each row-less marker
     for entry in file_to_folder.list_versions(s3_client, bucket, location):
         key = entry.get('Key', '')
-        if key.endswith('/') or not file_to_folder.contains(location, key) or is_system_key(key):
+        if key.endswith('/') or not file_to_folder.contains(location, key) or is_system_key(key, base_prefix):
             continue
         status, holder = owner_of(locations.get(bucket), key)
         if status == 'ambiguous':

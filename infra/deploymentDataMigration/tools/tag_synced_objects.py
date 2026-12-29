@@ -170,7 +170,7 @@ def tag_synced_objects(session, resource_names_prefix: str, asset_table_name: st
                     if limit is not None and processed >= limit:
                         break
                     processed += 1
-                    if key.endswith("/") or path_patterns.key_has_reserved_segment(key, prefix, reserved):
+                    if key.endswith("/") or path_patterns.is_system_key(key, prefix, reserved):
                         record(bucket, key, {"status": OUTCOME_SYSTEM})
                         continue
                     # The deepest owner decides, live or archived (a live row wins at one location), so an

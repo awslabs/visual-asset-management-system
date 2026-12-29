@@ -148,3 +148,12 @@ def _no_live_size_probe(monkeypatch):
     if module is not None and hasattr(module, "_get_s3_content_length"):
         monkeypatch.setattr(module, "_get_s3_content_length", lambda bucket, key: None)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_registration_read_for_system_key_test(monkeypatch):
+    """The consumers of a forwarded S3 record test a key against the bucket's registered prefixes
+    (`fileAttribution.is_system_object`). These suites give no registrations table; the key is then tested as
+    a bucket-root key. A test that needs registered prefixes patches `read_prefixes_registrations` itself."""
+    from common import fileAttribution
+    monkeypatch.setattr(fileAttribution, "read_prefixes_registrations", lambda table, bucket_name: [])

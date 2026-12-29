@@ -1009,7 +1009,7 @@ The folder name used as the asset ID must match the VAMS asset ID rule: letters 
 :::
 
 :::warning[Reserved folder names]
-VAMS reserves the following folder names for internal use: `temp-upload`, `temp-uploads`, `preview`, `previews`, `pipeline`, `pipelines`, `workspace`, `workspaces`. An object is treated as VAMS system data when any folder in its key has one of these names — the asset folder directly under the `baseAssetsPrefix`, a subfolder inside an asset folder, or a folder in the `baseAssetsPrefix` itself. A file whose whole name is one of these names, with no extension, is treated the same way. Such objects are silently skipped by bucket sync, search indexing, workflow auto-triggers, and add-on syncs. Do **not** use these names for any folder in the path to an asset file. Matching is exact and case-sensitive, so a folder named `Preview` or `previews-2024`, or a file named `preview.jpg`, is not reserved.
+VAMS reserves the following folder names for its own data: `temp-upload`, `temp-uploads`, `preview`, `previews`, `pipeline`, `pipelines`, `workspace`, `workspaces`. They are reserved only as the first folder directly under the `baseAssetsPrefix` (the first folder of the key when the registration has no prefix), where VAMS writes upload staging (`temp-uploads/`), asset previews (`previews/`) and pipeline run files (`pipelines/`). An object there is VAMS system data and is skipped by bucket sync, search indexing, workflow auto-triggers, and add-on syncs, and an asset cannot be created on it. Do **not** use these names for the asset folder (or, on a `{databaseId}/{assetId}` registration, the database folder) directly under the `baseAssetsPrefix`. Inside an asset's folders the same names are ordinary: `{assetId}/src/pipeline/run.py` is an asset file that is synced, indexed, and can start workflows. The `baseAssetsPrefix` itself may contain these names (`exports/workspace/`). Matching is exact and case-sensitive, so a folder named `Preview` or `previews-2024`, or a file named `preview.jpg`, is not reserved.
 :::
 
 **Required structure:**
@@ -1165,7 +1165,7 @@ sequenceDiagram
     SNS->>SQS: Forward event
     SQS->>Sync: Trigger Lambda
     Sync->>Sync: Extract assetId from key
-    Sync->>Sync: Skip reserved folders
+    Sync->>Sync: Skip VAMS system folders (first folder under the prefix)
     Sync->>Sync: Validate assetId format
     Sync->>DDB: Look up asset by bucketId + assetId
     alt Asset does not exist

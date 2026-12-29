@@ -99,7 +99,7 @@ def world(tmp_path):
         s3.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
         v = {}
         # a1: a file with three versions (direct, a VAMS upload, direct), a direct delete marker on another file,
-        # a VAMS system key, a folder marker, and the nested asset a2 at a1/inner/
+        # a file in a folder named like a system folder (asset data, #650), a folder marker, and the nested asset a2 at a1/inner/
         v["v1"] = s3.put_object(Bucket=BUCKET, Key="a1/model.glb", Body=b"1")["VersionId"]
         v["v2"] = s3.put_object(Bucket=BUCKET, Key="a1/model.glb", Body=b"2", Metadata={
             "vams-changesource": "upload", "vams-changeuserid": "alice"})["VersionId"]
@@ -142,7 +142,7 @@ class TestDryRealAndSecondRun:
     def test_a_dry_run_counts_and_writes_nothing(self, world):
         ddb, s3, _, cfg, _ = world
         counts = HB.run_backfill(ddb, s3, cfg, dry_run=True)
-        assert counts["would-write"] == 5  # v1, v2, g1, gm for a1; n1 for a2
+        assert counts["would-write"] == 6  # v1, v2, g1, gm, preview/x.png for a1; n1 for a2
         assert (counts["already-recorded"], counts["written"], counts["errors"]) == (1, 0, 0)
         assert counts["held-by-another-asset"] == 1  # a1's listing sees a2's n.obj
         assert set(_rows(ddb)) == {("/model.glb", world[2]["v3"])}
@@ -151,7 +151,7 @@ class TestDryRealAndSecondRun:
         ddb, s3, v, cfg, _ = world
         before = _object_versions(s3)
         counts = HB.run_backfill(ddb, s3, cfg, dry_run=False)
-        assert (counts["written"], counts["errors"]) == (5, 0)
+        assert (counts["written"], counts["errors"]) == (6, 0)
         rows = _rows(ddb)
         assert rows[("/model.glb", v["v1"])]["changeSource"] == "direct"
         assert (rows[("/model.glb", v["v2"])]["changeSource"], rows[("/model.glb", v["v2"])]["changeUserId"]) == (
@@ -162,7 +162,8 @@ class TestDryRealAndSecondRun:
         assert (nested["databaseId:assetId"], nested["changeSource"], nested["changeWorkflowExecutionId"]) == (
             "db1:a2", "workflowExecution", "ex1")
         assert {r["resolvedBy"] for r in rows.values()} <= {"upgradeBackfill", "fastPath"}
-        assert not any("preview" in path or path.endswith("/") for path, _ in rows)
+        assert any(path == "/preview/x.png" for path, _ in rows)  # a reserved name below the asset folder is asset data
+        assert not any(path.endswith("/") for path, _ in rows)
         assert _object_versions(s3) == before
 
     @pytest.mark.parametrize("dry_run", [True, False])
@@ -179,7 +180,7 @@ class TestDryRealAndSecondRun:
         ddb, s3, _, cfg, _ = world
         HB.run_backfill(ddb, s3, cfg, dry_run=False)
         again = HB.run_backfill(ddb, s3, cfg, dry_run=False)
-        assert (again["written"], again["would-write"], again["already-recorded"]) == (0, 0, 6)
+        assert (again["written"], again["would-write"], again["already-recorded"]) == (0, 0, 7)
 
     def test_a_row_written_meanwhile_is_never_replaced(self, world, monkeypatch):
         ddb, s3, v, cfg, _ = world
@@ -209,7 +210,7 @@ class TestReadFailures:
 
         with patch.object(s3, "head_object", side_effect=_refuse_v1):
             counts = HB.run_backfill(ddb, s3, cfg, dry_run=False)
-        assert (counts["errors"], counts["written"]) == (1, 4)
+        assert (counts["errors"], counts["written"]) == (1, 5)
         assert HB.exit_status(counts) == 1 and HB.outcome(counts).startswith("failed")
         assert ("/model.glb", v["v1"]) not in _rows(ddb)
 
@@ -225,7 +226,7 @@ class TestReadFailures:
                                                "bucketId": {"S": "b2"},
                                                "assetLocation": {"M": {"Key": {"S": "z1/"}}}})
         counts = HB.run_backfill(ddb, s3, cfg, dry_run=False)
-        assert (counts["errors"], counts["written"]) == (1, 5)
+        assert (counts["errors"], counts["written"]) == (1, 6)
         _, lines = _report_lines(tmp_path)
         z1 = [line for line in lines if line["assetId"] == "z1"]
         assert [(line["outcome"], line["error"]) for line in z1] == [("errors", "NoSuchBucket")]
@@ -536,3 +537,19 @@ class TestTheRunnerRefusesALimitBelowOne:
                                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip().splitlines()[-1] == "[None, 1, 25, 3]"
+
+
+@pytest.mark.unit
+class TestSystemKeyRule:
+    """The step skips only VAMS system data: a reserved name as the first folder below the registration's
+    prefix, as `common.s3PathPatterns.is_system_key` does (#650)."""
+
+    def test_the_first_folder_below_the_prefix_is_system_data(self):
+        assert HB.is_system_key("pipelines/wf/out.glb")
+        assert HB.is_system_key("assets/temp-uploads/abc/a1/m.glb", "assets/")
+        assert HB.is_system_key("pipelines/x", "assets/")
+
+    def test_a_reserved_name_deeper_is_asset_data(self):
+        assert not HB.is_system_key("a1/src/pipeline/run.py")
+        assert not HB.is_system_key("assets/a1/preview/x.png", "assets/")
+        assert not HB.is_system_key("exports/workspace/a1/m.glb", "exports/workspace/")

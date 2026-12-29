@@ -1177,7 +1177,7 @@ class ReindexUtility:
                     s3_key = obj['Key']
                     if is_folder_marker(s3_key):
                         continue
-                    if is_excluded_s3_key(s3_key):
+                    if is_excluded_s3_key(s3_key, base_prefix):
                         results['skipped_excluded'] += 1
                         continue
                     
