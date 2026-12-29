@@ -131,7 +131,7 @@ const enableG6eSizedTiers = (c: any) => {
     c.app.pipelines.useNvidiaCosmos3.modelsOmni.nano16B.enabled = true;
     c.app.pipelines.useNvidiaGr00t.enabled = true;
     c.app.pipelines.useNvidiaGr00t.huggingFaceToken = "/vams/test/hf-token";
-    c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
+    c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
 };
 
 /**

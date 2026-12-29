@@ -127,3 +127,67 @@ describe("retired pipeline identifiers", () => {
         expect(RETIRED).toHaveLength(9);
     });
 });
+
+/**
+ * GR00T N1.5 fine-tuning was removed in v2.8.0 in favour of GR00T N1.7 (#3170, #3201). Its configuration key and
+ * pipeline id survive only where they are refused, dropped, reported on by the migration, or tested as absent.
+ */
+const RETIRED_GR00T = ["gr00tN1_5_3B", "nvidia-gr00t-finetune-n1-5-3b"];
+const ALLOW_GR00T: Record<string, string[]> = {
+    // The removed-key constant, the refusal message and the comment on the refusal.
+    "infra/config/config.ts": [
+        'RETIRED_GR00T_MODEL_KEY = "gr00tN1_5_3B"',
+        '"Configuration Error: app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled',
+        "instead, and set gr00tN1_5_3B.enabled to false",
+        "//GR00T N1.5 fine-tuning (app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B)",
+    ],
+    // The ConfigBuilder's refusal rule.
+    "documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts": ["*"],
+    // The steering that describes the refusal.
+    "infra/CLAUDE.md": ["*"],
+    "infra/lib/nestedStacks/pipelines/CLAUDE.md": ["*"],
+    // A historical id of an earlier migration.
+    "infra/deploymentDataMigration/v2.5_to_v2.6/upgrade/v2.5_to_v2.6_migration.py": [
+        '"nvidia-gr00t-finetune-n1-5-3b",',
+    ],
+    // The migration report that lists what still names the retired ids.
+    "infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/gr00t_n1_5_retirement_report.py": ["*"],
+    "infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/v2.7_to_v2.8_migration_README.md": ["*"],
+    // Tests of the refusal, of the report and of the absence.
+    "infra/test/pipelines/gr00tN17Models.test.ts": ["*"],
+    "infra/test/pipelines/nvidiaInlineImageNagSuppression.test.ts": ["*"],
+    "infra/test/platform/fixtures/gr00tN15RetirementReportHarness.py": ["*"],
+    "infra/test/platform/migrationGr00tN15RetirementReport.test.ts": ["*"],
+    "infra/test/platform/retiredPipelineIdentifiers.test.ts": ["*"],
+    "backendPipelines/genAi/nvidia/gr00t/lambda/tests/test_vams_schema_bundle.py": ["not in text"],
+};
+
+describe("retired GR00T N1.5 identifiers", () => {
+    const offenders: string[] = [];
+    const allowed: string[] = [];
+    for (const root of ROOTS) {
+        for (const file of walk(path.join(REPO, root))) {
+            const rel = path.relative(REPO, file).split(path.sep).join("/");
+            const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+            lines.forEach((line, i) => {
+                if (!RETIRED_GR00T.some((id) => line.includes(id))) return;
+                const rule = ALLOW_GR00T[rel];
+                const ok = rule && (rule.includes("*") || rule.some((s) => line.includes(s)));
+                (ok ? allowed : offenders).push(`${rel}:${i + 1}: ${line.trim()}`);
+            });
+        }
+    }
+
+    test("appear only on the allow-list", () => {
+        expect(offenders).toEqual([]);
+    });
+
+    test("[control] the allow-listed surfaces still exist", () => {
+        for (const file of Object.keys(ALLOW_GR00T)) {
+            expect({ file, present: allowed.some((hit) => hit.startsWith(`${file}:`)) }).toEqual({
+                file,
+                present: true,
+            });
+        }
+    });
+});
