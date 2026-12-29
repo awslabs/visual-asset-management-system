@@ -201,6 +201,7 @@ const sidebars: SidebarsConfig = {
                         "pipelines/nvidia-cosmos-reason",
                         "pipelines/nvidia-cosmos-transfer",
                         "pipelines/nvidia-cosmos-3",
+                        "pipelines/nvidia-foundationflow",
                         "pipelines/nvidia-gr00t-finetune",
                         "pipelines/image-to-3d",
                         "pipelines/image-to-3d-options",
@@ -227,6 +228,7 @@ const sidebars: SidebarsConfig = {
                             items: [
                                 "cli/commands/setup-and-auth",
                                 "cli/commands/database",
+                                "cli/commands/bucket",
                                 "cli/commands/assets",
                                 "cli/commands/files",
                                 "cli/commands/zip-downloads",

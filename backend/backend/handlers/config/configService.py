@@ -12,6 +12,7 @@ from common.apiRoutes import API_SECURE_CONFIG
 from common.assetCapabilities import secure_config_entries
 from common.resourceNames import get_table_name, ResourceKeys
 from common.deployTimeValues import DeployTimeKeys, resolve
+from common.runtimeBucketEvents import runtime_bucket_regions
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
@@ -221,6 +222,7 @@ def handle_get_request(event):
             locationServiceApiUrl=get_location_service_api_url(),
             webDeployedUrl=get_web_deployed_url(),
             assetCapabilities=secure_config_entries(),
+            runtimeBucketRegions=runtime_bucket_regions(),
         )
         logger.info("Success")
         return success(body=response_model.dict())

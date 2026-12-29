@@ -38,8 +38,10 @@ documentation/
     ├── sidebars.ts                  # Sidebar navigation structure
     ├── package.json                 # npm dependencies
     ├── src/
-    │   └── css/
-    │       └── custom.css           # Custom theme CSS
+    │   ├── css/
+    │   │   └── custom.css           # Custom theme CSS
+    │   └── theme/                   # Wrapped theme components
+    │       └── Mermaid/             # Mounts each diagram once per color mode (Rule 8)
     ├── static/
     │   ├── developer/               # Redirect pages for moved published pages (`<old path>/index.html`); the site has no redirect plugin
     │   └── img/                     # Static images referenced in docs
@@ -311,6 +313,8 @@ flowchart LR
     D --> E[DynamoDB]
 ```
 ````
+
+`src/theme/Mermaid/index.tsx` wraps the theme's diagram and mounts it once per color mode: the theme renders a diagram again in place under the same element id when the color mode changes (once as a page opens in dark mode), Mermaid removes the drawn diagram with that id first, and React leaves the container empty when the new drawing is the same as the old one, so without the wrapper every flowchart but a page's first diagram was empty in dark mode (#3247). Check a new or changed diagram in both color schemes on a built site (`npm run build`, `npm run serve`).
 
 Use static images from `static/img/` only for complex diagrams that Mermaid cannot express. Draw an architecture diagram that uses AWS service icons in draw.io, following Rule 10.
 
@@ -661,6 +665,8 @@ npm run build
 # Serve built site locally
 npm run serve
 ````
+
+The site's `package.json` overrides `domutils` to `^4.1.2` for its security advisories. domutils 4 no longer re-exports the domhandler helpers (`isTag` and the rest) that `css-select` 4 and 5 use as their default adapter, so two paths fail with `adapter.isTag is not a function`. One is a `cheerio` selector query: the only `cheerio` user is the blog plugin, which `docusaurus.config.ts` turns off (`blog: false`). The other is the report of a failed build: `html-webpack-plugin`, which Docusaurus uses, renders an error in a template build with `pretty-error`, whose `renderkid` uses `css-select` 4 the same way, so such a build reports `TypeError: adapter.isTag is not a function` instead of its own error. A build that succeeds does not reach it. To see the real error, remove the override locally, run `npm install` and rebuild, then restore `package.json` and `package-lock.json` before you commit. Before you enable the blog or another plugin that uses `cheerio`, or upgrade Docusaurus, first move `cheerio`, `css-select` and the `css-select` under `renderkid` to releases that support domutils 4, then remove the override and check that the site still builds. Removing the override while any package still asks for domutils 2 or 3 brings back the domutils security advisories, and the site still builds; the CI npm audit covers only the root package, so it does not report them.
 
 ### **CI/CD Deployment**
 
