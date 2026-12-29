@@ -55,8 +55,7 @@ MOVE_FAILURE_MESSAGES = {
 
 def failure_message(code: str, item: Optional[dict] = None) -> str:
     """The generic message of a failure code. ``item`` is accepted for callers that pass the file; no key or
-    file name is ever put in the message. A reserved folder name below the asset is not a failure (#1528):
-    the file is stored and carries a notice instead."""
+    file name is ever put in the message."""
     return MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])
 
 

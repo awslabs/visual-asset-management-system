@@ -210,8 +210,6 @@ class _SessionFile:
         self.error: Optional[str] = None
         self.failure_class: Optional[str] = None
         self.changed = False
-        # Notices the server attached to the file (for example a folder named like system data).
-        self.notices: List[Dict[str, Any]] = []
         # The server holds the file in a final state (skipped, cancelled): it no longer blocks the session.
         self.server_terminal = False
         self.restarted = False
@@ -316,7 +314,6 @@ class SessionUploader:
         # Set when an upload call answered that the session is no longer open (409 SESSION_NOT_OPEN, 404, 410)
         self._session_closed_hint = False
         self._status_reason: Optional[str] = None
-        self._notices_by_key: Dict[str, List[Dict[str, Any]]] = {}
         self._status_read: Optional[tuple] = None
         # Run state
         self.session_id = ""
@@ -788,9 +785,6 @@ class SessionUploader:
                                     page_size=page_size, next_token=token)
             for row in page.get("files") or []:
                 files[row.get("relativeKey")] = row
-                if row.get("notices"):
-                    self._notices_by_key[row.get("relativeKey")] = [
-                        n for n in row["notices"] if isinstance(n, dict)]
             token = page.get("nextToken")
             if not token:
                 return files
@@ -815,7 +809,6 @@ class SessionUploader:
                     status = (row or {}).get("status")
                     if status in ("registered", "exists"):
                         f.file_id = row["fileId"]
-                        f.notices = [n for n in row.get("notices") or [] if isinstance(n, dict)]
                         f.part_size = int(row.get("partSizeBytes") or 0)
                         f.part_count = int(row.get("partCount") or 0)
                         if status == "exists" and row.get("state") in _FILE_STATES_UPLOADED:
@@ -1674,11 +1667,6 @@ class SessionUploader:
         elif session_status == "COMPLETING":
             result["session_note"] = ("The session is still being finalised. Check it with "
                                       f"`vamscli upload-session get {self.session_id}`.")
-        notices = [{"relative_key": f.key, "code": n.get("code", ""), "segment": n.get("segment", "")}
-                   for f in files for n in (f.notices or self._notices_by_key.get(f.key) or [])]
-        if notices:
-            # Additive: the file is stored; the notice says what VAMS does not do with it.
-            result["notices"] = notices
         if self._adopted:
             result["adopted_session"] = True
         if self.restarted_session_id:
