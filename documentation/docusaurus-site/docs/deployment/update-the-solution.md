@@ -1577,6 +1577,7 @@ With the add-on on, the deployment creates:
 The add-on's file and asset subscribers are on from the first deploy, so a default deployment catalogs without another setting. Nothing is catalogued until an asset carries the Data Catalog capability: a database that exists before the update allows no capability until an administrator adds it, so the update starts no catalog run on its own.
 
 The add-on is off by default in the AWS GovCloud (US) and AWS European Sovereign Cloud templates. Both partitions are checked by synthesizing the templates only. Where `app.govCloud.enabled` is `true`, the cap of five on the asset subscriber's concurrent invocations is not applied, because the partitions' Lambda event source mapping documentation does not confirm a scaling setting on an Amazon SQS mapping.
+
 ### v2.7.0 to v2.7.1
 
 v2.7.1 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update). A v2.6 deployment that updates straight to v2.7.1 follows [v2.6 to v2.7](#v26-to-v27) and runs that migration, as for v2.7.0.
