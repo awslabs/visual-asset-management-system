@@ -65,6 +65,7 @@ from common.apiRoutes import (
 from common.assetLocations import (
     derive_location,
     layout_fields,
+    object_key_for_request,
     normalize_base_prefix,
 )
 from common.bucketRegistrations import require_connected
@@ -94,7 +95,7 @@ from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_
 from common import uploadSessionEvents as session_events
 from common.uploadSessionChecks import (
     check_file as check_session_file,
-    reserved_folder_notice,
+    system_folder_of,
 )
 from common.uploadSessionParts import bump, complete_staged_file
 from common.validators import exceeds_s3_object_key_limit
@@ -807,6 +808,10 @@ def register_files(req: Request, session_id: str, body: dict):
             base_result["clientFileId"] = file_model.clientFileId
         if reason:
             results[index] = {**base_result, "status": "rejected", "reason": reason}
+            if reason == "reservedPath":
+                # The reserved folder the key starts in, so the person knows what to rename. Never the key.
+                results[index]["segment"] = system_folder_of(
+                    object_key_for_request(asset_base_key, file_model.relativeKey) or "", base_prefix) or ""
             continue
         part_size = us.compute_part_size(file_model.sizeBytes, None, us.to_int(head["partSizeBytes"]))
         staged_key = staged_upload_key(base_prefix, session_id, final_key)
@@ -816,12 +821,8 @@ def register_files(req: Request, session_id: str, body: dict):
         item = us.build_file_item(head, final_key, file_model.relativeKey, file_model.sizeBytes,
                                   file_model.contentType or "", part_size, bucket["bucketName"], staged_key,
                                   file_model.clientFileId)
-        notice = reserved_folder_notice(file_model.relativeKey)
-        if notice:
-            # Kept on the file row, so a client that reloads still shows it (file_view returns it).
-            item["notices"] = [notice]
         plans.append((index, _FilePlan(file_model, final_key, item)))
-        results[index] = {**base_result, "fileId": item["fileId"], **({"notices": [notice]} if notice else {})}
+        results[index] = {**base_result, "fileId": item["fileId"]}
 
     # Reserve room for the files first (the caps are never exceeded), then write them.
     sizes = [plan.item["sizeBytes"] for _index, plan in plans]

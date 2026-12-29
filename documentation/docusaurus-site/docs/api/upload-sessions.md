@@ -73,7 +73,7 @@ A `partSizeBytes` that is left out is not compared. The open-session cap is chec
 
 ### Register files
 
-Each file is checked for a blocked type, the database's extension rule, reserved path segments (`preview`, `temp-uploads` and the other VAMS folders), the asset path and the key length, then written with one conditional put. A retried batch changes nothing; a file already registered answers `exists`, and the same path with a different size answers `conflict`. The response lists one result per file with `status` `registered`, `exists`, `conflict`, `rejected` (with a `reason` code), `limit` (a cap was reached), `notAttempted` (the time budget ran out; send it again) or `error`.
+Each file is checked for a blocked type, the database's extension rule, a key that starts in a VAMS system folder (`pipelines`, `previews`, `temp-uploads` and the other reserved names), the asset path and the key length, then written with one conditional put. A retried batch changes nothing; a file already registered answers `exists`, and the same path with a different size answers `conflict`. The response lists one result per file with `status` `registered`, `exists`, `conflict`, `rejected` (with a `reason` code), `limit` (a cap was reached), `notAttempted` (the time budget ran out; send it again) or `error`.
 
 ### Part URLs
 
@@ -120,7 +120,7 @@ A session upload writes the audit actions `uploadSessionCreate`, `uploadSessionF
 
 ## Paths
 
-Registered paths follow the same rules as the one-shot upload. A folder named like VAMS system data (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces`) is allowed below the asset, as the one-shot upload allows it. The file is registered with `notices: [{"code": "reservedFolderNotIndexed", "segment": "pipeline"}]` on its register result and on its row in `GET /uploads/sessions/{uploadId}/files`. Files under such folders are stored, but the search indexers, bucket sync and workflow triggers skip them. A file whose final key would land under a VAMS system prefix at the bucket root (`temp-uploads/`, `previews/`, `pipelines/`, `vams.preparedDownloads/`, below the bucket's base prefix) is refused with `reservedPath`, at registration and again when it is moved. No session route changes how a one-shot upload behaves.
+Registered paths follow the same rules as the one-shot upload. Inside an asset any folder name is asset data, including `pipeline`, `preview`, `temp-upload` and `workspace` and their plurals. Only VAMS's own top-level folders in the bucket are reserved: a final key whose first folder below the bucket's base prefix is one of those names, or `vams.preparedDownloads/`, is refused with `reservedPath` at registration and again when it is moved, and the register result names the folder in `segment`. No session route changes how a one-shot upload behaves.
 
 ## Compatibility
 

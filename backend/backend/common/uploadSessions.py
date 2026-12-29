@@ -534,10 +534,6 @@ def file_view(item: dict) -> dict:
     }
     if item.get("clientFileId"):
         view["clientFileId"] = item["clientFileId"]
-    notices = item.get("notices")
-    if isinstance(notices, list) and notices:
-        view["notices"] = [{"code": n.get("code", ""), "segment": n.get("segment", "")}
-                           for n in notices if isinstance(n, dict)]
     error = item.get("error")
     if isinstance(error, dict):
         view["error"] = {"code": error.get("code", ""), "message": error.get("message", "")}
