@@ -29,6 +29,11 @@ MAX_FILE_PATHS_PER_EVENT = 5000
 MAX_FILE_PATH_LENGTH = 1024
 
 ID_PATTERN = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
+# An asset id is not a database id: it may hold spaces, dots, commas and apostrophes and run to 255
+# characters (the same pattern every asset read path accepts, `filename_pattern` in common/validators.py,
+# repeated here because this module imports nothing from `common`). The usage metrics queue refused such
+# an asset's events with the database-id pattern, and they ended in the dead-letter queue.
+ASSET_ID_PATTERN = re.compile(r"^(?!.*[<>:\"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$")
 METRIC_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{0,15}$")
 # Every stored event time has this shape: UTC, millisecond precision, a literal Z. Equal-length
 # strings of one shape sort in time order, which the conditional last-actor write relies on.
@@ -88,9 +93,15 @@ class UsageMetricEvent(BaseModel):
     def _canonical_time(cls, value):
         return parse_event_time(value)
 
-    @validator("databaseId", "assetId")
-    def _id_shape(cls, value):
+    @validator("databaseId")
+    def _database_id_shape(cls, value):
         if not ID_PATTERN.match(value):
+            raise ValueError("id is not a valid database or asset id")
+        return value
+
+    @validator("assetId")
+    def _asset_id_shape(cls, value):
+        if not ASSET_ID_PATTERN.fullmatch(value):
             raise ValueError("id is not a valid database or asset id")
         return value
 
@@ -151,9 +162,15 @@ class UsageMetricFileOp(BaseModel):
             raise ValueError("unknown file operation")
         return value
 
-    @validator("databaseId", "assetId")
-    def _id_shape(cls, value):
+    @validator("databaseId")
+    def _database_id_shape(cls, value):
         if not ID_PATTERN.match(value):
+            raise ValueError("id is not a valid database or asset id")
+        return value
+
+    @validator("assetId")
+    def _asset_id_shape(cls, value):
+        if not ASSET_ID_PATTERN.fullmatch(value):
             raise ValueError("id is not a valid database or asset id")
         return value
 
