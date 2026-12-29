@@ -18,9 +18,10 @@ The following options appear on nearly every command and are not repeated in ind
 ## Command Groups
 
 | Command Group                                                                    | Description                                                                                              | Detailed Reference                                                      |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `setup`, `auth`, `features`, `profile`                                           | Initial configuration, authentication, feature switches, and profile management                          | [Setup and Authentication](commands/setup-and-auth.md)                  |
 | `database`                                                                       | Create, update, delete, and list databases and bucket configurations                                     | [Database](commands/database.md)                                        |
+| `bucket`                                                                         | List bucket registrations; register, update, set up, validate, enable, disable and delete buckets added at run time | [Bucket](commands/bucket.md)                                            |
 | `assets`, `asset-version`, `asset-links`, `assets export`, `assets download`     | Asset CRUD, version management, relationship links, export, and download                                 | [Assets](commands/assets.md)                                            |
 | `zip-download`                                                                   | Create, list, get, download, cancel, and delete background zip, tar, and tar.gz archives                 | [Zip Downloads](commands/zip-downloads.md)                              |
 | `favorites`                                                                      | Add, remove and list your favorite assets                                                                | [Favorites](commands/favorites.md)                                      |
@@ -61,6 +62,7 @@ vamscli profile list
 ```bash
 vamscli database list
 vamscli database create -d my-database --description "Production assets"
+vamscli bucket list --show-inactive
 vamscli assets list -d my-database
 vamscli assets create -d my-database --name "Bridge Model" --description "3D scan" --distributable
 ```
