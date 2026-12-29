@@ -877,7 +877,7 @@ const UPSTREAM_CLONE_DOCKERFILES: { label: string; file: string }[] = [
     },
     {
         label: "gr00t",
-        file: path.join(PIPELINES_DIR, "genAi", "nvidia", "gr00t", "container", "Dockerfile"),
+        file: path.join(PIPELINES_DIR, "genAi", "nvidia", "gr00t", "containerN1.7", "Dockerfile"),
     },
     {
         // Not deployed today (its construct asset is commented out), held to the same rules so it

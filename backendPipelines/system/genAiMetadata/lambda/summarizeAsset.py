@@ -62,6 +62,9 @@ ANALYSIS_MODE = "asset-summary"
 FILES_WITHOUT_DESCRIPTION_FILENAME = "files-without-description.json"
 RESULTS_SCHEMA_VERSION = 1
 ERROR_NO_FILE_DESCRIPTIONS = "AssetSummaryNoFileDescriptions"
+# The summary's warning when every attempt's reply was unusable (BedrockNoUsableReply).
+SUMMARY_NO_USABLE_REPLY_WARNING = (f"The model gave no usable reply in {gm.MAX_ATTEMPTS} attempts, so no asset "
+                                   "summary was written.")
 
 # The per-file metadata the summary reads (the SYSTEM GenAI metadata pipeline's own keys) and the dependency report.
 # With key reuse the per-file run may have written a field to a key the file already carried instead (a schema
@@ -450,11 +453,14 @@ def lambda_handler(event, context):
                     "description)")
     except gm.BedrockAnalysisFailure as failure:
         logger.error(f"Bedrock summary failed ({failure.code}): {failure.cause}")
-        if common.is_content_filter_block(failure.code):
+        skipped_reason = common.skipped_reason(failure.code)
+        if skipped_reason:
             common.write_skipped_record(s3_client, results_prefix, failure.code, failure.cause)
             summary["status"] = common.STATUS_SKIPPED
             summary["error"] = failure.code
-            summary["skippedReason"] = common.SKIPPED_CONTENT_FILTER_REASON
+            summary["skippedReason"] = skipped_reason
+            if failure.code == common.ERROR_BEDROCK_NO_USABLE_REPLY:
+                warnings.append(SUMMARY_NO_USABLE_REPLY_WARNING)
             event["analysisStatus"] = common.STATUS_SKIPPED
         else:
             common.write_execution_status(s3_client, results_prefix, failure.code, failure.cause)
