@@ -9,6 +9,7 @@ import * as batch from "aws-cdk-lib/aws-batch";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as ecs from "aws-cdk-lib/aws-ecs";
 import * as ecr from "aws-cdk-lib/aws-ecr";
+import * as logs from "aws-cdk-lib/aws-logs";
 import * as cdk from "aws-cdk-lib";
 import { Construct } from "constructs";
 import { CfnJobDefinition, CfnComputeEnvironment, CfnJobQueue } from "aws-cdk-lib/aws-batch";
@@ -48,6 +49,36 @@ export interface BatchGpuPipelineConstructProps extends cdk.StackProps {
     retryAttempts?: number;
     timeoutSeconds?: number;
     additionalEnvironmentVariables?: { name: string; value: string }[];
+    /**
+     * Instance types of the compute environment. Absent keeps the original list
+     * (g5.4xlarge, g5.8xlarge, g6.4xlarge, g6.8xlarge).
+     */
+    instanceTypes?: string[];
+    /** Upper bound of the compute environment's vCPUs. Absent keeps 64. */
+    maxVCpus?: number;
+    /**
+     * Docker build target and build arguments of the locally built image asset (ignored with
+     * `codeBuildImage`). Absent builds the Dockerfile's last stage with no arguments, as before.
+     */
+    imageTarget?: string;
+    imageBuildArgs?: { [key: string]: string };
+    /**
+     * Write the container's stdout and stderr to this VAMS-owned log group through the `awslogs`
+     * driver, as `<batchJobDefinitionName>/default/<ecs-task-id>`. Absent leaves AWS Batch's default
+     * `/aws/batch/job` group, as before.
+     */
+    logGroup?: logs.ILogGroup;
+    /**
+     * State the job's vCPU and memory as `resourceRequirements` (VCPU, MEMORY) rather than the
+     * deprecated `vcpus` and `memory` fields, so a state's `containerOverrides` of vCPU and memory
+     * replace them cleanly. `memory` is then in MiB. Absent keeps the deprecated fields, as before.
+     */
+    useResourceRequirements?: boolean;
+    /**
+     * `evaluateOnExit` rules of the job definition's retry strategy (at most 5, matched in order).
+     * Absent keeps a plain attempt count.
+     */
+    retryEvaluateOnExit?: CfnJobDefinition.EvaluateOnExitProperty[];
 }
 
 const defaultProps: Partial<BatchGpuPipelineConstructProps> = {
@@ -167,9 +198,14 @@ export class BatchGpuPipelineConstruct extends Construct {
                     // replaceComputeEnvironment.
                     updateToLatestImageVersion: true,
                     minvCpus: 0,
-                    maxvCpus: 64,
+                    maxvCpus: props.maxVCpus ?? 64,
                     desiredvCpus: 0,
-                    instanceTypes: ["g5.4xlarge", "g5.8xlarge", "g6.4xlarge", "g6.8xlarge"],
+                    instanceTypes: props.instanceTypes ?? [
+                        "g5.4xlarge",
+                        "g5.8xlarge",
+                        "g6.4xlarge",
+                        "g6.8xlarge",
+                    ],
                     ec2Configuration: [
                         {
                             // NVIDIA-accelerated AMI for the GPU instance families above
@@ -206,6 +242,10 @@ export class BatchGpuPipelineConstruct extends Construct {
               ecs.AssetImage.fromAsset(path.join(__dirname, props.imageAssetPath), {
                   file: props.dockerfileName,
                   platform: cdk.aws_ecr_assets.Platform.LINUX_AMD64,
+                  ...(props.imageTarget !== undefined ? { target: props.imageTarget } : {}),
+                  ...(props.imageBuildArgs !== undefined
+                      ? { buildArgs: props.imageBuildArgs }
+                      : {}),
               });
 
         // Create a temporary task definition to bind the image
@@ -226,20 +266,44 @@ export class BatchGpuPipelineConstruct extends Construct {
         // here rather than covered by a blanket, so an unrelated wildcard acquired later still surfaces.
         suppressCdkNagEcrAuthTokenWildcard(tempTaskDef);
 
+        // The container writes its log to the caller's group through the awslogs driver.
+        props.logGroup?.grantWrite(props.executionRole);
+
         // Build container properties dynamically based on configuration
         const containerProperties: any = {
             image: container.imageName,
-            vcpus: props.vcpus!,
-            memory: props.memory!,
+            ...(props.useResourceRequirements
+                ? {}
+                : { vcpus: props.vcpus!, memory: props.memory! }),
             jobRoleArn: props.jobRole.roleArn,
             executionRoleArn: props.executionRole.roleArn,
-            command: props.containerExecutionCommand,
+            ...(props.containerExecutionCommand.length > 0
+                ? { command: props.containerExecutionCommand }
+                : {}),
             resourceRequirements: [
+                ...(props.useResourceRequirements
+                    ? [
+                          { type: "VCPU", value: String(props.vcpus!) },
+                          { type: "MEMORY", value: String(props.memory!) },
+                      ]
+                    : []),
                 {
                     type: "GPU",
                     value: "1",
                 },
             ],
+            ...(props.logGroup
+                ? {
+                      logConfiguration: {
+                          logDriver: "awslogs",
+                          options: {
+                              "awslogs-group": props.logGroup.logGroupName,
+                              "awslogs-region": region,
+                              "awslogs-stream-prefix": props.batchJobDefinitionName,
+                          },
+                      },
+                  }
+                : {}),
             environment: [
                 {
                     name: "AWS_REGION",
@@ -355,6 +419,7 @@ export class BatchGpuPipelineConstruct extends Construct {
             containerProperties,
             retryStrategy: {
                 attempts: props.retryAttempts!,
+                ...(props.retryEvaluateOnExit ? { evaluateOnExit: props.retryEvaluateOnExit } : {}),
             },
             timeout: {
                 attemptDurationSeconds: props.timeoutSeconds!,

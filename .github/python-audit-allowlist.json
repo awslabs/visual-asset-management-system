@@ -323,818 +323,6 @@
             "reviewBy": "2027-01-31"
         },
         {
-            "id": "PYSEC-2026-3804",
-            "package": "accelerate",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "accelerate 1.2.1 is the version Isaac-GR00T pins; the advisory (path traversal in load_checkpoint_in_model and load_checkpoint_and_dispatch, which the VAMS container code does not call) names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112906",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112907",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112908",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112909",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112910",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112911",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112912",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112913",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112914",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112915",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112934",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112935",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112937",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112938",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112939",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112940",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112941",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.1) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144333",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144334",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144335",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144336",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144338",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144339",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144340",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144342",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144352",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144353",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144381",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144382",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144383",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns the async lock classes losing mutual exclusion after an executor submission fails during release. Nothing in the image uses the async lock classes, and triggering the failure needs a second local account sharing the process quota, which a one-user container does not have. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144384",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a soft lock that reads /proc from a different PID namespace than its holder. huggingface-hub falls back to SoftFileLock only when the filesystem lacks flock, and the holders would have to sit in separate PID namespaces on one shared lock directory and collide on a PID. The worst outcome is two cache-fill processes entering the same section. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144385",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144386",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144387",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144388",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144389",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144391",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144392",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144393",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144394",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144395",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144403",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144404",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-144405",
-            "package": "filelock",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.12) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory needs another local account to create a file at the lock path inside a sticky directory such as /tmp, then remove it while a lock is held. FileLock is the class huggingface-hub, transformers, torch and ray use, so this is the one advisory here that reaches code the image runs. The container runs one non-root user (uid 10000) per job and its lock paths sit under that user's own cache directories, so no second account exists to plant or remove the file. The fix (4.2.12) also needs Python 3.11 or later. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2477",
-            "package": "flash-attn",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "flash-attn 2.8.3 is the release the image installs as a prebuilt wheel for torch 2.8, CUDA 12, CPython 3.10 and the C++11 ABI, the combination #1812 chose. flash-attn 2.8.3.post2 exists on PyPI but as a source archive only, and the advisory names no fixed release. The audit checks the wheel by its name and version because pip-audit cannot read a URL requirement. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112390",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112391",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112393",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112395",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112399",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112400",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112401",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112404",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112406",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112891",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112892",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112893",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112894",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112895",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112897",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112899",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-112900",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-128066",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-128067",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-96638",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-96640",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "CVE-2026-96778",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "GHSA-78g4-xqwv-q3g8",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4326",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4327",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4328",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4329",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4330",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4331",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4332",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4333",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4334",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4335",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4336",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4337",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4338",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4339",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4340",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4341",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4342",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4343",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4363",
-            "package": "pillow",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "pillow 12.3.0 is the newest release for the GR00T image's Python 3.10; the fixed release (13.0.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-193",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.9.1) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-194",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.13.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-195",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.10.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-203",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.9.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-204",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.9.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-206",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.9.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-139",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0 by the prebuilt flash-attn wheel (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1856",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.10.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2286",
-            "package": "torch",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "torch is capped at 2.8.0: it is the newest release flash-attn publishes a prebuilt wheel for (flash-attn 2.8.3, torch 2.8, CUDA 12, CPython 3.10), so the fixed release (2.10.0) would need a flash-attn build from source in the image. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-211",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-212",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-213",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-214",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-215",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-216",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-217",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2025-218",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1977",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (4.52.1) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1980",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (4.53.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1981",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (4.53.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1983",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (4.53.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1986",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (4.52.1) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-1988",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (4.53.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2288",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (5.0.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2289",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (5.3.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2290",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (5.5.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-3929",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3: the fixed release (5.10.0) is newer than 4.51.3 and the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS), so the Eagle processor and the training runner would no longer import. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-4174",
-            "package": "transformers",
-            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
-            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed (transformers.image_utils.VideoInput, image_processing_utils_fast.BASE_IMAGE_PROCESSOR_FAST_DOCSTRING, and from 4.53 trainer.ALL_LAYERNORM_LAYERS); the advisory names no fixed release. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
-            "reviewBy": "2027-02-28"
-        },
-        {
             "id": "PYSEC-2026-2446",
             "package": "diffusers",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/stable3dgen"],
@@ -2766,6 +1954,13 @@
             "reviewBy": "2027-02-28"
         },
         {
+            "id": "CVE-2026-89032",
+            "package": "litellm",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "litellm 1.100.0 is the version the Blender agent image installs today. #1726 locks the installed set exactly as built, so a rebuild ships the same code and the fix (1.101.0) is not taken here. The advisory (GHSA-237m-2qxv-ww7c) is about the proxy's semantic cache returning one tenant's response to another. The proxy configuration the Blender agent writes sets no cache, and the proxy listens on 127.0.0.1 on the job's Batch instance for that one job's agent requests. #1893 tracks the version bumps for the Blender agent image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
             "id": "PYSEC-2026-4403",
             "package": "orjson",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
@@ -4170,6 +3365,265 @@
             "package": "transformers",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
             "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/ci"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/conversion/3dBasic/lambdaContainer"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/conversion/coordinateTransform/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/cadStepAgent/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
+            "reason": "pillow 11.3.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/stable3dgen"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "pillow 12.3.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/nvidia/foundationflow/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/videoSopBom/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/preview/3dThumbnail/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/preview/3dThumbnail/container/lambdaImage"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/simulation/isaacLabTraining/container"],
+            "reason": "pillow 12.3.0 is the version the digest-pinned Isaac Lab base image ships, which this project's lock keeps. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/system/genAiMetadata/containers/media"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint needs the transformers 4 key layout. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Hunyuan3D-2 is off by default. #1874 tracks the dependency moves for the Hunyuan3D-2 image; this entry is removed with the move to transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
+            "reason": "transformers 4.39.3 is the version the SAM 3D image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. SAM 3D is off by default. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/stable3dgen"],
+            "reason": "transformers 4.46.3 is the version the Stable3DGen image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Stable3DGen is off by default. #1863 tracks the version bumps for the Stable3DGen image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "transformers 4.48.0 is the version the Step1X-3D image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Step1X-3D is off by default. #1873 tracks the version bumps for the Step1X-3D image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "transformers 4.56.2 is the version the TRELLIS.2 image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. TRELLIS.2 is off by default. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "transformers 4.35.0 is the version the TripoSR image installs today; TripoSR's requirements.txt pins transformers==4.35.0 exactly. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. TripoSR is off by default. #1864 tracks the version bumps for the TripoSR image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2477",
+            "package": "flash-attn",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "flash-attn 2.8.3 is the release Isaac-GR00T N1.7 pins and the one the image installs as Dao-AILab's prebuilt wheel for torch 2.9, CUDA 12, CPython 3.12 and the C++11 ABI (no source build). The advisory names no fixed release. The audit checks the wheel by its name and version because pip-audit cannot read a URL requirement. The entry is removed when a fixed flash-attn release ships a wheel for the image's torch and CUDA (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "PYSEC-2025-194",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.13.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2025-195",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.10.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-139",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The advisory names no fixed release. The entry is removed when a fixed torch release can be locked with a matching flash-attn wheel (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-1856",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.10.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2286",
+            "package": "torch",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "torch 2.9.1 is the newest patch release of the torch 2.9 line that Isaac-GR00T N1.7 pins and that the prebuilt flash-attn 2.8.3 wheel (CUDA 12, CPython 3.12) is built for. The fixed release (2.10.0) is a later minor release: flash-attn 2.8.3 publishes its torch 2.10 wheels for CUDA 13 only, which would move the image off its CUDA 12.8 base, and Isaac-GR00T N1.7 is built and tested on torch 2.9. The entry is removed when the image moves to a torch release that clears it (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2025-217",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The advisory names no fixed release in the transformers 4 line the code is written for. The entry is removed when Isaac-GR00T moves to a release that clears it and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2288",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.0.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2289",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.3.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2290",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.5.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-3929",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The fixed release (5.10.0) is in the transformers 5 line, which changes the model, processor and Trainer APIs that code uses, so it is not taken ahead of upstream. The entry is removed when Isaac-GR00T moves to transformers 5 and the image follows (#3170).",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-4174",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/containerN1.7"],
+            "reason": "transformers 4.57.3 is the release Isaac-GR00T N1.7 pins for its Cosmos-Reason2-2B (Qwen3-VL) backbone and processor code. The advisory names no fixed release in the transformers 4 line the code is written for. The entry is removed when Isaac-GR00T moves to a release that clears it and the image follows (#3170).",
             "reviewBy": "2027-02-28"
         }
     ]
