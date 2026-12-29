@@ -65,6 +65,7 @@ const EXPECTED_REPOSITORIES = [
     "ImageTo3dCodeBuildEcrRepostable3dgen",
     "ZipArchivePipelineZipArchiveCodeBuildEcrRepoZipArchive",
     "CogConvertPipelineCogConvertCodeBuildEcrRepoCogConvert",
+    "FoundationFlowCodeBuildEcrRepofoundationflow",
 ];
 
 /** The repositories with an explicit `repositoryName`, each with the name it ends in without the key. */
@@ -91,6 +92,7 @@ const EXPECTED_CODEBUILD_PIPELINES = [
     "useNvidiaCosmos",
     "useNvidiaCosmos3",
     "useNvidiaGr00t",
+    "useNvidiaFoundationFlow",
     "useGenAiVideoSopBom",
     "useGenAiCadStepAgent",
     "useImageTo3d",
@@ -117,16 +119,23 @@ const enableEveryCodeBuildPipeline = (c: any, cmkOn: boolean): string[] => {
         }
     }
     // Synth-only values for the fields the NVIDIA constructs require before they build.
-    for (const key of ["useNvidiaCosmos", "useNvidiaCosmos3", "useNvidiaGr00t", "useImageTo3d"]) {
+    for (const key of [
+        "useNvidiaCosmos",
+        "useNvidiaCosmos3",
+        "useNvidiaGr00t",
+        "useNvidiaFoundationFlow",
+        "useImageTo3d",
+    ]) {
         p[key].huggingFaceToken = "synth-only";
     }
     p.useNvidiaCosmos3.acceptNvidiaEula = true;
+    p.useNvidiaFoundationFlow.acceptNvidiaNonCommercialLicense = true;
     p.useIsaacLabTraining.acceptNvidiaEula = true;
     p.useNvidiaCosmos.modelsPredict.text2world2B_v2.enabled = true;
     p.useNvidiaCosmos.modelsReason.reason2B.enabled = true;
     p.useNvidiaCosmos.modelsTransfer.transfer2B.enabled = true;
     p.useNvidiaCosmos3.modelsOmni.nano16B.enabled = true;
-    p.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
+    p.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
     // The restricted templates ship the Video SOP/BOM model id empty (the commercial inference
     // profiles do not exist there) and the construct requires one; a synth-only id with no
     // partition-specific prefix, as containerImageReferenceLength.test.ts supplies.
