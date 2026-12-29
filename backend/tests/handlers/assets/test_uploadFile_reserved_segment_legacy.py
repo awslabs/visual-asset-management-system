@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """#1528: the legacy upload route accepts a path with a reserved system-data folder name inside it, and so does
-the upload-session route since Option B (with a ``reservedFolderNotIndexed`` notice). This pins the one-shot route
-so the two stay in step.
+the upload-session route accepts it too. This pins the one-shot route so the two stay in step.
 """
 
 import pytest

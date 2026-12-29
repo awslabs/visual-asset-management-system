@@ -237,7 +237,7 @@ Select **Transfers** to open the panel. While uploads are running, its header sh
 
 #### Folders reserved for system data
 
-VAMS keeps its own data in folders named `pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace` and `workspaces`. Files you upload in folders with these names below the asset are stored like any other file. Search, bucket sync and workflow triggers skip them, though, so they are not indexed, cannot be found by search, and do not start a workflow automatically. When an upload holds such files, its row in **Transfers** says how many files are in which folders, and **Show the N files** lists them. The note stays on the row after a reload. To have the files indexed, rename the folder before you upload. A file whose path would put it in VAMS's own storage folders of the bucket is refused with "This file path is reserved for system data."
+Inside an asset any folder name is fine: a folder named `pipeline`, `preview`, `temp-upload` or `workspace` (or its plural) below the asset is asset data, and its files are indexed, searchable and eligible for workflow triggers like any other file. Only VAMS's own top-level folders in the bucket (`pipelines`, `previews`, `temp-uploads` and `workspaces`, directly under the bucket's base prefix) are reserved. A file whose path would put it in one of them is refused with "The folder name 'pipelines' is reserved for system data. Rename the folder or upload without it."
 
 #### When an upload fails
 
