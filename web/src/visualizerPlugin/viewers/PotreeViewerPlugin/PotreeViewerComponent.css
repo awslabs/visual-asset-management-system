@@ -1,0 +1,14 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Potree places annotations added after the scene is set in #potree_annotation_container, whose inline
+ * pointer-events: none leaves the mouse to the canvas. The labels take the mouse themselves, as the
+ * labels in the render area do. Potree's inline pointer-events on a label (none while the camera
+ * moves, auto when it stops) still takes precedence.
+ */
+#potree_annotation_container .annotation {
+    pointer-events: auto;
+}
