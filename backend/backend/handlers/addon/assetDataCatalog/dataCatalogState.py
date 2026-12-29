@@ -12,6 +12,7 @@ condition is an answer, never an error.
 """
 
 import json
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -159,14 +160,17 @@ def query_partition_items(table: Any, database_id: str, asset_id: str) -> List[d
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
-def query_table_records(table: Any, database_id: str, asset_id: str) -> List[dict]:
+DROPPED_RECORD_PREFIX = "DROPPED#"
+
+
+def query_table_records(table: Any, database_id: str, asset_id: str, prefix: str = "TABLE#") -> List[dict]:
     """The ``TABLE#`` records of the asset's partition, all pages (the ``FILE#`` and ``CLAIM#`` rows of a large
-    asset are never read)."""
+    asset are never read). ``prefix`` ``DROPPED#`` reads the records of the run folders of dropped tables instead."""
     items: List[dict] = []
     kwargs: Dict[str, Any] = {
         "KeyConditionExpression": "#p = :p AND begins_with(recordKey, :t)",
         "ExpressionAttributeNames": {"#p": "databaseId:assetId"},
-        "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id), ":t": "TABLE#"},
+        "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id), ":t": prefix},
         "ConsistentRead": True,
     }
     while True:
@@ -727,6 +731,20 @@ def derive_catalog_status(asset_record: Optional[dict], capability_present: bool
     ``code``."""
     return (catalog_status(asset_record, capability_present, now_epoch, database_created_at, database_unreadable),
             (asset_record or {}).get("failureReason"))
+
+
+FAILURE_DETAIL_LIMIT = 1000
+
+
+def catalog_failure_detail(asset_record: Optional[dict], failure_reason: Optional[str]) -> Optional[str]:
+    """The stored failure text for the status route: only next to a ``failureReason``, as plain text (every control,
+    format or unassigned character replaced with ``?``) and at most ``FAILURE_DETAIL_LIMIT`` characters."""
+    detail = (asset_record or {}).get("failureDetail")
+    if not failure_reason or not isinstance(detail, str) or not detail:
+        return None
+    clean = "".join(ch if ch.isprintable() and unicodedata.category(ch) not in ("Cf", "Co", "Cn", "Zl", "Zp") else "?"
+                    for ch in detail)
+    return clean[:FAILURE_DETAIL_LIMIT]
 
 
 def asset_bucket_details(asset_row: Optional[dict], *, buckets_table: Any) -> Dict[str, Any]:
