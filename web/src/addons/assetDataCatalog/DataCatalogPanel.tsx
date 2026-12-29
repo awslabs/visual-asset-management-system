@@ -29,6 +29,7 @@ import QueryResultsTable from "./QueryResultsTable";
 import RefreshFailedLine from "./RefreshFailedLine";
 import SchemaExplorer from "./SchemaExplorer";
 import { canPlotTimeSeries } from "./timeSeriesColumns";
+import { listTransformTables, trajectoryTables } from "./trajectoryColumns";
 import {
     CANCEL_DENIED_MESSAGE,
     readQueryHistory,
@@ -37,6 +38,7 @@ import {
 
 // The time-series view and its chart library load only when it is opened.
 const TimeSeriesView = lazyWithRetry(() => import("./TimeSeriesView"), { storage: null });
+const TrajectoryView = lazyWithRetry(() => import("./TrajectoryView"), { storage: null });
 
 export type DataCatalogScope =
     | {
@@ -113,6 +115,7 @@ export default function DataCatalogPanel({
         { key: number; request: DataCatalogQueryRequest } | undefined
     >();
     const [timeSeriesOpen, setTimeSeriesOpen] = useState(false);
+    const [trajectoryOpen, setTrajectoryOpen] = useState(false);
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { state, start, cancel, retry, refresh } = useDataCatalogQuery(queryScope);
     const { loading, failed, can, userId } = useAllowedRoutes({
@@ -175,6 +178,10 @@ export default function DataCatalogPanel({
 
     if (view === "query") queryOpened.current = true;
     const timeSeriesTable = schemaTables.find((t) => t.table === table && canPlotTimeSeries(t));
+    // A path is one recording's, so only an asset's tab offers it.
+    const showTrajectory =
+        scope.kind === "asset" &&
+        (trajectoryTables(schemaTables).length > 0 || listTransformTables(schemaTables).length > 0);
 
     const tablesNode = (
         <SchemaExplorer
@@ -248,6 +255,29 @@ export default function DataCatalogPanel({
                                 table={timeSeriesTable}
                                 transformRequest={transformRequest}
                             />
+                        </Suspense>
+                    )}
+                </SpaceBetween>
+            )}
+            {showTrajectory && (
+                <SpaceBetween size="s">
+                    <div>
+                        <Button
+                            onClick={() => setTrajectoryOpen((open) => !open)}
+                            ariaExpanded={trajectoryOpen}
+                            iconName={trajectoryOpen ? "angle-up" : "angle-down"}
+                            data-testid="trajectory-open"
+                        >
+                            Trajectory
+                        </Button>
+                    </div>
+                    {trajectoryOpen && (
+                        <Suspense
+                            fallback={
+                                <StatusIndicator type="loading">Loading the path</StatusIndicator>
+                            }
+                        >
+                            <TrajectoryView scope={scope} tables={schemaTables} />
                         </Suspense>
                     )}
                 </SpaceBetween>
