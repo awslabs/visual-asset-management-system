@@ -16,7 +16,7 @@ import re
 import pytest
 
 CONTAINER_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "container"))
+    os.path.join(os.path.dirname(__file__), "..", "..", "containerN1.7"))
 
 
 def _copied_files():
@@ -126,13 +126,13 @@ class TestInputAssetIsNeverWrittenBack:
                        or ("s3 sync" in stripped and "INPUT_DIR" in stripped.split("sync")[0]))
             assert not uploads, f"INPUT_DIR is being uploaded: {stripped[:120]}"
 
-    def test_evaluation_repairs_the_local_copy_only(self):
-        """The modality repair writes under the DATASET path (a child of INPUT_DIR), and evaluation.py
-        contains no S3 upload at all — so the repair cannot escape the container."""
+    def test_evaluation_writes_the_local_copy_only(self):
+        """The evaluation writes the dataset statistics under the DATASET path (a child of INPUT_DIR), and
+        evaluation.py contains no S3 upload at all — so the statistics cannot escape the container."""
         with open(os.path.join(CONTAINER_DIR, "evaluation.py"), encoding="utf-8") as fh:
             evaluation = fh.read()
-        assert "ensure_dataset_modality_file" in evaluation
+        assert "ensure_dataset_statistics" in evaluation
         for forbidden in ("s3 sync", '"s3", "sync"', "upload_output_to_s3", "put_object"):
             assert forbidden not in evaluation, (
-                f"evaluation.py contains '{forbidden}' — the dataset repair must stay local to the "
+                f"evaluation.py contains '{forbidden}' — the dataset statistics must stay local to the "
                 "container and never reach the input asset.")

@@ -34,9 +34,10 @@ NO_INPUT_FILE_VAMS_EXECUTE = (
 # Pipelines whose input is the whole asset (systemConfig.assetScope.wholeAsset on every registration),
 # read as a prefix with `aws s3 sync`: a prefix has no object version, and the manifest records ""
 # for it, so there is no input version to carry.
-WHOLE_ASSET_PIPELINES = (
-    "backendPipelines/genAi/nvidia/gr00t",
-)
+# Each maps to the directory that holds its registration bundle.
+WHOLE_ASSET_PIPELINES = {
+    "backendPipelines/genAi/nvidia/gr00t": "vamsSchemaN1.7",
+}
 
 # Multi-file pipelines whose constructPipeline re-reads the manifest and puts each input file's own
 # versionId on the container definition, so no single inputVersionId travels the chain.
@@ -177,7 +178,7 @@ class TestEveryPipelineCarriesTheVersion:
         # The exemption holds only while the pipeline registers as whole-asset and reads a prefix even
         # when one file is selected. A pipeline that starts reading a single object must carry its
         # version like the rest.
-        schema = json.loads(_read(f"{pipeline}/vamsSchema/pipeline.json"))
+        schema = json.loads(_read(f"{pipeline}/{WHOLE_ASSET_PIPELINES[pipeline]}/pipeline.json"))
         assert ((schema.get("systemConfig") or {}).get("assetScope") or {}).get("wholeAsset") is True
 
     def test_every_open_pipeline_puts_it_on_the_state_machine_input(self):

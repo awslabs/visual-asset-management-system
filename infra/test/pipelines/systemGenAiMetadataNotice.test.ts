@@ -64,6 +64,23 @@ describe("NOTICE.md system GenAI metadata section", () => {
         expect(missing).toEqual([]);
     });
 
+    test("lists every package the Blender image installs into Blender's bundled Python", () => {
+        const found = pins(
+            "backendPipelines/system/genAiMetadata/containers/blender/bundledPython/pyproject.toml"
+        );
+        expect(found.length).toBeGreaterThan(0); // control: the list was parsed
+        const missing = found.filter(
+            ([name, version]) =>
+                !new RegExp(
+                    `^\\|\\s*${escape(name)}\\s*\\|\\s*${escape(
+                        version
+                    )}\\s*\\|[^\\n]*Blender's bundled Python`,
+                    "mi"
+                ).test(section)
+        );
+        expect(missing).toEqual([]);
+    });
+
     test("names Blender at the image's version and the bundled FFmpeg", () => {
         const blender = /ARG BLENDER_VERSION=(\S+)/.exec(
             fs.readFileSync(

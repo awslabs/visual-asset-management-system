@@ -25,6 +25,7 @@ import * as s3AssetBuckets from "../../../../../helper/s3AssetBuckets";
 import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import * as Config from "../../../../../../config/config";
 import * as path from "path";
@@ -528,6 +529,7 @@ export class RapidPipelineEKSConstruct extends Construct {
         // pod can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(serviceAccount.role);
+        tagRuntimeBucketAccess(serviceAccount.role, "read");
 
         // Define a unique state machine name
         const stateMachineName = `rapid-pipeline-eks-${stackIdentifier}`;
