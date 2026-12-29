@@ -78,7 +78,7 @@ from common.s3MetadataKeys import (
 )
 from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
-from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
+from common.indexerEvents import UnreadableMessages, carry_bucket_id_stamp, stamped_bucket_id
 from common.s3PathPatterns import (
     AUXILIARY_PREPARED_DOWNLOADS_PREFIX, PREVIEW_FILE_PATTERN, key_has_reserved_segment,
     select_newest_preview_file,
@@ -96,6 +96,8 @@ dynamodb_client = boto3.client('dynamodb', config=retry_config)
 s3_client = region_routing_s3_client()
 sqs_client = boto3.client('sqs', config=retry_config)
 logger = safeLogger(service_name="VectorIndexer")
+# The Consumer dimension of the count of the bodies this function cannot read.
+UNREADABLE_CONSUMER = "vectorIndexer"
 
 EMBEDDING_READY_DETAIL_TYPE = "vector.embedding.ready"
 # Body key and value of the indexer's own continuation message (a raw JSON body, never SNS-wrapped).
@@ -830,14 +832,22 @@ def handle_continuation(message: Dict[str, Any], time_left: Callable[[], int]) -
 
 # --- Envelope unwrapping ------------------------------------------------------------------------------
 
+def _unreadable(unreadable: Optional[UnreadableMessages]) -> UnreadableMessages:
+    """The invocation's collector, or one that only logs for a call made without it."""
+    return unreadable if unreadable is not None else UnreadableMessages(UNREADABLE_CONSUMER, logger)
+
+
 def _dispatch_sns_message(sns_message: Dict[str, Any], bucket_name: Optional[str],
-                          bucket_prefix: Optional[str], time_left: Callable[[], int]) -> List[Outcome]:
-    """Route one SNS `Message`: a raw DynamoDB stream record, or the bucket-sync envelope of S3 records."""
+                          bucket_prefix: Optional[str], time_left: Callable[[], int],
+                          unreadable: Optional[UnreadableMessages] = None) -> List[Outcome]:
+    """Route one SNS `Message`: a raw DynamoDB stream record, or the bucket-sync envelope of S3 records
+    (the same envelope for a configured and a run-time registered bucket). A part it cannot read is
+    noted on `unreadable` (logged once with its shape and counted) and skipped."""
     if sns_message.get('eventSource') == 'aws:dynamodb' or \
             sns_message.get('eventName') in ('INSERT', 'MODIFY', 'REMOVE'):
         return [handle_stream_record(sns_message, time_left)]
-    if 'Records' not in sns_message:
-        logger.warning(f"SNS message has no recognized shape: {sorted(sns_message.keys())}")
+    if not isinstance(sns_message.get('Records'), list):
+        _unreadable(unreadable).note("SNS Message", sns_message)
         return [Outcome(True, 'ignore', 'unrecognized SNS message shape')]
 
     outcomes: List[Outcome] = []
@@ -846,41 +856,48 @@ def _dispatch_sns_message(sns_message: Dict[str, Any], bucket_name: Optional[str
     if outer_prefix is None:
         outer_prefix = bucket_prefix
     for inner in sns_message['Records']:
-        source = inner.get('eventSource', '')
+        source = inner.get('eventSource', '') if isinstance(inner, dict) else ''
         if source == 'aws:s3':
             outcomes.append(handle_s3_record(carry_bucket_id_stamp(inner, sns_message), outer_bucket,
                                              outer_prefix, time_left))
         elif source == 'aws:sqs':
             inner_body = _parse_json(inner.get('body'))
             if inner_body.get('Type') != 'Notification' or not inner_body.get('Message'):
-                logger.warning("Nested SQS record is not an SNS notification; ignoring")
+                _unreadable(unreadable).note("SQS body in the file indexer message", inner.get('body'))
                 continue
             inner_message = _parse_json(inner_body['Message'])
+            if not isinstance(inner_message.get('Records'), list):
+                _unreadable(unreadable).note("S3 event in the file indexer message", inner_body['Message'])
+                continue
             nested_bucket = inner_message.get('ASSET_BUCKET_NAME', outer_bucket)
             nested_prefix = inner_message.get('ASSET_BUCKET_PREFIX', outer_prefix)
-            for s3_record in inner_message.get('Records', []):
-                if s3_record.get('eventSource') == 'aws:s3':
+            for s3_record in inner_message['Records']:
+                if isinstance(s3_record, dict) and s3_record.get('eventSource') == 'aws:s3':
                     outcomes.append(handle_s3_record(carry_bucket_id_stamp(s3_record, inner_message, sns_message),
                                                      nested_bucket, nested_prefix, time_left))
+                else:
+                    _unreadable(unreadable).note("record of the S3 event in the file indexer message", s3_record)
         else:
-            logger.warning(f"Unknown inner record event source: {source}")
+            _unreadable(unreadable).note("record of the file indexer message", inner)
     return outcomes
 
 
-def _dispatch_sqs_record(record: Dict[str, Any], time_left: Callable[[], int]) -> List[Outcome]:
+def _dispatch_sqs_record(record: Dict[str, Any], time_left: Callable[[], int],
+                         unreadable: Optional[UnreadableMessages] = None) -> List[Outcome]:
     body = _parse_json(record.get('body'))
     if body.get('Type') == 'Notification' and body.get('Message'):
-        return _dispatch_sns_message(_parse_json(body['Message']), None, None, time_left)
+        return _dispatch_sns_message(_parse_json(body['Message']), None, None, time_left, unreadable)
     if body.get('detailType') == CONTINUE_DETAIL_TYPE:
         return [handle_continuation(body, time_left)]
     if body.get('detail-type') == EMBEDDING_READY_DETAIL_TYPE:
         return [handle_embedding_ready(body.get('detail') or {})]
-    logger.warning(f"SQS body has no recognized shape: {sorted(body.keys())}")
+    _unreadable(unreadable).note("SQS body", record.get('body'))
     return [Outcome(True, 'ignore', 'unrecognized SQS body')]
 
 
 @audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
+    unreadable = UnreadableMessages(UNREADABLE_CONSUMER, logger)
     try:
         records = event.get('Records') if isinstance(event, dict) else None
         if records is None:
@@ -896,7 +913,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             source = record.get('eventSource', '')
             try:
                 if source == 'aws:sqs':
-                    record_outcomes = _dispatch_sqs_record(record, time_left)
+                    record_outcomes = _dispatch_sqs_record(record, time_left, unreadable)
                 elif source == 'aws:s3':
                     record_outcomes = [handle_s3_record(carry_bucket_id_stamp(record, event), top_bucket,
                                                         top_prefix, time_left)]
@@ -920,9 +937,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         body = {
             'message': f"Processed {sum(1 for o in outcomes if o.ok)}/{len(outcomes)} vector index operations",
             'results': [{'ok': o.ok, 'action': o.action, 'detail': o.detail} for o in outcomes],
+            'unreadable': unreadable.report(),
         }
         return with_batch_item_failures(success(body=body), event, failures)
     except Exception as e:
         logger.exception(f"Internal error in vector indexer: {e}")
+        unreadable.report()
         # Not attributable to one record: report the whole batch, or an error response deletes it.
         return with_batch_item_failures(internal_error(), event, all_batch_item_failures(event))

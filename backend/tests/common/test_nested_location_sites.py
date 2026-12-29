@@ -43,6 +43,9 @@ REVIEWED = {
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/assets/createAsset.py":
         "the create-time ownership check refuses a location that shares a key with another asset",
+    "handlers/buckets/bucketValidation.py":
+        "lists a registration's prefix only to ask whether it holds anything at all (the layout check) and its "
+        "own test object; no key is attributed to an asset",
     "handlers/indexing/crReindexer.py":
         "attributes each listed key to its deepest owner through the location index once it is ready",
     "handlers/osSemanticSearch/osFileIndexer.py":
