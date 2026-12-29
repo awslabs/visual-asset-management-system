@@ -409,6 +409,12 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
             {failureText && (
                 <Alert type="error" statusIconAriaLabel="Error">
                     {failureText}
+                    {status.failureDetail && (
+                        <Box variant="p" data-testid="data-catalog-failure-detail">
+                            {/* Plain text from the status route; React escapes it, so a hostile key name is only text. */}
+                            {status.failureDetail}
+                        </Box>
+                    )}
                 </Alert>
             )}
             {actionMessage && (

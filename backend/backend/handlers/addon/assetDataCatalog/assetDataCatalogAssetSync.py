@@ -62,7 +62,7 @@ from .dataCatalogCoverageDiff import CoverageContext, CoverageListingTooLargeErr
 from models.addon.assetDataCatalog import DataCatalogSchemaError, parse_catalog_schema_bytes
 
 from .catalogLaunch import build_abort_event
-from .dataCatalogPreflight import run_preflight
+from .dataCatalogPreflight import describe_conflict, run_preflight
 from .dataCatalogKeys import (DATA_CATALOG_INDEXABLE_CAPABILITY_ID, asset_key, db_key, has_empty_segment,
                               schema_hash)
 
@@ -390,7 +390,7 @@ def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, 
                 raise _GenerationConflict() from error
             raise
         return item
-    removed: Tuple[str, ...] = ("deregisterCause", "failureReason")
+    removed: Tuple[str, ...] = ("deregisterCause", "failureReason", "failureDetail")
     other_instance = bool(record.get("catalogInstanceId")) and record.get("catalogInstanceId") != instance_id
     if other_instance or record.get("state") in (dataCatalogState.STATE_DEREGISTERING,
                                                 dataCatalogState.STATE_DEREGISTERED):
@@ -405,17 +405,21 @@ def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, 
 
 
 def _set_failure_reason(clients: AssetSyncClients, database_id: str, asset_id: str, record: dict,
-                        reason: Optional[str]) -> dict:
+                        reason: Optional[str], detail: Optional[str] = None) -> dict:
     """Set (or clear) ``failureReason`` on the record, on its generation. It does not move the generation: the reason
     is a note for the status route, and a commit that is under way is not refused because of it."""
-    if (record.get("failureReason") or None) == reason:
+    if (record.get("failureReason") or None) == reason and (record.get("failureDetail") or None) == detail:
         return record
     condition, values = _generation_condition(record)
     values[":now"] = iso_now()
     if reason is None:
-        update = "SET dateModified = :now REMOVE failureReason"
+        update = "SET dateModified = :now REMOVE failureReason, failureDetail"
+    elif detail:
+        update = "SET dateModified = :now, failureReason = :reason, failureDetail = :detail"
+        values[":reason"] = reason
+        values[":detail"] = detail[:dataCatalogState.FAILURE_DETAIL_LIMIT]
     else:
-        update = "SET dateModified = :now, failureReason = :reason"
+        update = "SET dateModified = :now, failureReason = :reason REMOVE failureDetail"
         values[":reason"] = reason
     try:
         clients.state_table.update_item(Key=_asset_key_of(database_id, asset_id), UpdateExpression=update,
@@ -424,9 +428,11 @@ def _set_failure_reason(clients: AssetSyncClients, database_id: str, asset_id: s
         if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             raise _GenerationConflict() from error
         raise
-    updated = {key: value for key, value in record.items() if key != "failureReason"}
+    updated = {key: value for key, value in record.items() if key not in ("failureReason", "failureDetail")}
     if reason is not None:
         updated["failureReason"] = reason
+        if detail:
+            updated["failureDetail"] = detail[:dataCatalogState.FAILURE_DETAIL_LIMIT]
     return updated
 
 
@@ -688,7 +694,8 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
 
     preflight = run_preflight(clients.s3, bucket, asset_root, _schema_is_valid)
     if not preflight.ok:
-        _set_failure_reason(clients, database_id, asset_id, record, FAILURE_FOLDER_CONFLICT)
+        _set_failure_reason(clients, database_id, asset_id, record, FAILURE_FOLDER_CONFLICT,
+                            describe_conflict(preflight))
         work.wrote, work.operation = True, OPERATION_ENABLE
         return RESULT_PREFLIGHT_FAILED
     if record.get("failureReason"):
