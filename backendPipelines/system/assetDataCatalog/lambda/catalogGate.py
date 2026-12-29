@@ -13,7 +13,9 @@ Nothing here is written before the checks that precede it pass. The one write ah
 absent ``ASSET`` record as ``enabling`` (a direct execute before the reconciler ran). The last step appends this run
 to ``openRuns``; that append fails with ``OpenRunsFull``, which is raised and not recorded.
 
-The reason codes echo no key, no value and no table name: a cause is a fixed sentence.
+The reason codes echo no key, no value and no table name: a cause is a fixed sentence. The one exception is the
+folder-conflict detail (``failureDetail``), which names at most five paths of the asset's own ``catalog/`` folder,
+cut and stripped of control characters, and is stored beside the reason.
 """
 
 import os
