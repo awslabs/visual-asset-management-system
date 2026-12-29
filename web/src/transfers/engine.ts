@@ -1264,11 +1264,11 @@ export class TransferEngine {
             case "reupload":
                 sets.revisit.add(file);
                 return;
+            // partsChanged: another upload of this file was still sending parts while it was completed
+            // (#1528 D2). The parts are all stored, so it is completed again after a wait.
             case "pending":
             case "retry":
             case "error":
-            // Another upload of this file was still sending parts while it was completed (#1528 D2): the
-            // parts are all stored, so it is completed again after a wait.
             case "partsChanged":
             case undefined:
                 sets.settle.add(file);
