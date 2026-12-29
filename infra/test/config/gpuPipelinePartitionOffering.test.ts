@@ -549,6 +549,28 @@ describe("getConfig() checks GPU instance type lists against the Region's offeri
         }
     );
 
+    // The warning is for the GovCloud and EU Sovereign templates (#3081); a commercial Region does not give it.
+    test("a commercial list outside the families a tier is sized for gets no sized-for warning", () => {
+        const types = ["g6.12xlarge"];
+        loadConfig("us-east-1", (c) => {
+            c.app.useGlobalVpc.enabled = true;
+            enableTier(c, "useNvidiaCosmos", "modelsReason.reason2B", "us-east-1");
+            c.app.pipelines.useNvidiaCosmos.modelsReason.reason2B.instanceTypes = types;
+        })();
+        expect(gpuWarnings()).toEqual([]);
+        expect(
+            warnSpy.mock.calls.map((call) => String(call[0])).filter((m) => m.includes("sized for"))
+        ).toEqual([]);
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = "us-east-1";
+        cfg.app.useGlobalVpc.enabled = true;
+        enableTier(cfg, "useNvidiaCosmos", "modelsReason.reason2B", "us-east-1");
+        cfg.app.pipelines.useNvidiaCosmos.modelsReason.reason2B.instanceTypes = types;
+        expect(evaluateRules(cfg).map((r) => r.id)).not.toContain(
+            "gpu-model-tier-untested-types-useNvidiaCosmos.modelsReason.reason2B"
+        );
+    });
+
     test("all refused lists are reported in one error", () => {
         const run = loadConfig("eusc-de-east-1", (c) => {
             enableTier(c, "useNvidiaCosmos", "modelsTransfer.transfer2B", "eusc-de-east-1");

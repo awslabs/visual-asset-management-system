@@ -2255,7 +2255,13 @@ export function checkGpuInstanceTypeOfferings(config: {
                     `Remove them.`
             );
         }
-        if (entry.sizedFor && !listed.some((t) => entry.sizedFor!.includes(familyOf(t)))) {
+        // Only in AWS GovCloud (US) and the AWS European Sovereign Cloud, whose templates list types outside
+        // the families a tier is sized for (#3081); the commercial Regions of the table do not get it.
+        if (
+            RESTRICTED_GPU_PARTITIONS.includes(partition) &&
+            entry.sizedFor &&
+            !listed.some((t) => entry.sizedFor!.includes(familyOf(t)))
+        ) {
             console.warn(
                 `Configuration Warning: ${block}.instanceTypes names ${listed.join(
                     ", "

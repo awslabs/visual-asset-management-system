@@ -2047,7 +2047,8 @@ const CORE_RULES: Rule[] = [
                 fieldPaths,
                 appliesWhen: (c) => {
                     const o = gpuListOffering(c, entry);
-                    return !!o && o.listed.length > 0 && !o.listsSizedFor;
+                    // config.ts warns only in AWS GovCloud (US) and the AWS European Sovereign Cloud.
+                    return !!o && o.restricted && o.listed.length > 0 && !o.listsSizedFor;
                 },
                 message: `${block}.instanceTypes names only GPU families this model tier has not been run on.`,
                 describe: (c) => {
