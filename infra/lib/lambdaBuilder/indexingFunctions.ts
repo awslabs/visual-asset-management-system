@@ -89,7 +89,7 @@ export function buildSqsBucketSyncFunction(
             FILE_INDEXER_SNS_TOPIC_ARN: storageResources.sns.fileIndexerSnsTopic.topicArn,
             ...(staticPath
                 ? {
-            ASSET_BUCKET_NAME: bucketName,
+                      ASSET_BUCKET_NAME: bucketName,
                       ASSET_BUCKET_PREFIX: bucketPrefix ?? "",
                       DEFAULT_DATABASE_ID: defaultDatabaseId ?? "",
                   }
