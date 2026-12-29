@@ -196,7 +196,7 @@ class SimpleCache:
     def __init__(self, clock=time.time):
         self.cache = {}
         self._clock = clock
-        
+
     def get(self, key):
         """Get value from cache if it exists and is not expired"""
         if key in self.cache:
@@ -207,7 +207,7 @@ class SimpleCache:
                 # Remove expired item
                 del self.cache[key]
         return None
-        
+
     def age(self, key):
         """Seconds since the entry of `key` was set, or None when there is no live entry."""
         if self.get(key) is None:
@@ -3134,7 +3134,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                 count_dropped(drop_reason)
                 return True, False, f"No active run-time registration holds {object_key} ({drop_reason})"
             bucket_id = registration.get('bucketId')
-                prefix = normalize_base_prefix(registration.get('baseAssetsPrefix')) or "/"
+            prefix = normalize_base_prefix(registration.get('baseAssetsPrefix')) or "/"
             if registration_out is not None:
                 registration_out.update(registration)
         if not bucket_id:
@@ -4173,7 +4173,7 @@ def lambda_handler_deleted(event, context):
                     # run-time registration whose location holds the key (anything else is dropped, not
                     # forwarded; a validation probe's delete is recorded on its row).
                     if asset_bucket_name:
-                    bucket_id = get_bucket_id(bucket_name, prefix)
+                        bucket_id = get_bucket_id(bucket_name, prefix)
                         if not bucket_id and guards_ingest_paths() and pair_has_runtime_row(bucket_name, prefix):
                             count_dropped(DROP_RUNTIME_REGISTRATION)
                             continue
@@ -4341,17 +4341,17 @@ def lambda_handler_deleted(event, context):
             # Only publish to SNS if we have records to index
             if indexable_records:
                 for registration, group in forwarding_groups(indexable_records, record_registrations):
-                # Build filtered event preserving original structure
+                    # Build filtered event preserving original structure
                     filtered_event = build_filtered_event(event, group, bindings)
 
-                if filtered_event:
+                    if filtered_event:
                         logger.info(f"Publishing {len(group)} deletion records to file indexer SNS")
                         stamp_kwargs = {"registration": registration} if registration is not None else {}
                         if not publish_to_file_indexer_sns(filtered_event, **stamp_kwargs):
-                        # The indexers never saw these deletes, so their messages are redriven.
+                            # The indexers never saw these deletes, so their messages are redriven.
                             failures = failures + all_batch_item_failures(filtered_event)
-                else:
-                    logger.error("Indexable deletion records could not be matched to their messages; reporting the batch for redrive")
+                    else:
+                        logger.error("Indexable deletion records could not be matched to their messages; reporting the batch for redrive")
                         failures = failures + all_batch_item_failures(event)
             else:
                 logger.info("No deletion records to publish, skipping file indexer SNS publish")
