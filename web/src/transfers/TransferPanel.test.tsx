@@ -306,7 +306,7 @@ describe("TransferPanel", () => {
         it.each([
             ["submit", "2 of 6 files are already in the asset"],
             ["abort", "2 of 6 files are already in the asset"],
-            ["dismiss", "2 of 6 files are in the asset"],
+            ["dismiss", "2 of 6 files are already in the asset"],
         ] as const)(
             "autoMove: the %s text counts the files the server finished",
             async (action, text) => {

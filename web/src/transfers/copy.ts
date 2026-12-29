@@ -343,7 +343,7 @@ export function endingCopy(action: EndingAction, item: TransferItem): EndingCopy
             "Dismiss only hides the row in this browser. It does not abort or complete the upload session on the server.",
             held
                 ? `Nothing has been added to the ${Synonyms.asset}; the uploaded files stay staged until the session expires.`
-                : `${landed} of ${total} files are in the ${Synonyms.asset} and stay there.`,
+                : `${landed} of ${total} files are already in the ${Synonyms.asset} and stay there.`,
             "To end the session, abort it or submit it instead.",
         ],
         confirm: "Dismiss",
