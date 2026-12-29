@@ -94,7 +94,8 @@ def test_a_version_id_is_required(lib):
             lib.VersionedRangeSource(FakeRangeS3(BytesObject(b"x")), "b", "k", version, 1)
 
 
-@pytest.mark.parametrize("fault", [("version", "v2"), ("etag", '"other"'), ("total", 999), ("span", 3)])
+@pytest.mark.parametrize("fault", [("version", "v2"), ("etag", '"other"'), ("total", 999), ("span", 3),
+                                   ("no_version", None), ("no_range", None)])
 def test_an_answer_from_another_version_etag_length_or_range_ends_the_run(lib, fault):
     reader, client, _, _ = source(lib, script={2: fault})
     reader.read(0, 10)

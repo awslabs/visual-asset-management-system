@@ -20,9 +20,9 @@ shorter than the range asked for. The wait is checked against the caller's deadl
 read fails with ``RangeReadError`` (a read error, not a verdict on the file).
 
 A read past the end of the object returns what is left (empty at or beyond the end); a request is never made for bytes
-beyond the size the head reported. The bytes fetched in all are bounded by ``budget_bytes``: a reader that asks for
-more than that (a hostile index sending it back and forth) ends with ``RangeBudgetExceeded``. No object key, version
-id or payload byte is part of an exception message.
+beyond the size the head reported. The bytes of accepted pages are bounded by ``budget_bytes`` (a retried page counts once; its retries are bounded by the attempts per page and the
+item deadline): a reader that asks for more than that (a hostile index sending it back and forth) ends with
+``RangeBudgetExceeded``. No object key, version id or payload byte is part of an exception message.
 """
 
 import random
@@ -199,8 +199,10 @@ class VersionedRangeSource(catalogSqlite.PageSource):
 
     def _verify(self, response: Any, start: int, end: int) -> None:
         """The answer must come from the pinned version of the object the head described."""
+        # The request names the version and the range, so an answer must say which version and which range it is. A
+        # missing field (an S3-compatible endpoint that drops it) is not evidence of the pinned object.
         version = response.get("VersionId")
-        if version is not None and version != self._version:
+        if version != self._version:
             raise ObjectChanged()
         etag = response.get("ETag")
         if etag is not None:
@@ -209,15 +211,14 @@ class VersionedRangeSource(catalogSqlite.PageSource):
             elif etag != self._etag:
                 raise ObjectChanged()
         content_range = response.get("ContentRange")
-        if content_range is not None:
-            try:
-                span, total = str(content_range).split(" ", 1)[1].split("/", 1)
-                first, last = span.split("-", 1)
-                ok = int(total) == self.size and int(first) == start and int(last) == end - 1
-            except (IndexError, ValueError):
-                ok = False
-            if not ok:
-                raise ObjectChanged()
+        try:
+            span, total = str(content_range).split(" ", 1)[1].split("/", 1)
+            first, last = span.split("-", 1)
+            ok = int(total) == self.size and int(first) == start and int(last) == end - 1
+        except (IndexError, ValueError):
+            ok = False
+        if not ok:
+            raise ObjectChanged()
 
 
 class RangeFile:

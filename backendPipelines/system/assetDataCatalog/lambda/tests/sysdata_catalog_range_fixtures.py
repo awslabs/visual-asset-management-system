@@ -119,6 +119,10 @@ class FakeRangeS3:
                 response["Body"] = Body(data, fail=True)
             elif kind == "version":
                 response["VersionId"] = fault[1]
+            elif kind == "no_version":
+                response.pop("VersionId")
+            elif kind == "no_range":
+                response.pop("ContentRange")
             elif kind == "etag":
                 response["ETag"] = fault[1]
             elif kind == "total":

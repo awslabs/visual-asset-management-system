@@ -88,9 +88,23 @@ def test_the_ranged_item_downloads_nothing_and_asks_only_for_ranges_of_its_versi
     assert max(int(call["Range"].split("-")[1]) for call in gets) < len(data)
 
 
-def test_a_ranged_item_has_no_checksum_of_bytes_it_never_read(world):
-    _, second, _, _ = both(world, "/bag/a.mcap", mcap_data())
-    assert not str(second["fileIndexRow"].get("content_identity") or "").startswith("sha256:")
+def test_a_ranged_item_takes_the_objects_own_checksum_as_its_identity(world):
+    first, second, _, _ = both(world, "/bag/a.mcap", mcap_data())
+    identity = second["fileIndexRow"]["content_identity"]
+    assert identity and identity.startswith("crc32:")           # the checksum S3 holds, not one of bytes it never read
+    assert identity == first["fileIndexRow"]["content_identity"]
+
+
+def test_a_ranged_item_of_an_object_without_a_checksum_has_no_identity(world, monkeypatch):
+    monkeypatch.setattr(world.extract, "plan_identity", lambda head: None)
+    key = "/bag/a.mcap"
+    data = mcap_data()
+    document = FakeAsset().put(key, data).infer().document
+    version = world.put(key, data, root=OTHER)
+    result = world.extract_one(world.item(key, version, tables=names_of(document)), document, root=OTHER,
+                               limits=ranged(world))
+    assert result["status"] == "ok"
+    assert result["fileIndexRow"]["content_identity"] is None
 
 
 @pytest.mark.parametrize("variant", ["in_file", "humble"])
