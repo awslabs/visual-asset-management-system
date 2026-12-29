@@ -4671,8 +4671,8 @@ export function getConfig(app: cdk.App): Config {
         );
     }
 
-    // The per-type checks below (can each listed type hold the job: Cosmos 3 GPU counts, the GR00T
-    // undersized-GPU warning, FoundationFlow's GPU family and size) read the lists as written, as the
+    // The per-type checks below (can each listed type hold the job: Cosmos 3 GPU counts, the GPU families
+    // GR00T N1.7 cannot run on, FoundationFlow's GPU family and size) read the lists as written, as the
     // ConfigBuilder does; the checks on the pool a compute environment gets read the lists
     // checkGpuInstanceTypeOfferings() leaves.
     const c3Written = config.app.pipelines.useNvidiaCosmos3?.modelsOmni;
@@ -4943,7 +4943,8 @@ export function getConfig(app: cdk.App): Config {
                 `Configuration Error: useNvidiaGr00t.modelsFinetune.${key}.maxVCpus must be a number greater than 0.`
             );
         }
-        const unsuited = model.instanceTypes.filter(
+        // On the list as written (see writtenGpuLists), as the ConfigBuilder reads it.
+        const unsuited = (writtenGpuLists.gr00tN1_7_3B ?? []).filter(
             (t) =>
                 typeof t === "string" &&
                 GR00T_N1_7_UNSUITED_GPU_FAMILIES[t.split(".")[0]] !== undefined

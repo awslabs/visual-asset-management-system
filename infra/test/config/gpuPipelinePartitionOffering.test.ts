@@ -1378,20 +1378,38 @@ describe("checks on a configured GPU list that a commercial Region reduces", () 
         expect(evaluateRules(cfg).map((r) => r.id)).toContain("foundationflow-instancetypes-size");
     });
 
-    test("the GR00T undersized-GPU warning names a type eu-west-1 drops", () => {
-        loadConfig("eu-west-1", (c: any) => {
-            c.app.useGlobalVpc.enabled = true;
-            enableTier(c, "useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "eu-west-1");
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes = [
-                "p4d.24xlarge",
-                "g6.4xlarge",
-            ];
-        })();
+    const gr00tOn = (region: string, types: string[]) => (c: any) => {
+        c.app.useGlobalVpc.enabled = true;
+        enableTier(c, "useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", region);
+        c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes = types;
+    };
+    const gr00tRuleFires = (region: string, types: string[]) => {
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = region;
+        gr00tOn(region, types)(cfg);
+        return evaluateRules(cfg)
+            .map((r) => r.id)
+            .includes("gr00t-instancetypes-gpu-memory-gr00tN1_7_3B");
+    };
+
+    test("a GPU type GR00T N1.7 cannot run on is refused although eu-west-1 drops it", () => {
         expect(
-            warnSpy.mock.calls
-                .map((call) => String(call[0]))
-                .filter((m) => m.includes("gr00tN1_5_3B.instanceTypes includes"))
-        ).toEqual([expect.stringContaining("includes g6.4xlarge (NVIDIA L4, 24 GB).")]);
+            loadConfig("eu-west-1", gr00tOn("eu-west-1", ["p4d.24xlarge", "g6.4xlarge"]))
+        ).toThrow(
+            /gr00tN1_7_3B\.instanceTypes includes g6\.4xlarge \(NVIDIA L4, 24 GB\)\. GR00T N1\.7/
+        );
+        expect(gr00tRuleFires("eu-west-1", ["p4d.24xlarge", "g6.4xlarge"])).toBe(true);
+    });
+
+    test("a GR00T N1.7 list that loses a type eu-west-1 does not offer is not refused", () => {
+        const config = loadConfig(
+            "eu-west-1",
+            gr00tOn("eu-west-1", ["g6e.4xlarge", "p4d.24xlarge"])
+        )();
+        expect(
+            config.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.instanceTypes
+        ).toEqual(["p4d.24xlarge"]);
+        expect(gr00tRuleFires("eu-west-1", ["g6e.4xlarge", "p4d.24xlarge"])).toBe(false);
     });
 
     const supersOn = (c: any) => {
