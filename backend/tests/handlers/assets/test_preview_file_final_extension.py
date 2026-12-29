@@ -205,12 +205,12 @@ class TestIngestAssetInitialize:
     @pytest.mark.parametrize("key", NEWLY_REFUSED_BY_HANDLERS)
     def test_refused_before_the_asset_is_created(self, key):
         # The blocklist passes every name, so only the preview rule can refuse one.
-        with patch.object(ingestAsset, "validateUnallowedFileExtensionAndContentType", return_value=True), \
+        with patch.object(ingestAsset, "unallowedFileExtension", return_value=""), \
                 pytest.raises(ingestAsset.VAMSGeneralErrorResponse) as err:
             ingestAsset.verify_files_can_initialize(RESTRICTED_DATABASE, [SimpleNamespace(relativeKey=key)])
         assert "Preview files must have" in str(err.value)
 
     @pytest.mark.parametrize("key", ACCEPTED)
     def test_accepted(self, key):
-        with patch.object(ingestAsset, "validateUnallowedFileExtensionAndContentType", return_value=True):
+        with patch.object(ingestAsset, "unallowedFileExtension", return_value=""):
             ingestAsset.verify_files_can_initialize(RESTRICTED_DATABASE, [SimpleNamespace(relativeKey=key)])

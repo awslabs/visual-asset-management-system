@@ -155,7 +155,7 @@ const WorkflowSystemConfigFields: React.FC<WorkflowSystemConfigFieldsProps> = ({
                             ariaLabel="Add allow filter"
                             value={allowFilters}
                             onChange={onAllowFiltersChange}
-                            placeholder="e.g. *.glb  or  /models/  or  building.fbx"
+                            placeholder="e.g. *.glb  or  /models/*  or  building.fbx"
                         />
                     </div>
 
@@ -168,7 +168,7 @@ const WorkflowSystemConfigFields: React.FC<WorkflowSystemConfigFieldsProps> = ({
                             ariaLabel="Add exclude filter"
                             value={excludeFilters}
                             onChange={onExcludeFiltersChange}
-                            placeholder="e.g. *.tmp  or  /drafts/"
+                            placeholder="e.g. *.tmp  or  /drafts/*"
                         />
                     </div>
                 </>

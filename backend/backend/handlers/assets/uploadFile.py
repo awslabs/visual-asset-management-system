@@ -21,7 +21,10 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
 from common.assetProvenance import asset_change_provenance
-from common.assetUploads import UPLOAD_RECORD_NOT_FOUND, completion_refusal, validate_file_extension_against_database
+from common.assetUploads import (
+    UPLOAD_RECORD_NOT_FOUND, completion_refusal, unsupported_file_extension_refusal,
+    validate_file_extension_against_database,
+)
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
     DATABASE_ID_METADATA_KEY,
@@ -78,6 +81,7 @@ from common.s3 import (
     UPLOAD_EXECUTABLE_REFUSAL,
     UPLOAD_HEADER_UNREADABLE_REFUSAL,
     validateUnallowedFileExtensionAndContentType,
+    unallowedFileExtension,
     list_all_objects,
     is_object_version_archived,
     region_routing_s3_client,
@@ -85,7 +89,7 @@ from common.s3 import (
     bucket_region_for_name,
     copy_s3_object_repeat_safe,
 )
-from models.common import BucketNotConnectedError, bucket_not_connected_error
+from models.common import BucketNotConnectedError, UnsupportedFileExtensionError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
@@ -1645,13 +1649,22 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     # per-file work below. Run inside that loop instead, a rejection on the second or later file leaves
     # the earlier files with multipart uploads already created in S3 and no upload record to find them
     # by, so they linger until the bucket lifecycle rule expires them.
+    # The blocked-extension rule runs over every file first, so one refusal names all the refused
+    # files: by the blocklist entries they match and their positions in the request, never by name.
+    refusal = unsupported_file_extension_refusal(
+        [file.relativeKey for file in request_model.files], unallowedFileExtension)
+    if refusal:
+        # Positions and blocklist entries, not the keys: payload values stay out of log lines.
+        logger.warning(
+            f"Upload initialization for asset {assetId} in database {databaseId} refused "
+            f"{len(refusal.indexes)} of {len(request_model.files)} files for blocked extensions "
+            f"{refusal.extensions} at positions {refusal.indexes}")
+        raise UnsupportedFileExtensionError(refusal.message, refusal.indexes)
+
     temp_s3_keys = []
     file_num_parts = []
     estimated_response_bytes = UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES
     for file in request_model.files:
-        if not validateUnallowedFileExtensionAndContentType(file.relativeKey, ""):
-            raise VAMSGeneralErrorResponse(f"Files contain an unsupported file extension")
-
         # Validate the extension of an asset preview and of a .previewFile. file
         if uploadType == "assetPreview" or is_preview_file(file.relativeKey):
             if not validate_preview_file_extension(file.relativeKey):
@@ -3579,8 +3592,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 },
                 'body': json.dumps({'message': str(v)})
             }
-        else:
-            return general_error(body={'message': str(v)}, event=event)
+        body = {'message': str(v)}
+        if isinstance(v, UnsupportedFileExtensionError):
+            # Positions in the request's files list, so a client names its own refused files.
+            body['refusedFileIndexes'] = v.refused_file_indexes
+        return general_error(body=body, event=event)
     except Exception as e:
         if is_metadata_refusal(e):
             logger.exception(f"Object metadata refused: {type(e).__name__}")

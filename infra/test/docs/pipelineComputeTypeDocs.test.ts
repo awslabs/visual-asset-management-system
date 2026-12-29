@@ -52,6 +52,16 @@ const DOCUMENTED_AS: Record<ComputeType, string> = {
     LAMBDA_CONTAINER: "containerized AWS Lambda function",
 };
 
+/**
+ * Pipeline stacks whose constructs legitimately instantiate more than one compute kind, and the exact
+ * set. Every other stack must derive exactly one. The 3D Basic Conversion pipeline runs its optional
+ * Batch tier on Fargate and its NVIDIA converter, by default, on GPU instances (an NVIDIA Platform, which
+ * NVIDIA's terms ask for), with Fargate for the CPU-only option.
+ */
+const MULTI_COMPUTE: Record<string, ComputeType[]> = {
+    Conversion3dBasicNestedStack: ["BATCH_FARGATE", "BATCH_GPU"],
+};
+
 const toPosix = (p: string) => p.split(path.sep).join("/");
 const read = (file: string) => fs.readFileSync(file, "utf-8");
 
@@ -141,7 +151,7 @@ function sharedConstructs(): Map<string, string> {
  * pipeline instantiates (for example `BatchFargatePipelineConstruct`) contributes its own source, so
  * the compute environment kind is read from where it is declared rather than inferred from a name.
  */
-function computeTypeOf(stack: PipelineStack, shared: Map<string, string>): ComputeType {
+function computeTypeOf(stack: PipelineStack, shared: Map<string, string>): ComputeType[] {
     let pool = tsFilesUnder(stack.dir).map(read).join("\n");
     for (const [name, text] of shared) {
         if (pool.includes(`new ${name}(`)) pool += `\n${text}`;
@@ -172,12 +182,23 @@ function computeTypeOf(stack: PipelineStack, shared: Map<string, string>): Compu
     if (eks) found.push("EKS");
     if (found.length === 0 && dockerLambda) found.push("LAMBDA_CONTAINER");
 
+    const allowed = MULTI_COMPUTE[stack.className];
+    if (allowed) {
+        if ([...found].sort().join() !== [...allowed].sort().join()) {
+            throw new Error(
+                `${stack.className}: expected compute types [${allowed.join(
+                    ", "
+                )}], derived [${found.join(", ")}]`
+            );
+        }
+        return found;
+    }
     if (found.length !== 1) {
         throw new Error(
             `${stack.className}: expected exactly one compute type, derived [${found.join(", ")}]`
         );
     }
-    return found[0];
+    return found;
 }
 
 interface Admonition {
@@ -237,7 +258,7 @@ describe("configuration reference: pipeline 'Implemented by' rows match the cons
         // so ordinary additions do not touch this test while an empty or constant result fails.
         expect(stacks.length).toBeGreaterThanOrEqual(12);
         expect(shared.size).toBeGreaterThanOrEqual(2);
-        expect(new Set(derived.values()).size).toBeGreaterThanOrEqual(4);
+        expect(new Set([...derived.values()].flat()).size).toBeGreaterThanOrEqual(4);
         expect(blocks.length).toBeGreaterThanOrEqual(stacks.length);
     });
 
@@ -260,14 +281,15 @@ describe("configuration reference: pipeline 'Implemented by' rows match the cons
     it("EVERY row states the compute type its constructs instantiate, and no other", () => {
         const wrong: string[] = [];
         for (const s of stacks) {
-            const type = derived.get(s.className) as ComputeType;
-            const expected = DOCUMENTED_AS[type];
+            const types = derived.get(s.className) as ComputeType[];
             const others = (Object.keys(DOCUMENTED_AS) as ComputeType[])
-                .filter((t) => t !== type)
+                .filter((t) => !types.includes(t))
                 .map((t) => DOCUMENTED_AS[t]);
             for (const b of blocks.filter((b) => b.text.includes(`\`${s.docPath}\``))) {
-                if (!b.text.includes(expected)) {
-                    wrong.push(`L${b.line} ${s.className}: expected "${expected}"`);
+                for (const type of types) {
+                    if (!b.text.includes(DOCUMENTED_AS[type])) {
+                        wrong.push(`L${b.line} ${s.className}: expected "${DOCUMENTED_AS[type]}"`);
+                    }
                 }
                 for (const other of others) {
                     if (b.text.includes(other)) {

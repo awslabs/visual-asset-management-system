@@ -10,7 +10,9 @@ no renderable geometry here and report ``renderSkipped: "unsupported"``. Mesh co
 in this image reads yield file attributes only, also ``unsupported``. A render fault after a successful
 load degrades to attributes-only with ``renderSkipped: "error"``. So does an input the reader cannot read
 (a text file named ``.las`` or ``.ply``, a STEP file with no geometry): the result carries no attributes and
-a warning naming the format and the error type. Only the reader calls are guarded (``_reading``); a fault
+a warning naming the format and the error type. A file the handlers refuse for what it holds rather than
+for being unreadable (a COLLADA file over the size limit, a Gaussian splat stored in USD) is skipped the same
+way, with a warning that names the limit or the splat. Only the reader calls are guarded (``_reading``); a fault
 in the attribute code after a successful read, and any other load fault, propagates: a missing library, a
 full disk, a referenced file the asset resolver refuses (``RefusedReferenceError``, when a caller passes
 ``asset_root``), or a COLLADA file whose DTD or entity the hardened parser refuses.
@@ -24,7 +26,8 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from .. import core, renderer, resources
-from ..format_handlers import cad_handler, mesh_handler, pointcloud_handler, usd_handler, xml_mesh_handler
+from ..format_handlers import (cad_handler, mesh_handler, pointcloud_handler, scene_limits, usd_handler,
+                               xml_mesh_handler)
 from ..utils.logging import get_logger
 from . import attributes, display, headers
 
@@ -161,8 +164,14 @@ def _reading():
 def _unreadable_result(local_path: str, ext: str, exc: BaseException, warnings: List[str]) -> AnalysisResult:
     """A skipped render for an input its reader cannot read: the file is the fault, not the environment,
     so no traceback. The warning names the format and the error type only; the log line adds a shortened
-    detail."""
-    reason = f"The input could not be read as a {ext} file ({type(exc).__name__})"
+    detail. A file the handlers refuse for what it holds (a size limit, a Gaussian splat stored in USD) gets
+    its own reason instead."""
+    if isinstance(exc, usd_handler.GaussianSplatInUsd):
+        reason = f"The {ext} file is a Gaussian splat stored in USD, which the 3D render step does not draw"
+    elif isinstance(exc, scene_limits.SceneLimitRefusal):
+        reason = f"The {ext} file was not rendered: {exc}"
+    else:
+        reason = f"The input could not be read as a {ext} file ({type(exc).__name__})"
     detail = str(exc)
     if len(detail) > _UNREADABLE_DETAIL_CHARS:
         detail = detail[:_UNREADABLE_DETAIL_CHARS] + "..."
