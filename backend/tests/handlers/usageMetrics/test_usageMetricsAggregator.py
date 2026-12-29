@@ -417,6 +417,16 @@ class TestFavoriteRollup:
         _call(_record("m3", self._fav("e3", -5)))
         assert _item(table, "D#db1", "#D")["favCount"] == 0
 
+    def test_a_cleanup_of_far_more_favorites_than_were_counted_stops_at_zero(self, table):
+        # A favorites cleanup rolls up minus the rows it removed, in pages. Rows that were written without a
+        # counted add (restored or synthetic data, or lost add events) must not leave the database below
+        # zero: 3 counted, 20,000 removed in 40 pages and several batches.
+        _call(_record("m0", self._fav("e0", 3)))
+        for page in range(40):
+            _call(_record(f"p{page}", self._fav(f"c{page}", -500)))
+            assert _item(table, "D#db1", "#D")["favCount"] >= 0
+        assert _item(table, "D#db1", "#D")["favCount"] == 0
+
     def test_a_failed_floor_does_not_fail_the_record(self, table, monkeypatch):
         real = agg.dynamodb
         calls = []
