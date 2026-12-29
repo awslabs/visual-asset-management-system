@@ -78,13 +78,21 @@ class TestMessageSchema:
         assert message.events[0].delta == 1
 
     @pytest.mark.parametrize("change", [
-        {"databaseId": "d"}, {"assetId": "a b"}, {"metricId": "Bad Id"}, {"userId": ""},
+        {"databaseId": "d"}, {"databaseId": "a b"}, {"assetId": "a/b"}, {"assetId": "a\n"}, {"assetId": "x" * 256},
+        {"assetId": "ends with dot."}, {"metricId": "Bad Id"}, {"userId": ""},
         {"delta": -1}, {"time": "yesterday"}, {"filePaths": [""]}, {"filePaths": ["a\x00b"]},
         {"fileCount": -2},
     ])
     def test_a_malformed_event_is_refused(self, change):
         with pytest.raises(ValidationError):
             UsageMetricMessage.parse_obj(self._body(**change))
+
+    @pytest.mark.parametrize("asset_id", ["my asset", "Scan 2026.05, v2's", "ab", "été 01", "x" * 255])
+    def test_an_asset_id_any_asset_route_accepts_is_accepted(self, asset_id):
+        """An asset id is not a database id: spaces, dots, commas, apostrophes and 255 characters are valid
+        asset ids, and their events used to land in the dead-letter queue (found live on a favorites
+        roll-up of an asset whose id has a space)."""
+        assert UsageMetricMessage.parse_obj(self._body(assetId=asset_id)).events[0].assetId == asset_id
 
     def test_an_unknown_version_or_empty_event_list_is_refused(self):
         with pytest.raises(ValidationError):
