@@ -399,9 +399,10 @@ class TestList:
         response, body = _call(wired, LIST, asset=False)
         assert response["statusCode"] == 500 and "Items" not in body
 
-    def test_asset_keys_left_unprocessed_are_retried_then_an_error(self, wired):
+    def test_asset_keys_left_unprocessed_are_retried_then_an_error(self, wired, monkeypatch):
         slept = []
-        wired.m.time.sleep = lambda seconds: slept.append(MagicMock(args=(seconds,)))
+        # monkeypatch restores it: the handler's `time` is the real time module, shared by every test in the worker.
+        monkeypatch.setattr(wired.m.time, "sleep", lambda seconds: slept.append(MagicMock(args=(seconds,))))
         self._setup(wired, [("db1", "asset1")])
         name = wired.m.asset_table_name
         wired.m.dynamodb.batch_get_item.side_effect = None
