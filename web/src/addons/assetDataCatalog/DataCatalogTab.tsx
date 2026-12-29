@@ -52,7 +52,9 @@ import {
     isRos2HealthStatsFeatureEnabled,
     isRos2JobsFeatureEnabled,
     nextPollDelayMs,
+    noTableNoLiveFilesText,
     noTableRootFilesText,
+    noTableSkippedFilesText,
 } from "./constants";
 
 const FILE_INDEX = "file_index";
@@ -464,6 +466,16 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                     {status.noTableReason === "dataFilesAtAssetRoot" && (
                         <Box color="text-body-secondary">
                             {noTableRootFilesText(status.rootDataFileCount, Synonyms.asset)}
+                        </Box>
+                    )}
+                    {status.noTableReason === "dataFilesSkipped" && (
+                        <Box color="text-body-secondary">
+                            {noTableSkippedFilesText(status.folderDataFileCount, Synonyms.asset)}
+                        </Box>
+                    )}
+                    {status.noTableReason === "noLiveFiles" && (
+                        <Box color="text-body-secondary">
+                            {noTableNoLiveFilesText(Synonyms.asset)}
                         </Box>
                     )}
                     <div>

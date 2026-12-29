@@ -32,8 +32,9 @@ export interface DataCatalogAssetStatus {
     lastCatalogCompletedAt?: string | null;
     tables: { table: string; source: string }[];
     failureReason?: string | null;
-    noTableReason?: "dataFilesAtAssetRoot" | null;
+    noTableReason?: "dataFilesAtAssetRoot" | "dataFilesSkipped" | "noLiveFiles" | null;
     rootDataFileCount?: number | null;
+    folderDataFileCount?: number | null;
 }
 export interface DataCatalogColumn {
     name: string;

@@ -195,6 +195,15 @@ def test_the_status_tool_passes_the_no_table_reason_through(client, tools):
     assert "noTableReason" in tools["get_asset_data_catalog_status"].__doc__
 
 
+@pytest.mark.parametrize("reason", ["dataFilesSkipped", "noLiveFiles"])
+def test_the_status_tool_documents_and_passes_every_no_table_reason(client, tools, reason):
+    body = {"catalogStatus": "ready", "tables": [{"table": "file_index", "source": "extract"}],
+            "noTableReason": reason, "folderDataFileCount": 2 if reason == "dataFilesSkipped" else None}
+    client.api.get_asset_data_catalog_status.return_value = body
+    assert tools["get_asset_data_catalog_status"]("db", "a1") == body
+    assert reason in tools["get_asset_data_catalog_status"].__doc__
+
+
 def test_the_results_tool_keeps_page_metadata(client, tools):
     client.api.get_data_catalog_query_results.side_effect = [
         {

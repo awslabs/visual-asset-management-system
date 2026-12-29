@@ -150,6 +150,7 @@ const sidebars: SidebarsConfig = {
                                 "developer/addon/asset-data-catalog/overview",
                                 "developer/addon/asset-data-catalog/enable",
                                 "developer/addon/asset-data-catalog/user-guide",
+                                "developer/addon/asset-data-catalog/existing-data",
                                 "developer/addon/asset-data-catalog/resources",
                                 "developer/addon/asset-data-catalog/networking",
                                 "developer/addon/asset-data-catalog/uninstall",

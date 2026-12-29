@@ -142,8 +142,9 @@ class FakeS3:
         prefix, delimiter = kwargs["Prefix"], kwargs.get("Delimiter")
         size = kwargs.get("MaxKeys", 1000)
         entries, seen = [], set()
+        after = kwargs.get("StartAfter", "")
         for key in sorted(self.objects):
-            if not key.startswith(prefix):
+            if not key.startswith(prefix) or key <= after:
                 continue
             rest = key[len(prefix):]
             if delimiter and delimiter in rest:
@@ -507,15 +508,81 @@ def test_a1_names_root_data_files_when_no_table_formed(world):
                                    f"{A}/sub/w.csv": b"1"})
     body = _body(_run(_a1()))
     assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 3  # x.csv, y.parquet, Z.CSV
+    assert body["folderDataFileCount"] == 1  # sub/w.csv
     listing = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
-    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["Delimiter"] == "/"
+    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["MaxKeys"] <= svc.ROOT_DATA_FILE_COUNT_CAP
 
 
-def test_a1_gives_no_reason_without_root_data_files(world):
-    _ready_file_index_only(world, {f"{A}/sub/w.csv": b"1", f"{A}/model.glb": b"1"})
+def test_a1_a_large_catalog_folder_does_not_hide_root_files(world):
+    # catalog/ sorts before x.csv: 1,500 objects under it must not fill the page and lose the root hint.
+    _ready_file_index_only(world, {f"{A}/catalog/part-{n:05d}.parquet": b"1" for n in range(1500)})
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 1  # x.csv
+    listing = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
+    assert len(listing) == 2 and listing[1]["StartAfter"] == f"{A}/catalog0"
+
+
+def test_a1_a_large_catalog_folder_does_not_fake_live_or_skipped_files(world):
+    # Only catalog files plus a folder of non-data files: no reason, and never noLiveFiles (a live file exists).
+    _ready_file_index_only(world, {f"{A}/catalog/part-{n:05d}.parquet": b"1" for n in range(1500)})
+    del world.s3.objects[f"{A}/x.csv"]
+    world.s3.objects[f"{A}/sub/w.glb"] = b"1"
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] is None and body["folderDataFileCount"] is None
+    del world.s3.objects[f"{A}/sub/w.glb"]
+    assert _body(_run(_a1()))["noTableReason"] == "noLiveFiles"
+
+
+def test_a1_a_large_catalog_folder_still_finds_skipped_folder_files(world):
+    _ready_file_index_only(world, {f"{A}/catalog/part-{n:05d}.parquet": b"1" for n in range(1200)})
+    del world.s3.objects[f"{A}/x.csv"]
+    world.s3.objects[f"{A}/run1/bag.mcap"] = b""
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] == "dataFilesSkipped" and body["folderDataFileCount"] == 1
+
+
+def test_a1_more_than_a_thousand_other_objects_stay_bounded_and_give_no_no_live_files(world):
+    _ready_file_index_only(world, {f"{A}/img/{n:05d}.png": b"1" for n in range(2500)})
+    del world.s3.objects[f"{A}/x.csv"]
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] is None
+    listings = [name for name, _ in world.s3.calls if name == "list_objects_v2"]
+    assert listings and len(listings) <= svc.ROOT_LISTING_CALL_CAP
+
+
+def test_a1_says_data_files_in_folders_were_skipped(world):
+    # An empty or unreadable bag in a folder forms no table: the status says the last run skipped the folder's data
+    # files instead of reporting a bare ready.
+    _ready_file_index_only(world, {f"{A}/run1/bag.mcap": b"", f"{A}/run1/notes.txt": b"1",
+                                   f"{A}/catalog/schema.json": b"{}", f"{A}/_scratch/x.parquet": b"1"})
+    del world.s3.objects[f"{A}/x.csv"]
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] == "dataFilesSkipped"
+    assert body["folderDataFileCount"] == 1 and body["rootDataFileCount"] is None
+
+
+def test_a1_says_no_live_files_when_every_file_is_archived(world):
+    # Archived files are not listed; only the catalog's own files remain.
+    _ready_file_index_only(world, {f"{A}/catalog/schema.json": b"{}"})
+    del world.s3.objects[f"{A}/x.csv"]
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] == "noLiveFiles"
+    assert body["rootDataFileCount"] is None and body["folderDataFileCount"] is None
+
+
+def test_a1_gives_no_reason_without_data_files(world):
+    _ready_file_index_only(world, {f"{A}/sub/w.glb": b"1", f"{A}/model.glb": b"1"})
     del world.s3.objects[f"{A}/x.csv"]
     body = _body(_run(_a1()))
     assert body["noTableReason"] is None and body["rootDataFileCount"] is None
+    assert body["folderDataFileCount"] is None
+
+
+def test_a1_does_not_claim_no_live_files_from_a_partial_listing(world):
+    _ready_file_index_only(world, {f"{A}/catalog/t{i:04d}.parquet": b"1" for i in range(svc.ROOT_DATA_FILE_COUNT_CAP)})
+    world.s3.objects[f"{A}/zz/model.glb"] = b"1"
+    del world.s3.objects[f"{A}/x.csv"]
+    assert _body(_run(_a1()))["noTableReason"] is None
 
 
 def test_a1_gives_no_reason_when_a_table_formed(world):
@@ -561,7 +628,7 @@ def test_a1_body_keys(world):
     body = _body(_run(_a1()))
     assert set(body) == {"databaseId", "assetId", "capabilityEnabled", "catalogStatus", "generation", "schemaHash",
                          "schemaSource", "lastCatalogExecutionId", "lastCatalogCompletedAt", "tables", "failureReason",
-                         "noTableReason", "rootDataFileCount"}
+                         "noTableReason", "rootDataFileCount", "folderDataFileCount"}
     assert body["generation"] == 3 and body["failureReason"] is None
     world.catalog.delete_item(Key=st.catalog_state_key(D, A, "ASSET"))
     absent = _body(_run(_a1()))
