@@ -260,6 +260,111 @@ describe("TransferPanel", () => {
         expect(mockEngine.cancel).toHaveBeenCalledWith("i-failed");
     });
 
+    describe("confirmation counts come from the server's file states read on open (D10)", () => {
+        // Six files: two finished on the server while this tab still shows them as sending, four failed.
+        function sixFiles(mode: "autoMove" | "holdUntilComplete"): TransferItem {
+            const files = Array.from({ length: 6 }, (_, index) => ({
+                relativeKey: `f${index}.bin`,
+                fileId: `F${index}`,
+                sizeBytes: 10,
+                lastModified: 1,
+                state: (index < 2 ? "uploading" : "failed") as "uploading" | "failed",
+                partsDone: 0,
+                bytesDone: 0,
+            }));
+            return item("failed", { completionMode: mode, files });
+        }
+
+        function serverSays(target: TransferItem, state: "done" | "uploaded") {
+            mockEngine.refreshFileStates.mockImplementation(async () => {
+                await Promise.resolve();
+                target.files[0].state = state;
+                target.files[1].state = state;
+            });
+        }
+
+        async function open(action: "submit" | "abort" | "dismiss") {
+            if (action === "submit") {
+                await userEvent.click(
+                    screen.getByRole("button", { name: "Submit with the failed files left out" })
+                );
+            } else {
+                await openMenu();
+                await userEvent.click(
+                    screen.getByRole("menuitem", {
+                        name: action === "abort" ? "Abort upload session" : "Dismiss",
+                    })
+                );
+            }
+            const dialog = await screen.findByTestId("end-upload-dialog");
+            await screen.findByText(/^(This is an upload session|Dismiss only hides)/);
+            return dialog;
+        }
+
+        afterEach(() => mockEngine.refreshFileStates.mockReset());
+
+        it.each([
+            ["submit", "2 of 6 files are already in the asset"],
+            ["abort", "2 of 6 files are already in the asset"],
+            ["dismiss", "2 of 6 files are in the asset"],
+        ] as const)(
+            "autoMove: the %s text counts the files the server finished",
+            async (action, text) => {
+                const target = sixFiles("autoMove");
+                serverSays(target, "done");
+                mockSnapshot = buildSnapshot([target]);
+                render(<TransferPanel open onClose={() => undefined} />);
+                const dialog = await open(action);
+                expect(mockEngine.refreshFileStates).toHaveBeenCalledWith("i-failed");
+                expect(dialog.textContent).toContain(text);
+                expect(dialog.textContent).not.toContain("0 of 6");
+            }
+        );
+
+        it.each([
+            ["submit", "The 2 files that uploaded are added"],
+            ["abort", "The 2 files uploaded so far are discarded"],
+            ["dismiss", "Nothing has been added to the asset"],
+        ] as const)("hold: the %s text counts the files the server holds", async (action, text) => {
+            const target = sixFiles("holdUntilComplete");
+            serverSays(target, "uploaded");
+            mockSnapshot = buildSnapshot([target]);
+            render(<TransferPanel open onClose={() => undefined} />);
+            const dialog = await open(action);
+            expect(dialog.textContent).toContain(text);
+        });
+
+        it("shows a checking line and does not act until the read has settled", async () => {
+            const target = sixFiles("autoMove");
+            let settle: () => void = () => undefined;
+            mockEngine.refreshFileStates.mockImplementation(
+                () => new Promise<void>((resolve) => (settle = resolve))
+            );
+            mockSnapshot = buildSnapshot([target]);
+            render(<TransferPanel open onClose={() => undefined} />);
+            await openMenu();
+            await userEvent.click(screen.getByRole("menuitem", { name: "Abort upload session" }));
+            const dialog = await screen.findByTestId("end-upload-dialog");
+            expect(dialog.textContent).toContain("Checking which files are already in the");
+            const confirm = screen.getByTestId("end-upload-confirm");
+            expect(confirm).toBeDisabled();
+            fireEvent.click(confirm);
+            expect(mockEngine.cancel).not.toHaveBeenCalled();
+            settle();
+            await screen.findByText(/0 of 6 files are already in the/);
+            expect(screen.getByTestId("end-upload-confirm")).not.toBeDisabled();
+        });
+
+        it("uses the local states when the read fails", async () => {
+            const target = sixFiles("autoMove");
+            mockEngine.refreshFileStates.mockRejectedValue(new Error("offline"));
+            mockSnapshot = buildSnapshot([target]);
+            render(<TransferPanel open onClose={() => undefined} />);
+            const dialog = await open("abort");
+            expect(dialog.textContent).toContain("0 of 6 files are already in the");
+        });
+    });
+
     it("says Dismiss only hides the row, and keeps the session when kept", async () => {
         mockSnapshot = buildSnapshot([item("failed")]);
         render(<TransferPanel open onClose={() => undefined} />);

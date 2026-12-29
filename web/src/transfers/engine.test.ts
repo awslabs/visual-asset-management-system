@@ -631,6 +631,24 @@ describe("TransferEngine batch file complete (S6-D11)", () => {
         expect(itemOf(store).files.every((file: any) => file.state === "uploaded")).toBe(true);
     });
 
+    it("completes again a file answered partsChanged instead of failing it (D2)", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids, call) =>
+            call === 1
+                ? ids.map((fileId) => ({
+                      fileId,
+                      status: "partsChanged",
+                      state: "PENDING",
+                      httpStatus: 409,
+                  }))
+                : ids.map(done);
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, completionMode: "holdUntilComplete", files: small(2) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.calls.filter((c) => c === "completeFiles").length).toBe(2);
+        expect(itemOf(store).files.every((file: any) => file.state === "uploaded")).toBe(true);
+    });
+
     it("never counts a result without a status as uploaded", async () => {
         const server = fakeServer();
         let call = 0;
