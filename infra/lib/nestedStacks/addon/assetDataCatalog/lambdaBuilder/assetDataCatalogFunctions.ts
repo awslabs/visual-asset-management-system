@@ -1112,11 +1112,16 @@ export const CATALOG_PRUNE_GLUE_ACTIONS = [
     ...CATALOG_PRUNE_GLUE_PARTITION_ACTIONS,
 ];
 
-/** The prune function's catalog-state calls: point reads, the `FILE#` and `TABLE#` queries, and conditional updates. */
+/**
+ * The prune function's catalog-state calls: point reads, the `FILE#`, `TABLE#` and `DROPPED#` queries, conditional
+ * updates, and the conditional deletes of a dropped table's `TABLE#` row and of a `DROPPED#` record once its
+ * folder is gone.
+ */
 export const CATALOG_PRUNE_STATE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:Query",
     "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
 ];
 
 /** What `buildAssetDataCatalogPruneFunction` takes. */
