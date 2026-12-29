@@ -664,6 +664,7 @@ export function createsPublicAndPrivateSubnets(config: any): boolean {
         on(p.useNvidiaCosmos) ||
         on(p.useNvidiaCosmos3) ||
         on(p.useNvidiaGr00t) ||
+        on(p.useNvidiaFoundationFlow) ||
         (on(p.useGenAiCadStepAgent) && p.useGenAiCadStepAgent.runtime === "fargate") ||
         on(p.useImageTo3d) ||
         (on(edh) && edh.lambdaSubnets === "private") ||

@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional
 
+from config_checks import MODE_FINETUNE, check_run_config
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
@@ -97,9 +99,17 @@ def run_training(
         Path to output directory
 
     Raises:
+        config_checks.ConfigurationError: If a configuration value does not have its field's form,
+            before the training script starts
         RuntimeError: If training fails
     """
-    num_gpus = int(config.get("numGpus", 1))
+    # Every configuration value the training script reads is taken in its checked form (config_checks):
+    # a name from its list, a whole number or a number within bounds, or true or false.
+    values = check_run_config(config, MODE_FINETUNE)
+    num_gpus = values.get("numGpus", 1)
+
+    def _flag(field, default):
+        return "true" if values.get(field, default) else "false"
 
     # Set environment variables for the training script
     env = os.environ.copy()
@@ -114,23 +124,23 @@ def run_training(
         "DATASET_LOCAL_DIR": dataset_path,
         "OUTPUT_DIR": output_dir,
         "BASE_MODEL_PATH": config.get("baseModelPath", "nvidia/GR00T-N1.5-3B"),
-        "DATA_CONFIG": config.get("dataConfig", "so100_dualcam"),
-        "MAX_STEPS": str(config.get("maxSteps", 6000)),
-        "BATCH_SIZE": str(config.get("batchSize", 32)),
-        "LEARNING_RATE": str(config.get("learningRate", "1e-4")),
-        "WEIGHT_DECAY": str(config.get("weightDecay", "1e-5")),
-        "WARMUP_RATIO": str(config.get("warmupRatio", "0.05")),
-        "SAVE_STEPS": str(config.get("saveSteps", 2000)),
+        "DATA_CONFIG": values.get("dataConfig", "so100_dualcam"),
+        "MAX_STEPS": str(values.get("maxSteps", 6000)),
+        "BATCH_SIZE": str(values.get("batchSize", 32)),
+        "LEARNING_RATE": str(values.get("learningRate", 1e-4)),
+        "WEIGHT_DECAY": str(values.get("weightDecay", 1e-5)),
+        "WARMUP_RATIO": str(values.get("warmupRatio", 0.05)),
+        "SAVE_STEPS": str(values.get("saveSteps", 2000)),
         "NUM_GPUS": str(num_gpus),
-        "LORA_RANK": str(config.get("loraRank", 0)),
-        "LORA_ALPHA": str(config.get("loraAlpha", 16)),
-        "LORA_DROPOUT": str(config.get("loraDropout", "0.1")),
-        "TUNE_LLM": str(config.get("tuneLlm", "false")).lower(),
-        "TUNE_VISUAL": str(config.get("tuneVisual", "false")).lower(),
-        "TUNE_PROJECTOR": str(config.get("tuneProjector", "true")).lower(),
-        "TUNE_DIFFUSION_MODEL": str(config.get("tuneDiffusionModel", "true")).lower(),
-        "EMBODIMENT_TAG": config.get("embodimentTag", "new_embodiment"),
-        "VIDEO_BACKEND": config.get("videoBackend", "torchvision_av"),
+        "LORA_RANK": str(values.get("loraRank", 0)),
+        "LORA_ALPHA": str(values.get("loraAlpha", 16)),
+        "LORA_DROPOUT": str(values.get("loraDropout", 0.1)),
+        "TUNE_LLM": _flag("tuneLlm", False),
+        "TUNE_VISUAL": _flag("tuneVisual", False),
+        "TUNE_PROJECTOR": _flag("tuneProjector", True),
+        "TUNE_DIFFUSION_MODEL": _flag("tuneDiffusionModel", True),
+        "EMBODIMENT_TAG": values.get("embodimentTag", "new_embodiment"),
+        "VIDEO_BACKEND": values.get("videoBackend", "torchvision_av"),
         "REPORT_TO": "tensorboard",
         "UPLOAD_TARGET": "none",
     }
