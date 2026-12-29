@@ -1049,7 +1049,10 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 
 ### v2.8.0 and later: NVIDIA Cosmos pipelines with the Cosmos block off
 
-With NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`, the update removes a Cosmos Transfer or Reason pipeline that a model flag still deployed, and the Cosmos Predict, Transfer and Reason image builds; VAMS archives the pipelines and workflows it registered for them and deletes those workflows' triggers. To keep them, set `useNvidiaCosmos.enabled` to `true` before you deploy; this also turns on the Cosmos block's configuration checks and deploys any Cosmos Predict model whose flag is on. Let a running Cosmos image build finish first.
+With NVIDIA Cosmos 3 on and `app.pipelines.useNvidiaCosmos.enabled` set to `false`, the update removes a Cosmos Transfer or Reason pipeline that a model flag still deployed, and, with `useNvidiaCosmos.useCodeBuild` on, the Cosmos Predict, Transfer and Reason CodeBuild image builds with their Amazon ECR repositories and images. VAMS archives the pipelines and workflows it registered for them and deletes those workflows' triggers. Workflows you created with these pipelines stay, and VAMS refuses to launch them while the pipelines are archived.
+
+-   **Let running work finish before you deploy.** The update deletes the Transfer and Reason pipelines' AWS Batch compute environments and job queues, which ends their running jobs, and the image builds' AWS CodeBuild projects and Amazon ECR repositories.
+-   **To keep them, set `useNvidiaCosmos.enabled` to `true` before you deploy.** This also turns on the Cosmos block's configuration checks and deploys any Cosmos Predict model whose flag is on. With `useNvidiaCosmos.useWarmInstances` on, it keeps `warmInstanceCount` Cosmos Predict GPU instances running; set it to `false` first unless you want them.
 
 ### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
 
