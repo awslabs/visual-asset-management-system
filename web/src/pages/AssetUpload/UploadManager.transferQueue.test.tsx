@@ -31,8 +31,10 @@ let mockPageAllowed = false;
 jest.mock("../../hooks/useWebRouteAllowed", () => ({
     useWebRouteAllowed: () => mockPageAllowed,
 }));
+let mockSessionsOn = true;
 jest.mock("../../transfers", () => ({
     useTransferSnapshot: () => ({ items: mockItems }),
+    uploadSessionsEnabled: () => mockSessionsOn,
 }));
 jest.mock("./hooks/useAssetOperations", () => ({
     useAssetOperations: () => ({
@@ -79,6 +81,7 @@ describe("UploadManager transfer step", () => {
         jest.clearAllMocks();
         mockItems = [];
         mockPageAllowed = false;
+        mockSessionsOn = true;
     });
 
     it("hands the files to the queue and skips the direct upload", async () => {
@@ -208,5 +211,56 @@ describe("UploadManager steps while the queue holds the upload (S3-10)", () => {
         const step = await screen.findByTestId("queued-transfer-step");
         expect(step.textContent).toContain("Handed to the Transfers queue");
         expect(step.textContent).toContain("0 of 2 files complete");
+    });
+});
+
+describe("UploadManager before the hand-over to the queue (D9)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockItems = [];
+        mockPageAllowed = false;
+        mockSessionsOn = true;
+    });
+
+    it("shows the queue's step from the first frame, never 0/0 parts completed", async () => {
+        let settle: (value: unknown) => void = () => undefined;
+        handOver.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+        const done = mount([fileItem(0, "a.bin"), fileItem(1, "b.bin")]);
+        const step = screen.getByTestId("queued-transfer-step");
+        expect(step.textContent).toContain("Handing the files to the Transfers queue");
+        expect(step.textContent).toContain("0 of 2 files complete");
+        expect(screen.queryByText(/parts completed/)).toBeNull();
+        expect(screen.queryByText("Upload Initialization")).toBeNull();
+        settle({ kind: "queued", id: "t1" });
+        await waitFor(() => expect(done).toHaveBeenCalled());
+        expect((await screen.findByTestId("queued-transfer-step")).textContent).toContain(
+            "Handed to the Transfers queue"
+        );
+        expect(screen.queryByText(/parts completed/)).toBeNull();
+    });
+
+    it("shows the direct upload's rows once the queue answers legacy", async () => {
+        handOver.mockResolvedValue({ kind: "legacy", reason: "denied" });
+        service.initializeUpload.mockRejectedValue(
+            Object.assign(new Error("stop here"), { status: 400 })
+        );
+        mount([fileItem(0, "a.bin")]);
+        await waitFor(() => expect(service.initializeUpload).toHaveBeenCalled());
+        expect(await screen.findByText("Upload Initialization")).toBeTruthy();
+        expect(screen.queryByTestId("queued-transfer-step")).toBeNull();
+    });
+
+    it("keeps the direct rows when sessions are off", () => {
+        mockSessionsOn = false;
+        handOver.mockReturnValue(new Promise(() => undefined));
+        mount([fileItem(0, "a.bin")]);
+        expect(screen.getByText("Upload Initialization")).toBeTruthy();
+        expect(screen.queryByTestId("queued-transfer-step")).toBeNull();
+    });
+
+    it("keeps the direct rows when the asset preview image goes the direct way", () => {
+        handOver.mockReturnValue(new Promise(() => undefined));
+        mount([fileItem(0, "a.bin"), fileItem(99999, "preview.png")]);
+        expect(screen.getByText("Upload Initialization")).toBeTruthy();
     });
 });
