@@ -285,8 +285,19 @@ def test_deregistering_and_deregistered(world, state):
 def test_preflight_conflict(world):
     world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=b"not json")
     outcome = refused(world.run(), "DataCatalogFolderConflict")
-    assert outcome["cause"] == "The asset has a catalog/ folder without a valid catalog/schema.json."
+    assert "catalog/schema.json is not a valid schema" in outcome["cause"]
+    assert "Fix or remove catalog/schema.json" in outcome["cause"]
     world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=VALID_SCHEMA)
+    assert "run" in world.run()
+
+
+def test_a_foreign_file_in_catalog_is_named_and_removing_it_recovers(world):
+    world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=VALID_SCHEMA)
+    version = world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/notes/readme.txt", Body=b"x")["VersionId"]
+    outcome = refused(world.run(), "DataCatalogFolderConflict")
+    assert "catalog/notes/" in outcome["cause"] and "Remove it" in outcome["cause"]
+    assert "next run or a reprocess recovers" in outcome["cause"]
+    world.raw.delete_object(Bucket=BUCKET, Key="a1/catalog/notes/readme.txt", VersionId=version)
     assert "run" in world.run()
 
 
