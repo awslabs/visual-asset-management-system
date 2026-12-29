@@ -147,6 +147,19 @@ describe("status header", () => {
         ).toBeTruthy();
     });
 
+    test("the failure detail shows as text and a hostile name is not markup", () => {
+        const detail = `The asset's catalog/ folder holds catalog/<img src=x onerror=alert(1)>, which the catalog does not own.`;
+        seed({
+            catalogStatus: "failed",
+            failureReason: "DataCatalogFolderConflict",
+            failureDetail: detail,
+        });
+        const { container } = renderTab();
+        const shown = screen.getByTestId("data-catalog-failure-detail");
+        expect(shown.textContent).toBe(detail);
+        expect(container.querySelector("img")).toBeNull();
+    });
+
     test("an unknown failure code gets the generic text", () => {
         seed({ catalogStatus: "failed", failureReason: "Whatever" });
         renderTab();
