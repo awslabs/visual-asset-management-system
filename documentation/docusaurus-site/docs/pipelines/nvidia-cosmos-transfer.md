@@ -11,8 +11,8 @@ VAMS supports the **Cosmos-Transfer2.5-2B** model for video transformation using
 | Property                    | Value                                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | **Model Family**            | Cosmos-Transfer2.5 (control signal-based video transformation)                                                |
-| **Pipeline ID**             | `cosmos-transfer2-edge-2b`                                                                                    |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.enabled`                                             |
+| **Pipeline ID**             | `nvidia-cosmos-transfer2-edge-2b`                                                                             |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled` and `app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.enabled` |
 | **Execution type**          | Lambda (asynchronous with callback)                                                                           |
 | **Supported input formats** | `.mp4`, `.mov`, `.avi` (source video); control signal (optional, auto-computed or provided)                   |
 | **Output**                  | MP4 video file stored at `outputS3AssetFilesPath`                                                             |
