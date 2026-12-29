@@ -395,6 +395,17 @@
                     }
                 }
             },
+            "useNvidiaFoundationFlow": {
+                "enabled": false,
+                "acceptNvidiaNonCommercialLicense": false,
+                "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
+                "useCodeBuild": false,
+                "autoRegisterWithVAMS": true,
+                "autoTriggerOnFileExtensionsUpload": "",
+                "instanceTypes": ["g6.2xlarge", "g6.4xlarge"],
+                "maxVCpus": 32
+            },
             "useImageTo3d": {
                 "enabled": false,
                 "huggingFaceToken": "",

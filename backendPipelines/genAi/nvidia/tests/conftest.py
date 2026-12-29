@@ -27,6 +27,7 @@ MODEL_MANAGERS = {
     "cosmos-predict2.5": NVIDIA_DIR / "cosmos/predict/containerv2.5/model_manager.py",
     "cosmos-reason2": NVIDIA_DIR / "cosmos/reason/container/model_manager.py",
     "cosmos-transfer2.5": NVIDIA_DIR / "cosmos/transfer/container/model_manager.py",
+    "foundationflow": NVIDIA_DIR / "foundationflow/container/model_manager.py",
     "gr00t": NVIDIA_DIR / "gr00t/container/model_manager.py",
 }
 
