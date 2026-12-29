@@ -16964,6 +16964,11 @@ components:
                     type: string
                     nullable: true
                     description: "The catalog pipeline code (PascalCase) that failed the last run, never an error `code`."
+                failureDetail:
+                    type: string
+                    nullable: true
+                    maxLength: 1000
+                    description: "Plain text naming the cause, only with a `failureReason`. For `DataCatalogFolderConflict`: the items in the asset's catalog/ folder that the catalog does not own, up to five paths and a count of the rest. Show it as text, never as markup."
                 noTableReason:
                     type: string
                     nullable: true
