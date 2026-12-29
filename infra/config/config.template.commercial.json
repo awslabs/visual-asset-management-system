@@ -18,6 +18,11 @@
             "tagSyncedObjects": true,
             "autoCreateAssets": true,
             "autoCreateDatabases": false,
+            "runtimeRegistration": {
+                "enabled": false,
+                "regions": [],
+                "maxBuckets": 25
+            },
             "externalAssetBuckets": null
         },
         "adminUserId": "administrator",
@@ -419,13 +424,24 @@
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
                 "modelsFinetune": {
-                    "gr00tN1_5_3B": {
+                    "gr00tN1_7_3B": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
                         "instanceTypes": ["g6e.4xlarge", "g6e.12xlarge"],
                         "maxVCpus": 192
                     }
                 }
+            },
+            "useNvidiaFoundationFlow": {
+                "enabled": false,
+                "acceptNvidiaNonCommercialLicense": false,
+                "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
+                "useCodeBuild": false,
+                "autoRegisterWithVAMS": true,
+                "autoTriggerOnFileExtensionsUpload": "",
+                "instanceTypes": ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
+                "maxVCpus": 32
             },
             "useImageTo3d": {
                 "enabled": false,

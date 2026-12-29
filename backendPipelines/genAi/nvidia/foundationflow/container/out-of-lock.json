@@ -1,0 +1,16 @@
+{
+    "packages": [
+        {
+            "name": "foundationflow",
+            "version": "1.0.0",
+            "source": "the FoundationFlow clone at FOUNDATIONFLOW_COMMIT, built in the Dockerfile's builder stage with --no-deps",
+            "commit": "62f8dfbddf5872aba05513385640edcb49d37aca"
+        },
+        {
+            "name": "foundationflow_correlation",
+            "version": "0.0.0",
+            "source": "the FoundationFlow clone at FOUNDATIONFLOW_COMMIT, foundationflow/model/motion/correlation_cuda, the CUDA correlation kernel compiled in the builder stage for compute capability 8.0, 8.6, 8.9 and 9.0 (with PTX)",
+            "commit": "62f8dfbddf5872aba05513385640edcb49d37aca"
+        }
+    ]
+}

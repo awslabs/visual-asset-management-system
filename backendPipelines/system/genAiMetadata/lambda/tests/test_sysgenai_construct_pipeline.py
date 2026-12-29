@@ -11,6 +11,7 @@ import struct
 from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 
 import sysgenai_harness as h
 
@@ -570,3 +571,56 @@ class TestAnalysisModelImageInput:
         s3 = _s3_with("xidM/models/pump.glb", b"glTF....")
         _mod, state = _run(_state(), s3, {"GENAI_ANALYSIS_ENABLED": "false", "ANALYSIS_MODEL_SUPPORTS_IMAGES": "true"})
         assert state["renderImages"] is False
+
+
+STATUS_KEY = "pipelines/sgm/sgm/output/E1/results/execution.status.json"
+
+
+@pytest.mark.unit
+class TestDeletedInput:
+    """#3094: an input deleted before the run reaches this step ends the run with a plain reason instead of a
+    raised ClientError whose Lambda error JSON, stack trace included, became the execution's error."""
+
+    @pytest.mark.parametrize("code", ["404", "NoSuchKey", "NoSuchVersion", "NotFound", "405", "MethodNotAllowed"])
+    def test_a_missing_input_records_a_plain_reason_and_marks_the_state(self, code):
+        s3 = _s3_with("xidM/other/unrelated.txt", b"x")
+        s3.head_object = MagicMock(side_effect=h.client_error(code, "Not Found", operation="HeadObject"))
+        mod, state = _run(_state(), s3)
+        assert state["inputFileMissing"] is True
+        status = s3.json_at("abkt", STATUS_KEY)
+        assert status == {"status": "FAILED", "error": "InputFileMissing",
+                          "cause": "The input file, or the version the run reads, no longer exists; "
+                                   "it was deleted or archived before the run started."}
+        # Nothing after the head runs: no analysis manifest, no read of the input, no classification.
+        assert ("aux", MANIFEST_KEY) not in s3.puts
+        assert _input_gets(s3, "xidM/models/pump.glb") == []
+        assert "fileClass" not in state and "analysisManifestS3Location" not in state
+        # The state keeps what PipelineEndTask reads.
+        assert state["externalSfnTaskToken"] == h.TASK_TOKEN and state["jobName"] == _state()["jobName"]
+        # The trace goes to this function's log only.
+        warning = mod.logger.warning.call_args
+        assert warning.kwargs.get("exc_info") is True
+        assert "Input file missing: s3://abkt/xidM/models/pump.glb (version v1)" in warning.args[0]
+
+    def test_the_fake_s3s_own_404_for_an_absent_object_takes_the_same_path(self):
+        s3 = h.FakeS3()
+        s3.put_json("abkt", CONFIG_KEY, DEFAULT_CONFIG)
+        _mod, state = _run(_state(versionId=""), s3)
+        assert state["inputFileMissing"] is True
+        assert s3.json_at("abkt", STATUS_KEY)["error"] == "InputFileMissing"
+
+    @pytest.mark.parametrize("code", ["403", "AccessDenied", "400", "SlowDown"])
+    def test_another_head_error_still_raises(self, code):
+        s3 = _s3_with("xidM/models/pump.glb", b"glTF....")
+        s3.head_object = MagicMock(side_effect=h.client_error(code, "nope", operation="HeadObject"))
+        mod = h.load_handler("constructPipeline")
+        mod.s3_client = s3
+        with pytest.raises(ClientError):
+            mod.lambda_handler(_state(), MagicMock())
+        assert ("abkt", STATUS_KEY) not in s3.puts
+
+    def test_a_present_input_carries_no_marker(self):
+        s3 = _s3_with("xidM/models/pump.glb", b"glTF....")
+        _mod, state = _run(_state(), s3)
+        assert "inputFileMissing" not in state
+        assert ("abkt", STATUS_KEY) not in s3.puts
