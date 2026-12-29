@@ -170,7 +170,7 @@ function makeModelFields(
             section: "pipelines-gpu",
             advanced: true,
             placeholder: ".mp4,.mov,.jpg",
-            help: "Comma-separated extensions; leave empty to disable auto-trigger.",
+            help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
         });
     }
     return fields;
