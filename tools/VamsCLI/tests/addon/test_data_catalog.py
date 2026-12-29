@@ -135,6 +135,25 @@ class TestDataCatalogCommands:
             json_result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1", "--json-output"])
             assert '"noTableReason": null' in json_result.output
 
+    def test_status_says_why_folder_data_files_formed_no_table(self, cli_runner, generic_command_mocks):
+        body = {"catalogStatus": "ready", "tables": [{"table": "file_index", "source": "extract"}],
+                "lastCatalogExecutionId": "e1", "noTableReason": "dataFilesSkipped", "folderDataFileCount": 3}
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].get_asset_data_catalog_status.return_value = body
+            result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1"])
+            assert result.exit_code == 0, result.output
+            assert "3 data file(s) in the asset's folders were skipped" in result.output
+            assert "catalog report of execution e1" in result.output
+
+    def test_status_says_when_the_asset_has_no_live_files(self, cli_runner, generic_command_mocks):
+        body = {"catalogStatus": "ready", "tables": [{"table": "file_index", "source": "extract"}],
+                "noTableReason": "noLiveFiles"}
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].get_asset_data_catalog_status.return_value = body
+            result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1"])
+            assert result.exit_code == 0, result.output
+            assert "no live file outside catalog/" in result.output
+
     def test_database_schema_says_at_least_when_the_count_was_cut(self, cli_runner, generic_command_mocks):
         T = {"table": "file_index", "columns": [{"name": "asset_id", "type": "string"}]}
         with generic_command_mocks(MOCK_TARGET) as mocks:

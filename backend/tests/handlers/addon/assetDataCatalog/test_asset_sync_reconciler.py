@@ -587,3 +587,38 @@ def test_logs_carry_ids_and_counts_only(asset_sync):
     assert not any("SECRET" in text for text in logged)
     assert logger.info.call_args_list[0].args == (event_log_summary(event),)
     assert logger.warning.call_args.args == (failed_records_log_line([{"itemIdentifier": "m1"}]),)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# continueRun: a capped catalog run asks for the next whole-asset run
+# ---------------------------------------------------------------------------------------------------------------
+
+def _continue_body(**overrides):
+    return json.dumps({"kind": "continueRun", "databaseId": "db1", "assetId": "a1", "leftForLaterRun": 5, **overrides})
+
+
+def test_continue_run_requests_the_next_whole_asset_run(asset_sync):
+    asset_sync.seed_record()
+    with patch.object(asset_sync.module.dataCatalogState, "send_whole_asset_run",
+                      return_value="sent") as send:
+        assert deliver(asset_sync, _continue_body()) == {"batchItemFailures": []}
+    assert send.call_args.args[3:6] == ("db1", "a1", "coalesced")
+
+
+@pytest.mark.parametrize("state", ["deregistering", "deregistered"])
+def test_continue_run_launches_nothing_for_a_deregistered_asset(asset_sync, state):
+    asset_sync.seed_record(state=state)
+    with patch.object(asset_sync.module.dataCatalogState, "send_whole_asset_run") as send:
+        assert deliver(asset_sync, _continue_body()) == {"batchItemFailures": []}
+    assert not send.called
+
+
+def test_continue_run_launches_nothing_without_a_record(asset_sync):
+    with patch.object(asset_sync.module.dataCatalogState, "send_whole_asset_run") as send:
+        assert deliver(asset_sync, _continue_body()) == {"batchItemFailures": []}
+    assert not send.called
+
+
+def test_continue_run_with_invalid_ids_reports_the_record(asset_sync):
+    response = deliver(asset_sync, _continue_body(databaseId="../x"))
+    assert len(response["batchItemFailures"]) == 1

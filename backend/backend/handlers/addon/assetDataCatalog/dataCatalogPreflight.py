@@ -46,10 +46,19 @@ SCHEMA_READ_LIMIT = 262145
 class PreflightResult:
     ok: bool
     reason: Optional[str] = None
+    # The first offending path below ``catalog/`` (a name or ``tables/``), at most KEY_NAME_LIMIT characters.
+    key: Optional[str] = None
+
+
+KEY_NAME_LIMIT = 200
 
 
 _OK = PreflightResult(True, None)
 _CONFLICT = PreflightResult(False, CATALOG_FOLDER_CONFLICT_REASON)
+
+
+def _conflict(relative: str) -> PreflightResult:
+    return PreflightResult(False, CATALOG_FOLDER_CONFLICT_REASON, relative[:KEY_NAME_LIMIT])
 
 
 def _schema_is_valid(s3, bucket: str, key: str, schema_is_valid: Callable[[bytes], bool]) -> bool:
@@ -112,18 +121,18 @@ def run_preflight(s3, bucket: str, asset_root: str,
             if relative == SCHEMA_NAME:
                 schema_present = True
             else:
-                return _CONFLICT
+                return _conflict(relative)
         for item in page.get("CommonPrefixes", []):
             child = item["Prefix"][len(prefix):]
             if child == TABLES_FOLDER:
                 tables_present = True
             elif child != ROS2_FOLDER:
-                return _CONFLICT
+                return _conflict(child)
     if schema_present:
-        return _OK if _schema_is_valid(s3, bucket, prefix + SCHEMA_NAME, schema_is_valid) else _CONFLICT
+        return _OK if _schema_is_valid(s3, bucket, prefix + SCHEMA_NAME, schema_is_valid) else _conflict(SCHEMA_NAME)
     if not tables_present:
         return _OK
     # Table files without a schema.json are foreign; a tables/ folder of markers and the catalog's own file index
     # part only is an empty folder.
     holds = _tables_folder_holds_foreign_objects(s3, bucket, prefix + TABLES_FOLDER)
-    return _OK if holds is False else _CONFLICT
+    return _OK if holds is False else _conflict(TABLES_FOLDER)

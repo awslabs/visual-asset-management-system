@@ -60,6 +60,17 @@ CAUSE_NOT_VERSIONED = ("This asset's bucket does not have S3 versioning enabled,
                      "Contact your administrator.")
 CAUSE_TEMPLATE_VALUE = "The Data Catalog system template holds an invalid value. Contact your administrator."
 CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schema.json."
+
+
+def folder_conflict_cause(key: Optional[str]) -> str:
+    """The failure text of a refused ``catalog/`` folder: it names the offending path and says what to do."""
+    if not key:
+        return CAUSE_PREFLIGHT
+    if key == "schema.json":
+        return ("The asset's catalog/schema.json is not a valid schema. Fix or remove catalog/schema.json; the next run "
+                "or a reprocess recovers the asset.")
+    return (f"The asset's catalog/ folder holds catalog/{key}, which the catalog does not own. Remove it; the next "
+            "run or a reprocess recovers the asset.")
 CAUSE_BUCKET_KEY = "The asset's bucket is not configured for Data Catalog. Contact your administrator."
 CAUSE_ID_NOT_SUPPORTED = "This asset's id cannot be used by Data Catalog."
 CAUSE_NO_FOLDER_LOCATION = "The asset has no folder location."
@@ -233,7 +244,7 @@ def lambda_handler(state, context=None):
             else:
                 raise
         if preflight is not None and not preflight.ok:
-            return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_PREFLIGHT)
+            return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, folder_conflict_cause(preflight.key))
 
     if key_unconfigured:
         return _fail(state, ERROR_BUCKET_KEY_NOT_CONFIGURED, CAUSE_BUCKET_KEY)
