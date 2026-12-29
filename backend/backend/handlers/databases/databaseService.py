@@ -15,9 +15,14 @@ from common.validators import validate
 from common.dynamodb import validate_pagination_info, to_update_expr, database_authorization_object
 from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
+    PROBE_ENDPOINT_BUCKETS,
     RESERVED_DATABASE_ID_MESSAGE,
+    advisory_permission_batch,
     bucket_authorization_object,
+    bucket_listing_fields,
+    bucket_row_permissions,
     choosable_registration,
+    database_reader,
     database_id_reserved_on,
     layout_of,
     names_database,
@@ -34,13 +39,14 @@ from common.assetCapabilities import (
     denied_governing_route_for_database,
     validate_database_capabilities,
 )
+from common.runtimeBucketEvents import runtime_registration_enabled
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
 from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError, PagingTokenUnavailableError
 from common.eventLogSummary import event_log_summary
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, deferred_authorization_audit, log_action
 from models.common import APIGatewayProxyResponseV2, commonHeaders, internal_error, success, validation_error, authorization_error, general_error, VAMSGeneralErrorResponse, BucketNotConnectedError, bucket_not_connected_error, validation_error_message
 from models.databases import GetDatabaseResponseModel, GetDatabasesRequestModel, GetDatabasesResponseModel, DeleteDatabaseResponseModel, UpdateDatabaseRequestModel, UpdateDatabaseResponseModel, BucketModel, GetBucketsRequestModel, GetBucketsResponseModel
 
@@ -77,6 +83,19 @@ UPDATABLE_DATABASE_FIELDS = (
 # The DynamoDB page size the listing scans with when the caller asks for none. validate_pagination_info
 # seeds an absent pageSize from its max-items default, so the listing's own page size is supplied to it.
 BUCKETS_DEFAULT_PAGE_SIZE = 3000
+# When the caller's Tier 2 filter (and the state filter) leaves a page short, the listing scans on within the
+# same request. Each scan reads max(pageSize, BUCKETS_FILL_SCAN_ROWS) rows (DynamoDB's `Limit` counts the rows
+# read before the filter, so a small page size alone would read too few rows to find a selective role's rows).
+# A page holds at most its size: it stops at the row that fills it, and NextToken is that row's table key, so
+# the next page starts right after it. A page that does not fill stops at the end of the table, after
+# BUCKETS_FILL_MAX_SCANS scans, or when less than BUCKETS_FILL_MIN_REMAINING_MS of the function's time is left,
+# and its NextToken is the last scanned key.
+BUCKETS_FILL_MAX_SCANS = 10
+BUCKETS_FILL_SCAN_ROWS = 100
+BUCKETS_FILL_MIN_REMAINING_MS = 10000
+# The S3AssetBucketsStorageTable key schema (partition and sort key, storageBuilder-nestedStack.ts): a NextToken
+# issued from a listed row carries these attributes alone, the shape DynamoDB accepts as ExclusiveStartKey.
+BUCKETS_TABLE_KEY_ATTRIBUTES = ('bucketId', 'bucketName:baseAssetsPrefix')
 
 # The compliance tables a database delete moves rows of (`common.compliance.databaseRetirement`),
 # resolved on first use.
@@ -192,6 +211,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                 bucket_name = None
                 base_assets_prefix = None
                 bucket_state = None
+                bucket_layout = None
                 if database.get('defaultBucketId'):
                     buckets_table = dynamodb.Table(s3_asset_buckets_table)
                     bucket_response = buckets_table.query(
@@ -203,6 +223,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucket_name = bucket.get('bucketName')
                     base_assets_prefix = bucket.get('baseAssetsPrefix')
                     bucket_state = bucket_status(bucket) if bucket else None
+                    bucket_layout = layout_of(bucket) if bucket else None
                 
                 # Convert to model with bucket information and new config fields
                 return GetDatabaseResponseModel(
@@ -214,6 +235,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucketName=bucket_name,
                     baseAssetsPrefix=base_assets_prefix,
                     bucketStatus=bucket_state,
+                    bucketLayout=bucket_layout,
                     restrictMetadataOutsideSchemas=database.get('restrictMetadataOutsideSchemas', False),
                     restrictFileUploadsToExtensions=database.get('restrictFileUploadsToExtensions', ''),
                     complianceSchemaName=database.get('complianceSchemaName'),
@@ -279,6 +301,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                     bucket_name = None
                     base_assets_prefix = None
                     bucket_state = None
+                    bucket_layout = None
                     if deserialized_document.get('defaultBucketId'):
                         buckets_table = dynamodb.Table(s3_asset_buckets_table)
                         bucket_response = buckets_table.query(
@@ -290,6 +313,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucket_name = bucket.get('bucketName')
                         base_assets_prefix = bucket.get('baseAssetsPrefix')
                         bucket_state = bucket_status(bucket) if bucket else None
+                        bucket_layout = layout_of(bucket) if bucket else None
                     
                     # Convert to model with bucket information and new config fields
                     database_model = GetDatabaseResponseModel(
@@ -301,6 +325,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucketName=bucket_name,
                         baseAssetsPrefix=base_assets_prefix,
                         bucketStatus=bucket_state,
+                        bucketLayout=bucket_layout,
                         restrictMetadataOutsideSchemas=deserialized_document.get('restrictMetadataOutsideSchemas', False),
                         restrictFileUploadsToExtensions=deserialized_document.get('restrictFileUploadsToExtensions', ''),
                         complianceSchemaName=deserialized_document.get('complianceSchemaName'),
@@ -747,14 +772,31 @@ def delete_database_handler(event, path_parameters, claims_and_roles):
         return internal_error(event=event)
 
 
-def get_buckets(query_params, claims_and_roles=None):
+def _fill_time_left(time_left) -> bool:
+    """Whether the listing may scan once more for a short page: without a clock (a direct call) yes; with the
+    function's clock only while it reports at least BUCKETS_FILL_MIN_REMAINING_MS (a clock that answers no
+    number allows no further scan)."""
+    if time_left is None:
+        return True
+    try:
+        remaining = time_left()
+    except Exception:
+        return False
+    return isinstance(remaining, (int, float)) and not isinstance(remaining, bool) \
+        and remaining >= BUCKETS_FILL_MIN_REMAINING_MS
+
+
+def get_buckets(query_params, claims_and_roles=None, deployment_account_id="", time_left=None):
     """Get the S3 bucket registrations the caller may read, with pagination.
 
     Both tiers apply: the route (Tier 1, in lambda_handler) and, per row, a `bucket` GET check on the
     registration (Tier 2). A row is returned only when the caller may read it, so a role without a
-    `bucket` constraint gets an empty list. The filter applies to each scanned page, so a page can
-    hold fewer rows than its size; NextToken still continues the scan. Each refused row writes the
-    authorization audit record.
+    `bucket` constraint gets an empty list. The filter applies to each scanned row, so a scan can yield
+    fewer rows than the page size; the listing then scans on within the request (BUCKETS_FILL_*), each
+    scan reading max(pageSize, BUCKETS_FILL_SCAN_ROWS) rows. A page holds at most `pageSize` rows: it
+    stops at the row that fills it and NextToken is that row's table key, so the next page starts right
+    after it; a page that does not fill gives the last scanned key. `time_left` is the function's
+    remaining-time clock (milliseconds). Each refused row writes the authorization audit record.
     """
     try:
         casbin_enforcer = None
@@ -766,66 +808,78 @@ def get_buckets(query_params, claims_and_roles=None):
             maxItems=int(query_params.get('maxItems', 10000)),
             pageSize=int(query_params.get('pageSize', BUCKETS_DEFAULT_PAGE_SIZE)),
             startingToken=query_params.get('startingToken'),
-            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true'
+            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true',
+            showInactive=str(query_params.get('showInactive', 'false')).strip().lower() == 'true'
         )
         
-        # Build scan parameters
+        # Build scan parameters. Each scan reads at least BUCKETS_FILL_SCAN_ROWS rows, whatever the page size:
+        # `Limit` counts the rows read before the Tier 2 filter.
         scan_params = {
             'TableName': s3_asset_buckets_table,
-            'Limit': request_model.pageSize
+            'Limit': max(request_model.pageSize, BUCKETS_FILL_SCAN_ROWS)
         }
         
         # Add ExclusiveStartKey if startingToken provided
         if request_model.startingToken:
             scan_params['ExclusiveStartKey'] = read_token(request_model.startingToken)
-        
-        # Single scan call with pagination
-        response = dbClient.scan(**scan_params)
 
         items = []
-        for item in response.get('Items', []):
-            deserialized_document = {k: deserializer.deserialize(v) for k, v in item.items()}
-            # Only an active registration is offered for a database. A retired one left the
-            # configuration (no bucket sync and no grants serve it; its row stays for the assets that
-            # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
-            # can therefore hold fewer rows than its size; NextToken still continues the scan.
-            # With showDisconnected the registrations that left the configuration are listed too.
-            state = registration_state(deserialized_document)
-            if state != STATE_ACTIVE and not (request_model.showDisconnected and state == STATE_DISCONNECTED):
-                continue
-
-            # Tier 2: the row is listed only when the caller may read the registration.
-            if not (casbin_enforcer is not None and len(claims_and_roles["tokens"]) > 0
-                    and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
-                continue
-
-            # Convert to model
-            bucket_model = BucketModel(
-                bucketId=deserialized_document.get('bucketId'),
-                bucketName=deserialized_document.get('bucketName', ''),
-                baseAssetsPrefix=deserialized_document.get('baseAssetsPrefix', ''),
-                isDefault=bool(deserialized_document.get('isDefault', False)),
-                bucketRegion=deserialized_document.get('bucketRegion') or None,
-                bucketAccountId=deserialized_document.get('bucketAccountId') or None,
-                isAccelerated=deserialized_document.get('isAccelerated') is True,
-                source=registration_source(deserialized_document),
-                status=registration_state(deserialized_document),
-                assetLayout=layout_of(deserialized_document),
-                autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
-                # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
-                # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
-                autoCreateDatabases=(names_database(deserialized_document)
-                                     and deserialized_document.get('autoCreateDatabases') is True)
-            )
-            items.append(bucket_model)
+        response = {}
+        # The table key the next page starts after: the row that filled the page when it filled before the
+        # end of the table, else (below) the last scanned key.
+        filled_after = None
+        page_filled = False
+        # The page decides each row (Tier 2 GET) and, for a run-time row, the advisory PUT and DELETE of
+        # its `permissions` (each only when Tier 1 allows the route; one probe per page). The row reads'
+        # refusals are written as one batched authorization audit when the page is built. The advisory
+        # refusals were not attempted by the caller, so they are one probe-marked summary record of
+        # GET /buckets per page, never ordinary ones (backend/CLAUDE.md "Authorization Decisions and
+        # Permission-Check Endpoints").
+        advisory = (advisory_permission_batch(claims_and_roles, casbin_enforcer, PROBE_ENDPOINT_BUCKETS)
+                    if casbin_enforcer is not None else None)
+        # A row's fallback database id is answered only when the caller may read that database: one advisory
+        # decision per distinct id of the page, its refusals in the same summary record.
+        may_read_database = database_reader(advisory)
+        try:
+            with deferred_authorization_audit():
+                for scan_index in range(BUCKETS_FILL_MAX_SCANS):
+                    if scan_index > 0:
+                        # A short page scans on while the table, the scan count and the function's time
+                        # last.
+                        if 'LastEvaluatedKey' not in response or not _fill_time_left(time_left):
+                            break
+                        scan_params['ExclusiveStartKey'] = response['LastEvaluatedKey']
+                    response = dbClient.scan(**scan_params)
+                    scanned = response.get('Items', [])
+                    for position, item in enumerate(scanned):
+                        bucket_model = _listed_row(item, request_model, casbin_enforcer, claims_and_roles,
+                                                   advisory, may_read_database, deployment_account_id)
+                        if bucket_model is None:
+                            continue
+                        items.append(bucket_model)
+                        if len(items) >= request_model.pageSize:
+                            # The page is full at this row: the rows after it are left for the next page,
+                            # which starts right after this row's key (none when it was the table's last).
+                            page_filled = True
+                            if position < len(scanned) - 1 or 'LastEvaluatedKey' in response:
+                                filled_after = _table_key(item)
+                            break
+                    if page_filled:
+                        break
+        finally:
+            if advisory is not None:
+                advisory.flush()
 
         # Build response with nextToken
         result = GetBucketsResponseModel(Items=items)
-        
-        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
-        if 'LastEvaluatedKey' in response:
+
+        # NextToken (common.pagingToken): after the row that filled the page, or the last scanned key when the
+        # page did not fill before the scan stopped short of the end of the table.
+        if filled_after is not None:
+            result.NextToken = issue_token(filled_after)
+        elif not page_filled and 'LastEvaluatedKey' in response:
             result.NextToken = issue_token(response['LastEvaluatedKey'])
-        
+
         return result
     except (VAMSGeneralErrorResponse, PagingTokenUnavailableError):
         # A refused pagination token carries its own caller-facing message, and a token that cannot
@@ -835,7 +889,48 @@ def get_buckets(query_params, claims_and_roles=None):
         logger.exception(f"Error getting buckets: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting buckets.")
 
-def get_buckets_handler(event, query_parameters, claims_and_roles):
+
+def _table_key(item):
+    """A scanned row's table key (its BUCKETS_TABLE_KEY_ATTRIBUTES, in the scan's attribute-value form), the
+    ExclusiveStartKey that resumes the scan right after the row."""
+    return {name: item[name] for name in BUCKETS_TABLE_KEY_ATTRIBUTES}
+
+
+def _listed_row(item, request_model, casbin_enforcer, claims_and_roles, advisory, may_read_database,
+                deployment_account_id):
+    """The listing's answer for one scanned row, or None when the row is not listed."""
+    deserialized_document = {k: deserializer.deserialize(v) for k, v in item.items()}
+    # Only an active registration is offered for a database. A retired one left the
+    # configuration (no bucket sync and no grants serve it; its row stays for the assets that
+    # name its bucketId), and a runtime one that is pending or disabled is not connected. A scan page
+    # can therefore yield fewer rows than its size; the listing scans on, and NextToken continues the scan.
+    # With showDisconnected the registrations that left the configuration are listed too, and with
+    # showInactive every registration that is not active (disconnected, pending, disabled).
+    state = registration_state(deserialized_document)
+    if (state != STATE_ACTIVE and not request_model.showInactive
+            and not (request_model.showDisconnected and state == STATE_DISCONNECTED)):
+        return None
+
+    # Tier 2: the row is listed only when the caller may read the registration.
+    if not (casbin_enforcer is not None and len(claims_and_roles["tokens"]) > 0
+            and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
+        return None
+
+    # The caller's allowed actions on the row, computed server-side by the run-time routes' own
+    # Tier 2 decisions (deny by default; advisory, each route still decides its call).
+    return BucketModel(
+        **bucket_listing_fields(deserialized_document, may_read_database, deployment_account_id),
+        permissions=bucket_row_permissions(advisory, deserialized_document, runtime_registration_enabled()))
+
+def _account_of_function(context) -> str:
+    """The deployment account, from this function's own ARN (`arn:<partition>:lambda:<region>:<account>:...`);
+    empty when the context carries none (a local call)."""
+    arn = getattr(context, "invoked_function_arn", None)
+    parts = arn.split(":") if isinstance(arn, str) else []
+    return parts[4] if len(parts) > 4 and parts[4].isdigit() and len(parts[4]) == 12 else ""
+
+
+def get_buckets_handler(event, query_parameters, claims_and_roles, deployment_account_id="", time_left=None):
     """Handler for GET /buckets"""
     try:
         # Validate pagination parameters
@@ -844,7 +939,7 @@ def get_buckets_handler(event, query_parameters, claims_and_roles):
         validate_pagination_info(query_parameters)
 
         # Get buckets
-        buckets = get_buckets(query_parameters, claims_and_roles)
+        buckets = get_buckets(query_parameters, claims_and_roles, deployment_account_id, time_left)
         return success(body=buckets.dict())
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
@@ -925,7 +1020,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         elif API_BUCKETS.matches(path):
             # Route: /buckets
             if http_method == 'GET':
-                return get_buckets_handler(event, query_parameters, claims_and_roles)
+                return get_buckets_handler(event, query_parameters, claims_and_roles, _account_of_function(context),
+                                           getattr(context, "get_remaining_time_in_millis", None))
             else:
                 return authorization_error(body={'message': 'Method not allowed for this route'})
         else:

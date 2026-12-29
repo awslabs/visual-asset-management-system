@@ -1556,6 +1556,8 @@ describe("user guide", () => {
 
 describe("changelog, revision history, and notices", () => {
     const version = (JSON.parse(readRepo("package.json")) as { version: string }).version;
+    // The release whose notes carry the features these content checks name.
+    const featureRelease = "2.7.0";
 
     test("control: the version is a 2.x release", () => {
         expect(version).toMatch(/^2\.\d+\.\d+$/);
@@ -1578,26 +1580,27 @@ describe("changelog, revision history, and notices", () => {
         expect(release).toContain("### Features");
         expect(release).toContain("### Chores");
         expect(release).toContain("### Known Outstanding Issues");
-        expect(release).toContain("`POST /search/nlp`");
-        expect(release).toContain("`system-genai-metadata`");
-        expect(release).toContain("`perInputFileVersion`");
-        expect(release).toContain("`execution.status.json`");
-        expect(release).toContain("`ext_*`");
-        expect(release).toContain("`location`");
-        expect(release).toContain("`classificationVocabulary`");
-        expect(release).toContain("`EXTRACT_GEO_LOCATION`");
-        expect(release).toContain("`WRITE_EXTRACTED_METADATA`");
+        const featureNotes = section(changelog, `## [${featureRelease}]`);
+        expect(featureNotes).toContain("`POST /search/nlp`");
+        expect(featureNotes).toContain("`system-genai-metadata`");
+        expect(featureNotes).toContain("`perInputFileVersion`");
+        expect(featureNotes).toContain("`execution.status.json`");
+        expect(featureNotes).toContain("`ext_*`");
+        expect(featureNotes).toContain("`location`");
+        expect(featureNotes).toContain("`classificationVocabulary`");
+        expect(featureNotes).toContain("`EXTRACT_GEO_LOCATION`");
+        expect(featureNotes).toContain("`WRITE_EXTRACTED_METADATA`");
     });
 
     test("additional/revisions.md carries the release row and section", () => {
         const revisions = readDoc("additional/revisions.md");
         expect(revisions).toContain(`| [${version}](#${version.replace(/\./g, "")}) |`);
         expect(revisions).toContain(`### ${version}`);
-        expect(section(revisions, `### ${version}`)).toContain("**Removed:**");
+        expect(section(revisions, `### ${featureRelease}`)).toContain("**Removed:**");
     });
 
     test("the release notes carry the segment vectors inside the existing search and pipeline bullets", () => {
-        const release = section(readRepo("CHANGELOG.md"), `## [${version}]`);
+        const release = section(readRepo("CHANGELOG.md"), `## [${featureRelease}]`);
         for (const s of [
             "`includeSegments: false`",
             "`_vector.segmentHits`",
@@ -1629,7 +1632,7 @@ describe("changelog, revision history, and notices", () => {
         for (const line of bullets.slice(featureOpeners.length)) {
             expect(line).not.toMatch(/segment vector|content chunk|video window/i);
         }
-        const revisions = section(readDoc("additional/revisions.md"), `### ${version}`);
+        const revisions = section(readDoc("additional/revisions.md"), `### ${featureRelease}`);
         for (const s of [
             "`VIDEO_SEGMENT_SECONDS`",
             "`CONTENT_CHUNKING`",
@@ -1643,8 +1646,8 @@ describe("changelog, revision history, and notices", () => {
     test("the key reuse bullets say which schema keys it fills and that the tool offers the schema's values", () => {
         // keyReuse.plan_entity types a key it may write whether empty or filled by an earlier run, holds every
         // such key back without the run's schema (typeUnknown), and the tool names a controlled list as guidance.
-        const release = section(readRepo("CHANGELOG.md"), `## [${version}]`);
-        const revisions = section(readDoc("additional/revisions.md"), `### ${version}`);
+        const release = section(readRepo("CHANGELOG.md"), `## [${featureRelease}]`);
+        const revisions = section(readDoc("additional/revisions.md"), `### ${featureRelease}`);
         for (const text of [release, revisions]) {
             const bullet =
                 text.split("\n").find((l) => l.includes("Key reuse (`REUSE_EXISTING_KEYS`")) ?? "";
