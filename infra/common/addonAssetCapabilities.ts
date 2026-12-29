@@ -61,7 +61,7 @@ export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [
         removalEffect:
             "Queries are blocked and Glue registrations are removed. Files under catalog/ are kept.",
         retired: false,
-        allowedOnNewDatabases: true,
+        allowedOnNewDatabases: false,
         isAvailable: (config) => config.app.addons.useAssetDataCatalog.enabled === true,
     },
 ];

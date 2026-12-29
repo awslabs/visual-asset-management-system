@@ -305,6 +305,14 @@ def _release_on_last_receive(record: Dict[str, Any], message: cl.CatalogLaunchMe
         _release(message)
 
 
+def _is_recursion_refusal(error: Exception) -> bool:
+    """Lambda's recursive-loop refusal of an Invoke (the modeled exception, or a ClientError with its code)."""
+    if type(error).__name__ == "RecursiveInvocationException":
+        return True
+    response = getattr(error, "response", None)
+    return isinstance(response, dict) and (response.get("Error") or {}).get("Code") == "RecursiveInvocationException"
+
+
 def _process(record: Dict[str, Any]) -> str:
     """The result of one record; raises only for a record that must be reported as a batch item failure."""
     body = record.get("body")
@@ -318,6 +326,16 @@ def _process(record: Dict[str, Any]) -> str:
     try:
         outcome = _launch(message, body)
     except Exception as error:
+        if _is_recursion_refusal(error):
+            # Lambda refused the call as a recursive loop: the message carries the chain that caused it, so a
+            # redelivery is refused again (five receives, 16 minutes apart). End it now: the DLQ keeps the body, the
+            # marker is released and ``coverageCheckDue`` is set, so the reconcile sweep, which starts a new chain,
+            # launches whatever the run would have catalogued.
+            logger.warning(f"Catalog launch for run {message.runId} was refused as a recursive invocation; "
+                           "dead-lettered for the sweep")
+            outcome = _dead_letter(message, body, cl.DLQ_REASON_RECURSION_REFUSED)
+            _record_audit(message, outcome)
+            return outcome
         logger.warning(f"Catalog launch for run {message.runId} chunk {message.chunk} failed "
                        f"({type(error).__name__}); leaving it to redelivery")
         _release_on_last_receive(record, message)
