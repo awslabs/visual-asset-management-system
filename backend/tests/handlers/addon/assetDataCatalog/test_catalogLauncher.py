@@ -257,6 +257,17 @@ class TestRetry:
             {"Error": {"Code": "TooManyRequestsException", "Message": "x"}}, "Invoke")
         assert _failures(_run(launcher, _record())) == ["m1"]
 
+    def test_a_recursion_refusal_is_dead_lettered_at_once_for_the_sweep(self, launcher):
+        launcher.lambda_client.invoke.side_effect = ClientError(
+            {"Error": {"Code": "RecursiveInvocationException", "Message": "x"}}, "Invoke")
+        with patch.object(launcher, "_release") as release:
+            assert _failures(_run(launcher, _record())) == []
+        sent = _sent(launcher)
+        assert [s["QueueUrl"] for s in sent] == [DLQ_URL]
+        assert sent[0]["MessageAttributes"]["reason"]["StringValue"] == "recursionRefused"
+        assert release.called  # the marker is released and the asset marked for the sweep's coverage diff
+        assert _result(launcher) == "deadLettered"
+
 
 class TestInvalidMessages:
     @pytest.mark.parametrize("body", ["not json", json.dumps({"schemaVersion": 2}),
