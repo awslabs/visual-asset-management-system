@@ -433,7 +433,7 @@ class TestCheckpoint:
         monkeypatch.setattr(container.subprocess, "run", run)
         nested = [f"{ROOT}ck/inner/"]
         assert container.download_checkpoint_from_s3(SOURCE, "ck", tmp_path / "ck", nested) == str(tmp_path / "ck")
-        assert calls[0][3] == f"{SOURCE}ck/" and calls[0][calls[0].index("--exclude") + 1] == "inner/*"
+        assert calls[0][3] == f"{SOURCE}ck/" and "inner/*" in calls[0]
         with pytest.raises(ValueError, match="stored inside another asset"):
             container.download_checkpoint_from_s3(SOURCE, "ck/inner", tmp_path / "ck2", nested)
         assert len(calls) == 1

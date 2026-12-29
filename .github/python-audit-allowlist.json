@@ -4259,6 +4259,13 @@
         {
             "id": "CVE-2026-137940",
             "package": "pillow",
+            "projects": ["backendPipelines/genAi/nvidia/foundationflow/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
             "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
             "reason": "pillow 12.3.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
             "reviewBy": "2027-01-31"
