@@ -20,6 +20,13 @@ logger = safeLogger()
 
 MSG_PART_MISMATCH = "The uploaded parts do not match the file as registered."
 MSG_COMPLETE_REJECTED = "S3 rejected the uploaded parts."
+MSG_PARTS_CHANGED = ("The file's parts changed while it was being completed: another upload of this file may "
+                     "still be running. Complete the file again when that upload has stopped.")
+
+
+def missing_parts_message(count: int) -> str:
+    """The text of a 409 for a file whose parts S3 does not all hold: the count, so a client resumes."""
+    return f"{count} part(s) of this file are not stored yet. Send the missing parts, then complete the file again."
 
 
 def bump(uploads_table, head: dict, counter: str, delta: int) -> None:
@@ -67,29 +74,42 @@ def _fail_file(uploads_table, files_table, head: dict, item: dict, code: str, me
     bump(uploads_table, head, "filesFailed", 1)
 
 
+def fail_changing_file(s3, uploads_table, files_table, head: dict, item: dict) -> None:
+    """Give up on a file whose parts kept changing while it was being completed: abort its multipart upload
+    and fail it with ``partsChanged`` (the client re-opens it with a part request)."""
+    if item.get("s3UploadId"):
+        us.abort_multipart(s3, item["stagedBucket"], item["stagedKey"], item["s3UploadId"])
+    _fail_file(uploads_table, files_table, head, item, "partsChanged", MSG_PARTS_CHANGED)
+
+
 def complete_staged_file(s3, uploads_table, files_table, head: dict, item: dict, deadline: Optional[float] = None,
                          before_list_parts: Optional[Callable[[], None]] = None) -> Tuple[int, dict]:
     """Verify the file's uploaded parts and complete its multipart upload into staging, then mark it
     UPLOADED. The file must be PENDING with its multipart upload created.
 
     Returns (http status, file result): 200 completed, 202 the listing did not finish in time (call
-    again), 409 parts missing (nothing is aborted: the client sends them), 422 a part or the total does
-    not match what was declared (the upload is aborted and the file FAILED). ``before_list_parts`` runs
-    just before the first ``ListParts`` (the route's rate limits)."""
+    again), 409 parts missing (``incomplete`` with ``missingParts``; nothing is aborted: the client sends
+    them) or parts rewritten while completing (``partsChanged``; the file stays PENDING), 422 a part or the
+    total does not match what was declared (the upload is aborted and the file FAILED). ``before_list_parts``
+    runs just before the first ``ListParts`` (the route's rate limits)."""
     base = {"fileId": item["fileId"]}
     size = us.to_int(item["sizeBytes"])
     part_size = us.to_int(item["partSizeBytes"])
     count = us.to_int(item["partCount"])
     upload_id = item.get("s3UploadId")
     if not upload_id:
-        return 409, {**base, "state": item.get("state"), "status": "incomplete", "missingParts": count}
+        return 409, {**base, "state": item.get("state"), "status": "incomplete", "missingParts": count,
+                     "message": missing_parts_message(count)}
     if before_list_parts:
         before_list_parts()
     bucket, key = item["stagedBucket"], item["stagedKey"]
-    # S3 can answer InvalidPart when a part was rewritten between the listing and the completion (a late
-    # request of an earlier, killed client commits after the resumed one). The ETags are taken from the
-    # listing and never computed here: with SSE-KMS a part ETag is not the MD5 of its data. So the first
-    # rejection re-reads the parts and completes once more; the second one fails the file.
+    # S3 answers InvalidPart when a part was rewritten between the listing and the completion: another
+    # client (an earlier run that is still alive, or a second tool on the same session) sent the same part
+    # again. The ETags are taken from the listing and never computed here. With SSE-KMS a part's ETag is not
+    # the MD5 of its data, so every rewrite of the same bytes changes it (with SSE-S3 it does not, which is
+    # why only KMS buckets see this). The first rejection re-reads the parts and completes once more; a
+    # second InvalidPart leaves the file PENDING and answers 409 partsChanged, so the client completes it
+    # again later. Nothing is aborted: every part S3 holds is still good.
     for attempt in (1, 2):
         try:
             parts, _marker, complete = us.list_parts(s3, bucket, key, upload_id, deadline=deadline)
@@ -110,7 +130,8 @@ def complete_staged_file(s3, uploads_table, files_table, head: dict, item: dict,
             _fail_file(uploads_table, files_table, head, item, "partMismatch", MSG_PART_MISMATCH)
             return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
         if absent:
-            return 409, {**base, "state": us.FILE_PENDING, "status": "incomplete", "missingParts": len(absent)}
+            return 409, {**base, "state": us.FILE_PENDING, "status": "incomplete", "missingParts": len(absent),
+                         "message": missing_parts_message(len(absent))}
 
         algorithm = us.CHECKSUM_ALGORITHMS.get(head.get("checksumAlgorithm", ""))
         parts_payload = []
@@ -131,10 +152,15 @@ def complete_staged_file(s3, uploads_table, files_table, head: dict, item: dict,
             code = error.response.get("Error", {}).get("Code", "")
             if code in ("InvalidPart", "InvalidPartOrder", "EntityTooSmall", "BadDigest"):
                 # The code and the part numbers help find the cause; no ETag, key or upload id is logged.
+                listed = sorted(by_number)
                 logger.warning(f"S3 refused to complete a session file (attempt {attempt}): code {code}, "
-                               f"{len(parts_payload)} parts, expected {count}, listed {sorted(by_number)[:20]}")
+                               f"{len(parts_payload)} parts sent, expected {count}, {len(listed)} listed "
+                               f"(parts {listed[0] if listed else '-'} to {listed[-1] if listed else '-'})")
                 if attempt == 1 and code in ("InvalidPart", "BadDigest"):
                     continue
+                if code == "InvalidPart":
+                    return 409, {**base, "state": us.FILE_PENDING, "status": "partsChanged",
+                                 "missingParts": 0, "message": MSG_PARTS_CHANGED}
                 us.abort_multipart(s3, bucket, key, upload_id)
                 _fail_file(uploads_table, files_table, head, item, "completeRejected", MSG_COMPLETE_REJECTED)
                 return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
