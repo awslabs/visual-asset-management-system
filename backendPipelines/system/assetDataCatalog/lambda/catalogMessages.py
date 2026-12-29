@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from catalogInference import (BYTES_FIELD_LIMIT, EXTRACTOR_COLUMNS, ENVELOPE_COLUMNS, MAX_COLUMNS,
                               MCAP_SCHEMA_BYTES_LIMIT, NAME_LIMIT, _MsgDefs)
+import catalogTransforms
 from dataCatalogGlueTypes import MAX_NESTING_DEPTH
 
 # The elements one message may decode into, across all its arrays (a byte sequence counts by its length / 64).
@@ -193,8 +194,27 @@ class _RosDecoder:
     def struct(self, reader: _Reader, type_name: str, depth: int, budget: ElementBudget) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
         for base, spec, name in self.definitions.sections.get(type_name, []):
+            if depth == 0 and self._is_transform_list(type_name, base, spec, name):
+                out[name] = self._transform_prefix(reader, base, type_name, depth, budget)
+                break      # nothing else follows the list in a transform message, and the rest of it is not read
             out[name] = self._field(reader, base, spec, type_name, depth, budget)
         return out
+
+    def _is_transform_list(self, type_name: str, base: str, spec, name: str) -> bool:
+        """The one dynamic ``transforms`` array of a transform message (``tf2_msgs/TFMessage``, ``tf/tfMessage``):
+        its only field, a sequence of ``TransformStamped``."""
+        return (name == catalogTransforms.TRANSFORMS_COLUMN and spec is not None and spec[0]
+                and base.rsplit("/", 1)[-1] == "TransformStamped"
+                and len(self.definitions.sections.get(type_name, [])) == 1)
+
+    def _transform_prefix(self, reader: _Reader, base: str, type_name: str, depth: int, budget: ElementBudget):
+        """At most ``TRANSFORMS_PER_MESSAGE_LIMIT + 1`` transforms are read (the one over the limit is how the
+        extractor sees that the message was cut); the rest of a long list is never decoded, so a hostile message
+        costs the work of the prefix only."""
+        count = reader.count()
+        keep = min(count, catalogTransforms.TRANSFORMS_PER_MESSAGE_LIMIT + 1)
+        budget.charge(keep)
+        return [self._element(reader, base, type_name, depth, budget) for _ in range(keep)]
 
     def decode(self, data: bytes, budget: ElementBudget) -> Dict[str, Any]:
         if self.dialect == "ros2msg":
