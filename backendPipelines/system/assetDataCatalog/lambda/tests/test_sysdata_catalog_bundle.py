@@ -36,7 +36,7 @@ def template():
 def test_pipeline_bundle():
     p = bundle("pipeline.json")
     assert p["isSystem"] is True and p["category"] == "SYSTEM - Data Catalog"
-    assert p["pipelineName"] == "SYSTEM - Asset Data Catalog Catalog"
+    assert p["pipelineName"] == "SYSTEM - Asset Data Catalog"
     assert p["executionConfig"] == {"executionType": "Lambda", "waitForCallback": "Enabled",
                                     "taskTimeout": "21600", "taskHeartbeatTimeout": "", "lambda": {}}
     sc = p["systemConfig"]
