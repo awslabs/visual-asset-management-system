@@ -100,6 +100,7 @@ export function vpcHasPrivateAndPublicSubnets(config: Config): boolean {
         config.app.pipelines.useNvidiaCosmos.enabled ||
         config.app.pipelines.useNvidiaCosmos3?.enabled ||
         config.app.pipelines.useNvidiaGr00t.enabled ||
+        config.app.pipelines.useNvidiaFoundationFlow?.enabled ||
         (config.app.pipelines.useGenAiCadStepAgent?.enabled &&
             config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
         config.app.pipelines.useImageTo3d?.enabled ||

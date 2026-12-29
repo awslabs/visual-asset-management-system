@@ -62,4 +62,5 @@ class TestSecureConfigCapabilities:
         assert [entry["id"] for entry in body["assetCapabilities"]] == shipped
         # No variable on the function: every entry is listed and none is available (fail closed).
         assert not any(entry["available"] for entry in body["assetCapabilities"])
-        assert set(body) == {"featuresEnabled", "locationServiceApiUrl", "webDeployedUrl", "assetCapabilities"}
+        assert set(body) == {"featuresEnabled", "locationServiceApiUrl", "webDeployedUrl", "runtimeBucketRegions",
+                             "assetCapabilities"}
