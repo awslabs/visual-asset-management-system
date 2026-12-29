@@ -119,9 +119,12 @@ describe("the file tree usage popover", () => {
         listing([withMetrics]);
         const { container } = renderManager();
         const button = await screen.findByRole("button", { name: "Usage of a.txt" });
-        const selectedBefore = container.querySelector(
-            ".tree-item-content.selected .tree-item-name"
-        )?.textContent;
+        // The manager selects its first row after the listing renders; read the selection once it exists
+        // (waiting on the rendered state, not on a timer), then check the key press leaves it unchanged.
+        const selectedName = () =>
+            container.querySelector(".tree-item-content.selected .tree-item-name")?.textContent;
+        await waitFor(() => expect(selectedName()).toBeTruthy());
+        const selectedBefore = selectedName();
         button.focus();
         await userEvent.keyboard("{Enter}");
         await waitFor(() => expect(screen.getByText("Viewer downloads")).toBeInTheDocument());
