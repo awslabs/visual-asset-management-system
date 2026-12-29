@@ -271,6 +271,23 @@ class TestList:
         assert all(i["entityType"] == "asset" and i["addedAt"] for i in body["Items"])
         assert "metrics" not in body["Items"][0] and "NextToken" not in body
 
+    def test_assets_with_a_dot_or_a_space_in_the_id_are_listed_and_paged(self, wired):
+        pairs = [("db1", "c8.dot.1"), ("db1", "c8 sp 1"), ("db1", "plain1")]
+        self._setup(wired, pairs)
+        wired.table.query.return_value["LastEvaluatedKey"] = {"userId": "test-user", "fav": "A#db1#plain1"}
+        _r, body = _call(wired, LIST, asset=False)
+        assert [i["assetId"] for i in body["Items"]] == ["c8.dot.1", "c8 sp 1", "plain1"]
+        self._setup(wired, [("db1", "c8 sp 2")])
+        _call(wired, LIST, {"startingToken": body["NextToken"]}, asset=False)
+        assert wired.table.query.call_args.kwargs["ExclusiveStartKey"] == {"userId": "test-user", "fav": "A#db1#plain1"}
+
+    def test_a_really_malformed_key_is_still_skipped(self, wired):
+        wired.table.query.return_value = {"Items": [
+            {"userId": "test-user", "fav": "A#d b#asset1", "addedAt": "x"}, _fav_row("db1", "c8.dot.1")]}
+        wired.assets = {("db1", "c8.dot.1"): _asset_row("db1", "c8.dot.1")}
+        _r, body = _call(wired, LIST, asset=False)
+        assert [i["assetId"] for i in body["Items"]] == ["c8.dot.1"]
+
     def test_the_query_is_the_callers_own_partition_and_asset_keys(self, wired):
         self._setup(wired, [])
         wired.user = "carol"
