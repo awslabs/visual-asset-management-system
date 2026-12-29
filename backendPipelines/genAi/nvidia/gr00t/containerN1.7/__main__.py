@@ -381,17 +381,20 @@ def download_checkpoint_from_s3(s3_asset_path: str, checkpoint_folder: str, loca
     these folders so a training run does not re-download every previous checkpoint.
 
     Prefers the folder ROOT (where training writes the final model) over its checkpoint-N
-    subdirectories, which are intermediate saves. Files of assets stored inside the folder are left out
-    and a folder that one holds is refused, as for the asset download.
+    subdirectories, which are intermediate saves and are downloaded only when the root holds no model.
+    Files of assets stored inside the folder are left out and a folder that one holds is refused, as for
+    the asset download.
     """
     source = f"{s3_asset_path.rstrip('/')}/{checkpoint_folder}/"
     logger.info(f"Downloading checkpoint: {source} -> {local_dir}")
-    sync_without_nested(source, local_dir, nested_locations)
+    sync_without_nested(source, local_dir, nested_locations, extra_args=("--exclude", "checkpoint-[0-9]*/*"))
 
     # The final model sits at the folder root; fall back to the highest-numbered checkpoint-N when a
     # run was interrupted before the final save.
     if (local_dir / "config.json").exists():
         return str(local_dir)
+    logger.info("No model at the checkpoint root; downloading the checkpoint-N folders")
+    sync_without_nested(source, local_dir, nested_locations)
     numbered = sorted(
         (d for d in local_dir.glob("checkpoint-*") if d.is_dir()),
         key=lambda d: int(d.name.split("-")[-1]) if d.name.split("-")[-1].isdigit() else -1,
