@@ -199,6 +199,7 @@ function buildOptions(config: any): Option[] {
         on(p.useNvidiaCosmos) ||
         on(p.useNvidiaCosmos3) ||
         on(p.useNvidiaGr00t) ||
+        on(p.useNvidiaFoundationFlow) ||
         cadFargate ||
         on(p.useImageTo3d);
     if (batchEndpoints) endpoint("isolated", 3); // AWS Batch, Amazon ECR API, Amazon ECR Docker
@@ -211,6 +212,7 @@ function buildOptions(config: any): Option[] {
     const cosmos = p.useNvidiaCosmos;
     const cosmos3 = p.useNvidiaCosmos3;
     const gr00t = p.useNvidiaGr00t;
+    const foundationFlow = p.useNvidiaFoundationFlow;
     const image = p.useImageTo3d;
     const splat = on(p.useSplatToolbox);
     const isaac = on(p.useIsaacLabTraining);
@@ -253,8 +255,14 @@ function buildOptions(config: any): Option[] {
         if (supers.length) add("private", scaled(1, omni[supers[0]].maxVCpus, 192), "spread");
         cosmosModelCount += enabledModels(omni);
     }
-    if (on(gr00t))
-        add("private", scaled(12, maxV(gr00t.modelsFinetune, "gr00tN1_5_3B"), 192), "spread");
+    // The GR00T N1.7 compute environment, sized by its maxVCpus.
+    const gr00tModels = on(gr00t)
+        ? ["gr00tN1_7_3B"].filter((k) => gr00t.modelsFinetune?.[k]?.enabled === true)
+        : [];
+    for (const k of gr00tModels)
+        add("private", scaled(12, maxV(gr00t.modelsFinetune, k), 192), "spread");
+    // FoundationFlow: 64 vCPU environment (maxVCpus 32 x 2), g6e.xlarge (4 vCPU) smallest default type
+    if (on(foundationFlow)) add("private", scaled(8, foundationFlow.maxVCpus, 32), "spread");
     if (on(image)) {
         add("private", scaled(6, image.maxVCpus, 48), "spread");
         if (image.models?.blenderagent?.enabled === true)
@@ -274,7 +282,11 @@ function buildOptions(config: any): Option[] {
     }
     // EFS mount targets (one file system each) and the EFS interface endpoint
     const efsCosmos = on(cosmos) || on(cosmos3);
-    const efsCount = (efsCosmos ? 1 : 0) + (on(gr00t) ? 1 : 0) + (on(image) ? 1 : 0);
+    const efsCount =
+        (efsCosmos ? 1 : 0) +
+        (on(gr00t) ? 1 : 0) +
+        (on(foundationFlow) ? 1 : 0) +
+        (on(image) ? 1 : 0);
     add("private", efsCount);
     if (efsCount > 0) endpoint("isolated");
     if (isaac) {
@@ -291,6 +303,7 @@ function buildOptions(config: any): Option[] {
         on(cosmos) ||
         on(cosmos3) ||
         on(gr00t) ||
+        on(foundationFlow) ||
         cadFargate ||
         on(image);
     if (needsEcsPrivate) endpoint("private");
@@ -299,11 +312,13 @@ function buildOptions(config: any): Option[] {
     if (allLambdas) {
         // Lambda pairings of the private-subnet pipelines (one pairing, the VPC endpoint security group,
         // is shared by all of them and counted once).
-        const sharedPrivate = splat || efsCosmos || on(gr00t) || on(image) || isaac;
+        const sharedPrivate =
+            splat || efsCosmos || on(gr00t) || on(foundationFlow) || on(image) || isaac;
         if (sharedPrivate) add("private", 1);
         if (splat) add("private", 2);
         add("private", 2 * cosmosModelCount);
-        if (on(gr00t)) add("private", 2);
+        if (on(gr00t)) add("private", 2 * Math.max(1, gr00tModels.length));
+        if (on(foundationFlow)) add("private", 2);
         if (on(image)) add("private", 2);
         if (cadFargate) add("private", 5);
         // Lambda pairings in the isolated subnets of RapidPipeline on Amazon ECS and ModelOps

@@ -81,6 +81,14 @@ export function extractErrorMessage(error: any): string {
     return "Unknown error occurred";
 }
 
+/** The prefix the API puts before a general error's text; each layer of a forwarded call adds one. */
+const GENERAL_ERROR_PREFIX = /VAMS General Error:\s*/g;
+
+/** `message` without its `VAMS General Error:` prefixes, however many layers added one. */
+export function stripGeneralErrorPrefixes(message: string): string {
+    return message.replace(GENERAL_ERROR_PREFIX, "").trim();
+}
+
 /**
  * Extract the HTTP status code from an error object, or null when it carries none
  */

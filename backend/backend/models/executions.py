@@ -629,12 +629,15 @@ class ExecuteWorkflowRequestV2Model(BaseModel, extra='ignore'):
             _validate_id(values.get("executionGroupId"))
         # outputFileBaseExecutionPathExtension is the (dynamic-tag-templated) sub-path outputs are
         # written under, relative to the output asset root. It becomes part of an S3 key, so reject
-        # ".." traversal and absolute/backslash forms. It may contain "{{tag}}" placeholders, so the
-        # remaining shape is normalized (not strictly validated) in the handler. None/"" is allowed.
+        # a '..' path segment, as written or percent-encoded (dot_dot_segment_refusal, the rule the
+        # output write-back applies to each file key), and backslashes. It may contain "{{tag}}"
+        # placeholders, so the remaining shape is normalized (not strictly validated) in the handler,
+        # which re-checks the rendered value. None/"" is allowed.
         ext = values.get("outputFileBaseExecutionPathExtension")
         if ext:
-            if ".." in ext:
-                raise ValueError("outputFileBaseExecutionPathExtension must not contain '..'")
+            segment_refusal = dot_dot_segment_refusal(ext)
+            if segment_refusal:
+                raise ValueError("outputFileBaseExecutionPathExtension is invalid. " + segment_refusal)
             if "\\" in ext:
                 raise ValueError("outputFileBaseExecutionPathExtension must not contain backslashes")
         # The per-pipeline parameter blocks are validated through PipelineExecutionParameters (the
