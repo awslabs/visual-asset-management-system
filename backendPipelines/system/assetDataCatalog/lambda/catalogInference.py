@@ -1443,6 +1443,12 @@ class _SkipLog:
         else:
             self.more[reason] = self.more.get(reason, 0) + 1
 
+    def add_dropped_table(self, reason: str):
+        """One count for a derived table that was left out: its files are still read through the topic's own
+        table, so no file is listed as skipped."""
+        self.total += 1
+        self.more[reason] = self.more.get(reason, 0) + 1
+
     def as_list(self) -> List[Dict[str, Any]]:
         listed: List[Dict[str, Any]] = sorted(self.entries, key=lambda entry: (entry["relativeFileKey"],
                                                                                 entry["reason"]))
@@ -1858,8 +1864,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
             if len(serialise_schema({"schemaVersion": 1, "tables": tables + [derived]})) > DOCUMENT_BYTES_BUDGET:
                 reason = REASON_DOCUMENT_TOO_LARGE
         if reason is not None:
-            for item in group:
-                skipped.add(item.relative_key, reason)
+            skipped.add_dropped_table(reason)   # the topic's files stay catalogued through its own table
             continue
         taken.add(derived["name"])
         tables.append(derived)
