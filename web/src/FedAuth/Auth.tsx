@@ -235,6 +235,12 @@ interface Config {
     assetCapabilities?: SecureConfigAssetCapability[];
 
     /**
+     * The Regions a bucket registered at run time may be in (deployment Region first), from
+     * secure-config; empty with run-time bucket registration off
+     */
+    runtimeBucketRegions?: string[];
+
+    /**
      * Set on the stand-in object stored when amplify-config could not be loaded
      */
     _configError?: boolean;
@@ -887,6 +893,9 @@ const Auth: React.FC<AuthProps> = (props) => {
                         locationServiceApiUrl: value.locationServiceApiUrl,
                         webDeployedUrl: value.webDeployedUrl || "",
                         assetCapabilities: normalizeAssetCapabilities(value.assetCapabilities),
+                        runtimeBucketRegions: Array.isArray(value.runtimeBucketRegions)
+                            ? value.runtimeBucketRegions
+                            : [],
                     } as Config;
                     appCache.setItem("config", withSecureConfig);
                     setConfig(withSecureConfig);

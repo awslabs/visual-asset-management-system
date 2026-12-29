@@ -12,10 +12,16 @@ import WizardRail, { RailStep } from "../wizard/WizardRail";
 import WorkflowPicker, {
     pipelineKeyFor,
     selectionErrorsFor,
+    templateChoiceTargets,
     workflowKey,
 } from "../wizard/WorkflowPicker";
 import { btnPrimary, btnSecondary } from "../components/controlStyles";
-import { useAllWorkflows, useAllPipelines, useWorkflow } from "../api/queries";
+import {
+    useAllWorkflows,
+    useAllPipelines,
+    useWorkflow,
+    usePipelineTemplateOverrides,
+} from "../api/queries";
 import type { ExecuteInputFile, Pipeline, Workflow } from "../types";
 
 interface ExecuteWorkflowModalProps {
@@ -125,10 +131,24 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
         () => workflowsOffered.find((wf) => workflowKey(wf) === selectedKey) || null,
         [workflowsOffered, selectedKey]
     );
+    // With files already selected, each workflow is judged against them before the template is chosen,
+    // so the template lists of its require-template pipelines are read (the wizard reads the same
+    // keys). No lists are read without a preset selection.
+    const choiceTargets = useMemo(
+        () =>
+            presetInputFiles?.length ? templateChoiceTargets(workflowsOffered, pipelinesByKey) : [],
+        [presetInputFiles, workflowsOffered, pipelinesByKey]
+    );
+    const templateOverridesByPipeline = usePipelineTemplateOverrides(choiceTargets);
     // A workflow that cannot accept the selection must not be carried into the wizard.
     const canContinue =
         !!selectedWorkflow &&
-        selectionErrorsFor(selectedWorkflow, pipelinesByKey, presetInputFiles).length === 0;
+        selectionErrorsFor(
+            selectedWorkflow,
+            pipelinesByKey,
+            presetInputFiles,
+            templateOverridesByPipeline
+        ).length === 0;
 
     const { data: presetWorkflowData, isError: presetFailed } = useWorkflow(
         presetWorkflow?.databaseId || "",
@@ -211,6 +231,7 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
                             loading={workflowsLoading}
                             loadFailed={workflowsFailed}
                             onRetry={retryWorkflows}
+                            templateOverridesByPipeline={templateOverridesByPipeline}
                         />
                     </div>
                 </div>

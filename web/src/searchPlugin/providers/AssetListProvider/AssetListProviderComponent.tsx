@@ -12,7 +12,10 @@ import ListPage from "../../../pages/ListPage";
 import { AssetListDefinition } from "../../../components/list/list-definitions/AssetListDefinition";
 import AssetDeleteModal from "../../../components/modals/AssetDeleteModal";
 import AssetUnarchiveModal from "../../../components/modals/AssetUnarchiveModal";
+import Box from "@cloudscape-design/components/box";
 import { fetchAllAssets, fetchDatabaseAssets } from "../../../services/APIService";
+import { EmptyState } from "../../../common/common-components";
+import { useDatabaseUnreadable } from "../../../hooks/useDatabaseUnreadable";
 import Synonyms from "../../../synonyms";
 import type { SearchProviderProps } from "../../core/types";
 
@@ -44,6 +47,8 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
     assetActionDisabledReasons,
 }) => {
     const navigate = useNavigate();
+    // The search view's check: the API's answer to the database read decides the no-access state.
+    const databaseUnreadable = useDatabaseUnreadable(databaseId);
     const [showArchived, setShowArchived] = useState(false);
     const [selectedItems, setSelectedItems] = useState<any[]>([]);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -130,6 +135,19 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
             Show archived
         </Toggle>
     );
+
+    // A database the role cannot read has no list to show, so the page says so instead of an empty
+    // table, with the search view's words.
+    if (databaseUnreadable) {
+        return (
+            <Box padding={{ top: "s", horizontal: "l" }}>
+                <EmptyState
+                    title="No access"
+                    subtitle={`This ${Synonyms.database} does not exist or your role cannot read it.`}
+                />
+            </Box>
+        );
+    }
 
     return (
         <>
