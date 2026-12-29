@@ -131,6 +131,13 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
                 "*.log",
                 "node_modules",
                 ".env",
+                // The image installs from the hashed requirements exports, never from the uv lock files
+                // (.dockerignore keeps them out of the build context), so a lock-file bump that changes no
+                // requirements export must not change the image tag.
+                "uv.lock",
+                "pyproject.toml",
+                "native_cad_deps/uv.lock",
+                "native_cad_deps/pyproject.toml",
             ],
         });
 

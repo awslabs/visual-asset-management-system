@@ -23,8 +23,10 @@ VAMS supports the **Cosmos 3** omnimodal Mixture-of-Transformers architecture wi
 A run writes back every artifact it produced, so more than one object can appear under the execution's
 output file path. The **primary** artifact -- the most recently written, then the largest, then the
 first by path -- carries the asset-facing name (`cosmos3-{variant}-{timestamp}` for the text modes,
-`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one the
-`.previewFile.gif` thumbnail is generated from and keyed to. Additional artifacts are written flat
+`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one a
+`.previewFile.gif` thumbnail is generated from and keyed to. The thumbnail is opt-in: the container
+writes it only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true` (see
+[Template Configuration Keys](#template-configuration-keys)), so a default run writes none. Additional artifacts are written flat
 beside the primary, with their path inside the container's output directory folded into the file name
 rather than reproduced as a folder, because the workflow's own output path extension is what separates
 one run's files from another's. Control-signal transfer is where this is most visible: when the
@@ -151,9 +153,9 @@ graph LR
 
 2. **Media Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and, in the input-file modes, the input image or video, and generates an image or video using NVIDIA's Cosmos 3 omnimodal model. Every artifact the run leaves in the container's output directory is written to the auxiliary Amazon S3 bucket, the primary one under the asset-facing name and the rest flat beside it.
 
-3. **Thumbnail Generation** -- For video outputs, the container extracts frames from the primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name.
+3. **Thumbnail Generation (opt-in)** -- When the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`, the container extracts frames from a video primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name. `GENERATE_PREVIEW_GIF` is unset by default, so a default run writes no thumbnail.
 
-4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact and the thumbnail to the asset bucket at the correct file path.
+4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact, and the thumbnail when one was written, to the asset bucket at the correct file path.
 
 ## Prerequisites
 
@@ -178,7 +180,7 @@ You must accept the NVIDIA Cosmos 3 model license on HuggingFace before using th
 -   **Amazon EFS** -- The pipeline creates a shared Amazon EFS file system for model caching across AWS Batch instances.
 
 :::warning[Availability outside the commercial partition]
-The shipped `instanceTypes` values target commercial AWS Regions. Deployment configuration validation checks that an enabled model variant names a non-empty `instanceTypes` array and that each named type carries at least as many GPUs as that tier's jobs reserve (4 for Nano, 8 for Super) -- an instance type with too few is rejected at synthesis, because AWS Batch would accept the compute environment and then leave every job `RUNNABLE` without reporting an error. An instance type VAMS does not recognize is reported as unverified rather than rejected, so a newly released accelerated family is not blocked. Validation does not check that those GPU instance families are offered in the deployment Region, or that the HuggingFace model download path is reachable from the partition. For AWS GovCloud and the AWS European Sovereign Cloud, compare the configured instance types against the GPU instances the target Region offers, adjust them where they differ, and evaluate the pipeline in a non-production deployment before enabling it.
+The shipped `instanceTypes` values target commercial AWS Regions. In AWS GovCloud (US) and the AWS European Sovereign Cloud, deployment configuration validation checks each enabled tier's `instanceTypes` against the GPU instance families the deployment Region offers: it refuses a list that names no offered type, because AWS Batch could never start the tier's jobs there, and warns about listed types the Region does not offer and about offered types outside the families a tier is sized for, which VAMS has not run it on. With the shipped lists, it refuses Nano (G6e) in both AWS GovCloud (US) Regions and in the European Sovereign Cloud, and the Super tiers (P5, P5e and P4de) in AWS GovCloud (US-East) and the European Sovereign Cloud; in AWS GovCloud (US-West), the GovCloud template lists `p5.48xlarge` alone for the Super tiers. Validation also checks that an enabled model variant names a non-empty `instanceTypes` array and that each named type carries at least as many GPUs as that tier's jobs reserve (4 for Nano, 8 for Super) -- an instance type with too few is rejected at synthesis, because AWS Batch could never place the tier's jobs on it. An instance type VAMS does not recognize is reported as unverified rather than rejected, so a newly released accelerated family is not blocked. Validation does not check that each type is offered in the deployment Region, or that the HuggingFace model download path is reachable from the partition. For AWS GovCloud and the AWS European Sovereign Cloud, compare the configured instance types against the GPU instances the target Region offers, adjust them where they differ, and evaluate the pipeline in a non-production deployment before enabling it.
 :::
 
 ## Configuration
