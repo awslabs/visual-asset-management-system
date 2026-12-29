@@ -151,7 +151,8 @@ BUCKET_CHECK_TO_PASS = {
     ),
     "ownerAndRegion": (
         "Register a bucket of the deployment's account with its real Region, and apply the registration's "
-        "access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings."
+        "access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings. A bucket of "
+        "another account cannot be registered at run time; add it to the deployment configuration."
     ),
     "versioning": (
         "Turn on Bucket Versioning in the bucket's Properties in the Amazon S3 console."

@@ -200,7 +200,7 @@ export const CHECK_HELP: Record<string, { checks: string; toPass: string }> = {
     },
     ownerAndRegion: {
         checks: "The bucket exists, belongs to the AWS account VAMS is deployed in (every Amazon S3 call of the run names that account as the bucket owner) and is in the Region the registration names.",
-        toPass: "Register a bucket of the deployment's account with its real Region, and apply the registration's access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings.",
+        toPass: "Register a bucket of the deployment's account with its real Region, and apply the registration's access policy: its VamsValidationInspect statement lets VAMS read the bucket's settings. A bucket of another account cannot be registered at run time; add it to the deployment configuration.",
     },
     versioning: {
         checks: "Versioning is enabled on the bucket. Suspended versioning does not pass.",
@@ -681,7 +681,7 @@ export const WIZARD_TEXT = {
     detailsStepDescription: "The bucket, its prefix and Region, and how VAMS uses it.",
     detailsHeading: "Bucket and prefix",
     detailsDescription:
-        "A bucket of this account. Next registers it as pending; it is used only once it passes validation and is enabled.",
+        "A bucket of this account; a bucket of another account goes in the deployment configuration. Next registers it as pending; it is used only once it passes validation and is enabled.",
     settingsHeading: "Settings",
     settingsDescription: "How bucket sync treats files written directly to the bucket.",
     bucketName: "Bucket name",
