@@ -363,6 +363,20 @@ class _Commit:
         delayedCleanup.send_delete_superseded(sqs, ASSET_SYNC_QUEUE_URL, self.database_id, self.asset_id,
                                               self.swap_time, MAX_QUERY_RUNTIME_SECONDS)
 
+    def _send_continuation(self, counts: Dict[str, Any]) -> None:
+        """A run that planned its item cap and left files for a later run asks for the next run now, so the index
+        and tables converge without waiting for the reconcile sweep. Only a run that committed at least one file
+        asks, so a run whose files all fail ends the chain; the sweep still holds the ``coverageCheckDue`` mark."""
+        left = int(counts.get("leftForLaterRun", 0) or 0)
+        progress = sum(int(counts.get(name, 0) or 0) for name in ("extracted", "reused", "checked", "indexOnly"))
+        if left <= 0 or progress <= 0:
+            return
+        try:
+            delayedCleanup.send_continue_run(sqs, ASSET_SYNC_QUEUE_URL, self.database_id, self.asset_id, left)
+        except Exception as error:
+            logger.warning("The continuation message was not sent; the sweep continues the asset",
+                           errorType=type(error).__name__)
+
     # -- the run -----------------------------------------------------------------------------------------------
     def execute(self) -> Dict[str, Any]:
         state = self.state
@@ -1081,6 +1095,8 @@ class _Commit:
             except Exception as error:
                 cleanup_queued = False
                 logger.warning("The delayed cleanup message was not sent", errorType=type(error).__name__)
+        if intent["outcome"] == OUTCOME_COMMITTED:
+            self._send_continuation(intent.get("counts") or {})
         outcome = intent["outcome"]
         generation_before = int(intent["generationBefore"])
         generation_after = int((record or {}).get("generation", generation_before + 1))
