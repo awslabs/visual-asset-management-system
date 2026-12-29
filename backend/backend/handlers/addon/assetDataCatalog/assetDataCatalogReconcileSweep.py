@@ -762,7 +762,11 @@ class _Sweep:
     def delete_superseded(self, record: dict, database_id: str, asset_id: str) -> None:
         grace = int(os.environ.get("DATA_CATALOG_QUERY_MAX_QUERY_RUNTIME_SECONDS", "600")) + 60
         due = False
-        for row in dataCatalogState.query_table_records(self.clients.state_table, database_id, asset_id):
+        rows = dataCatalogState.query_table_records(self.clients.state_table, database_id, asset_id)
+        # The run folders of a table dropped when its files were removed wait in ``DROPPED#`` records.
+        rows += [{"supersededLocations": [row]} for row in dataCatalogState.query_table_records(
+            self.clients.state_table, database_id, asset_id, dataCatalogState.DROPPED_RECORD_PREFIX)]
+        for row in rows:
             for entry in row.get("supersededLocations") or []:
                 at = _number(entry.get("supersededAt")) if isinstance(entry, dict) else None
                 if at is not None and at <= self.now - grace:

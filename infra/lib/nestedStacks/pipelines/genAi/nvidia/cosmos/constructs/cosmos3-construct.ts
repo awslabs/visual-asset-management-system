@@ -40,6 +40,7 @@ import {
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
     addIamNagSuppressions,
+    tagRuntimeBucketAccess,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -246,6 +247,7 @@ export class Cosmos3Construct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * Batch Compute Environment
@@ -288,7 +290,11 @@ export class Cosmos3Construct extends Construct {
         // is nothing to intersect.
         const instanceTypes = cosmosConfig.modelsOmni.nano16B?.enabled
             ? cosmosConfig.modelsOmni.nano16B.instanceTypes
-            : ["g6e.12xlarge", "g6e.24xlarge", "g6e.48xlarge"];
+            : Config.unusedCosmosInstanceTypes(props.config.env.partition, [
+                  "g6e.12xlarge",
+                  "g6e.24xlarge",
+                  "g6e.48xlarge",
+              ]);
 
         // Max vCPUs for the small (Nano) tier
         const maxVCpus = Math.max(
