@@ -128,7 +128,7 @@ function withPipelines(c: any, edit: (key: string, p: any) => void): void {
             p.modelsReason.reason2B.enabled = true;
         }
         if (key === "useNvidiaCosmos3") p.modelsOmni.nano16B.enabled = true;
-        if (key === "useNvidiaGr00t") p.modelsFinetune.gr00tN1_5_3B.enabled = true;
+        if (key === "useNvidiaGr00t") p.modelsFinetune.gr00tN1_7_3B.enabled = true;
         edit(key, p);
     }
 }

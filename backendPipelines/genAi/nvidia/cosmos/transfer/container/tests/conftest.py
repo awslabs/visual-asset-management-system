@@ -63,3 +63,9 @@ def transfer_entrypoint():
     inert, so importing it does not start a pipeline.
     """
     return _load("__main__.py", "cosmos_transfer_entrypoint_under_test")
+
+
+@pytest.fixture(scope="session")
+def transfer_model_manager():
+    """`model_manager.py`, which owns the check for cached weights and the S3 backup it gates."""
+    return _load("model_manager.py", "cosmos_transfer_model_manager_under_test")
