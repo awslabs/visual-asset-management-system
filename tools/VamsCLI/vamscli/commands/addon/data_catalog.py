@@ -228,12 +228,20 @@ def _format_results_table(body: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _plain_text(value: Any, limit: int = 1000) -> str:
+    """A server text as one line of plain text: control characters (a terminal escape included) become ``?``."""
+    text = str(value)
+    return "".join(ch if ch.isprintable() else "?" for ch in text)[:limit]
+
+
 def _format_status(body: Dict[str, Any]) -> str:
     lines = [f"Catalog status: {body.get('catalogStatus')}"]
     if body.get("generation") is not None:
         lines.append(f"Generation: {body['generation']}")
     if body.get("failureReason"):
         lines.append(f"Failure reason: {body['failureReason']}")
+    if body.get("failureDetail"):
+        lines.append(f"Failure detail: {_plain_text(body['failureDetail'])}")
     tables = body.get("tables") or []
     if tables:
         lines.append("Tables:")
