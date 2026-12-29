@@ -121,8 +121,9 @@ async function openNavigation(page: Page): Promise<void> {
 
 /*
  * The table scrolls inside its own box, so the page itself never widens; the width that matters is
- * the table's against that box. Base Bucket Prefix starts hidden, so the seven default columns fit
- * beside an open navigation at 1280 and 1440 px. With map thumbnails on, the extra Map column may
+ * the table's against that box. The two upload-restriction columns start hidden, so the seven default
+ * columns (the bucket's name, prefix and layout among them) fit beside an open navigation at 1280 and
+ * 1440 px. With map thumbnails on, the extra Map column may
  * scroll inside the table's box, so only the page overflow is checked there.
  */
 test.describe("Databases list — width, navigation open", () => {
@@ -139,6 +140,12 @@ test.describe("Databases list — width, navigation open", () => {
                 await expect(page.getByRole("columnheader", { name: /Bucket Name/ })).toBeVisible();
                 await expect(
                     page.getByRole("columnheader", { name: /Base Bucket Prefix/ })
+                ).toBeVisible();
+                await expect(
+                    page.getByRole("columnheader", { name: /Bucket Layout/ })
+                ).toBeVisible();
+                await expect(
+                    page.getByRole("columnheader", { name: /Restrict (Metadata|File Upload)/ })
                 ).toHaveCount(0);
                 // With the usage columns on, the Restrict columns and the Metadata link column start hidden too.
                 if ((await page.getByRole("columnheader", { name: /^Downloads/ }).count()) > 0) {

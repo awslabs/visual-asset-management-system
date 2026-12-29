@@ -17,6 +17,7 @@ import {
     formatMetricCount,
     formatMetricDate,
 } from "../../usageMetrics/usageMetricsView";
+import { PathValue } from "../../../features/buckets/components/BucketTable";
 
 /**
  * Creates a DatabaseListDefinition with optional callbacks and map thumbnail support.
@@ -329,6 +330,16 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             header: "Base Bucket Prefix",
             cellWrapper: BreakAnywhere,
             sortingField: "baseAssetsPrefix",
+        }),
+        // The folder layout of the database's bucket registration, as the API answers it (`bucketLayout`;
+        // null when the database has no bucket), shown as Bucket Management shows a layout: monospace,
+        // breaking after a `/` only.
+        new ColumnDefinition({
+            id: "bucketLayout",
+            header: "Bucket Layout",
+            cellWrapper: (props: any) =>
+                props.item?.bucketLayout ? <PathValue value={props.item.bucketLayout} /> : null,
+            sortingField: "bucketLayout",
         })
     );
 
@@ -343,6 +354,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         "restrictFileUploadsToExtensions",
         "bucketName",
         "baseAssetsPrefix",
+        "bucketLayout",
     ];
 
     return new ListDefinition({
@@ -359,20 +371,17 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         deleteRoute: "database/{databaseId}",
         columnDefinitions,
         wrapLines: true,
-        // Eight columns do not fit a 1280 px page beside the navigation. The prefix is set once at
-        // create time and the bucket name already says where files live, so it starts hidden.
-        // With the usage columns on, the Restrict columns and the Metadata link column start hidden as
-        // well (all stay in the preferences), so the default view is seven columns and still fits a
-        // 1280 px page. Metadata is hidden because its link is the least used of the default columns.
+        // Without the usage columns, seven columns fit a 1280 px page beside the navigation (the table wraps
+        // its cells and the long tokens break). The bucket name, prefix and layout say where a database's
+        // files live, so they are shown; the two upload restrictions are settings of the database's edit
+        // form and start hidden. With the usage columns on, the prefix, the usage columns past the first
+        // three and the Metadata link column start hidden as well, so the default view is eight columns
+        // and still fits. The column preferences show every hidden column.
         hiddenColumns: [
-            "baseAssetsPrefix",
+            "restrictMetadataOutsideSchemas",
+            "restrictFileUploadsToExtensions",
             ...(showUsageMetrics
-                ? [
-                      ...USAGE_HIDDEN_COLUMN_IDS,
-                      "restrictMetadataOutsideSchemas",
-                      "restrictFileUploadsToExtensions",
-                      "metadata",
-                  ]
+                ? ["baseAssetsPrefix", ...USAGE_HIDDEN_COLUMN_IDS, "metadata"]
                 : []),
         ],
     });

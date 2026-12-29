@@ -16,6 +16,10 @@ export const featuresEnabled = {
     // Usage metrics and favorites (download, viewer, upload, workflow and favorite counts, the favorite
     // star); present unless app.usageMetrics.enabled is false. The API still enforces every call.
     USAGEMETRICS: "USAGEMETRICS",
+    // Run-time bucket registration (POST /buckets/register and the /buckets/{bucketId} routes);
+    // present only when app.assetBuckets.runtimeRegistration.enabled. The Bucket Management page
+    // lists buckets without it, read-only.
+    RUNTIMEBUCKETS: "RUNTIMEBUCKETS",
 };
 
 /**

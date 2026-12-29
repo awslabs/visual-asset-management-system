@@ -79,11 +79,12 @@ A tool that reads the bundle accepts it only when `schemaVersion` is a version t
 
 `roles[]` has one entry per role of the report, sorted by `path`:
 
-| Field        | Meaning                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------- |
-| `path`       | Construct path: the key `precreatedRoles` maps to a role name.                                                  |
-| `status`     | `to-create` (no name mapped), `mapped` (a name is mapped) or `service-linked` (AWS creates it; nothing to map). |
-| `mappedName` | The mapped role name for `mapped`, otherwise `null`.                                                            |
+| Field        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`       | Construct path: the key `precreatedRoles` maps to a role name.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `status`     | `to-create` (no name mapped), `mapped` (a name is mapped) or `service-linked` (AWS creates it; nothing to map).                                                                                                                                                                                                                                                                                                                                                                               |
+| `mappedName` | The mapped role name for `mapped`, otherwise `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `tags`       | Present only when the role must carry tags (VAMS 2.8.0 and later): with `app.assetBuckets.runtimeRegistration.enabled`, `vams:stackname` (the name of the top-level stack that holds the role), `vams:assetBucketsRead` and, for a role that writes asset locations, `vams:assetBucketsWrite`, each `true`. These are the tags AWS CDK puts on the role when it creates it. Absent on `service-linked` roles. An optional field added in schema 1: a reader that does not know it ignores it. |
 
 `passedRoles[]` has one entry per `iam:PassRole` target, sorted by `passedBy` and `statementIndex`:
 
@@ -93,6 +94,14 @@ A tool that reads the bundle accepts it only when `schemaVersion` is a version t
 | `statementIndex` | Index of the statement in that role's `statements`.                                                                                                                               |
 | `passedRolePath` | Construct path of the passed role, or `null` when it cannot be named (discovery mode, and the role is not one VAMS records). The statement then lists `passed-role-unidentified`. |
 | `mappedName`     | The name the passed role is mapped to, or `null`.                                                                                                                                 |
+
+`trustedRoles[]` (VAMS 2.8.0 and later; present only when there is an entry, an optional field added in schema 1) has one entry per role whose trust names another VAMS role as its principal, sorted by `trustingRolePath`. With `app.assetBuckets.runtimeRegistration.enabled` the bucket validation canary role trusts the validation function's role. A discovery report writes that principal as `arn:<partition>:iam::<account>:role` with no name; `vams-iam-roles plan` writes the trusted role's planned name into the trust, so the trust stays one exact role ARN of the account:
+
+| Field              | Meaning                                                    |
+| ------------------ | ---------------------------------------------------------- |
+| `trustingRolePath` | Construct path of the role whose trust names another role. |
+| `trustedRolePath`  | Construct path of the role the trust names.                |
+| `mappedName`       | The name the trusted role is mapped to, or `null`.         |
 
 `statements[]` has one entry per identity-policy statement of each role, sorted by `rolePath` and `index` (the index in the report's `identityPolicyStatements`):
 
