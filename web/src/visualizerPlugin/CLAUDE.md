@@ -533,6 +533,19 @@ rotation rather than zero. For PLY-space data the display rotation belongs in th
 pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
 would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
+## Walking in the PlayCanvas Gaussian Splat Viewer
+
+The viewer's keyboard walk (`PlayCanvasGaussianSplatViewerPlugin/walkControls.ts`) moves the orbit target and
+the camera together, so the orbit, pan and zoom controls keep working from the new place. A splat file states
+no scale: the pace follows the orbit distance, with a floor taken from the opening distance. The keys act
+only while the canvas has the focus (`document.activeElement`, never `document.body`), the maintainers'
+choice under WCAG 2.1.4 Character Key Shortcuts, so the arrow keys scroll the page otherwise; a click into
+the scene focuses the canvas, and its blur stops walking. They are also ignored with Ctrl, Alt or Meta held,
+and a Meta (Cmd) press stops the walk, since macOS sends no keyup for a key released while Cmd is held.
+While the canvas has the focus the view draws a focus ring over it (a white edge with a blue band, on the
+canvas's fixed #1a1a1a, so it holds in both themes), and the canvas's `aria-describedby` names the keys
+(`WALK_KEYS_DESCRIPTION`).
+
 ## A Framed Viewer Must Not Receive a Signed URL in the Query String
 
 A presigned Amazon S3 URL is a bearer credential: anyone holding it can read the object until it

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { downloadAsset } from "../../../services/APIService";
 import { downloadFailureMessage } from "../../core/streamFailure";
 import { PlayCanvasGaussianSplatDependencyManager } from "./dependencies";
@@ -13,8 +13,34 @@ import PlayCanvasPanel from "./PlayCanvasPanel";
 import { VIEWER_LAYER } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { PLY_SPACE_EULER_DEGREES } from "./splatOrientation";
+import { WALK_MAX_FRAME_SECONDS, isWalkKey, walkDirection, walkSpeed } from "./walkControls";
 
-// Simplified camera controls using direct mouse/touch handling
+// The 3D view's accessible description (aria-describedby), so a keyboard or screen reader user who
+// moves to it learns what it does
+export const WALK_KEYS_DESCRIPTION =
+    "While the 3D view has the focus, W, A, S, D or the arrow keys walk, Q and E move down and up, " +
+    "and Shift walks faster. Drag to rotate, use the wheel to zoom and the right mouse button to pan.";
+
+// The focus ring of the 3D view: a white edge with a blue band inside it, drawn inside the view over
+// its canvas. The canvas is #1a1a1a in the light and the dark theme alike, and white on it is 17:1,
+// blue on it 3.6:1 and white on blue 4.8:1, so the ring shows against the background and against a
+// bright splat in both themes.
+const VIEW_FOCUS_RING = "inset 0 0 0 2px #ffffff, inset 0 0 0 4px #0972d3";
+
+// Kept in the accessibility tree, out of sight
+const VISUALLY_HIDDEN: React.CSSProperties = {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    padding: 0,
+    margin: "-1px",
+    overflow: "hidden",
+    clip: "rect(0 0 0 0)",
+    whiteSpace: "nowrap",
+    border: 0,
+};
+
+// Simplified camera controls using direct mouse/touch handling and keys to walk
 // Accepts an optional initial distance; if not provided, defaults to 10
 const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 10) => {
     let isMouseDown = false;
@@ -22,6 +48,7 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
     let lastMouseX = 0;
     let lastMouseY = 0;
     let cameraDistance = initialDistance;
+    let openingDistance = initialDistance;
     let cameraYaw = 0;
     let cameraPitch = 0.3;
     const target = new pc.Vec3(0, 0, 0);
@@ -36,8 +63,58 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
         camera.lookAt(target.x, target.y, target.z);
     };
 
+    // Keyboard controls: walk while a key is held
+    const pressed = new Set<string>();
+    let fast = false;
+    let walkFrame: number | null = null;
+    let lastStep = 0;
+
+    const stopWalking = () => {
+        pressed.clear();
+        if (walkFrame !== null) cancelAnimationFrame(walkFrame);
+        walkFrame = null;
+    };
+
+    const walk = (now: number) => {
+        const direction = walkDirection(pressed, cameraYaw);
+        if (direction) {
+            const seconds = Math.min(Math.max(now - lastStep, 0) / 1000, WALK_MAX_FRAME_SECONDS);
+            const length = walkSpeed(cameraDistance, openingDistance, fast) * seconds;
+            target.set(
+                target.x + direction[0] * length,
+                target.y + direction[1] * length,
+                target.z + direction[2] * length
+            );
+            updateCameraPosition();
+        }
+        lastStep = now;
+        walkFrame = pressed.size > 0 ? requestAnimationFrame(walk) : null;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+        fast = e.shiftKey;
+        // macOS sends no keyup for a key released while Cmd is held, so a Cmd press ends the walk
+        if (e.key === "Meta") stopWalking();
+        if (!isWalkKey(e.code) || e.ctrlKey || e.metaKey || e.altKey) return;
+        // The keys act only while the 3D view has the focus (WCAG 2.1.4, Character Key Shortcuts): a
+        // click into it or Tab to it first. Otherwise they are the page's, and the arrow keys scroll it.
+        if (document.activeElement !== canvas) return;
+        e.preventDefault();
+        pressed.add(e.code);
+        if (walkFrame === null) {
+            lastStep = performance.now();
+            walkFrame = requestAnimationFrame(walk);
+        }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+        fast = e.shiftKey;
+        pressed.delete(e.code);
+    };
+
     // Mouse controls
     const onMouseDown = (e: MouseEvent) => {
+        canvas.focus({ preventScroll: true });
         isMouseDown = true;
         isPanning = e.button === 2; // Right mouse button for panning
         lastMouseX = e.clientX;
@@ -160,6 +237,11 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("touchstart", onTouchStart, { passive: false });
     canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", stopWalking);
+    // A key held while the focus leaves the view gets no keyup there
+    canvas.addEventListener("blur", stopWalking);
 
     // Initialize camera position
     updateCameraPosition();
@@ -172,6 +254,14 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
             canvas.removeEventListener("wheel", onWheel);
             canvas.removeEventListener("touchstart", onTouchStart);
             canvas.removeEventListener("touchmove", onTouchMove);
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("keyup", onKeyUp);
+            window.removeEventListener("blur", stopWalking);
+            canvas.removeEventListener("blur", stopWalking);
+            stopWalking();
+        },
+        setOpeningDistance: (distance: number) => {
+            openingDistance = distance;
         },
         setTarget: (x: number, y: number, z: number, distance: number) => {
             target.set(x, y, z);
@@ -190,8 +280,12 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const initializationRef = useRef(false);
+    // The walking keys act while the 3D view has the focus, which its focus ring shows
+    const [viewFocused, setViewFocused] = useState(false);
+    const walkKeysDescriptionId = useId();
     const cameraControlsRef = useRef<{
         destroy: () => void;
+        setOpeningDistance: (distance: number) => void;
         setTarget: (x: number, y: number, z: number, distance: number) => void;
     } | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -257,6 +351,14 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                 canvas.style.display = "block";
                 canvas.style.backgroundColor = "#1a1a1a";
                 canvas.style.touchAction = "none";
+                canvas.tabIndex = 0; // takes the focus, so the walking keys reach it
+                canvas.setAttribute("aria-describedby", walkKeysDescriptionId);
+                canvas.addEventListener("focus", () => {
+                    if (!cancelled) setViewFocused(true);
+                });
+                canvas.addEventListener("blur", () => {
+                    if (!cancelled) setViewFocused(false);
+                });
 
                 // Prevent context menu and wheel scrolling
                 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -467,6 +569,9 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                                             { center, radius, fitDistance }
                                         );
                                         if (cameraControlsRef.current) {
+                                            cameraControlsRef.current.setOpeningDistance(
+                                                fitDistance
+                                            );
                                             cameraControlsRef.current.setTarget(
                                                 center.x,
                                                 center.y,
@@ -565,11 +670,12 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
             appRef = null;
             canvasRef?.remove();
             canvasRef = null;
+            setViewFocused(false);
             viewerInstanceRef.current = null;
             initialCameraStateRef.current = null;
             initializationRef.current = false;
         };
-    }, [assetKey, assetId, databaseId, versionId, assetVersionId]);
+    }, [assetKey, assetId, databaseId, versionId, assetVersionId, walkKeysDescriptionId]);
 
     // Reset camera back to the framing computed at load time. Wired into
     // the panel's "Reset Scene" action and the F shortcut.
@@ -624,6 +730,25 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                 e.stopPropagation();
             }}
         >
+            {/* The 3D view's description, which its canvas names (aria-describedby) */}
+            <span id={walkKeysDescriptionId} style={VISUALLY_HIDDEN}>
+                {WALK_KEYS_DESCRIPTION}
+            </span>
+
+            {/* Focus ring of the 3D view, over the canvas and under the panel and the info box */}
+            {viewFocused && (
+                <div
+                    data-testid="splat-view-focus-ring"
+                    aria-hidden="true"
+                    style={{
+                        position: "absolute",
+                        inset: 0,
+                        pointerEvents: "none",
+                        boxShadow: VIEW_FOCUS_RING,
+                    }}
+                />
+            )}
+
             {/* Loading overlay */}
             {isLoading && <LoadingSpinner message={loadingMessage} />}
 
@@ -711,6 +836,9 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                     </div>
                     <div style={{ fontSize: "0.9em", opacity: 0.9 }}>
                         Mouse: Rotate | Wheel: Zoom | Right-click: Pan
+                    </div>
+                    <div style={{ fontSize: "0.9em", opacity: 0.9 }}>
+                        WASD / Arrows: Walk | Q, E: Down, Up | Shift: Faster
                     </div>
                     {fileName && (
                         <div

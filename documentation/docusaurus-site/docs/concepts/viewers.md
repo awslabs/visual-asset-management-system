@@ -130,6 +130,10 @@ The `.ply` extension is used for both point cloud data and Gaussian splat data. 
 
 The PlayCanvas Gaussian Splat Viewer opens `.ply` and `.sog` files, which store their gaussians in PLY space, where +Y points down. It displays that space rotated 180 degrees about the Z axis, the same rotation the SuperSplat Editor applies, so the scene appears upright, and Reset Splat Transform returns a splat to that rotation. A splat whose data is already +Y up opens upside down in this viewer; Flip X with Flip Y shows it upright.
 
+### Moving through a Gaussian splat
+
+In the PlayCanvas Gaussian Splat Viewer, drag to turn around a point, use the wheel to zoom and the right mouse button to pan. **W**, **A**, **S** and **D** or the arrow keys walk ahead, left, back and right while they are held, level with the floor whatever the camera looks at. **Q** and **E** move down and up, and **Shift** walks faster. The point the camera turns around moves along, so a scene of several rooms can be crossed without leaving the orbit controls. The pace follows the zoom: it is slower the closer the camera is to that point, down to a minimum set by the size of the splat. The keys act only while the 3D view has the focus, which a ring around the view shows: click into the view or move to it with **Tab**, and click into it again after using the panel. While anything else has the focus, the keys do nothing in the view and the arrow keys scroll the page. When the file opens in a viewer window over the page, such as from the file manager's file details, the search results, a file's version list or an asset version comparison, the focus starts on that window, so click into the 3D view before you walk, as on the file viewer page. The viewer has no collision detection, so the camera passes through walls and furniture.
+
 ### USD extensions
 
 | Extension | Default Viewer  | Other Available Viewers                                                                                       |
