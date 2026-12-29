@@ -425,6 +425,20 @@ def test_a1_status_derivation(world, record, expected):
         assert body["failureReason"] == "DataCatalogFolderConflict"
 
 
+def test_a1_status_returns_the_failure_detail_as_plain_text_only_with_a_reason(world):
+    world.asset()
+    world.record(state="enabling", failureReason="DataCatalogFolderConflict",
+                 failureDetail="The asset's catalog/ folder holds catalog/a.txt\x1b[31m\u202e, which " + "x" * 2000)
+    body = _body(_run(_a1()))
+    assert body["catalogStatus"] == "failed" and body["failureReason"] == "DataCatalogFolderConflict"
+    assert body["failureDetail"].startswith("The asset's catalog/ folder holds catalog/a.txt?[31m?")
+    assert len(body["failureDetail"]) == 1000
+    # A detail left on a record that holds no reason is not shown.
+    world.record(state="enabled", failureDetail="stale text")
+    stale = _body(_run(_a1()))
+    assert stale["failureReason"] is None and stale["failureDetail"] is None
+
+
 def test_a1_enabled_record_committed_before_the_glue_database_is_building(world):
     """The add-on was switched off and on; the record's last commit is in the deleted database."""
     world.asset()
@@ -629,7 +643,7 @@ def test_a1_body_keys(world):
     body = _body(_run(_a1()))
     assert set(body) == {"databaseId", "assetId", "capabilityEnabled", "catalogStatus", "generation", "schemaHash",
                          "schemaSource", "lastCatalogExecutionId", "lastCatalogCompletedAt", "tables", "failureReason",
-                         "noTableReason", "rootDataFileCount", "folderDataFileCount"}
+                         "failureDetail", "noTableReason", "rootDataFileCount", "folderDataFileCount"}
     assert body["generation"] == 3 and body["failureReason"] is None
     world.catalog.delete_item(Key=st.catalog_state_key(D, A, "ASSET"))
     absent = _body(_run(_a1()))

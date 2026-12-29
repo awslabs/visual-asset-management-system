@@ -35,6 +35,8 @@ export interface DataCatalogAssetStatus {
     lastCatalogCompletedAt?: string | null;
     tables: { table: string; source: string }[];
     failureReason?: string | null;
+    /** Plain text naming the cause (for a folder conflict: the foreign items, up to five and a count). */
+    failureDetail?: string | null;
     noTableReason?: "dataFilesAtAssetRoot" | "dataFilesSkipped" | "noLiveFiles" | null;
     rootDataFileCount?: number | null;
     folderDataFileCount?: number | null;
