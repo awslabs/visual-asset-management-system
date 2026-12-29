@@ -14,7 +14,7 @@
 #
 # The builder stage starts from the same digest as the final image, so the Assimp binary it compiles is
 # linked against the glibc and libstdc++ the function runs with.
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9 AS assimp-builder
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:f2f1d47d1c51bb8d9b23406641644cec5a593d19798eb03221e8d705cddc6c44 AS assimp-builder
 
 # FBX input is read by the Assimp command-line tool. Assimp publishes no prebuilt Linux command-line
 # binary (its linux-x64 release archive holds only the shared library) and no source archive of its own
@@ -45,7 +45,7 @@ RUN git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${ASSIMP_
 # `base-with-code` is shared, so both targets hold the same glibc, libstdc++, Assimp binary, locked
 # wheels and conversion code; they differ only in the last layer (how the container starts). A build
 # without --target produces the last stage, `lambda`, which is the image the function has always run.
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9 AS base-with-code
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:f2f1d47d1c51bb8d9b23406641644cec5a593d19798eb03221e8d705cddc6c44 AS base-with-code
 
 #Note: Lambda containers automatically use a non-root user that is created in the base image
 
