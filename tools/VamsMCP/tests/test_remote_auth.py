@@ -58,7 +58,7 @@ def test_an_identity_never_shows_its_token(cognito):
     ("refresh token use", {"extra": {"token_use": "refresh"}}),
     ("no token_use", {"drop": ("token_use",)}),
     ("expired", {"expires_in": -1}),
-    ("not yet valid", {"extra": {"nbf": int(time.time()) + 600}}),
+    ("not yet valid", {"nbf_offset": 600}),
     ("no issuer", {"drop": ("iss",)}),
     ("another issuer", {"issuer": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Other"}),
 ])

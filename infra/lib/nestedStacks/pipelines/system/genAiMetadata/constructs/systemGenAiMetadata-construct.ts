@@ -553,8 +553,17 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
             .otherwise(pipelineEndTask);
         generateEmbeddingTask.next(videoSegmentChoice);
 
-        // The render branch constructPipeline selected for the file class and size.
+        // The render branch constructPipeline selected for the file class and size. An input that was deleted
+        // before the run started ends the run here: constructPipeline recorded the reason in
+        // execution.status.json and set inputFileMissing, and nothing else runs.
         const renderBranchChoice = new sfn.Choice(this, "RenderBranchChoice")
+            .when(
+                sfn.Condition.and(
+                    sfn.Condition.isPresent("$.inputFileMissing"),
+                    sfn.Condition.booleanEquals("$.inputFileMissing", true)
+                ),
+                pipelineEndTask
+            )
             .when(sfn.Condition.stringEquals("$.renderBranch", "BLENDER"), blenderRenderTask)
             .when(sfn.Condition.stringEquals("$.renderBranch", "RENDER3D"), render3dTask)
             .when(sfn.Condition.stringEquals("$.renderBranch", "MEDIA"), mediaExtractTask);

@@ -206,6 +206,7 @@ describe("createsPublicAndPrivateSubnets follows vpcHasPrivateAndPublicSubnets",
         ["Cosmos", { "app.pipelines.useNvidiaCosmos.enabled": true }],
         ["Cosmos 3", { "app.pipelines.useNvidiaCosmos3.enabled": true }],
         ["GR00T", { "app.pipelines.useNvidiaGr00t.enabled": true }],
+        ["FoundationFlow", { "app.pipelines.useNvidiaFoundationFlow.enabled": true }],
         [
             "CAD agent on Fargate",
             {
