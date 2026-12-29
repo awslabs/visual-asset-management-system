@@ -322,6 +322,30 @@ class TestPermissionTemplatesScopeBucketsToAdministrators:
         assert "GET" in grants["/buckets"], (
             "an administrator populates the default-bucket selector from this route")
 
+    def test_the_administrator_template_grants_the_buckets_routes_for_reads_only(self):
+        # Registering, changing, validating and deleting a bucket need `bucket` POST, PUT or DELETE,
+        # which the template's bucket constraint does not grant: a Tier 1 grant of those methods only
+        # offered actions the role is refused at Tier 2. A grant reaches a path under /buckets when its
+        # value starts that path (a starts_with prefix such as "/" or "/b") or lies under it.
+        reaching = {
+            value: actions
+            for value, actions in _api_route_grants(TEMPLATES_DIR / "database-admin.json").items()
+            if value.startswith("/buckets") or "/buckets".startswith(value)
+        }
+
+        assert reaching == {"/buckets": {"GET"}}
+
+    def test_the_administrator_template_opens_the_bucket_management_page(self):
+        document = json.loads((TEMPLATES_DIR / "database-admin.json").read_text(encoding="utf-8"))
+        web_grants = [
+            (criterion["operator"], criterion["value"], constraint["groupPermissions"])
+            for constraint in document["constraints"] if constraint.get("objectType") == "web"
+            for criterion in constraint.get("criteriaAnd", []) + constraint.get("criteriaOr", [])
+            if criterion.get("field") == "route__path" and criterion["value"].startswith("/buckets")
+        ]
+
+        assert web_grants == [("starts_with", "/buckets", [{"action": "GET", "type": "allow"}])]
+
 
 # A seeded criterion in the auth-defaults constructs. The id is a template literal, and a value can
 # carry a trailing comment, so both are matched loosely.

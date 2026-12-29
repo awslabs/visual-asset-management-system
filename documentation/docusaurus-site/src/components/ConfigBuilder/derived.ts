@@ -27,6 +27,12 @@
  * The asset layout default (`{databaseId}/{assetId}` for a new registration, #1979) is not an assignment:
  * `getConfig()` leaves `assetLayout` unset and resolves it per registration (`assetLayoutOf`), because a
  * layout written into the configuration counts as the operator's choice. So nothing is applied here.
+ *
+ * `getConfig()` deletes a GR00T N1.5 block (the `modelsFinetune` key `RETIRED_GR00T_MODEL_KEY` names in
+ * `config.ts`) that it does not refuse. The deletion is not mirrored here, because the builder never holds
+ * that key: it has no import of an existing `config.json`, starts from a preset in `defaults.ts`, and
+ * changes only the fields in `schema.ts`, none of which carries it. `validation.ts` keeps the refusal
+ * (`gr00t-n1-5-removed`) as the rule-by-rule mirror of `GR00T_N1_5_REMOVED_ERROR`.
  */
 
 import type { ConfigShape, DerivedChange } from "./types";
