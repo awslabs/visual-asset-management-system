@@ -61,7 +61,7 @@ def _cache(root):
 
 
 def test_every_entrypoint_with_a_sweep_is_covered():
-    # Cosmos 3, Predict v1 and v2.5, Reason, Transfer, FoundationFlow, GR00T
+    # Cosmos 3, Predict v1 and v2.5, Reason, Transfer, FoundationFlow, GR00T N1.7
     assert len(ENTRYPOINTS) == 7, _ids(ENTRYPOINTS)
 
 
