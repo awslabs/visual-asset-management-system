@@ -26,6 +26,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     BatchFargatePipelineConstruct,
@@ -212,6 +213,7 @@ export class Conversion3dBasicBatchTier extends Construct {
         });
         // Customer managed KMS keys of external asset buckets (no-op when none is configured).
         grantExternalAssetBucketKmsKeys(this.jobRole);
+        tagRuntimeBucketAccess(this.jobRole, "read");
 
         // Pulls the image and writes the container log: the managed execution policy and nothing else.
         const executionRole = new iam.Role(this, "Conversion3dBasicBatchExecutionRole", {

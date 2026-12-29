@@ -10,6 +10,11 @@ import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
+import {
+    buildBucketService,
+    buildBucketValidationFunction,
+    BUCKET_REGISTRATION_ROUTES,
+} from "../../lambdaBuilder/bucketFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 
@@ -23,13 +28,19 @@ export interface ApiBuilder3NestedStackProps {
     lambdaCommonBaseLayer: LayerVersion;
     vpc: ec2.IVpc;
     subnets: ec2.ISubnet[];
+    // Which services this stack builds: audit log search (app.auditLogging.search.enabled) and the
+    // run-time bucket registration routes (app.assetBuckets.runtimeRegistration.enabled). The core
+    // stack builds the stack only when at least one is on.
+    auditSearchEnabled: boolean;
+    runtimeBucketsEnabled: boolean;
 }
 
 /**
  * ApiBuilder3NestedStack
  *
  * Third backend API nested stack. It holds the audit log search service and its five `/audit`
- * routes. With `useGlobalVpc.useForAllLambdas` on, every function carries a VpcConfig block and a
+ * routes, and the run-time bucket registration service and its `/buckets/register` and
+ * `/buckets/{bucketId}` routes, each only when its switch is on. With `useGlobalVpc.useForAllLambdas` on, every function carries a VpcConfig block and a
  * security group, so a template body grows fast, and CloudFormation refuses a change set for a body
  * over 1,000,000 bytes ("Template may not exceed 1000000 bytes"). Resource count is not the
  * constraint; the body is, and only a new template adds body budget. This stack holds the audit
@@ -53,20 +64,51 @@ export class ApiBuilder3NestedStack extends NestedStack {
 
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
 
-        const auditLogService = buildAuditLogService(
-            this,
-            lambdaCommonBaseLayer,
-            storageResources,
-            config,
-            vpc,
-            subnets
-        );
-        for (const route of AUDIT_LOG_ROUTES) {
-            attachFunctionToApi(this, auditLogService, {
-                routePath: route.routePath,
-                method: route.method,
-                registry: registry,
-            });
+        if (props.auditSearchEnabled) {
+            const auditLogService = buildAuditLogService(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            for (const route of AUDIT_LOG_ROUTES) {
+                attachFunctionToApi(this, auditLogService, {
+                    routePath: route.routePath,
+                    method: route.method,
+                    registry: registry,
+                });
+            }
+        }
+
+        if (props.runtimeBucketsEnabled) {
+            // The validation function the routes start (and its canary role) sits beside them: the
+            // canary's trust names this function's role.
+            const { validationFunction } = buildBucketValidationFunction(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            const bucketService = buildBucketService(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets,
+                validationFunction
+            );
+            for (const route of BUCKET_REGISTRATION_ROUTES) {
+                attachFunctionToApi(this, bucketService, {
+                    routePath: route.routePath,
+                    method: route.method,
+                    registry: registry,
+                });
+            }
         }
 
         // Nag suppressions, scoped with appliesTo as in ApiBuilder2: the audit-table and log

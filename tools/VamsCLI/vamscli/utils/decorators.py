@@ -205,7 +205,8 @@ def requires_feature(feature_name: str, error_message: str = None):
     
     Args:
         feature_name: Name of the feature switch to check
-        error_message: Custom error message (optional)
+        error_message: Custom error message (optional), or a function of the profile manager that
+            returns it
     
     Raises:
         click.ClickException: If the feature is not enabled, or if the profile holds no
@@ -233,6 +234,10 @@ def requires_feature(feature_name: str, error_message: str = None):
                     raise click.ClickException(FEATURE_SWITCHES_UNREAD_MESSAGE)
                 if error_message is None:
                     default_message = f"Feature '{feature_name}' is not enabled for this environment."
+                elif callable(error_message):
+                    # A message that depends on what the sign-in recorded (the run-time bucket commands tell
+                    # a deployment of an earlier version from one with the switch off).
+                    default_message = error_message(profile_manager)
                 else:
                     default_message = error_message
                 raise click.ClickException(default_message)

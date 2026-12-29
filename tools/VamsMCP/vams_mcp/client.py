@@ -39,6 +39,7 @@ from vamscli.constants import (  # noqa: E402,F401
     MAX_COMPLIANCE_EVALUATIONS_PAGE_SIZE,
     MAX_COMPLIANCE_LIST_PAGE_SIZE,
     MAX_COMPLIANCE_LISTING_PAGE_SIZE,
+    SECURE_CONFIG_RUNTIME_BUCKET_REGIONS,
     SUBSCRIPTION_ENTITY_ASSET,
     SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
 )
@@ -185,6 +186,12 @@ class VamsClient:
     def search_enabled(self) -> bool:
         """False on a deployment without OpenSearch (the profile's NOOPENSEARCH feature switch)."""
         return not is_feature_enabled(FEATURE_NOOPENSEARCH, self._profile)
+
+    def reports_runtime_bucket_registration(self) -> Optional[bool]:
+        """Whether the deployment's ``/secure-config`` answer at the profile's last sign-in carried the
+        run-time bucket field (VAMS 2.8.0 and later answer it with the switch on or off); None when the
+        sign-in did not record it."""
+        return self._profile.reports_runtime_bucket_registration()
 
     def feature_switches(self) -> Dict[str, Any]:
         """The profile's feature-switch snapshot as ``vamscli features list`` reports it: ``enabled``
@@ -389,6 +396,7 @@ class FeatureSwitchCache:
         self.ttl = ttl
         self._lock = threading.Lock()
         self._enabled: Optional[List[str]] = None
+        self._reports_runtime_buckets: Optional[bool] = None
         self._fetched_at: Optional[float] = None
         self._fetched_at_iso: Optional[str] = None
 
@@ -404,13 +412,23 @@ class FeatureSwitchCache:
             if self._enabled is not None and self._fetched_at is not None and time.monotonic() - self._fetched_at < self.ttl:
                 return list(self._enabled)
         # Read outside the lock: a slow API must not hold every other request up.
-        raw = (api.get_secure_config() or {}).get("featuresEnabled", "") or ""
+        answer = api.get_secure_config() or {}
+        raw = answer.get("featuresEnabled", "") or ""
         enabled = sorted({part.strip() for part in str(raw).split(",") if part.strip()})
         with self._lock:
             self._enabled = enabled
+            # VAMS 2.8.0 and later answer the run-time bucket field whether or not the switch is on.
+            self._reports_runtime_buckets = SECURE_CONFIG_RUNTIME_BUCKET_REGIONS in answer
             self._fetched_at = time.monotonic()
             self._fetched_at_iso = datetime.now(timezone.utc).isoformat()
         return list(enabled)
+
+    def reports_runtime_bucket_registration(self, api: Any) -> Optional[bool]:
+        """Whether the deployment's last read ``/secure-config`` answer carried the run-time bucket field
+        (read through ``api`` when the cached switches are older than ``ttl``)."""
+        self.enabled(api)
+        with self._lock:
+            return self._reports_runtime_buckets
 
 
 class TokenVamsClient(VamsClient):
@@ -439,6 +457,9 @@ class TokenVamsClient(VamsClient):
 
     def search_enabled(self) -> bool:
         return not self.has_feature(FEATURE_NOOPENSEARCH)
+
+    def reports_runtime_bucket_registration(self) -> Optional[bool]:
+        return self._features.reports_runtime_bucket_registration(self.api)
 
     def feature_switches(self) -> Dict[str, Any]:
         enabled = self._features.enabled(self.api)

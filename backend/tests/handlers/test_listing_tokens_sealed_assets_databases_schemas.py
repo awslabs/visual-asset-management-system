@@ -249,15 +249,19 @@ class _Buckets(_Listing):
     item_id = "bucketId"
 
     def rows(self):
-        return [
+        rows = [
             {"bucketId": "bucket-hidden-1", "bucketName": "vams-bucket-hidden-1", "baseAssetsPrefix": "/team-hidden-1/"},
             {"bucketId": "bucket-one", "bucketName": "vams-bucket-one", "baseAssetsPrefix": "/"},
             {"bucketId": "bucket-hidden-2", "bucketName": "vams-bucket-hidden-2", "baseAssetsPrefix": "/team-hidden-2/"},
             {"bucketId": "bucket-two", "bucketName": "vams-bucket-two", "baseAssetsPrefix": "/team-b/"},
         ]
+        # Every row carries the table's sort key, as stored rows do.
+        return [{**row, "bucketName:baseAssetsPrefix": f"{row['bucketName']}:{row['baseAssetsPrefix']}"}
+                for row in rows]
 
     def table(self):
-        return _Table(self.rows(), ["bucketId", "bucketName", "baseAssetsPrefix"])
+        # The S3AssetBucketsStorageTable key schema: partition key bucketId, sort key bucketName:baseAssetsPrefix.
+        return _Table(self.rows(), ["bucketId", "bucketName:baseAssetsPrefix"])
 
     def request(self):
         return "/buckets", {}, {}
@@ -265,7 +269,13 @@ class _Buckets(_Listing):
     def other_request(self):
         return "/buckets", {}, {"showDisconnected": "true"}
 
-    patches = _Databases.patches
+    def patches(self, stack, table):
+        _Databases.patches(self, stack, table)
+        # Each scan reads at least BUCKETS_FILL_SCAN_ROWS rows; at 1 a scan of this four-row table reads one
+        # row per page as the other listings do, so the first token's cursor is a row the caller may not
+        # read, and a page that fills before the table's end issues its token from the row that filled it.
+        stack.enter_context(patch.object(databaseService, "BUCKETS_FILL_SCAN_ROWS", 1))
+
     handler = _Databases.handler
 
 

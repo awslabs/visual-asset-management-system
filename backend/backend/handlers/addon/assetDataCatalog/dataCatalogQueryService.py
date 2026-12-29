@@ -1183,7 +1183,12 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         if used >= MAX_BYTES_SCANNED_PER_USER_PER_HOUR:
             return _budget_refusal(now)
     query_id = uuid.uuid4().hex
-    deadline.check()
+    try:
+        deadline.check()
+    except UpstreamUnavailable:
+        # The plan used up the request's time before any slot was taken: nothing is held or started, so the
+        # caller is told to try again (429 with Retry-After) instead of a generic 503.
+        return _concurrency_refusal()
 
     def acquire() -> slots.Lease:
         return slots.acquire_slots(
@@ -1202,6 +1207,10 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
             lease = acquire()
     except slots.NoSlotAvailable:
         return _concurrency_refusal()
+    except UpstreamUnavailable as error:
+        if str(error) != "deadline":
+            raise
+        return _concurrency_refusal()   # the time ran out while taking a slot; no slot is held (acquire frees its own)
     started: List[str] = []
     try:
         # Everything after the slots are taken is inside this guard, the record's construction included: an
@@ -1497,9 +1506,32 @@ def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
                    deadline=deadline, audit=audit, record_extra=extra, response_extra=counts)
 
 
+def _early_concurrency_refusal(claims_and_roles: Dict[str, Any], deadline: _Deadline
+                               ) -> Optional[APIGatewayProxyResponseV2]:
+    """The 429 for a user whose queries still hold every one of their slots, or ``None`` (the start goes on and
+    its own slot check decides). Slots of queries Athena has finished are freed first, as the start does. A read
+    that fails answers ``None``: this check never turns a working start into an error."""
+    user_id = claims_and_roles["tokens"][0]
+    try:
+        owners = slots.read_user_slot_owners(query_table, user_id, MAX_CONCURRENT_QUERIES_PER_USER)
+        if len(owners) < MAX_CONCURRENT_QUERIES_PER_USER:
+            return None
+        if _reconcile_user_slots(user_id, _now_epoch(), deadline) > 0:
+            return None
+        owners = slots.read_user_slot_owners(query_table, user_id, MAX_CONCURRENT_QUERIES_PER_USER)
+    except (*_AWS_ERRORS, slots.SlotsUnavailable, UpstreamUnavailable):
+        return None
+    return _concurrency_refusal() if len(owners) >= MAX_CONCURRENT_QUERIES_PER_USER else None
+
+
 def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str,
                           deadline: _Deadline) -> APIGatewayProxyResponseV2:
     request, warnings = parse_query_body(event.get("body"), bool(event.get("isBase64Encoded")))
+    # A user already at the concurrency cap is refused here, before the scope of a large database is enumerated
+    # or a union of many assets is planned (seconds for about a thousand assets). The same check as the start's own.
+    early = _early_concurrency_refusal(claims_and_roles, deadline)
+    if early is not None:
+        return early
     if request.table != FILE_INDEX_TABLE:
         return _start_union_query(event, claims_and_roles, database_id, request, warnings, deadline)
     scope_result = build_database_scope(

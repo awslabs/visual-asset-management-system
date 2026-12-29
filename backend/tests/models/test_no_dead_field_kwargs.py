@@ -41,6 +41,8 @@ NO_TRIM_FREE_TEXT = {
     "models/addon/assetDataCatalog.py::DataCatalogSchemaModel.description": "record",
     "models/addon/assetDataCatalog.py::DataCatalogTableModel.description": "record",
     "models/addon/assetDataCatalog.py::DataCatalogColumnModel.description": "record and response",
+    "models/databases.py::BucketModel.description": "response",
+    "models/buckets.py::BucketDetailModel.description": "response",
     "models/pipelines.py::PipelineRecordV2.description": "record",
     "models/pipelines.py::PipelineResponseModel.description": "response",
     "models/pipelines.py::PipelineTemplateRecord.description": "record",
