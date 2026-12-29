@@ -325,7 +325,6 @@ backend/
 │   │       ├── systemPipelines.py                  #   system pipeline runs: server-only trigger (System-<Identifier> format)/context from a marked cross-call, re-run refusal
 │   │       ├── executionLocks.py                   #   concurrency lock rows for perAsset / perInputFile / perInputFileVersion (sorted all-or-none acquire, holder-conditional release, TTL)
 │   │       ├── dispatchMetrics.py                  #   the trigger dispatcher's decision counters (files seen/resolved, launches started/lock-refused/not dispatchable/excluded by capability/failed), written as one embedded-metric line per invocation (namespace VAMS/WorkflowTriggerDispatch)
-│   │       ├── executeWorkflowInvoke.py            #   the executeWorkflowV2 Invoke of the trigger dispatcher and the system-pipeline launchers: one attempt per call, sent again (at most twice) only after a connection failure before delivery
 │   │       ├── executeWorkflowInvoke.py            #   the executeWorkflowV2 Invoke of the trigger dispatcher and the system-pipeline launchers: one attempt per call, sent again (at most twice) only after a connection failure before delivery; its CONNECTION_ERRORS are also the connection failures the output step's cross-calls send again
 │   │       └── stepfunctions_builder.py            #   partition-aware ASL builder (Lambda/SQS/EventBridge/DeadlineCloud)
 │   ├── customLogging/
