@@ -123,7 +123,7 @@ RATE_LIMIT_ITEM_TTL_SECONDS = 4000  # an hour bucket plus slack; removed by the 
 MESSAGE_VERSION = 1
 MESSAGE_MOVE_RANGE = "moveRange"          # {v, type, uploadId, afterFileId, limit}
 MESSAGE_MOVE_FILES = "moveFiles"          # {v, type, uploadId, fileIds[<=50]}
-MESSAGE_COMPLETE_FILE = "completeFile"    # {v, type, uploadId, fileId}: the multipart completion of a large file
+MESSAGE_COMPLETE_FILE = "completeFile"    # {v, type, uploadId, fileId, round?}: the multipart completion of a large file
 MESSAGE_CLEANUP_CHECK = "cleanupCheck"    # {v, type, uploadId}: delayed second abort pass of a cancelled session
 MESSAGE_SETTLE = "settle"                 # {v, type, uploadId}: settle the session (the copy engine finished a file)
 MOVE_RANGE_LIMIT = 50

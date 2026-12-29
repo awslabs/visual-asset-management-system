@@ -9028,7 +9028,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "409":
-                    description: "Parts are missing (missingParts), the upload is gone and must be sent again (reupload), or the session or file is in another state."
+                    description: "Parts are missing (status incomplete, missingParts names how many, message says to send them and complete again), the parts changed while the file was being completed because another upload of it is still running (status partsChanged: complete it again later), the upload is gone and must be sent again (reupload), or the session or file is in another state."
                     content:
                         application/json:
                             schema:
@@ -20309,7 +20309,7 @@ components:
             properties:
                 fileId: {type: string}
                 state: {type: string}
-                status: {type: string, description: "completed, queued, pending, incomplete, mismatch, reupload, notFound, retry or error."}
+                status: {type: string, description: "completed, queued, pending, incomplete, partsChanged, mismatch, reupload, notFound, retry or error."}
                 missingParts: {type: integer}
         uploadSessionPartUrlsRequest:
             type: object

@@ -87,12 +87,78 @@ class TestCompleteAfterAStalePart:
         assert s3.complete_calls[0][1]["ETag"] != s3.complete_calls[1][1]["ETag"]
         assert tables == [us.FILE_UPLOADED] and not s3.aborted
 
-    def test_a_second_rejection_fails_the_file_and_aborts_the_upload(self, tables):
+    def test_a_second_invalid_part_keeps_the_file_pending_and_answers_parts_changed(self, tables):
+        # Another client keeps sending the same parts (SSE-KMS gives each rewrite a new ETag): every part S3
+        # holds is good, so nothing is aborted and the client is told to complete the file again later.
         size, part = 3 * 8 * MIB - 5, 8 * MIB
         s3 = FakeS3(3, part, size - 2 * part, stale_completions=2)
         status, result = parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
+        assert (status, result["status"], result["state"]) == (409, "partsChanged", us.FILE_PENDING)
+        assert result["missingParts"] == 0 and "another upload" in result["message"]
+        assert not s3.aborted and tables == [] and len(s3.complete_calls) == 2
+
+    def test_after_parts_changed_a_later_completion_succeeds(self, tables):
+        size, part = 3 * 8 * MIB - 5, 8 * MIB
+        s3 = FakeS3(3, part, size - 2 * part, stale_completions=2)
+        first, _ = parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
+        again, result = parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
+        assert (first, again, result["status"]) == (409, 200, "completed")
+        assert tables == [us.FILE_UPLOADED] and not s3.aborted
+
+    def test_a_second_bad_digest_still_fails_the_file_and_aborts_the_upload(self, tables):
+        size, part = 3 * 8 * MIB - 5, 8 * MIB
+        s3 = FakeS3(3, part, size - 2 * part, stale_completions=0)
+
+        def bad_digest(**kwargs):
+            s3.complete_calls.append(kwargs)
+            raise _client_error("BadDigest")
+
+        s3.complete_multipart_upload = bad_digest
+        status, result = parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
         assert (status, result["status"]) == (422, "mismatch")
         assert s3.aborted and tables == [us.FILE_FAILED] and len(s3.complete_calls) == 2
+
+    def test_parts_absent_at_completion_answer_409_naming_the_missing_count(self, tables):
+        # 144 parts planned, S3 holds 1..20: the answer names 124 missing parts and completes nothing.
+        part = 8 * MIB
+        size = 144 * part - 7
+        s3 = FakeS3(144, part, size - 143 * part, stale_completions=0)
+        for number in range(21, 145):
+            del s3.parts[number]
+        status, result = parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
+        assert (status, result["status"], result["missingParts"]) == (409, "incomplete", 124)
+        assert "124 part(s)" in result["message"]
+        assert s3.complete_calls == [] and not s3.aborted and tables == []
+
+    def test_a_listing_over_several_pages_is_read_whole_before_completing(self, tables):
+        part = 8 * MIB
+        size = 2500 * part
+        s3 = FakeS3(2500, part, part, stale_completions=0)
+        pages = []
+
+        def paged(**kwargs):
+            pages.append(kwargs.get("PartNumberMarker", 0))
+            start = kwargs.get("PartNumberMarker", 0)
+            numbers = [n for n in sorted(s3.parts) if n > start][: kwargs["MaxParts"]]
+            more = numbers and numbers[-1] < max(s3.parts)
+            return {"Parts": [dict(s3.parts[n]) for n in numbers], "IsTruncated": bool(more),
+                    "NextPartNumberMarker": numbers[-1] if numbers else 0}
+
+        s3.list_parts = paged
+        status, _ = parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
+        assert status == 200 and len(pages) == 3 and len(s3.complete_calls[0]) == 2500
+
+    def test_the_rejection_log_names_the_listed_count_and_range_not_a_cut_list(self, tables):
+        size, part = 3 * 8 * MIB - 5, 8 * MIB
+        s3 = FakeS3(3, part, size - 2 * part, stale_completions=1)
+        warnings = []
+        original = parts_module.logger.warning
+        parts_module.logger.warning = lambda text, *a, **k: warnings.append(text)
+        try:
+            parts_module.complete_staged_file(s3, MagicMock(), MagicMock(), {}, _item(size, part))
+        finally:
+            parts_module.logger.warning = original
+        assert warnings and "3 listed (parts 1 to 3)" in warnings[0]
 
     def test_etags_are_sent_as_listed_whatever_their_form(self, tables):
         size, part = 3 * 8 * MIB - 5, 8 * MIB
