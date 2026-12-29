@@ -255,8 +255,12 @@ function buildOptions(config: any): Option[] {
         if (supers.length) add("private", scaled(1, omni[supers[0]].maxVCpus, 192), "spread");
         cosmosModelCount += enabledModels(omni);
     }
-    if (on(gr00t))
-        add("private", scaled(12, maxV(gr00t.modelsFinetune, "gr00tN1_5_3B"), 192), "spread");
+    // The GR00T N1.7 compute environment, sized by its maxVCpus.
+    const gr00tModels = on(gr00t)
+        ? ["gr00tN1_7_3B"].filter((k) => gr00t.modelsFinetune?.[k]?.enabled === true)
+        : [];
+    for (const k of gr00tModels)
+        add("private", scaled(12, maxV(gr00t.modelsFinetune, k), 192), "spread");
     // FoundationFlow: 64 vCPU environment (maxVCpus 32 x 2), g6e.xlarge (4 vCPU) smallest default type
     if (on(foundationFlow)) add("private", scaled(8, foundationFlow.maxVCpus, 32), "spread");
     if (on(image)) {
@@ -313,7 +317,7 @@ function buildOptions(config: any): Option[] {
         if (sharedPrivate) add("private", 1);
         if (splat) add("private", 2);
         add("private", 2 * cosmosModelCount);
-        if (on(gr00t)) add("private", 2);
+        if (on(gr00t)) add("private", 2 * Math.max(1, gr00tModels.length));
         if (on(foundationFlow)) add("private", 2);
         if (on(image)) add("private", 2);
         if (cadFargate) add("private", 5);

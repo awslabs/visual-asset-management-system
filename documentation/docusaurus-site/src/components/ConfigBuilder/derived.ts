@@ -33,6 +33,12 @@
  * offered type, at synthesis only: the list in the configuration keeps them, so a change of Region gets them
  * back. `validation.ts` warns about them (`gpu-instance-types-partly-offered-*`) and checks the reduced lists
  * where a rule depends on them (the converter's memory, the Cosmos 3 Super intersection).
+ *
+ * `getConfig()` deletes a GR00T N1.5 block (the `modelsFinetune` key `RETIRED_GR00T_MODEL_KEY` names in
+ * `config.ts`) that it does not refuse. The deletion is not mirrored here, because the builder never holds
+ * that key: it has no import of an existing `config.json`, starts from a preset in `defaults.ts`, and
+ * changes only the fields in `schema.ts`, none of which carries it. `validation.ts` keeps the refusal
+ * (`gr00t-n1-5-removed`) as the rule-by-rule mirror of `GR00T_N1_5_REMOVED_ERROR`.
  */
 
 import type { ConfigShape, DerivedChange } from "./types";

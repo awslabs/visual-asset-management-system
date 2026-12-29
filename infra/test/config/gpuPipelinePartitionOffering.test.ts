@@ -385,7 +385,7 @@ const TIERS: Array<[string, string, string, string[], string[]]> = [
         NOT_IN_GOVCLOUD_EAST_OR_EUSC,
         ["us-gov-west-1"],
     ],
-    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "G6e", ALL_RESTRICTED, []],
+    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "G6e", ALL_RESTRICTED, []],
     // One model, so the block is the tier.
     ["useNvidiaFoundationFlow", "", "G6, G5 and G6e", [], ALL_RESTRICTED],
 ];
@@ -403,7 +403,7 @@ const ACCEPTED = TIERS.flatMap(([pipeline, tier, , , accepted]) =>
 
 /** Operator lists of an offered type for a tier sized for families the Region does not offer. */
 const UNTESTED: Array<[string, string, string, string[], string]> = [
-    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
+    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
     ["useNvidiaCosmos", "modelsReason.reason2B", "us-gov-west-1", ["g6.12xlarge"], "G6e and G5"],
     ["useNvidiaCosmos3", "modelsOmni.nano16B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
     [
@@ -679,7 +679,7 @@ describe("getConfig() checks GPU instance type lists against the Region's offeri
 
     test("a tier whose pipeline is off is not checked", () => {
         const run = loadConfig("eusc-de-east-1", (c) => {
-            enableTier(c, "useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "eusc-de-east-1");
+            enableTier(c, "useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "eusc-de-east-1");
             c.app.pipelines.useNvidiaGr00t.enabled = false;
         });
         expect(run).not.toThrow();
@@ -975,7 +975,7 @@ describe("ConfigBuilder validation.ts mirrors the checks", () => {
     test("silent while the region is unset", () => {
         const cfg = makeDefaultConfig("govcloud");
         cfg.env.region = null;
-        enableTier(cfg, "useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "us-gov-west-1");
+        enableTier(cfg, "useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "us-gov-west-1");
         expect(evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"))).toEqual([]);
     });
 });
