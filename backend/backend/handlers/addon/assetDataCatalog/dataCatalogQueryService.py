@@ -621,10 +621,11 @@ def _get_query_record(query_id: str) -> Optional[Dict[str, Any]]:
 
 def _release_record_slots(table: Any, record: Dict[str, Any]) -> None:
     keys = [key for key in (record.get("slotKey"), record.get("userSlotKey")) if isinstance(key, str)]
-    try:
-        slots.release_slots(table, record["queryId"], keys)
-    except (slots.SlotsUnavailable, UpstreamUnavailable):
-        pass  # the lease expires on its own and the reaper meets the record again; the observation stands
+    for key in keys:  # each on its own: a failed release of one never leaves the other held
+        try:
+            slots.release_slots(table, record["queryId"], [key])
+        except (slots.SlotsUnavailable, UpstreamUnavailable):
+            pass  # the lease expires on its own and the reaper meets the record again; the observation stands
 
 
 def _terminal_transaction(table: Any, record: Dict[str, Any], terminal: Dict[str, Any], scanned: int) -> bool:
@@ -778,6 +779,32 @@ def _takeover(previous_owner_query_id: str, deadline: Optional[_Deadline] = None
     if record is None:
         return
     _observe(record, CANCEL_BY_RUNTIME, deadline)
+
+
+def _reconcile_user_slots(user_id: str, now: float, deadline: _Deadline) -> int:
+    """Free the slots of the user's queries that Athena has already finished, so a start is refused only when the
+    user's queries really run. A query whose page was closed keeps its slot until someone reads its status or the
+    reaper runs; this is that read, made for at most ``MAX_CONCURRENT_QUERIES_PER_USER`` queries of this one user,
+    with the permissions the status read already holds. A query still running is left alone, and a start that has not
+    yet stored its execution ids is never ended (``refresh_status`` returns it as running). Returns how many of the
+    user's queries ended or had their slots released. Any failure to read ends the pass: the start is then refused
+    as before."""
+    freed = 0
+    try:
+        owners = slots.read_user_slot_owners(query_table, user_id, MAX_CONCURRENT_QUERIES_PER_USER)
+        for owner in owners:
+            deadline.check()
+            record = _get_query_record(owner)
+            if record is None or record.get("createdBy") != user_id:
+                continue  # a start in progress writes its record after its slots; a row of another user is not ours
+            observed = refresh_status(record, athena=athena, table=query_table, now=now, deadline=deadline)
+            if observed.get("status") in ATHENA_TERMINAL_STATES:
+                if record.get("status") in ATHENA_TERMINAL_STATES:
+                    _release_record_slots(query_table, record)
+                freed += 1
+    except (*_AWS_ERRORS, slots.SlotsUnavailable, UpstreamUnavailable) as error:
+        logger.warning("The user's query slots could not be reconciled", extra={"errorType": type(error).__name__})
+    return freed
 
 
 def _slot_index(key: Any) -> int:
@@ -1070,12 +1097,22 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
             return _budget_refusal(now)
     query_id = uuid.uuid4().hex
     deadline.check()
-    try:
-        lease = slots.acquire_slots(
+
+    def acquire() -> slots.Lease:
+        return slots.acquire_slots(
             query_table, query_id, user_id, max_concurrent=MAX_CONCURRENT_QUERIES,
             max_per_user=MAX_CONCURRENT_QUERIES_PER_USER, max_runtime_seconds=MAX_QUERY_RUNTIME_SECONDS, now=now,
             on_expired=lambda owner: _takeover(owner, deadline), check=deadline.check,
             cleanup_guard=_cleanup_scope)
+
+    try:
+        try:
+            lease = acquire()
+        except slots.NoSlotAvailable:
+            # Refuse only when the user's queries really run: free the ones Athena has finished, then try once more.
+            if _reconcile_user_slots(user_id, now, deadline) == 0:
+                raise
+            lease = acquire()
     except slots.NoSlotAvailable:
         return _concurrency_refusal()
     started: List[str] = []
