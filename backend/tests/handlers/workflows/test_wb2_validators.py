@@ -1007,8 +1007,19 @@ class TestDefaultOutputPathExtensionValidator:
         _validate_default_output_path_extension(None)        # no systemConfig at all
 
     def test_traversal_is_rejected(self):
-        with pytest.raises(ValueError, match=r"must not contain '\.\.'"):
+        with pytest.raises(ValueError, match=r"Cannot contain a '\.\.' path segment"):
             self._validate("/../escape/")
+
+    @pytest.mark.parametrize("value", [
+        "/%2e%2e/", "/%2E%2e/", "/%252e%252e/", "/runs/..%2fescape/", "/%2e%2e/{{jobName}}/",
+    ])
+    def test_a_percent_encoded_traversal_is_rejected(self, value):
+        with pytest.raises(ValueError, match="percent-encoded '..' path segment"):
+            self._validate(value)
+
+    def test_two_dots_inside_a_name_are_accepted(self):
+        for value in ("/v1..2/", "/..hidden/", "runs..{{jobName}}/"):
+            self._validate(value)
 
     def test_backslashes_are_rejected(self):
         with pytest.raises(ValueError, match="backslashes"):

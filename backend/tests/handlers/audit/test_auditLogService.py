@@ -11,9 +11,7 @@ import importlib
 import importlib.util
 import json
 import os
-import sys
 import time
-import types
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -223,9 +221,7 @@ def env(monkeypatch):
     monkeypatch.setattr(svc, "query_table", table)
     monkeypatch.setattr(svc, "logs_client", logs)
     monkeypatch.setattr(svc, "CasbinEnforcer", FakeEnforcer)
-    routes_stub = types.ModuleType("handlers.auth.routes")
-    routes_stub._DenialAuditBatch = FakeBatch
-    monkeypatch.setitem(sys.modules, "handlers.auth.routes", routes_stub)
+    monkeypatch.setattr(svc, "DenialAuditBatch", FakeBatch)
     monkeypatch.setattr(svc, "request_to_claims", _real_request_to_claims())
     FakeEnforcer.allowed_groups, FakeEnforcer.api_allowed, FakeEnforcer.denials = None, True, []
     FakeBatch.flushed, FakeBatch.probes = [], []

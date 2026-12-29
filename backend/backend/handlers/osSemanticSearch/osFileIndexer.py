@@ -27,7 +27,12 @@ from common.bucketRegistrations import (
     find_registration,
     primary_bucket_id,
 )
-from common.indexerEvents import carry_bucket_id_stamp, s3_records_from_indexer_message, stamped_bucket_id
+from common.indexerEvents import (
+    UnreadableMessages,
+    carry_bucket_id_stamp,
+    s3_records_from_indexer_message,
+    stamped_bucket_id,
+)
 from common.resourceNames import get_table_name, ResourceKeys
 from common.deployTimeValues import DeployTimeKeys, resolve_together
 from common.s3MetadataKeys import (
@@ -85,6 +90,8 @@ dynamodb = boto3.resource('dynamodb', config=retry_config)
 s3_client = region_routing_s3_client()
 opensearch_client = boto3.client('opensearchserverless', config=retry_config) if os.environ.get('OPENSEARCH_TYPE') == 'serverless' else boto3.client('opensearch', config=retry_config)
 logger = safeLogger(service_name="FileIndexer")
+# The Consumer dimension of the count of the bodies this function cannot read.
+UNREADABLE_CONSUMER = "osFileIndexer"
 
 # Global variables for claims and roles
 claims_and_roles = {}
@@ -2326,8 +2333,11 @@ def with_batch_item_failures(response, event, failures: List[Dict[str, str]]):
 
 @audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
-    """Lambda handler for file indexing operations"""
+    """Lambda handler for file indexing operations. A configured bucket's and a run-time registered
+    bucket's file indexer messages have the same envelope; a body this function cannot read is logged
+    once with its shape and counted (`UnreadableMessages`), never dropped silently."""
     global claims_and_roles
+    unreadable = UnreadableMessages(UNREADABLE_CONSUMER, logger)
 
     try:
         logger.info(f"Processing file indexing event: {event_log_summary(event)}")
@@ -2368,15 +2378,18 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                             body = json.loads(body)
                         
                         # Check if this is an SNS message
-                        if body.get('Type') == 'Notification' and body.get('Message'):
+                        if isinstance(body, dict) and body.get('Type') == 'Notification' and body.get('Message'):
                             # Parse SNS message
                             sns_message = body.get('Message')
                             if isinstance(sns_message, str):
                                 sns_message = json.loads(sns_message)
                             
+                            if not isinstance(sns_message, dict):
+                                unreadable.note("SNS Message", sns_message)
+
                             # First check if SNS message is a direct DynamoDB stream record (from SNS queuing Lambda)
                             # This is the direct SNS→SQS path
-                            if sns_message.get('eventSource') == 'aws:dynamodb' or \
+                            elif sns_message.get('eventSource') == 'aws:dynamodb' or \
                                sns_message.get('eventName') in ['INSERT', 'MODIFY', 'REMOVE']:
                                 # Direct DynamoDB stream record from SNS queuing Lambda
                                 result = handle_metadata_stream(sns_message)
@@ -2394,9 +2407,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                                 sns_bucket_prefix = sns_message.get('ASSET_BUCKET_PREFIX')
                                 if sns_bucket_prefix is None:
                                     sns_bucket_prefix = asset_bucket_prefix
-                                s3_records = s3_records_from_indexer_message(sns_message)
-                                if not s3_records:
-                                    logger.warning("SNS message carries no S3 event records")
+                                # A part the helper cannot read is noted on `unreadable` there.
+                                s3_records = s3_records_from_indexer_message(sns_message, unreadable)
                                 for s3_record in s3_records:
                                     if sns_bucket_name:
                                         s3_record['ASSET_BUCKET_NAME'] = sns_bucket_name
@@ -2406,9 +2418,9 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                                     results.append(result)
                             
                             else:
-                                logger.warning(f"SNS message does not contain recognized event format: {sns_message.keys()}")
+                                unreadable.note("SNS Message", sns_message)
                         else:
-                            logger.warning("SQS message is not an SNS notification")
+                            unreadable.note("SQS body", body)
                     except json.JSONDecodeError as e:
                         logger.exception(f"Error parsing SQS/SNS message: {e}")
                         results.append(IndexOperationResponse(
@@ -2485,3 +2497,5 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         # message in it.
         return with_batch_item_failures(
             internal_error(event=event), event, all_batch_item_failures(event))
+    finally:
+        unreadable.report()
