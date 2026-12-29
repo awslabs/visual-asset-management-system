@@ -22,6 +22,25 @@ export const INFO_TOOLTIP_HOVER_CLOSE_MS = 120;
 export const INFO_TOOLTIP_ANNOUNCE_DELAY_MS = 100;
 
 type OpenedBy = "hover" | "focus" | "press";
+type Side = "top" | "bottom";
+
+/** The explanation's distance from its control, its arrow, and its margin from the screen's edges. */
+const SIDE_OFFSET = 4;
+const ARROW_WIDTH = 10;
+const ARROW_HEIGHT = 5;
+const COLLISION_PADDING = 8;
+
+/**
+ * The side an explanation of `fullHeight` (its whole text, nothing cut) takes beside a control with
+ * `roomAbove` and `roomBelow` free: above when it fits there, else below when it fits there, else
+ * the side with more room (above when equal). This is the popover's own flip when the explanation
+ * opens, before its height is limited to the room on its side.
+ */
+export function infoTooltipSide(fullHeight: number, roomAbove: number, roomBelow: number): Side {
+    if (fullHeight <= roomAbove) return "top";
+    if (fullHeight <= roomBelow) return "bottom";
+    return roomAbove >= roomBelow ? "top" : "bottom";
+}
 
 /** The explanation in a polite live region, filled a moment after it mounts so screen readers read it. */
 const Announcement: React.FC<{ text: React.ReactNode }> = ({ text }) => {
@@ -43,15 +62,18 @@ const Announcement: React.FC<{ text: React.ReactNode }> = ({ text }) => {
  * press or focus elsewhere close it, and keyboard focus and a resting mouse show it as a preview. The
  * text is read from a live region when it opens. An explanation taller than the room beside its
  * control scrolls: it is then a named region, and the arrow, Page, Home and End keys scroll it from
- * the control or from the region. A Radix Popover holds it, not a Tooltip: a Radix Tooltip closes
- * when an element that holds its trigger scrolls, and moving keyboard focus to a control below the
- * fold scrolls its dialog, so the explanation closed as soon as it opened.
+ * the control or from the region. An open one takes the side and height a fresh open would whenever
+ * the window or the room beside its control changes. A Radix Popover holds it, not a Tooltip: a
+ * Radix Tooltip closes when an element that holds its trigger scrolls, and moving keyboard focus to
+ * a control below the fold scrolls its dialog, so the explanation closed as soon as it opened.
  */
 const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More information" }) => {
     const [open, setOpen] = React.useState(false);
     const [overflowing, setOverflowing] = React.useState(false);
+    const [side, setSide] = React.useState<Side>("top");
     const openedByRef = React.useRef<OpenedBy | null>(null);
     const triggerRef = React.useRef<HTMLSpanElement | null>(null);
+    const contentRef = React.useRef<HTMLDivElement | null>(null);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
     const bodyObserverRef = React.useRef<ResizeObserver | null>(null);
     const pointerDownRef = React.useRef(false);
@@ -78,6 +100,8 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
         clearTimers();
         openedByRef.current = null;
         setOpen(false);
+        // The next one opens as the first did: above, unless its text fits only below.
+        setSide("top");
     }, [clearTimers]);
     const toggle = () => (open ? hide() : show("press"));
 
@@ -86,9 +110,37 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
     // the body's size changes: the popover limits the body to the room on the side it opens only once
     // it has placed itself (after the body mounted), and that room changes as the page scrolls or the
     // window resizes.
+    //
+    // The side is chosen here too, from the whole text's height. The popover would flip from the
+    // body's current, limited height: once a short window has cut the body down above its control,
+    // the cut-down body still fits there when the window grows again, and it stayed above and cut
+    // down although the whole text fits below. Choosing as a fresh open would, at every change, puts
+    // it back below with its whole text (and the body then fits, so it is plain text again).
     const measureBody = React.useCallback(() => {
         const body = bodyRef.current;
-        setOverflowing(!!body && body.scrollHeight > body.clientHeight + 1);
+        const scrolls = !!body && body.scrollHeight > body.clientHeight + 1;
+        // A region that stops scrolling is no longer a tab stop, so its focus goes back to the control.
+        if (body && !scrolls && document.activeElement === body) {
+            triggerRef.current?.focus({ preventScroll: true });
+        }
+        setOverflowing(scrolls);
+        const trigger = triggerRef.current;
+        const content = contentRef.current;
+        if (!body || !trigger || !content) return;
+        const padding =
+            content.getBoundingClientRect().height - body.getBoundingClientRect().height;
+        const viewport = window.visualViewport;
+        const top = viewport ? viewport.offsetTop : 0;
+        const bottom = top + (viewport ? viewport.height : document.documentElement.clientHeight);
+        const control = trigger.getBoundingClientRect();
+        const gap = SIDE_OFFSET + ARROW_HEIGHT + COLLISION_PADDING;
+        setSide(
+            infoTooltipSide(
+                body.scrollHeight + padding,
+                control.top - top - gap,
+                bottom - control.bottom - gap
+            )
+        );
     }, []);
     const setBody = React.useCallback(
         (el: HTMLDivElement | null) => {
@@ -109,6 +161,22 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
     React.useLayoutEffect(() => {
         measureBody();
     }, [text, measureBody]);
+
+    // While the body is cut down, a change of the room on its side resizes it (the observer above
+    // measures then), but more room on the other side alone does not: a window, a rotated screen or a
+    // visual viewport (zoom, an on-screen keyboard) that grows below the control. So these measure too.
+    React.useEffect(() => {
+        if (!open) return;
+        const viewport = window.visualViewport;
+        window.addEventListener("resize", measureBody);
+        viewport?.addEventListener("resize", measureBody);
+        viewport?.addEventListener("scroll", measureBody);
+        return () => {
+            window.removeEventListener("resize", measureBody);
+            viewport?.removeEventListener("resize", measureBody);
+            viewport?.removeEventListener("scroll", measureBody);
+        };
+    }, [open, measureBody]);
 
     // The explanation follows its control as a page or dialog scrolls, and closes once the control
     // has scrolled out of sight (an IntersectionObserver counts the clipping of scrolling ancestors).
@@ -274,11 +342,12 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
             </Popover.Anchor>
             <Popover.Portal>
                 <Popover.Content
+                    ref={contentRef}
                     role="tooltip"
-                    side="top"
+                    side={side}
                     align="start"
-                    sideOffset={4}
-                    collisionPadding={8}
+                    sideOffset={SIDE_OFFSET}
+                    collisionPadding={COLLISION_PADDING}
                     // Focus stays on the control: the text is announced from the live region.
                     onOpenAutoFocus={(event) => event.preventDefault()}
                     onCloseAutoFocus={(event) => event.preventDefault()}
@@ -314,7 +383,11 @@ const InfoTooltip: React.FC<InfoTooltipProps> = ({ text, label = "More informati
                         {text}
                     </div>
                     <Announcement text={text} />
-                    <Popover.Arrow className="fill-gray-900 dark:fill-gray-700" />
+                    <Popover.Arrow
+                        width={ARROW_WIDTH}
+                        height={ARROW_HEIGHT}
+                        className="fill-gray-900 dark:fill-gray-700"
+                    />
                 </Popover.Content>
             </Popover.Portal>
         </Popover.Root>

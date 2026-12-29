@@ -18,7 +18,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import InfoTooltip from "./InfoTooltip";
+import InfoTooltip, { infoTooltipSide } from "./InfoTooltip";
 import Dialog from "./Dialog";
 
 const LABEL = "About this field";
@@ -269,6 +269,144 @@ describe("InfoTooltip body height", () => {
                 expect(fireEvent.keyDown(trigger, { key })).toBe(true);
             }
         });
+
+        // The workflow builder's Job Name help on a phone-width screen: 666 px of text, its control
+        // 390 px from the top. At 1200 px the whole text fits below; at 600 px it fits nowhere and
+        // goes above, where there is more room, cut down to it. The popover alone flips from the
+        // cut-down height, which still fits above once the window is 1200 px again.
+        describe("as the window changes while it is open", () => {
+            const original = Object.getOwnPropertyDescriptor(window, "visualViewport");
+            let viewport: EventTarget & {
+                offsetTop: number;
+                offsetLeft: number;
+                width: number;
+                height: number;
+            };
+            beforeEach(() => {
+                viewport = Object.assign(new EventTarget(), {
+                    offsetTop: 0,
+                    offsetLeft: 0,
+                    width: 390,
+                    height: 1200,
+                });
+                Object.defineProperty(window, "visualViewport", {
+                    configurable: true,
+                    value: viewport,
+                });
+            });
+            afterEach(() => {
+                if (original) Object.defineProperty(window, "visualViewport", original);
+                else delete (window as any).visualViewport;
+            });
+
+            /** The Job Name help open from the keyboard at 390 x 1200, its control at 390-406 px. */
+            async function openJobNameHelp() {
+                const user = userEvent.setup();
+                sizes(666, 666);
+                render(<InfoTooltip text="long text" label={LABEL} />);
+                const trigger = screen.getByRole("button", { name: LABEL });
+                jest.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+                    top: 390,
+                    bottom: 406,
+                    left: 20,
+                    right: 36,
+                    width: 16,
+                    height: 16,
+                    x: 20,
+                    y: 390,
+                    toJSON: () => ({}),
+                } as DOMRect);
+                // Keyboard focus opens it, as the live check's Tab does.
+                await user.tab();
+                const { tip, body } = await shown();
+                resized();
+                await waitFor(() => expect(tip).toHaveAttribute("data-side", "bottom"));
+                isPlainText(body);
+                return { user, tip, body, trigger };
+            }
+            const windowHeight = (height: number, target: EventTarget = window) => {
+                viewport.height = height;
+                act(() => {
+                    target.dispatchEvent(new Event("resize"));
+                });
+            };
+
+            it("goes back below with its whole text when the window grows back", async () => {
+                const { tip, body, trigger } = await openJobNameHelp();
+                windowHeight(600);
+                // Cut down to the room above, it scrolls.
+                sizes(666, 357);
+                resized();
+                await waitFor(() => expect(tip).toHaveAttribute("data-side", "top"));
+                isRegion(body);
+                windowHeight(1200);
+                await waitFor(() => expect(tip).toHaveAttribute("data-side", "bottom"));
+                // Below, the room holds the whole text again, so it is plain text.
+                sizes(666, 666);
+                resized();
+                isPlainText(body);
+                expect((await shown()).body).toBe(body);
+                expect(trigger).toHaveFocus();
+            });
+
+            it("follows the visual viewport too (a zoom, an on-screen keyboard)", async () => {
+                const { tip } = await openJobNameHelp();
+                windowHeight(600, viewport);
+                await waitFor(() => expect(tip).toHaveAttribute("data-side", "top"));
+                windowHeight(1200, viewport);
+                await waitFor(() => expect(tip).toHaveAttribute("data-side", "bottom"));
+            });
+
+            it("gives focus back to its control when its focused region stops scrolling", async () => {
+                const { tip, body, trigger } = await openJobNameHelp();
+                windowHeight(600);
+                sizes(666, 357);
+                resized();
+                isRegion(body);
+                body.focus();
+                expect(body).toHaveFocus();
+                windowHeight(1200);
+                await waitFor(() => expect(tip).toHaveAttribute("data-side", "bottom"));
+                sizes(666, 666);
+                resized();
+                isPlainText(body);
+                expect(trigger).toHaveFocus();
+                expect((await shown()).body).toBe(body);
+            });
+
+            it("stops listening to the window and the visual viewport once it is closed", async () => {
+                const added = jest.spyOn(window, "addEventListener");
+                const viewportAdded = jest.spyOn(viewport, "addEventListener");
+                const removed = jest.spyOn(window, "removeEventListener");
+                const viewportRemoved = jest.spyOn(viewport, "removeEventListener");
+                const { user } = await openJobNameHelp();
+                const listeners = (spy: jest.SpyInstance) =>
+                    spy.mock.calls
+                        .filter(([type]) => type === "resize" || type === "scroll")
+                        .map(([type, fn]) => [type, fn]);
+                expect(listeners(viewportAdded).length).toBeGreaterThanOrEqual(2);
+                await user.keyboard("{Escape}");
+                isClosed();
+                for (const call of listeners(added))
+                    expect(listeners(removed)).toContainEqual(call);
+                for (const call of listeners(viewportAdded))
+                    expect(listeners(viewportRemoved)).toContainEqual(call);
+                jest.restoreAllMocks();
+            });
+        });
+    });
+});
+
+describe("infoTooltipSide", () => {
+    it.each([
+        ["above when it fits above", 300, 373, 777, "top"],
+        ["below when it fits only below", 682, 373, 777, "bottom"],
+        ["the side with more room when it fits nowhere, above", 682, 373, 177, "top"],
+        ["the side with more room when it fits nowhere, below", 682, 177, 373, "bottom"],
+        ["above when it fits nowhere and both sides are equal", 682, 300, 300, "top"],
+        ["above when it fits exactly", 373, 373, 777, "top"],
+    ])("chooses %s", (_name, full, above, below, side) => {
+        expect(infoTooltipSide(full, above, below)).toBe(side);
     });
 });
 
