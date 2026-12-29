@@ -166,8 +166,21 @@ def mcap_tail() -> bytes:
     return record(0x02, struct.pack("<QQI", 0, 0, 0)) + MAGIC
 
 
+def mcap_summary_tail(summary_start: int, definition: bytes = b"int32 n\n", topic: str = "/t",
+                      schema_name: str = "pkg/Msg") -> bytes:
+    """DataEnd, a summary section with the schema and the channel, and a footer whose ``summary_start`` is the
+    absolute offset of that section, as every MCAP writer produces it. ``summary_start`` is where this byte string
+    begins in the object plus the DataEnd record."""
+    schema = struct.pack("<H", 1) + _string(schema_name) + _string("ros2msg") + struct.pack("<I", len(definition)) \
+        + definition
+    channel = struct.pack("<HH", 1, 1) + _string(topic) + _string("cdr") + struct.pack("<I", 0)
+    data_end = record(0x0F, struct.pack("<I", 0))
+    summary = record(0x03, schema) + record(0x04, channel)
+    return data_end + summary + record(0x02, struct.pack("<QQI", summary_start + len(data_end), 0, 0)) + MAGIC
+
+
 def sparse_mcap(messages_before: int, messages_after: int, filler_bytes: int, filler_record_bytes: int = 32 * MIB,
-                opcode: int = 0x90) -> SparseObject:
+                opcode: int = 0x90, summary: bool = False) -> SparseObject:
     """``messages_before`` messages, filler records of ``filler_record_bytes`` summing to about ``filler_bytes``, then
     ``messages_after`` messages and the footer."""
     segments: List[Tuple[int, Optional[bytes]]] = []
@@ -180,7 +193,12 @@ def sparse_mcap(messages_before: int, messages_after: int, filler_bytes: int, fi
         segments.append((len(header), header))
         segments.append((body, None))
         remaining -= body + len(header)
-    tail = b"".join(mcap_message(messages_before + i, 5000 + i, cdr_int(messages_before + i))
-                    for i in range(messages_after)) + mcap_tail()
+    messages = b"".join(mcap_message(messages_before + i, 5000 + i, cdr_int(messages_before + i))
+                        for i in range(messages_after))
+    if summary:
+        start = sum(length for length, _ in segments) + len(messages)
+        tail = messages + mcap_summary_tail(start)
+    else:
+        tail = messages + mcap_tail()
     segments.append((len(tail), tail))
     return SparseObject(segments)
