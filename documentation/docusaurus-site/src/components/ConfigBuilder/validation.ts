@@ -1909,7 +1909,8 @@ const CORE_RULES: Rule[] = [
                 g(c, `app.pipelines.useNvidiaGr00t.modelsFinetune.${k}.enabled`)
             ),
         message:
-            "useNvidiaGr00t is enabled but no model is enabled. Enable at least one model in modelsFinetune.",
+            "useNvidiaGr00t is enabled but no model types are enabled. " +
+            "Enable useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.",
     },
     {
         id: "gr00t-hf-token",
