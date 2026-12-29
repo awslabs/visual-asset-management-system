@@ -14,6 +14,7 @@ VAMS documentation is built with **Docusaurus** (React-based static site generat
 -   **Source pages**: `documentation/docusaurus-site/docs/` (Markdown and MDX pages, each listed in `sidebars.ts`)
 -   **Custom CSS**: `documentation/docusaurus-site/src/css/custom.css`
 -   **Custom React components**: `documentation/docusaurus-site/src/components/` (e.g. `ConfigBuilder/` — the interactive `config.json` builder embedded in `docs/deployment/config-builder.mdx`)
+-   **Theme wrappers**: `documentation/docusaurus-site/src/theme/` (wrapped theme components; `Mermaid/` mounts each diagram once per color mode, Writing Style item 8)
 -   **Static images**: `documentation/docusaurus-site/static/img/`
 -   **Redirects for moved pages**: the site has no redirect plugin. A published page that moves keeps its old URL as a static redirect page at `static/<old path>/index.html`, as `static/developer/physna-integration/` and `static/developer/garnet-framework/` do
 -   **Architecture diagrams**: `documentation/diagrams/` (exported PNGs and JPEGs; draw.io sources in `source/drawio/`, following the convention in Writing Style item 10; the JPEG diagrams' PowerPoint deck in `source/powerpoint/`)
@@ -61,7 +62,7 @@ Follow AWS documentation standards:
     - With title: `:::warning[Custom Title]`
 6. **Code blocks**: Always include language tags (`bash, `python, `typescript, `json)
 7. **Tables**: For comparisons, feature lists, field references
-8. **Mermaid diagrams**: Use ```mermaid code blocks (supported via @docusaurus/theme-mermaid)
+8. **Mermaid diagrams**: Use ```mermaid code blocks (supported via @docusaurus/theme-mermaid). `src/theme/Mermaid/index.tsx` wraps the theme's diagram and mounts it once per color mode: the theme renders a diagram again in place under the same element id when the color mode changes (once as a page opens in dark mode), Mermaid removes the drawn diagram with that id first, and React leaves the container empty when the new drawing is the same as the old one, so without the wrapper every flowchart but a page's first diagram was empty in dark mode (#3247). Check a new or changed diagram in both color schemes on a built site (`npm run build`, `npm run serve`)
 9. **Cross-references**: Use relative links `[Page Title](../section/page.md)`
 10. **Images**: Reference from `/img/` (maps to `static/img/`). Architecture diagrams drawn in draw.io follow one convention, keyed by a file name such as `pipeline_usecase_isaacLab` or `addon_<addon>_<view>`:
 

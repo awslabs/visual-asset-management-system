@@ -35,6 +35,10 @@ class DeployTimeKeys:
     OPENSEARCH_ASSET_INDEX_NAME = ResourceParamKey("openSearch/assetIndexName", ())
     OPENSEARCH_FILE_INDEX_NAME = ResourceParamKey("openSearch/fileIndexName", ())
     WEB_DEPLOYED_URL = ResourceParamKey("web/deployedUrl", ())
+    # The web app's bucket and its access-log bucket, published only with run-time bucket registration on
+    # (app.assetBuckets.runtimeRegistration.enabled): the bucket routes and the validation refuse them.
+    WEB_BUCKET_NAME = ResourceParamKey("web/bucketName", ())
+    WEB_ACCESS_LOGS_BUCKET_NAME = ResourceParamKey("web/accessLogsBucketName", ())
     LOCATION_API_KEY_ARN = ResourceParamKey("location/apiKeyArn", ())
 
 
