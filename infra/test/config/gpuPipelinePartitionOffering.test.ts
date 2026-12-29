@@ -500,8 +500,7 @@ describe("getConfig() checks GPU instance type lists against the Region's offeri
             })();
             expect(gpuWarnings()).toEqual([]);
             // The Region offers every type the list names, so the list is used as given.
-            const [group, model] = tier.split(".");
-            expect((config.app.pipelines as any)[pipeline][group][model].instanceTypes).toEqual(
+            expect(modelOf((config.app.pipelines as any)[pipeline], tier).instanceTypes).toEqual(
                 listOf("us-east-1", pipeline, tier)
             );
         }
@@ -525,14 +524,13 @@ describe("getConfig() checks GPU instance type lists against the Region's offeri
                 c.app.useGlobalVpc.enabled = true;
                 enableTier(c, pipeline, tier, "eu-west-1");
             })();
-            const [group, model] = tier.split(".");
-            expect((config.app.pipelines as any)[pipeline][group][model].instanceTypes).toEqual(
+            expect(modelOf((config.app.pipelines as any)[pipeline], tier).instanceTypes).toEqual(
                 list.filter(offeredHere)
             );
             expect(gpuWarnings().filter((m) => m.includes("leaves it out"))).toEqual(
                 list
                     .filter((t) => !offeredHere(t))
-                    .map((t) => droppedWarning(`${pipeline}.${tier}`, t, "eu-west-1"))
+                    .map((t) => droppedWarning(blockPath(pipeline, tier), t, "eu-west-1"))
             );
         }
     );
@@ -1363,6 +1361,21 @@ describe("checks on a configured GPU list that a commercial Region reduces", () 
         expect(evaluateRules(cfg).map((r) => r.id)).toContain(
             "cosmos3-nano16b-instancetypes-gpu-count"
         );
+    });
+
+    test("a FoundationFlow type too small for the pair job is refused although eu-west-1 drops it", () => {
+        const ffOn = (c: any) => {
+            c.app.useGlobalVpc.enabled = true;
+            enableTier(c, "useNvidiaFoundationFlow", "", "eu-west-1");
+            c.app.pipelines.useNvidiaFoundationFlow.instanceTypes = ["g5.2xlarge", "g6.xlarge"];
+        };
+        expect(loadConfig("eu-west-1", ffOn)).toThrow(
+            /useNvidiaFoundationFlow\.instanceTypes includes g6\.xlarge \(4 vCPUs/
+        );
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = "eu-west-1";
+        ffOn(cfg);
+        expect(evaluateRules(cfg).map((r) => r.id)).toContain("foundationflow-instancetypes-size");
     });
 
     test("the GR00T undersized-GPU warning names a type eu-west-1 drops", () => {

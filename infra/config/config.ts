@@ -4622,8 +4622,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     // The per-type checks below (can each listed type hold the job: Cosmos 3 GPU counts, the GR00T
-    // undersized-GPU warning) read the lists as written, as the ConfigBuilder does; the checks on the pool a
-    // compute environment gets read the lists checkGpuInstanceTypeOfferings() leaves.
+    // undersized-GPU warning, FoundationFlow's GPU family and size) read the lists as written, as the
+    // ConfigBuilder does; the checks on the pool a compute environment gets read the lists
+    // checkGpuInstanceTypeOfferings() leaves.
     const c3Written = config.app.pipelines.useNvidiaCosmos3?.modelsOmni;
     const writtenGpuLists = {
         nano16B: c3Written?.nano16B?.instanceTypes,
@@ -4632,6 +4633,7 @@ export function getConfig(app: cdk.App): Config {
         superImage2Video64B: c3Written?.superImage2Video64B?.instanceTypes,
         gr00tN1_5_3B:
             config.app.pipelines.useNvidiaGr00t?.modelsFinetune?.gr00tN1_5_3B?.instanceTypes,
+        foundationFlow: config.app.pipelines.useNvidiaFoundationFlow?.instanceTypes,
     };
     // GPU instance type lists that name no type, or some types, the deployment Region does not offer.
     const droppedGpuTypes = checkGpuInstanceTypeOfferings(config);
@@ -4919,8 +4921,12 @@ export function getConfig(app: cdk.App): Config {
     // NVIDIA FoundationFlow validation: the licence acknowledgement, the instance types and maxVCpus, and
     // the Hugging Face token its checkpoint download needs (the model is gated on Hugging Face).
     if (config.app.pipelines.useNvidiaFoundationFlow.enabled) {
+        // On the list as written (see writtenGpuLists).
         validateFoundationFlowConfig(
-            config.app.pipelines.useNvidiaFoundationFlow,
+            {
+                ...config.app.pipelines.useNvidiaFoundationFlow,
+                instanceTypes: writtenGpuLists.foundationFlow,
+            },
             config.env.partition ?? ""
         );
         validateHuggingFaceTokenSource(
