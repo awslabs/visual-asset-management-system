@@ -4,6 +4,11 @@
  */
 
 import React, { useCallback, useSyncExternalStore } from "react";
+import Box from "@cloudscape-design/components/box";
+import Checkbox from "@cloudscape-design/components/checkbox";
+import Container from "@cloudscape-design/components/container";
+import Slider from "@cloudscape-design/components/slider";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import {
     getTrajectory,
     getTrajectoryVersion,
@@ -35,10 +40,10 @@ export default function TrajectoryOverlayControl(): JSX.Element | null {
     const cursor = useSyncExternalStore(subscribeCursor, () => getCursorNs()?.toString() ?? "");
     const path = getTrajectory();
     const visible = isTrajectoryVisible();
-    const onSlide = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const onSlide = useCallback((value: number) => {
         const current = getTrajectory();
         if (!current) return;
-        const step = Number(event.target.value);
+        const step = value;
         const first = current.timesNs[0];
         const span = current.timesNs[current.timesNs.length - 1] - first;
         setLocalCursorNs(first + (span * BigInt(step)) / BigInt(SLIDER_STEPS));
@@ -55,6 +60,8 @@ export default function TrajectoryOverlayControl(): JSX.Element | null {
     }
     const summary = trajectorySummary(path);
 
+    // The viewer stacks its own panels over the canvas, so this one keeps its place at the bottom of the viewer; the
+    // content is Cloudscape components in a normal flow layout and takes the console theme.
     return (
         <div
             data-testid={TRAJECTORY_CONTROL_TEST_ID}
@@ -65,45 +72,44 @@ export default function TrajectoryOverlayControl(): JSX.Element | null {
                 bottom: "12px",
                 left: "50%",
                 transform: "translateX(-50%)",
-                maxWidth: "min(560px, 70%)",
-                color: "white",
-                fontSize: "12px",
-                backgroundColor: "rgba(0,0,0,0.75)",
-                padding: "8px 10px",
-                borderRadius: "4px",
+                width: "min(560px, 70%)",
                 zIndex: 1010,
             }}
         >
-            <label style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                <input
-                    type="checkbox"
-                    checked={visible}
-                    onChange={(event) => setTrajectoryVisible(event.target.checked)}
-                    data-testid="trajectory-overlay-toggle"
-                />
-                Show path
-            </label>
-            <div data-testid="trajectory-overlay-summary" style={{ margin: "4px 0" }}>
-                {summary}
-            </div>
-            <label style={{ display: "block" }}>
-                <span style={{ marginRight: "6px" }}>
-                    {shared ? "Time cursor (follows the playhead)" : "Time cursor"}
-                </span>
-                <input
-                    type="range"
-                    min={0}
-                    max={SLIDER_STEPS}
-                    step={1}
-                    value={step}
-                    onChange={onSlide}
-                    disabled={shared || !visible}
-                    aria-label="Trajectory time cursor"
-                    aria-valuetext={cursor === "" ? "not set" : `${step / 10} percent of the path`}
-                    data-testid="trajectory-overlay-cursor"
-                    style={{ width: "100%" }}
-                />
-            </label>
+            <Container>
+                <SpaceBetween size="xs">
+                    <Checkbox
+                        checked={visible}
+                        onChange={({ detail }) => setTrajectoryVisible(detail.checked)}
+                        data-testid="trajectory-overlay-toggle"
+                    >
+                        Show path
+                    </Checkbox>
+                    <Box fontSize="body-s" data-testid="trajectory-overlay-summary">
+                        {summary}
+                    </Box>
+                    {shared && (
+                        <Box fontSize="body-s" color="text-body-secondary">
+                            Time cursor (follows the playhead)
+                        </Box>
+                    )}
+                    <div data-testid="trajectory-overlay-cursor">
+                        <Slider
+                            min={0}
+                            max={SLIDER_STEPS}
+                            step={1}
+                            value={step}
+                            onChange={({ detail }) => onSlide(detail.value)}
+                            disabled={shared || !visible}
+                            ariaLabel="Trajectory time cursor"
+                            valueFormatter={(value) =>
+                                cursor === "" ? "not set" : `${value / 10} percent of the path`
+                            }
+                            hideFillLine
+                        />
+                    </div>
+                </SpaceBetween>
+            </Container>
         </div>
     );
 }

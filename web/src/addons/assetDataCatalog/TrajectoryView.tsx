@@ -442,11 +442,15 @@ export default function TrajectoryView({ scope, tables }: TrajectoryViewProps): 
             {published && (
                 <SpaceBetween size="xs">
                     <Box data-testid="trajectory-summary">{trajectorySummary(published)}</Box>
-                    {notes.map((note) => (
-                        <Box key={note} color="text-status-warning">
-                            {note}
-                        </Box>
-                    ))}
+                    {notes.length > 0 && (
+                        <LiveRegion>
+                            {notes.map((note) => (
+                                <StatusIndicator key={note} type="warning">
+                                    {note}
+                                </StatusIndicator>
+                            ))}
+                        </LiveRegion>
+                    )}
                     <Checkbox
                         checked={visible}
                         onChange={({ detail }) => setTrajectoryVisible(detail.checked)}
