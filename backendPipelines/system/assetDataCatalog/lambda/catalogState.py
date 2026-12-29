@@ -224,20 +224,27 @@ def set_planned_at(table: Any, database_id: str, asset_id: str, run_id: str, now
         raise
 
 
+FAILURE_DETAIL_LIMIT = 1000
+
+
 def set_failure_reason(table: Any, database_id: str, asset_id: str, code: str, keep_existing: bool = False,
-                       failed_at: Optional[str] = None) -> bool:
+                       failed_at: Optional[str] = None, detail: Optional[str] = None) -> bool:
     """Record the run's failure code on the ``ASSET`` record. ``False`` (and nothing created) when it is missing, or,
     with ``keep_existing``, when the record already holds a ``failureReason`` (a code a step recorded stays).
     ``failed_at`` (an ISO UTC time) is stored as ``lastRunFailedAt``: asset sync starts no new whole-asset run for the
-    asset from an asset-table write for a cool-down after it."""
+    asset from an asset-table write for a cool-down after it. ``detail`` (the failure text, cut at
+    ``FAILURE_DETAIL_LIMIT`` characters) is stored as ``failureDetail``; without one a ``failureDetail`` of an earlier
+    failure is removed with the code it belonged to."""
     condition = "attribute_exists(#r)" + (" AND attribute_not_exists(failureReason)" if keep_existing else "")
     try:
         table.update_item(
             Key=asset_record_key(database_id, asset_id),
-            UpdateExpression="SET failureReason = :code" + (", lastRunFailedAt = :failedAt" if failed_at else ""),
+            UpdateExpression="SET failureReason = :code" + (", lastRunFailedAt = :failedAt" if failed_at else "")
+            + (", failureDetail = :detail" if detail else " REMOVE failureDetail"),
             ConditionExpression=condition,
             ExpressionAttributeNames={"#r": SORT_ATTRIBUTE},
-            ExpressionAttributeValues={":code": code, **({":failedAt": failed_at} if failed_at else {})},
+            ExpressionAttributeValues={":code": code, **({":failedAt": failed_at} if failed_at else {}),
+                                       **({":detail": detail[:FAILURE_DETAIL_LIMIT]} if detail else {})},
         )
         return True
     except ClientError as error:
