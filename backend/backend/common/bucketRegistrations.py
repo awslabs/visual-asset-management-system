@@ -92,6 +92,14 @@ def database_id_reserved_on(registration: Optional[Dict[str, Any]], database_id:
     return names_database(registration) and str(database_id or "").strip().lower() in RESERVED_S3_PREFIX_FOLDERS
 
 
+def registered_prefixes(bucket_name: str, rows: Iterable[Dict[str, Any]]) -> List[str]:
+    """The normalized `baseAssetsPrefix` of every active registration of `bucket_name` among `rows`
+    (the bucketNameGSI rows of that bucket, or any rows: other buckets' are ignored). The prefixes of one
+    bucket do not overlap, so a key sits under at most one of them. Empty when the bucket has none."""
+    return [normalize_base_prefix(row.get("baseAssetsPrefix"))
+            for row in active_registrations(r for r in rows or [] if r.get("bucketName") == bucket_name)]
+
+
 # The one answer (409) an asset, file or workflow action gives when the registration its asset sits on is not
 # connected (disconnected, or a run-time registration that is pending or disabled). Raised by `require_connected`
 # after authorization.

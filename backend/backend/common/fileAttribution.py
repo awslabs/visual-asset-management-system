@@ -38,7 +38,10 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from boto3.dynamodb.conditions import Key
-from common.bucketRegistrations import active_registrations, primary_registrations, same_registration
+from common.bucketRegistrations import (
+    active_registrations, primary_registrations, registered_prefixes, same_registration,
+)
+from common.s3PathPatterns import is_system_key_in_bucket
 from common.assetLocations import (
     ARCHIVED_DATABASE_SUFFIX,
     LOOKUP_POOL_SIZE,
@@ -178,6 +181,25 @@ def registrations_of_bucket(buckets_table, bucket_name: str) -> List[Dict[str, A
         return []
     return _cached_registrations(buckets_table, ('name', bucket_name), lambda: _query_all(
         buckets_table, IndexName='bucketNameGSI', KeyConditionExpression=Key('bucketName').eq(bucket_name)))
+
+
+def read_prefixes_registrations(buckets_table, bucket_name: str) -> List[Dict[str, Any]]:
+    """The registration rows `is_system_object` reads the bucket's prefixes from (a seam for tests)."""
+    return registrations_of_bucket(buckets_table, bucket_name)
+
+
+def is_system_object(buckets_table, bucket_name: str, s3_key: str) -> bool:
+    """Whether a key of `bucket_name` is VAMS system data (`s3PathPatterns.is_system_key`), for a consumer of
+    a forwarded S3 record that does not carry the prefix of the registration it came from: the key is tested
+    against each registered prefix of the bucket. When the registrations cannot be read the key is tested as
+    a bucket-root key (a key whose first segment is reserved is still system data); the key's owner is
+    resolved separately, and no asset location holds a system folder."""
+    try:
+        prefixes = registered_prefixes(bucket_name, read_prefixes_registrations(buckets_table, bucket_name))
+    except Exception as error:
+        logger.warning(f"Could not read the registrations of bucket {bucket_name} to classify {s3_key}: {error}")
+        prefixes = []
+    return is_system_key_in_bucket(s3_key, prefixes)
 
 
 def registration_in_bucket(buckets_table, bucket_id: str, bucket_name: str,

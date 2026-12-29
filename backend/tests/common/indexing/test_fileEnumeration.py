@@ -117,13 +117,26 @@ class TestKeyHelpers:
     @pytest.mark.parametrize("key, excluded", [
         ("a1/model.glb", False),
         ("a1/model.previewFile.png", True),
-        ("a1/pipelines/run/out.glb", True),
-        ("a1/previews/thumb.png", True),
-        ("a1/previews.txt", False),          # a segment must equal a reserved name; substrings do not count
-        ("a1/temp-uploads/part", True),
+        ("pipelines/run/out.glb", True),
+        ("previews/a1/thumb.png", True),
+        ("previews.txt", False),             # a segment must equal a reserved name; substrings do not count
+        ("temp-uploads/abc/part", True),
+        # A reserved name below the asset folder is asset data (#650).
+        ("a1/pipelines/run/out.glb", False),
+        ("a1/src/pipeline/pipeline.py", False),
+        ("a1/temp-uploads/part", False),
     ])
     def test_excluded_keys(self, fe, key, excluded):
         assert fe.is_excluded_s3_key(key) is excluded
+
+    @pytest.mark.parametrize("key, excluded", [
+        ("assets/pipelines/run/out.glb", True),
+        ("assets/previews/a1/thumb.png", True),
+        ("assets/a1/src/pipeline/pipeline.py", False),
+        ("assets/a1/model.glb.previewFile.png", True),     # the preview-file rule is unchanged
+    ])
+    def test_excluded_keys_below_a_base_prefix(self, fe, key, excluded):
+        assert fe.is_excluded_s3_key(key, "assets/") is excluded
 
     def test_asset_id_from_key(self, fe):
         assert fe.extract_asset_id_from_key("a1/dir/model.glb", "") == "a1"
@@ -201,9 +214,9 @@ class TestEnumerateLatestLiveFiles:
     KEYS = {
         "bucket-one": [
             "a1/model.glb", "a1/dir/", "a1/dir/scan.e57", "a1/model.previewFile.png",
-            "a1/pipelines/run/out.glb", "arch/old.glb", "orphan/x.glb", "bad id?/y.glb",
+            "a1/pipelines/run/out.glb", "pipelines/run/out.glb", "arch/old.glb", "orphan/x.glb", "bad id?/y.glb",
         ],
-        "bucket-two": ["assets/a2/img.png", "assets/a2/notes.txt", "outside/a2/z.glb"],
+        "bucket-two": ["assets/a2/img.png", "assets/a2/notes.txt", "assets/pipelines/x/o.glb", "outside/a2/z.glb"],
     }
     ROWS = {("b1", "a1"): ["db1"], ("b1", "arch"): ["db1#deleted"], ("b2", "a2"): ["db2"]}
 
@@ -213,6 +226,8 @@ class TestEnumerateLatestLiveFiles:
         assert sorted((r.database_id, r.asset_id, r.relative_file_key, r.bucket_name, r.base_assets_prefix, r.s3_key) for r in refs) == [
             ("db1", "a1", "/dir/scan.e57", "bucket-one", "", "a1/dir/scan.e57"),
             ("db1", "a1", "/model.glb", "bucket-one", "", "a1/model.glb"),
+            # A reserved name below the asset folder is asset data (#650); a first-level one is system data.
+            ("db1", "a1", "/pipelines/run/out.glb", "bucket-one", "", "a1/pipelines/run/out.glb"),
             ("db2", "a2", "/img.png", "bucket-two", "assets/", "assets/a2/img.png"),
             ("db2", "a2", "/notes.txt", "bucket-two", "assets/", "assets/a2/notes.txt"),
         ]

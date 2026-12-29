@@ -320,17 +320,16 @@ describe("documented values match the code that produces them", () => {
             );
         });
 
-        test("the reserved-folder warning scopes the check to every folder in the key", () => {
-            // key_has_reserved_segment tests every segment of the raw key and of the
-            // prefix-stripped remainder by exact, case-sensitive membership, so the prefix's own
-            // folders and the file name itself count too.
+        test("the reserved-folder warning scopes the check to the first folder below the prefix", () => {
+            // is_system_key tests the first segment of the key below the registration's
+            // baseAssetsPrefix by exact, case-sensitive membership; the same name deeper in an
+            // asset's folders is asset data (#650).
             const body = admonitionBody(extMd, RESERVED_FOLDERS_TITLE);
             expect(body.length).toBeGreaterThan(0);
-            expect(body).not.toMatch(/top-level/i);
-            expect(body).toMatch(/any folder in its key/);
-            expect(body).toMatch(/subfolder inside an asset folder/);
-            expect(body).toMatch(/`baseAssetsPrefix` itself/);
-            expect(body).toMatch(/file whose whole name is one of these names/);
+            expect(body).toMatch(/only as the first folder directly under the `baseAssetsPrefix`/);
+            expect(body).toMatch(/Inside an asset's folders the same names are ordinary/);
+            expect(body).toMatch(/`baseAssetsPrefix` itself may contain these names/);
+            expect(body).not.toMatch(/any folder in its key/);
             expect(body).toMatch(/case-sensitive/);
         });
 

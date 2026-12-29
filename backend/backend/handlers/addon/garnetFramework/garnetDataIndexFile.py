@@ -49,9 +49,9 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
 )
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
-from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.s3PathPatterns import EXCLUDED_FILE_PATH_PATTERNS, is_system_key
 from common.assetLocations import layout_fields, normalize_base_prefix, object_key_for_path
-from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
+from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, is_system_object, stored_location
 from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
 from common.dynamoDbMetadataKeys import is_excluded_metadata_record
@@ -131,7 +131,6 @@ def _record_sync(object_type, action, success, database_id, asset_id=None,
 
 
 # Excluded patterns or prefixes from file paths to exclude
-excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
 
 # HeadObject error codes for a key or version that does not exist. A HeadObject error
@@ -180,8 +179,9 @@ def is_folder_path(file_path: str) -> bool:
     """
     return file_path.endswith('/')
 
-def should_skip_file(s3_key: str) -> bool:
-    """Check if file should be skipped based on excluded patterns/prefixes"""
+def should_skip_file(s3_key: str, base_prefix: str = "") -> bool:
+    """Check if file should be skipped: a folder marker, an excluded pattern, or VAMS system data (a key
+    whose first segment below the bucket's ``base_prefix`` is a reserved folder)."""
     # Skip folder markers
     if s3_key.endswith('/'):
         return True
@@ -190,13 +190,7 @@ def should_skip_file(s3_key: str) -> bool:
     if any(pattern in s3_key for pattern in excluded_patterns):
         return True
     
-    # Check if any path component is a reserved excluded folder.
-    path_parts = s3_key.split('/')
-    for part in path_parts:
-        if part in excluded_prefixes:
-            return True
-
-    return False
+    return is_system_key(s3_key, base_prefix)
 
 #######################
 # Data Retrieval Functions
@@ -731,14 +725,11 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> bool:
             logger.info(f"Ignoring file with excluded pattern: {s3_key}")
             return True
         
-        # Excluded prefixes are reserved directory segment names, so match a whole path
-        # segment exactly - a base filename like "preview.jpg" must NOT be excluded, while
-        # a reserved folder like ".../preview/..." still is.
-        path_parts = s3_key.split('/')
-        for part in path_parts:
-            if part in excluded_prefixes:
-                logger.info(f"Ignoring excluded prefix file: {s3_key}")
-                return True
+        # A reserved name is reserved only as the first segment below the bucket's registered prefix
+        # (VAMS system data); a file or folder of that name inside an asset is asset data.
+        if is_system_object(s3_asset_buckets_table, bucket_name, s3_key):
+            logger.info(f"Ignoring VAMS system folder file: {s3_key}")
+            return True
 
         logger.info(f"Processing S3 event: {event_name} for {s3_key}")
         

@@ -44,7 +44,7 @@ from common.assetLocations import (
 from common.auxBaseCollisions import (
     AUX_OVERLAP_EXISTING_KEY_MESSAGE, AUX_OVERLAP_MESSAGE, assert_no_cross_bucket_aux_overlap,
 )
-from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
+from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, is_system_key
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
@@ -434,8 +434,9 @@ def normalize_location_key(key):
     return key.lstrip('/')
 
 
-# Folder names a bucketExistingKey may not pass through: the reserved VAMS system folders bucket sync
-# skips (pipeline run I/O, previews, temporary uploads, workspaces) and the prepared-downloads folder.
+# Folder names a bucketExistingKey may not start in (as the first folder under the base prefix): the reserved
+# VAMS system folders bucket sync skips (pipeline run I/O, previews, temporary uploads, workspaces) and the
+# prepared-downloads folder.
 RESERVED_EXISTING_KEY_FOLDERS = RESERVED_S3_PREFIX_FOLDERS | {AUXILIARY_PREPARED_DOWNLOADS_PREFIX.strip('/')}
 RESERVED_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey is inside a folder VAMS reserves for system "
                                  "use. Choose another location.")
@@ -469,14 +470,12 @@ def is_reserved_asset_id(asset_id):
 
 
 def is_reserved_existing_key(s3_key, base_prefix):
-    """Whether a resolved bucketExistingKey has a reserved VAMS system folder as a path segment of the part
-    under the bucket's base prefix. The base prefix itself is the registration's choice and is not checked,
-    so a prefix such as ``exports/workspace/`` does not refuse every key under it."""
-    key = (s3_key or "").lstrip("/")
-    base = (base_prefix or "").strip("/")
-    if base and key.startswith(base + "/"):
-        key = key[len(base) + 1:]
-    return any(part in RESERVED_EXISTING_KEY_FOLDERS for part in key.split("/"))
+    """Whether a resolved bucketExistingKey is in a VAMS system folder: its first path segment under the
+    bucket's base prefix is a reserved name. That is the area VAMS writes pipeline run I/O, previews and upload
+    staging to, so no asset may be bound there. A reserved name deeper in the key is an ordinary folder of
+    asset data (``team/scene/pipeline/``). The base prefix itself is the registration's choice and is not
+    checked, so a prefix such as ``exports/workspace/`` does not refuse every key under it."""
+    return is_system_key(s3_key, base_prefix, RESERVED_EXISTING_KEY_FOLDERS)
 
 
 def keys_conflict(existing_key, target_key):
@@ -1013,8 +1012,8 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
             logger.error(f"bucketExistingKey {s3_key} is not inside the folder of database {databaseId}")
             raise VAMSGeneralErrorResponse(DATABASE_FOLDER_EXISTING_KEY_MESSAGE)
 
-        # A key inside a VAMS system folder holds system data, never an asset's files. Refused before any
-        # S3 read, with a message that names no other record.
+        # A key inside a VAMS system folder (the first folder under the base prefix) holds system data,
+        # never an asset's files. Refused before any S3 read, with a message that names no other record.
         if is_reserved_existing_key(s3_key, s3_bucket_prefix):
             logger.error(f"bucketExistingKey {s3_key} is inside a reserved VAMS system folder")
             raise VAMSGeneralErrorResponse(RESERVED_EXISTING_KEY_MESSAGE)

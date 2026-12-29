@@ -237,6 +237,17 @@ class TestIgnoredKeys:
         assert indexer.vector_store.calls == []
         indexer.s3_client.head_object.assert_not_called()
 
+    @pytest.mark.parametrize("key", [
+        "prefix-a/a1/src/pipeline/pipeline.py",                  # a reserved name below the asset folder is asset data (#650)
+        "prefix-a/a1/preview/notes.txt",
+    ])
+    def test_a_reserved_name_inside_an_asset_is_not_ignored(self, indexer, key):
+        indexer.s3_client.head_object.side_effect = _not_found()
+        indexer.asset_storage_table.get_item.side_effect = lambda **kw: {}
+        indexer.asset_storage_table.query.return_value = {"Items": []}
+        outcome = indexer.handle_s3_record(_record("ObjectCreated:Put", key=key), "assets", "prefix-a/")
+        assert outcome.action != "ignore" or outcome.detail != "reserved segment"
+
     def test_unresolvable_identity_is_dropped_with_no_write(self, indexer):
         indexer.s3_client.head_object.side_effect = _not_found()
         indexer.asset_storage_table.get_item.side_effect = lambda **kw: {}

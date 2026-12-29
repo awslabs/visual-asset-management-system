@@ -83,7 +83,7 @@ class FakeAssetTable:
 
 KEYS = [
     "assets/a1/model.glb", "assets/a1/dir/", "assets/a1/dir/scan.e57", "assets/a1/model.previewFile.png",
-    "assets/a1/pipelines/run/out.glb", "assets/arch/old.glb", "assets/orphan/x.glb", "assets/a2/img.png",
+    "assets/pipelines/run/out.glb", "assets/arch/old.glb", "assets/orphan/x.glb", "assets/a2/img.png",
     "elsewhere/a1/z.glb",
 ]
 ROWS = {("b1", "a1"): ["db1"], ("b1", "arch"): ["db1#deleted"], ("b1", "a2"): ["db2"]}

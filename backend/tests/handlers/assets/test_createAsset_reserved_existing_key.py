@@ -70,17 +70,12 @@ class TestReservedExistingKey:
         ("/", "pipelines/wf1/output/e1/files/model.glb"),
         ("/", "preview/x/thumb.png"),
         ("/", "temp-uploads/u1/part.bin"),
-        # A reserved deeper segment
-        ("/", "projects/a1/preview/PotreeViewer/octree.bin"),
-        ("/", "projects/a1/workspace/scratch.bin"),
-        ("/", "projects/pipeline/run/out.glb"),
-        # The prepared-downloads folder, first and deeper
+        # The prepared-downloads folder
         ("/", "vams.preparedDownloads/db1/a1/u/r/archive.zip"),
-        ("/", "projects/vams.preparedDownloads/archive.zip"),
         # Under a base prefix, given with and without it
         ("vams-area/", "vams-area/pipelines/wf1/output/model.glb"),
         ("vams-area/", "pipelines/wf1/output/model.glb"),
-        ("vams-area/", "vams-area/a1/previews/thumb.png"),
+        ("vams-area/", "vams-area/previews/a1/thumb.png"),
         ("vams-area/", "vams-area/vams.preparedDownloads/archive.zip"),
     ])
     def test_a_key_inside_a_system_folder_is_refused_before_any_s3_read(self, base_prefix, existing_key):
@@ -97,7 +92,9 @@ class TestReservedExistingKey:
         ("exports/workspace/projects/model.glb", False),
         ("exports/workspace/projects/building-a/", False),
         ("exports/workspace/pipelines/wf1/output/model.glb", True),
-        ("exports/workspace/projects/preview/thumb.png", True),
+        ("exports/workspace/previews/thumb.png", True),
+        # A reserved name below the first folder is an ordinary folder (#650)
+        ("exports/workspace/projects/preview/thumb.png", False),
     ])
     def test_a_base_prefix_with_a_reserved_name_is_not_checked_only_the_key_under_it(self, existing_key, refused):
         m, error = _create("exports/workspace/", existing_key)
@@ -118,9 +115,12 @@ class TestReservedExistingKey:
         assert error is None
         m.check_s3_key_exists.assert_called_once()
         m.assert_existing_key_not_owned.assert_called_once()
-        # The same key placed inside a system folder is refused
-        reserved_key = existing_key.replace("projects/", "projects/pipelines/", 1)
+        # The same key placed inside a system folder (the first folder under the prefix) is refused
+        reserved_key = existing_key.replace("projects/", "pipelines/", 1)
         assert _refused(_create(base_prefix, reserved_key)[1])
+        # A reserved name below the first folder is not
+        nested_key = existing_key.replace("projects/", "projects/pipelines/", 1)
+        assert _create(base_prefix, nested_key)[1] is None
 
 
 ASSET_ID_MESSAGE = ("The specified assetId is the name of a folder VAMS reserves for system use. "

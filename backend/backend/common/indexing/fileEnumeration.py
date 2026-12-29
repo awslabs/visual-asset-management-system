@@ -38,7 +38,7 @@ from common.assetLocations import (
 )
 from common.assetLocations import normalize_base_prefix as _normalize_registration_prefix
 from common.bucketRegistrations import active_registrations, primary_bucket_id, primary_registrations
-from common.s3PathPatterns import PREVIEW_FILE_PATTERN, RESERVED_S3_PREFIX_FOLDERS
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN, is_system_key
 from common.validators import validate
 from customLogging.logger import safeLogger
 
@@ -75,11 +75,12 @@ def is_folder_marker(s3_key: str) -> bool:
     return s3_key.endswith("/")
 
 
-def is_excluded_s3_key(s3_key: str) -> bool:
-    """True for preview-file objects and for keys with a reserved system folder as a path segment."""
+def is_excluded_s3_key(s3_key: str, base_prefix: str = "") -> bool:
+    """True for preview-file objects and for VAMS system data: a key whose first segment below the bucket's
+    ``base_prefix`` is a reserved system folder. The same name deeper in an asset's folders is asset data."""
     if any(pattern in s3_key for pattern in EXCLUDED_KEY_PATTERNS):
         return True
-    return any(part in RESERVED_S3_PREFIX_FOLDERS for part in s3_key.split("/"))
+    return is_system_key(s3_key, base_prefix)
 
 
 def extract_asset_id_from_key(object_key: str, base_prefix: str) -> Optional[str]:
@@ -287,7 +288,7 @@ def enumerate_latest_live_files(
             for obj in page.get("Contents", []):
                 s3_key = obj["Key"]
                 last_key = s3_key
-                if is_folder_marker(s3_key) or is_excluded_s3_key(s3_key):
+                if is_folder_marker(s3_key) or is_excluded_s3_key(s3_key, base_prefix):
                     continue
                 if by_index:
                     if bucket_name not in locations_by_bucket:

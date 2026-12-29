@@ -80,7 +80,7 @@ from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
 from common.s3PathPatterns import (
-    AUXILIARY_PREPARED_DOWNLOADS_PREFIX, PREVIEW_FILE_PATTERN, key_has_reserved_segment,
+    AUXILIARY_PREPARED_DOWNLOADS_PREFIX, PREVIEW_FILE_PATTERN, is_system_key,
     select_newest_preview_file,
 )
 from common.vectorsearch.embeddings import round_vector
@@ -687,7 +687,7 @@ def handle_s3_record(record: Dict[str, Any], bucket_name_hint: Optional[str],
         # A Download as Zip archive is never an asset file, even when the auxiliary bucket is also
         # registered as an asset bucket.
         return Outcome(True, 'ignore', 'prepared download')
-    if key_has_reserved_segment(key, prefix or ''):
+    if is_system_key(key, prefix or ''):
         return Outcome(True, 'ignore', 'reserved segment')
     if PREVIEW_FILE_PATTERN in key:
         return Outcome(True, 'ignore', 'preview file')

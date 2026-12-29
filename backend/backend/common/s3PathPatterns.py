@@ -31,11 +31,12 @@ from typing import Any, FrozenSet, Iterable, Optional, Tuple
 # Reserved S3 prefix folders.
 #
 # Folder (path-segment) names reserved for VAMS system use inside asset
-# buckets. Any S3 key with one of these as a path segment is system data, not
-# an asset file: indexers, bucket sync, workflow auto-trigger, and add-on
-# syncs (Garnet, Physna) all exclude such keys. Membership is checked per
-# path segment (``part in RESERVED_S3_PREFIX_FOLDERS``), so both singular and
-# plural spellings are listed.
+# buckets. A key whose FIRST segment below the bucket's VAMS area (its
+# ``baseAssetsPrefix``) is one of these is system data, not an asset file:
+# indexers, bucket sync, workflow auto-trigger, and add-on syncs (Garnet,
+# Physna) all exclude such keys (``is_system_key``). The same name deeper in
+# the key is ordinary asset data. Membership is an exact segment match, so
+# both singular and plural spellings are listed.
 # ---------------------------------------------------------------------------
 RESERVED_S3_PREFIX_FOLDERS: FrozenSet[str] = frozenset(
     {
@@ -340,74 +341,65 @@ def select_newest_preview_file(candidates: Iterable[Tuple[str, Any, bool]]) -> O
 
 
 # ---------------------------------------------------------------------------
-# Reserved-segment test.
+# System-key test.
 #
-# The single implementation of "is this key VAMS system data". Consumers used to
-# spell this three different ways and one of them was wrong in a way no test
-# caught, so it lives here instead:
+# The single implementation of "is this key VAMS system data". A reserved folder
+# name is reserved ONLY as the first path segment of the area VAMS owns in a
+# bucket, the key relative to the registration's ``baseAssetsPrefix`` (the whole
+# key for a bucket registered at the root). That is where VAMS writes its system
+# data: ``{base}temp-uploads/``, ``{base}previews/``, ``{base}pipelines/``.
+# Inside an asset's location (``{base}{databaseId?}/{assetId}/...`` or a
+# ``bucketExistingKey`` location) any folder name is ordinary asset data, so
+# ``{assetId}/src/pipeline/run.py`` is an asset file: indexed, synced, and
+# eligible for fileUpload triggers like any other.
 #
-#   fileIndexer / workflowTriggerDispatch  every path segment  (correct)
-#   sqsBucketSync                          the FIRST segment after the
-#                                          configured bucket prefix  (too narrow)
-#
-# Two ways the narrow form misses system data, both reachable once a bucket is
-# registered with a non-root ``baseAssetsPrefix``:
-#
-#   1. A reserved segment DEEPER than the first. Pipeline run I/O is written
-#      under the bucket's own VAMS area, so with a prefix of ``myprefix/`` the
-#      key is ``myprefix/pipelines/...`` -- fine -- but any shape that puts a
-#      reserved folder below an asset id (``myprefix/{assetId}/preview/...``)
-#      reads as an ordinary asset file to a first-segment test.
-#   2. A key that does not START with the configured prefix. The first-segment
-#      test resolves nothing at all there, and bucket sync then treats the
-#      object as "asset id unresolvable" rather than as system data -- which
-#      still writes file metadata and history and, critically, re-stamps the
-#      object's S3 metadata by copying it onto itself.
-#
-# That last point is why this is not cosmetic: the self-copy re-enters the same
-# ``s3:ObjectCreated:*`` notification that triggered the handler, so treating
-# system data as an asset file adds an S3 write, another event, and another hop
-# of the Lambda lineage depth that AWS's recursive-loop detection counts.
-#
-# Both forms are checked -- the raw key AND the prefix-stripped remainder -- so
-# the answer does not depend on whether the caller's prefix happens to line up
-# with the key. Prefix-relative keys (already stripped by the caller) and
-# absolute bucket keys therefore give the same answer.
+# A key that does not start with the configured prefix is outside the area the
+# registration owns. It is still system data when its own first segment is
+# reserved (``pipelines/x`` in a bucket whose prefix is ``assets/``), so such a
+# key is never read as an asset file; any other key outside the prefix is not
+# VAMS system data here (it resolves to no asset).
 # ---------------------------------------------------------------------------
-def key_has_reserved_segment(object_key: str, prefix: str = "", reserved=None) -> bool:
-    """True when any path segment of the key names a reserved VAMS system folder.
+def is_system_key(object_key: str, prefix: str = "", reserved=None) -> bool:
+    """True when the key is VAMS system data: its first path segment below the bucket's VAMS area names
+    a reserved system folder.
 
     Args:
         object_key: The S3 object key, with or without the bucket's VAMS prefix.
-        prefix: The bucket's ``baseAssetsPrefix``, if any. Optional: the raw key
-            is always checked too, so omitting it never makes the test weaker.
-        reserved: The reserved folder names to test against. Defaults to
-            ``RESERVED_S3_PREFIX_FOLDERS``. Injectable because callers hold their
-            own module-level reference that their tests substitute -- reading the
-            module global unconditionally would silently make those patches inert
-            and leave the tests asserting nothing.
+        prefix: The bucket's ``baseAssetsPrefix``, if any. When the key starts with it, the first segment
+            AFTER it is tested (so a prefix such as ``exports/workspace/`` is never itself a hit);
+            otherwise the first segment of the whole key.
+        reserved: The reserved folder names to test against. Defaults to ``RESERVED_S3_PREFIX_FOLDERS``.
+            Injectable because callers hold their own module-level reference that their tests substitute.
 
     Returns:
-        bool: True if the key is VAMS system data and must not be treated as an
-        asset file.
+        bool: True if the key is VAMS system data and must not be treated as an asset file.
     """
     if not object_key:
         return False
     reserved_names = RESERVED_S3_PREFIX_FOLDERS if reserved is None else reserved
-
-    candidates = [object_key]
+    key = object_key.lstrip("/")
     normalized_prefix = (prefix or "").strip("/")
     if normalized_prefix:
         prefix_with_slash = normalized_prefix + "/"
-        stripped = object_key.lstrip("/")
-        if stripped.startswith(prefix_with_slash):
-            candidates.append(stripped[len(prefix_with_slash):])
+        if key.startswith(prefix_with_slash):
+            key = key[len(prefix_with_slash):]
+    return key.split("/", 1)[0] in reserved_names
 
-    for candidate in candidates:
-        for part in candidate.split("/"):
-            if part in reserved_names:
-                return True
-    return False
+
+def is_system_key_in_bucket(object_key: str, prefixes: Iterable[str] = (), reserved=None) -> bool:
+    """``is_system_key`` for a consumer that knows the bucket's registered prefixes, not the one the key sits
+    under. The prefix that holds the key decides (the longest, when a root registration also holds it). Only
+    when none of them holds the key is it tested as a key outside any prefix: its own first segment. With no
+    registered prefix the key is tested as a bucket-root key."""
+    key = (object_key or "").lstrip("/")
+    holding = []
+    for candidate in prefixes or ():
+        normalized = (candidate or "").strip("/")
+        if not normalized or key.startswith(normalized + "/"):
+            holding.append(normalized)
+    if holding:
+        return is_system_key(object_key, max(holding, key=len), reserved)
+    return is_system_key(object_key, "", reserved)
 
 
 # ---------------------------------------------------------------------------
