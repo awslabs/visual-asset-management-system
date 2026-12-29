@@ -160,7 +160,6 @@ When the deployment uses upload sessions, the step also asks how the files reach
 
 **The action row.** **Cancel** and **Next** (on Create Asset) or **Finalize and Upload** (on Add Files) sit in a row above the preview, with the number and total size of the selected files, so they stay in the same place however many files you add. While the main button is disabled, the reason is shown in that row.
 
-**Folders reserved for system data.** When the selection holds files in folders named `pipeline`, `preview`, `workspace` (or their plurals, or `temp-upload(s)`), an information note above the action row says how many files are in which folders and that they are stored but not indexed, searchable or started by workflow triggers automatically; **Show the N files** lists them. The upload is not blocked. See [Folders reserved for system data](#folders-reserved-for-system-data).
 
 ### File Extension Restrictions
 
