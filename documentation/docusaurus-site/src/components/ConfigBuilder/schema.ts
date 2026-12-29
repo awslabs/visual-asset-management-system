@@ -170,7 +170,7 @@ function makeModelFields(
             section: "pipelines-gpu",
             advanced: true,
             placeholder: ".mp4,.mov,.jpg",
-            help: "Comma-separated extensions; leave empty to disable auto-trigger.",
+            help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
         });
     }
     return fields;
@@ -179,6 +179,7 @@ function makeModelFields(
 const COSMOS = "app.pipelines.useNvidiaCosmos";
 const COSMOS3 = "app.pipelines.useNvidiaCosmos3";
 const GR00T = "app.pipelines.useNvidiaGr00t";
+const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
 const IMAGETO3D = "app.pipelines.useImageTo3d";
 
 const cosmosModelFields: FieldMeta[] = [
@@ -1247,7 +1248,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. By default the jobs run on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms.",
+        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. By default the jobs run on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. A CAD file is refused naming this key while it is off. The Native CAD to USD template is registered only while this is on.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.enabled") &&
             !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
@@ -1258,7 +1259,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Also read DWG, DXF, RVT and RFA through the NVIDIA converter. Requires the NVIDIA converter.",
+        help: "Also read DWG, DXF, RVT and RFA through the NVIDIA converter. Requires the NVIDIA converter. A DWG, DXF or Revit file is refused naming this key while it is off.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
     },
@@ -2227,7 +2228,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "GR00T-N1.5-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
+        help: "GR00T-N1.7-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
     },
     {
         path: `${GR00T}.huggingFaceToken`,
@@ -2235,7 +2236,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Must have access to nvidia/GR00T-N1.5-3B.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Its account must have accepted the gated nvidia/Cosmos-Reason2-2B licence (the GR00T N1.7 backbone).",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2272,12 +2273,93 @@ const CORE_FIELDS: FieldMeta[] = [
         min: 0,
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
-    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_5_3B`, "Gr00t N1.5 3B", {
+    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_7_3B`, "Gr00t N1.7 3B", {
         hasAutoTrigger: false,
     }).map((f) => ({
         ...f,
         visibleWhen: (c: ConfigShape) => !!getByPath(c, `${GR00T}.enabled`),
     })),
+
+    // NVIDIA FoundationFlow scene flow (an NVIDIA Isaac research model, its own nested stack)
+    {
+        path: `${FOUNDATIONFLOW}.enabled`,
+        label: "NVIDIA FoundationFlow scene flow",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Dense metric 3D scene flow between two RGB-D frames (an NVIDIA Isaac research model, non-commercial licence). Requires VPC + GPU + internet.",
+    },
+    {
+        path: `${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`,
+        label: "FoundationFlow — accept the NVIDIA non-commercial licence",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Required to enable FoundationFlow. Its code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Set to true only where this deployment's use complies with both.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.huggingFaceToken`,
+        label: "FoundationFlow — HuggingFace token",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. The token's account must have accepted the nvidia/FoundationFlow licence gate.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        label: "FoundationFlow — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.useCodeBuild`,
+        label: "FoundationFlow — build via CodeBuild",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.autoRegisterWithVAMS`,
+        label: "FoundationFlow — auto-register with VAMS",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.autoTriggerOnFileExtensionsUpload`,
+        label: "FoundationFlow — auto-trigger file extensions",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        placeholder: ".zip",
+        help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.instanceTypes`,
+        label: "FoundationFlow — instance types",
+        input: "string-array",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Must be non-empty when FoundationFlow is enabled: one GPU or more, NVIDIA Ampere, Ada Lovelace or Hopper (no g4dn, p3 or p3dn), and room for the pair job's 4 vCPUs and 16,384 MiB (no g5.xlarge or g6.xlarge).",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.maxVCpus`,
+        label: "FoundationFlow — max vCPUs",
+        input: "number",
+        section: "pipelines-gpu",
+        advanced: true,
+        min: 1,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
 
     // NVIDIA Cosmos 3 shared settings + models
     {
