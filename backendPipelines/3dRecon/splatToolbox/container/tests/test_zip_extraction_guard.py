@@ -526,7 +526,7 @@ class TestRejectionReportsTheTaskToken:
         source = _entry_point_source()
         failure_branch = source[source.index("except subprocess.CalledProcessError"):]
         assert failure_branch.index("send_task_failure(") < failure_branch.index("sys.exit(1)")
-        assert "cause=failure_cause(e, gpu_out_of_memory)" in failure_branch
+        assert "cause=failure_cause(e, gpu_out_of_memory, output_tail)" in failure_branch
 
 
 @pytest.mark.unit
