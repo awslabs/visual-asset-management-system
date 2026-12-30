@@ -152,18 +152,69 @@ def combine_bounds(corners):
 
 # The camera leaves a backdrop out of its framing: a near-flat sheet (smallest extent at most
 # BACKDROP_FLAT_RATIO of its largest, middle extent at least BACKDROP_SHEET_RATIO of it), such as a ground or
-# environment plane, at least BACKDROP_SCALE times the largest extent of the other objects together and
-# centred on them (their centre within BACKDROP_CENTRE_SHARE of the sheet's extent on its two large axes).
-# The same rule as the 3D thumbnail's `scene_parts.backdrop_parts`; the sheet is still rendered.
+# environment plane, centred on the other objects (their centre within BACKDROP_CENTRE_SHARE of the sheet's
+# extent on its two large axes) and at least BACKDROP_SCALE times the largest extent of those objects
+# together. The sheet is still rendered.
+# Separate objects spread over a ground (two 10 m models 600 m apart on a 2 km ground) make the objects'
+# union large while each object stays small, so against the union alone the ground stays in the framing
+# and the objects render as specks. A centred sheet is therefore also a backdrop when its largest extent
+# is at least BACKDROP_SCALE times that of the largest object on it and at least BACKDROP_SPREAD_SCALE
+# times that of the union: the objects leave most of the sheet empty, while a floor they cover (a room, a
+# city tile) stays framed. An object is a group of boxes that touch, within BACKDROP_OBJECT_GAP_SHARE of
+# the union's largest extent, so the parts of one model are one object; a scene of more than
+# BACKDROP_MAX_OBJECT_BOXES content boxes follows the union test alone.
+# The 3D thumbnail's `scene_parts.backdrop_parts` follows the same form of rule (#2896) with its own
+# BACKDROP_SCALE of 50 and an enclosure rule, and leaves the sheet out of the render as well.
 BACKDROP_FLAT_RATIO = 0.005
 BACKDROP_SHEET_RATIO = 0.1
 BACKDROP_SCALE = 20.0
 BACKDROP_CENTRE_SHARE = 0.25
+BACKDROP_SPREAD_SCALE = 2.0
+BACKDROP_OBJECT_GAP_SHARE = 0.01
+BACKDROP_MAX_OBJECT_BOXES = 4096
+
+
+def largest_object(boxes, content_largest):
+    """The largest extent of an object among the (mins, maxs) `boxes`: a group of boxes that touch, within
+    BACKDROP_OBJECT_GAP_SHARE of `content_largest`. None for more than BACKDROP_MAX_OBJECT_BOXES boxes."""
+    count = len(boxes)
+    if count == 0 or count > BACKDROP_MAX_OBJECT_BOXES:
+        return None
+    half_gap = BACKDROP_OBJECT_GAP_SHARE * content_largest / 2.0
+    lows = [[lo[axis] - half_gap for axis in range(3)] for lo, _hi in boxes]
+    highs = [[hi[axis] + half_gap for axis in range(3)] for _lo, hi in boxes]
+    parent = list(range(count))
+
+    def root(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    # Boxes sorted by their low x: a box can touch only the boxes after it that start before it ends.
+    order = sorted(range(count), key=lambda index: lows[index][0])
+    for position, first in enumerate(order):
+        for second in order[position + 1:]:
+            if lows[second][0] > highs[first][0]:
+                break
+            if all(lows[first][axis] <= highs[second][axis] and lows[second][axis] <= highs[first][axis]
+                   for axis in (1, 2)):
+                parent[root(first)] = root(second)
+    group_lo, group_hi = {}, {}
+    for index, (lo, hi) in enumerate(boxes):
+        group = root(index)
+        if group not in group_lo:
+            group_lo[group], group_hi[group] = list(lo), list(hi)
+        else:
+            group_lo[group] = [min(group_lo[group][axis], lo[axis]) for axis in range(3)]
+            group_hi[group] = [max(group_hi[group][axis], hi[axis]) for axis in range(3)]
+    return max(group_hi[group][axis] - group_lo[group][axis] for group in group_lo for axis in range(3))
 
 
 def backdrop_mask(boxes):
-    """One flag per (mins, maxs) box: True for a backdrop. A box of zero size is neither a sheet nor
-    content; a scene with no content box, or no sheet, has no backdrop."""
+    """One flag per (mins, maxs) box: True for a backdrop (see the rule above BACKDROP_FLAT_RATIO). A box
+    of zero size is neither a sheet nor content; a scene with no content box, or no sheet, has no
+    backdrop."""
     boxes = [(tuple(lo), tuple(hi)) for lo, hi in boxes]
     mask = [False] * len(boxes)
     if len(boxes) < 2:
@@ -185,13 +236,24 @@ def backdrop_mask(boxes):
     if content_largest <= 0:
         return mask
     content_centre = [(content_lo[axis] + content_hi[axis]) / 2.0 for axis in range(3)]
+    object_largest = None
     for index, (raw, order, largest, flat) in enumerate(shapes):
-        if not flat or largest < BACKDROP_SCALE * content_largest:
+        if not flat or largest < BACKDROP_SPREAD_SCALE * content_largest:
             continue
         lo, hi = boxes[index]
         centre = [(lo[axis] + hi[axis]) / 2.0 for axis in range(3)]
-        mask[index] = all(abs(content_centre[axis] - centre[axis]) <= BACKDROP_CENTRE_SHARE * raw[axis]
-                          for axis in order[1:])
+        if not all(abs(content_centre[axis] - centre[axis]) <= BACKDROP_CENTRE_SHARE * raw[axis]
+                   for axis in order[1:]):
+            continue
+        if largest >= BACKDROP_SCALE * content_largest:
+            mask[index] = True
+            continue
+        # The objects are grouped only when a sheet could pass the spread test, which is rare.
+        if object_largest is None:
+            object_largest = largest_object([boxes[item] for item in content], content_largest)
+            if object_largest is None:
+                object_largest = content_largest
+        mask[index] = largest >= BACKDROP_SCALE * object_largest
     return mask
 
 
