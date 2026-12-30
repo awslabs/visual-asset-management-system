@@ -340,6 +340,15 @@ class TestFavoriteRollupEvent:
         sqs.send_message.side_effect = RuntimeError("down")
         assert usageMetrics.record_favorite_rollup("db1", "ast1", "alice", 1) is False
 
+    def test_a_decrement_is_delayed_so_it_cannot_overtake_the_increment_it_undoes(self, sqs):
+        # L9-D4: a favorite and its removal sent seconds apart reached the aggregator in the other order,
+        # which left a database total of 1. Decrements wait; increments go at once.
+        usageMetrics.record_favorite_rollup("db1", "ast1", "alice", -1)
+        assert sqs.send_message.call_args.kwargs["DelaySeconds"] == usageMetrics.ROLLUP_DECREMENT_DELAY_SECONDS
+        assert usageMetrics.ROLLUP_DECREMENT_DELAY_SECONDS >= 30
+        usageMetrics.record_favorite_rollup("db1", "ast1", "alice", 1)
+        assert "DelaySeconds" not in sqs.send_message.call_args.kwargs
+
     def test_nothing_is_sent_with_the_switch_off_or_a_zero_delta(self, sqs, monkeypatch):
         assert usageMetrics.record_favorite_rollup("db1", "ast1", "alice", 0) is False
         monkeypatch.setenv("USAGE_METRICS_ENABLED", "false")

@@ -6,7 +6,7 @@
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as path from "path";
 import { Construct } from "constructs";
-import { Duration } from "aws-cdk-lib";
+import { Aws, Duration } from "aws-cdk-lib";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as iam from "aws-cdk-lib/aws-iam";
@@ -189,8 +189,9 @@ export function buildUsageMetricsAggregatorFunction(
     // Counters (UpdateItem) and, for the folder-wide file operations a file handler hands over
     // (flag or remove the file rows under a folder, page by page): Query and BatchWriteItem on the same
     // table, and SendMessage to queue the next page.
-    storageResources.dynamo.usageMetricsStorageTable.grant(
+    grantUsageMetricsTable(
         fun,
+        storageResources,
         "dynamodb:UpdateItem",
         "dynamodb:Query",
         "dynamodb:BatchWriteItem"
@@ -228,6 +229,36 @@ export function buildUsageMetricsAggregatorFunction(
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
     return fun;
+}
+
+/**
+ * The ARN of the usage metrics table, formed in the grantee's stack from the table NAME, which the storage
+ * stack already exports for the resource-name parameter. Reading `usageMetricsStorageTable.tableArn` from
+ * another stack would export the table ARN as one more storage Output, and the storage template is the one
+ * near CloudFormation's 200-Output limit (`test/api/apiStackCeilings.test.ts`). The table has no index, so the
+ * ARN is the whole resource.
+ */
+export function usageMetricsTableArn(storageResources: storageResources): string {
+    return `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${storageResources.dynamo.usageMetricsStorageTable.tableName}`;
+}
+
+/**
+ * Grant `actions` on the usage metrics table by name (see `usageMetricsTableArn`). The statement is the one
+ * `Table.grant(fun, ...actions)` writes for a table without an index: the table ARN, no key action (with a
+ * customer managed key, the functions reach the shared key through the key grants every VAMS Lambda gets).
+ */
+export function grantUsageMetricsTable(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    ...actions: string[]
+): void {
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions,
+            resources: [usageMetricsTableArn(storageResources)],
+        })
+    );
 }
 
 /**
@@ -272,8 +303,9 @@ export function grantUsageMetricsRead(
     fun: lambda.Function,
     storageResources: storageResources
 ): void {
-    storageResources.dynamo.usageMetricsStorageTable.grant(
+    grantUsageMetricsTable(
         fun,
+        storageResources,
         "dynamodb:GetItem",
         "dynamodb:BatchGetItem",
         "dynamodb:Query"
@@ -322,7 +354,7 @@ export function grantUsageMetricsTableWriteScoped(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions,
-            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn],
+            resources: [usageMetricsTableArn(storageResources)],
             conditions: {
                 "ForAllValues:StringLike": { "dynamodb:LeadingKeys": [leadingKeyPattern] },
             },

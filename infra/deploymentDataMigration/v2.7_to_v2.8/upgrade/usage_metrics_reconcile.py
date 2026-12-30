@@ -31,6 +31,20 @@ Sub-commands (each is a dry run unless ``--apply`` is given; ``all`` runs the re
                             Downloads cannot be recomputed from any table. ``--fix-rollups`` raises a database
                             download counter that is below the sum of its assets; a higher value is history.
 
+  index-backfill            (g) not a repair and not part of ``all``: the counters recorded before the upgrade reach the
+                            search indexes. The index sync reads the metrics table's stream from its start at the
+                            deployment, so a counter that is not used again stays out of the search documents (Total
+                            Downloads, the ``num_um_*`` sort fields) until its document is rewritten. This step sends
+                            the current row of every asset and every file (path-keyed) to the deployment's own usage
+                            metrics index sync function, as the stream records it expects, so the same partial
+                            update runs with the function's own access to the search domain (no data access for the
+                            person running the tool). Idempotent: an update writes the row's current values, so a run
+                            can be repeated or stopped and resumed. Rows go in paged invocations, paced by
+                            ``--max-requests-per-second`` (rows per second here), and a failed batch is retried.
+                            Needs ``lambda:ListFunctions`` and ``lambda:InvokeFunction`` on the sync function (name it
+                            with ``--sync-function`` or let the tool find the one function of that handler). The
+                            function exists only with OpenSearch and ``app.usageMetrics.enabled`` on.
+
 Order when run by hand: user-favorites, orphan-metrics, orphan-file-rows, favorite-counts, database-favorite-counts,
 database-rollups, download-rollups. ``all`` does exactly that.
 
@@ -79,6 +93,10 @@ FAV_INDEX_SK = "entityUser"
 PASSES_FOR_ROLLUP = 2
 REPAIR_ATTEMPTS = 5
 
+SYNC_HANDLER = "handlers.usageMetrics.usageMetricsIndexSync.lambda_handler"
+BACKFILL_BATCH = 100
+BACKFILL_ATTEMPTS = 3
+
 COMMANDS = ("favorite-counts", "user-favorites", "orphan-metrics", "orphan-file-rows", "database-favorite-counts",
             "database-rollups", "download-rollups")
 
@@ -93,6 +111,7 @@ class Context:
         self.report = report
         self.client = tables.client
         self.tables = tables
+        self.session = tables.session
         self.metrics_name, self.metrics = tables.metrics()
         self.assets_name, self.assets = tables.assets()
         self.file_checker: Optional[Any] = None
@@ -657,6 +676,115 @@ def orphan_file_rows(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> D
 
 
 # ---------------------------------------------------------------------------
+# (g) index backfill
+# ---------------------------------------------------------------------------
+
+def find_sync_function(client: Any, name: Optional[str]) -> str:
+    """The usage metrics index sync function: `name` when given, else the one function with its handler."""
+    if name:
+        return name
+    found: List[str] = []
+    for page in client.get_paginator("list_functions").paginate():
+        found.extend(function["FunctionName"] for function in page.get("Functions", [])
+                     if function.get("Handler") == SYNC_HANDLER)
+    if not found:
+        raise RuntimeError("No usage metrics index sync function in this account and region. It exists only with "
+                           "OpenSearch and app.usageMetrics.enabled on, so there is nothing to backfill.")
+    if len(found) > 1:
+        raise RuntimeError("More than one usage metrics index sync function here (" + ", ".join(sorted(found))
+                           + "). Name the deployment's with --sync-function.")
+    return found[0]
+
+
+def stream_record(item: dict, sequence: str) -> dict:
+    """A counter row as the stream record the index sync reads (a MODIFY with the new image)."""
+    from boto3.dynamodb.types import TypeSerializer
+
+    serializer = TypeSerializer()
+    image = {name: serializer.serialize(value) for name, value in item.items()}
+    return {"eventID": sequence, "eventName": "MODIFY", "eventSource": "aws:dynamodb",
+            "dynamodb": {"Keys": {"pk": image["pk"], "sk": image["sk"]}, "NewImage": image,
+                         "SequenceNumber": sequence, "StreamViewType": "NEW_IMAGE"}}
+
+
+def indexable(item: dict) -> bool:
+    """A row that has a search document: an asset row, or a file row keyed by its path (not by a path hash)."""
+    pk, sk = item.get("pk"), item.get("sk")
+    if not common.split_asset_partition(pk) or not isinstance(sk, str) or item.get("movedTo"):
+        return False
+    return sk == ASSET_SORT_KEY or (sk.startswith(FILE_SORT_PREFIX) and not sk.startswith(FILE_SORT_PREFIX + "sha256:"))
+
+
+def index_backfill(ctx: Context, checkpoint: Optional[common.Checkpoint]) -> Dict[str, int]:
+    """(g) Send every asset and file counter row to the deployment's usage metrics index sync function."""
+    counters = Counters(("rows-scanned", "rows-to-index", "rows-sent", "rows-failed", "invocations", "errors"))
+    lambda_client = ctx.session.client("lambda")
+    function = find_sync_function(lambda_client, getattr(ctx.args, "sync_function", None))
+    logger.info("index-backfill: sync function %s", function)
+    batch_size = int(getattr(ctx.args, "invoke_batch", BACKFILL_BATCH))
+    lock = threading.Lock()
+    sequence = [0]
+
+    def invoke(records: List[dict]) -> List[dict]:
+        """Send records; returns the ones the function reports as failed."""
+        ctx.limiter.acquire(len(records))
+        counters.add("invocations")
+        response = lambda_client.invoke(FunctionName=function, InvocationType="RequestResponse",
+                                        Payload=json.dumps({"Records": records}).encode("utf-8"))
+        payload = json.loads(response["Payload"].read() or b"{}")
+        if response.get("FunctionError"):
+            raise RuntimeError("the index sync function raised an error")
+        failed = {entry.get("itemIdentifier") for entry in (payload or {}).get("batchItemFailures", [])}
+        return [record for record in records if record["dynamodb"]["SequenceNumber"] in failed]
+
+    def send(records: List[dict]) -> None:
+        pending = records
+        for attempt in range(BACKFILL_ATTEMPTS):
+            try:
+                pending = invoke(pending)
+            except Exception as error:
+                logger.error("index-backfill: an invocation failed (%s)", type(error).__name__)
+                counters.add("errors")
+            if not pending:
+                break
+            if attempt + 1 < BACKFILL_ATTEMPTS:
+                ctx.sleep(1.0 * (attempt + 1))
+        counters.add("rows-sent", len(records) - len(pending))
+        if pending:
+            counters.add("rows-failed", len(pending))
+            counters.add("errors")
+
+    local = threading.local()
+
+    def flush() -> None:
+        records = getattr(local, "records", [])
+        local.records = []
+        if records:
+            send(records)
+
+    def page(items: List[dict]) -> None:
+        if not hasattr(local, "records"):
+            local.records = []
+        for item in items:
+            counters.add("rows-scanned")
+            if not indexable(item):
+                continue
+            counters.add("rows-to-index")
+            if not ctx.apply:
+                continue
+            with lock:
+                sequence[0] += 1
+                number = f"backfill-{sequence[0]}"
+            local.records.append(stream_record(item, number))
+            if len(local.records) >= batch_size:
+                flush()
+        flush()
+
+    common.scan_segments(ctx.metrics, ctx.args.segments, checkpoint, page, ctx.limiter)
+    return counters.snapshot()
+
+
+# ---------------------------------------------------------------------------
 # (b) (e) (f) database roll-ups
 # ---------------------------------------------------------------------------
 
@@ -869,7 +997,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Find and repair usage metrics counter drift (#3103). A dry run unless --apply is given.",
         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in COMMANDS + ("all",):
+    for name in COMMANDS + ("index-backfill", "all"):
         command = sub.add_parser(name, help=f"run {name}")
         common.add_common_arguments(command)
         command.add_argument("--favorites-table", dest="favorites_table", default=None,
@@ -884,6 +1012,12 @@ def build_parser() -> argparse.ArgumentParser:
                              help="do not require the usage metrics queue to be empty before a roll-up repair")
         command.add_argument("--fail-on-drift", dest="fail_on_drift", action="store_true",
                              help="exit 3 when drift was found (a dry run for a pipeline or a check)")
+        if name == "index-backfill":
+            command.add_argument("--sync-function", dest="sync_function", default=None,
+                                 help="the deployment's usage metrics index sync function (name or ARN); found by "
+                                      "its handler when the account and region hold only one")
+            command.add_argument("--invoke-batch", dest="invoke_batch", type=common.positive_int,
+                                 default=BACKFILL_BATCH, help="rows per invocation (default 100)")
         if name in ("orphan-file-rows", "all"):
             command.add_argument("--buckets-table", dest="buckets_table", default=None,
                                  help="override: the asset bucket registrations table name (orphan-file-rows)")
@@ -907,10 +1041,11 @@ def build_parser() -> argparse.ArgumentParser:
 def run_command(ctx: Context, name: str) -> Dict[str, int]:
     path = common.default_checkpoint_path(ctx.args, f"usageMetricsReconcile-{name}")
     fingerprint = {"command": name, "segments": ctx.args.segments, "metrics": ctx.metrics_name}
-    if name in ("favorite-counts", "user-favorites", "orphan-metrics", "orphan-file-rows"):
+    if name in ("favorite-counts", "user-favorites", "orphan-metrics", "orphan-file-rows", "index-backfill"):
         checkpoint = common.Checkpoint(path, fingerprint, ctx.args.resume)
         function = {"favorite-counts": favorite_counts, "user-favorites": user_favorites,
-                    "orphan-metrics": orphan_metrics, "orphan-file-rows": orphan_file_rows}[name]
+                    "orphan-metrics": orphan_metrics, "orphan-file-rows": orphan_file_rows,
+                    "index-backfill": index_backfill}[name]
         result = function(ctx, checkpoint)
         if not result.get("errors"):
             checkpoint.finish()
@@ -941,7 +1076,7 @@ def run(args: argparse.Namespace, session: Any = None, limiter: Optional[RateLim
         ctx.hooks.update(hooks)
     if sleep:
         ctx.sleep = sleep
-    if args.apply and not args.allow_empty_asset_table:
+    if args.apply and args.command != "index-backfill" and not args.allow_empty_asset_table:
         _, assets = tables.assets()
         if not assets.scan(Limit=1).get("Items"):
             print("The asset table holds no row, so every asset would look deleted. Check --assets-table or "
