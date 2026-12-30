@@ -40,7 +40,6 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 ### 2.8.0
 
 **Release date:** TBD
-**Major changes:** - Commercial deployments with GPU pipelines on: in the Regions an AWS account enables by default, the Gaussian splat toolbox compute environment, and the Isaac Lab and native CAD converter environments whose `instanceTypes` is not set, list only the GPU types the Region offers (in `eu-west-1`, the G5 types alone), with a `cdk synth` warning per type left out, and `cdk synth` fails where the Region offers none of them (the Gaussian splat toolbox in `us-west-1`, `ap-northeast-3` and `ap-southeast-1`). An `instanceTypes` list your configuration sets loses the types the Region does not offer, with a warning per type, while it still names one the Region offers; a list that names none is used as given, with a warning, as [v2.8.0 and later: GPU pipelines in commercial Regions](../deployment/update-the-solution.md#v280-and-later-gpu-pipelines-in-commercial-regions) describes. (issue #3089)
 
 **Major changes:**
 
@@ -182,6 +181,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Removed:**
 
 -   **GR00T N1.5 fine-tuning** — The GR00T N1.5 pipeline, its image and its `app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B` configuration key (a disabled block is ignored; an enabled one fails the deployment). Use `gr00tN1_7_3B`. (issues #3170, #3201)
+    **Deprecated:**
     **Deprecated:**
 -   **NVIDIA Cosmos Predict 2.5, Transfer 2.5 and Reason 2** — Deprecated in v2.8.0, removal planned for v2.9.0; with `useNvidiaCosmos.enabled` set to `true` they still deploy and run, and each enabled key prints a warning naming its Cosmos 3 replacement; with it off none of them deploys (issue #3169)
 
