@@ -21,10 +21,11 @@ import pytest
 _SCHEMA_ROOT = os.path.normpath(os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "..", "vamsSchema"))
 
-# Mirrors openPipeline.INPUT_FILE_MODES plus its super-image2video variant gate: any other mode takes
-# no input file, so the prompt is the only input the run has.
-_INPUT_FILE_MODES = ("image2video", "video2video", "transfer")
-_INPUT_FILE_VARIANTS = ("super-image2video",)
+# Mirrors openPipeline.INPUT_FILE_MODES and INPUT_FILE_VARIANTS: any other mode takes no input file,
+# so the prompt is the only input the run has. A reasoning run reads an input file and takes no
+# negative prompt, so the reasoning templates are not text-mode templates.
+_INPUT_FILE_MODES = ("image2video", "video2video", "transfer", "reasoner")
+_INPUT_FILE_VARIANTS = ("super-image2video", "nano-reason", "edge-reason")
 
 _PROMPT_TAGS = ("PROMPT", "NEGATIVE_PROMPT")
 
