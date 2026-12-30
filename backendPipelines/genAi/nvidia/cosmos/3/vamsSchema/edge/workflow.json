@@ -1,0 +1,29 @@
+{
+    "workflowName": "NVIDIA Cosmos 3 Edge (4B)",
+    "category": "WFM",
+    "description": "NVIDIA Cosmos 3 Edge (4B) omni world model on one GPU",
+    "triggers": [
+        {
+            "triggerType": "fileUpload",
+            "inputFileFilters": {
+                "allow": ["*.mp4", "*.mov", "*.jpg", "*.jpeg", "*.png", "*.webp"],
+                "exclude": []
+            },
+            "defaultTemplateIds": {
+                "GLOBAL:nvidia-cosmos3-edge": "cosmos3-edge-text2video"
+            },
+            "enabled": false
+        }
+    ],
+    "systemConfig": {
+        "inputFileArity": "none",
+        "inputFileFilters": {
+            "allow": [],
+            "exclude": []
+        },
+        "outputTarget": {
+            "locationType": "asset",
+            "allowOverride": true
+        }
+    }
+}
