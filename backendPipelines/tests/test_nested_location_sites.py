@@ -63,7 +63,7 @@ class TestPipelineNestedLocationSites:
         sites = _sites()
         assert "addon/conversion/mirisUpload/container/__main__.py" in sites, (
             "no enumeration site found; the guard would be vacuous")
-        assert "genAi/nvidia/gr00t/container/__main__.py" in sites, (
+        assert "genAi/nvidia/gr00t/containerN1.7/__main__.py" in sites, (
             "no bulk-download site found; the guard would be vacuous for the pipelines that sync an input prefix")
 
     def test_every_site_handles_the_nested_locations_or_is_reviewed(self):

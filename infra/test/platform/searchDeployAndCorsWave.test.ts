@@ -28,7 +28,7 @@
  *    history for its assets, and every later deployment re-read it to the same wrong answer.
  *
  * The two custom-resource handlers are asserted on their SOURCE, because both ship as code the
- * synthesized template only references — an inline Python string in one case and a bundled Node
+ * synthesized template only references — a backend Python module in one case and a bundled Node
  * function in the other — so there is no emitted property that carries the behaviour. The assertions
  * are written against the decision each handler makes rather than against a phrase, and each has a
  * paired control so it cannot pass against a handler that lost the capability entirely.
@@ -174,18 +174,21 @@ describe("the CORS preflight is cacheable (S1-INFRA-013)", () => {
 });
 
 describe("an unreadable bucket-versioning setting fails the deployment (S1-INFRA-056)", () => {
-    const source = read(
+    // The custom resource runs backend code since 2.8.0 (#1735); the construct must still point at it.
+    const construct = read(
         "../lib/nestedStacks/storage/customResources/populateS3AssetBucketsTable.ts"
     );
+    const handlerModule = "handlers.buckets.crPopulateS3AssetBucketsTable";
 
-    /** The inline Python the custom resource actually runs. */
-    const inlinePython = (() => {
-        const match = /lambda\.Code\.fromInline\(`([\s\S]*?)`\)/.exec(source);
-        expect(match).not.toBeNull();
-        // A template interpolation would mean the extracted text is not what ships.
-        expect(match![1]).not.toContain("${");
-        return match![1];
-    })();
+    test("the custom resource runs the backend populator module", () => {
+        expect(construct).toContain(`${handlerModule}.lambda_handler`);
+        expect(construct).not.toContain("Code.fromInline");
+    });
+
+    /** The Python the custom resource actually runs. */
+    const inlinePython = read(
+        "../../backend/backend/" + handlerModule.split(".").join("/") + ".py"
+    );
 
     test("the probe exists and still answers False for an unversioned bucket", () => {
         // The control, and the behaviour that must survive: a bucket that was never versioned answers
@@ -202,10 +205,10 @@ describe("an unreadable bucket-versioning setting fails the deployment (S1-INFRA
 
     test("no exception path returns False any more", () => {
         // The defect was `return False` inside the handler, which turned every failure into an answer.
-        const probe = inlinePython.slice(
-            inlinePython.indexOf("def check_bucket_versioning"),
-            inlinePython.indexOf("def lambda_handler")
-        );
+        const start = inlinePython.indexOf("def check_bucket_versioning");
+        expect(start).toBeGreaterThanOrEqual(0);
+        const next = inlinePython.indexOf("\ndef ", start + 1);
+        const probe = inlinePython.slice(start, next === -1 ? undefined : next);
         expect(probe).toContain("raise");
         const exceptBlock = probe.slice(probe.indexOf("except ClientError"));
         expect(exceptBlock).not.toMatch(/return\s+False/);
