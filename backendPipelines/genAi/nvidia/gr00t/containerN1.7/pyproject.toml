@@ -51,8 +51,9 @@ dependencies = [
     # --- the image's own requirements ---
     # pyarrow: pandas reads the dataset's parquet files with it (gr00t/data/stats.py and
     # gr00t/data/dataset/lerobot_episode_loader.py). Upstream gets it through datasets, which override-dependencies
-    # below leaves out. 23.0.1 is the version upstream's own uv.lock resolves at the commit.
-    "pyarrow==23.0.1",
+    # below leaves out. Upstream's own uv.lock resolves 23.0.1 at the commit; 26.0.1 is the lowest release that
+    # clears GHSA-9v8h-qqgm-4m35 (the Brotli decoder pyarrow bundles, reached when it reads a dataset's parquet file).
+    "pyarrow==26.0.1",
 ]
 
 # The build tools Isaac-GR00T's own package (setuptools build backend) installs with from the pinned clone. They
