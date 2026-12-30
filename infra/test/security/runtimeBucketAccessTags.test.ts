@@ -82,6 +82,14 @@ const EXEMPT: Array<[RegExp, string]> = [
     ],
     [/SystemGenAiAssetSummary.*ServiceRole$/, "the default bucket's run area only"],
     [/^MirisUploadPipelinepipelineEndServiceRole$/, "the default bucket's run area only"],
+    [
+        /^AssetDataCatalogPipelineAssetDataCatalogVamsExecuteServiceRole$/,
+        "the default bucket's run area only",
+    ],
+    [
+        /^AssetDataCatalogPipelineAssetDataCatalogWriteReportServiceRole$/,
+        "the default bucket's run area only",
+    ],
 ];
 
 /** Logical id without CDK's 8-character hash: the stable name of a role across synths. */
