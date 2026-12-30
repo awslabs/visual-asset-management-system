@@ -1,5 +1,9 @@
 # NVIDIA Cosmos Transfer Pipeline
 
+:::warning[Deprecated in v2.8.0]
+The NVIDIA Cosmos Transfer 2.5 pipeline is deprecated in VAMS v2.8.0, and its removal is planned for v2.9.0. NVIDIA has moved the upstream Cosmos-Transfer2.5 code to limited maintenance and points users to Cosmos 3. The pipeline still deploys and runs; each enabled model key prints a deprecation warning at synthesis. The replacement is the Control-Signal Transfer template of Cosmos 3 Nano: [Migrating from Cosmos 2.x to Cosmos 3](migrating-cosmos-2x-to-cosmos-3.md) maps each model and lists what changes.
+:::
+
 The NVIDIA Cosmos Transfer pipeline generates stylized and transformed videos from source videos combined with control signals. Using Cosmos-Transfer2.5 models, the pipeline enables video-to-video transformation with visual guidance from depth maps, edge detection, semantic segmentation, or visual blur.
 
 :::info[Cosmos Transfer v2.5]
