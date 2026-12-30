@@ -11,15 +11,24 @@ import * as kms from "aws-cdk-lib/aws-kms";
 import * as Config from "../../../config/config";
 import { suppressCdkNagErrorsByGrantReadWrite } from "../../helper/security";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
+import {
+    CATALOGED_ASSETS_BY_DATABASE_INDEX,
+    CATALOGED_ASSETS_INDEX,
+    DEREGISTERED_ASSETS_INDEX,
+} from "./storageBuilder-nestedStack";
 import type { storageResources } from "./storageBuilder-nestedStack";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
 
 /**
- * The members of `storageResources.dynamo` that are built in StorageResourcesBuilder2 (none yet).
+ * The members of `storageResources.dynamo` that are built in StorageResourcesBuilder2.
  * Declare each new table once, in the `storageResources.dynamo` interface, and add its key to this
  * `Pick`, so a consumer reads it from the same object whichever stack built it.
  */
-export type Storage2DynamoTables = Pick<storageResources["dynamo"], never>;
+export type Storage2DynamoTables = Pick<
+    storageResources["dynamo"],
+    "assetDataCatalogStateStorageTable" | "assetDataCatalogQueryStorageTable"
+>;
 
 /** What StorageResourcesBuilder2 hands back; the core stack merges it into `storageResources`. */
 export interface storage2Resources {
@@ -40,9 +49,9 @@ export interface StorageResourcesBuilder2NestedStackProps {
  * StorageResourcesBuilder2NestedStack
  *
  * Second storage nested stack, and the home of every NEW storage resource (#3122). It follows the
- * ApiBuilder4 pattern: it is built in every deployment and every partition and, today, holds no table.
- * No resource that exists in StorageResourcesBuilder moved here, so no logical id of an existing
- * resource changed and nothing is replaced on upgrade.
+ * ApiBuilder4 pattern: it is built in every deployment and every partition. No resource that a release
+ * shipped in StorageResourcesBuilder moved here, so no logical id of a released resource changed and
+ * nothing is replaced on upgrade from a release.
  *
  * Why it exists: CloudFormation caps a template at 200 Outputs, and every storage attribute another
  * nested stack reads (a table name, a table ARN, a queue URL) is one Output of the stack that holds the
@@ -88,12 +97,71 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             props.config,
             kmsKey
         );
-        void dynamodbDefaultProps;
+
+        // Asset Data Catalog state tables (documented exception, infra/CLAUDE.md "Add-on state tables in core"), built in
+        // this stack since #3122 (they shipped in no release, so no stack holds them in StorageResourcesBuilder): created in
+        // every deployment, RETAIN and auto-named, so the catalog state survives an add-on off and on; both are idle
+        // on-demand tables. Core only creates them and names them through two core resource-name keys; no core
+        // code reads them. No stream, for the reason recorded beside SyncTrackingOutboundStorageTable (the Garnet indexers
+        // route stream events by table-name substring). Both carry a TTL on expiresAt; GSI sparseness comes from the records.
+        const assetDataCatalogStateStorageTable = new dynamodb.Table(
+            this,
+            "AssetDataCatalogStateStorageTable",
+            {
+                ...dynamodbDefaultProps,
+                partitionKey: { name: "databaseId:assetId", type: dynamodb.AttributeType.STRING },
+                sortKey: { name: "recordKey", type: dynamodb.AttributeType.STRING },
+                timeToLiveAttribute: "expiresAt",
+            }
+        );
+        assetDataCatalogStateStorageTable.addGlobalSecondaryIndex({
+            indexName: CATALOGED_ASSETS_BY_DATABASE_INDEX,
+            partitionKey: { name: "catalogedDatabaseId", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "assetId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
+        assetDataCatalogStateStorageTable.addGlobalSecondaryIndex({
+            indexName: CATALOGED_ASSETS_INDEX,
+            partitionKey: { name: "allListPartition", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "dateModified", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
+        assetDataCatalogStateStorageTable.addGlobalSecondaryIndex({
+            indexName: DEREGISTERED_ASSETS_INDEX,
+            partitionKey: {
+                name: "deregisteredListPartition",
+                type: dynamodb.AttributeType.STRING,
+            },
+            sortKey: { name: "dateModified", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
+        const assetDataCatalogQueryStorageTable = new dynamodb.Table(
+            this,
+            "AssetDataCatalogQueryStorageTable",
+            {
+                ...dynamodbDefaultProps,
+                partitionKey: { name: "queryKey", type: dynamodb.AttributeType.STRING },
+                timeToLiveAttribute: "expiresAt",
+            }
+        );
 
         // New tables go here (build each with `...dynamodbDefaultProps`), and their names register with
         // `props.resourceNameRegistry.register({ paramKey, value })` before the ResourceNames stack is
         // constructed (core-stack.ts builds this stack directly after StorageResourcesBuilder).
-        this.storage2Resources = { dynamo: {} };
+        this.storage2Resources = {
+            dynamo: {
+                assetDataCatalogStateStorageTable: assetDataCatalogStateStorageTable,
+                assetDataCatalogQueryStorageTable: assetDataCatalogQueryStorageTable,
+            },
+        };
+        props.resourceNameRegistry.register({
+            paramKey: RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage,
+            value: assetDataCatalogStateStorageTable.tableName,
+        });
+        props.resourceNameRegistry.register({
+            paramKey: RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
+            value: assetDataCatalogQueryStorageTable.tableName,
+        });
 
         // Same IAM wildcard-shape suppressions as StorageResourcesBuilder; a no-op while the stack has
         // no grant, and in place for the first table.

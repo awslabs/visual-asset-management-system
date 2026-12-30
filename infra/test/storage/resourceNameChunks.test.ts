@@ -654,7 +654,7 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
             stacks: ["root"],
         });
         // The six late core names fill the last core chunk's spare room: no chunk is added.
-        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 11, 8, 15]);
+        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 15]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
         // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them.
@@ -705,8 +705,8 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
     });
 
     test.each([
-        ["govcloud", [13, 13, 13, 13, 11, 8, 14]],
-        ["eusovereign", [13, 13, 13, 13, 11, 9, 12]],
+        ["govcloud", [13, 13, 13, 13, 10, 9, 14]],
+        ["eusovereign", [13, 13, 13, 13, 10, 10, 12]],
     ] as [TemplateName, number[]][])("%s template", (name, perChunk) => {
         const s = synthFor(name, false);
         expect(namesPerChunk(s)).toEqual(perChunk);
