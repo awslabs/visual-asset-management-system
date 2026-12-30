@@ -1547,6 +1547,14 @@ export function grantCatalogAccessToAllAssetBuckets(
     if (records.length === 0) {
         return;
     }
+    // The run-time bucket access tag (#1735): an add-on role reads only, so a catalog role carries the read tag
+    // whatever its mode; a run-time bucket's policy does not admit it to write. No-op with the switch off.
+    tagRuntimeBucketAccess(
+        grantee.grantPrincipal instanceof iam.Role
+            ? grantee.grantPrincipal
+            : (grantee as { role?: iam.IRole }).role,
+        "read"
+    );
     const write = mode === "catalogWrite" || mode === "catalogStage";
     const deletesVersions = mode === "catalogWrite";
     const listVersions = mode !== "queryRead";
