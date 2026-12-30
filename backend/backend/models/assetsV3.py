@@ -1170,6 +1170,24 @@ class GetAssetsRequestModel(BaseModel, extra='ignore'):
     pageSize: Optional[int] = Field(default=DEFAULT_ASSET_LIST_PAGE_SIZE, ge=1, le=MAX_ASSET_LIST_PAGE_SIZE)
     startingToken: Optional[str] = Field(default=None, max_length=MAX_PAGINATION_TOKEN_LENGTH)
     showArchived: Optional[bool] = False
+    # Usage metrics (#3103). Both default off, so a caller that sends neither gets the answer it always got.
+    # favoritesOnly lists only the caller's favorites they may read; includeMetrics adds `metrics`,
+    # `isFavorite` and `favCount` to each listed asset. Only true, false, 1 and 0 (and empty, as false) are
+    # accepted: any other value is a 400, never read as false.
+    favoritesOnly: bool = False
+    includeMetrics: bool = False
+
+    @validator('favoritesOnly', 'includeMetrics', pre=True)
+    def _usage_flag_is_boolean(cls, value):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in ('true', '1'):
+                return True
+            if lowered in ('false', '0', ''):
+                return False
+        raise ValueError('value must be true or false')
 
 class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     """Request model for updating an asset"""

@@ -21,7 +21,7 @@ import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Config from "../../config/config";
-import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
+import { grantUsageMetricsProducer, grantUsageMetricsRead } from "./usageMetricsFunctions";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -229,6 +229,29 @@ export function grantFavoritesTable(
             ],
         },
     ]);
+}
+
+/**
+ * Usage data for the asset list routes (`favoritesOnly`, `includeMetrics`): the switch the function reads
+ * (`USAGE_METRICS_ENABLED`; `favoritesOnly` answers 404 and `includeMetrics` is ignored when it is false),
+ * read access to the usage metrics table (`GetItem`, `BatchGetItem`, `Query`) and read access to the favorites
+ * table (the caller's rows by key prefix, and the star flags by key). No write, and no queue grant: the list
+ * routes count nothing.
+ */
+export function grantAssetListUsage(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config
+): void {
+    fun.addEnvironment("USAGE_METRICS_ENABLED", config.app.usageMetrics.enabled ? "true" : "false");
+    grantUsageMetricsRead(fun, storageResources);
+    grantFavoritesTable(
+        fun,
+        storageResources,
+        "dynamodb:GetItem",
+        "dynamodb:BatchGetItem",
+        "dynamodb:Query"
+    );
 }
 
 export function buildFavoritesServiceFunction(
