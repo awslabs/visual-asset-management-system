@@ -109,8 +109,11 @@ export const STATUS_FILTER_VALUES = [
     STATUS_DISCONNECTED,
 ];
 
-export const LAYOUT_DATABASE_ASSET = "{databaseId}/{assetId}";
-export const LAYOUT_ASSET = "{assetId}";
+/** The placeholders of the two layouts; a layout resolved for one database keeps `{assetId}`. */
+export const LAYOUT_DATABASE_ID_PLACEHOLDER = "{databaseId}";
+export const LAYOUT_ASSET_ID_PLACEHOLDER = "{assetId}";
+export const LAYOUT_DATABASE_ASSET = `${LAYOUT_DATABASE_ID_PLACEHOLDER}/${LAYOUT_ASSET_ID_PLACEHOLDER}`;
+export const LAYOUT_ASSET = LAYOUT_ASSET_ID_PLACEHOLDER;
 /** The wizard's layout choice that sends no `assetLayout`, so a revive keeps its stored one. */
 export const LAYOUT_DEFAULT_CHOICE = "default";
 
