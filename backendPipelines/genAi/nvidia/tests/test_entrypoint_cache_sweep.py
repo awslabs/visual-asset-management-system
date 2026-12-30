@@ -8,6 +8,10 @@ another downloads a multi-GB model into the cache used to delete that job's part
 the running download failed or restarted. Only files older than any live job may go: the age comes from
 the job definition (HF_CACHE_STALE_MINUTES, from the Batch attempt duration), and without a whole number of
 minutes nothing is removed. Each pipeline's own entrypoint is run, since the copies diverge.
+
+The sweep reads its folder from HF_HOME and falls back to the pipeline's EFS cache. The entrypoint runs
+before __main__.py points HF_HOME at the EFS cache, so an image that sets HF_HOME sends the sweep to that
+folder instead and the shared cache is never swept (#3175).
 """
 
 import os
@@ -83,6 +87,50 @@ class TestTheStartupSweep:
         script = entrypoint.read_text(encoding="utf-8")
         assert not re.search(r'-name "\*\.(incomplete|lock)"\s+-delete', script)
         assert 'rm -rf "$HF_CACHE' not in script
+
+
+_SWEEP_ROOT = re.compile(r"^HF_CACHE=\$\{HF_HOME:-(/mnt/efs/[^}]+)\}$", re.MULTILINE)
+_CACHE_BASE = re.compile(r'^HF_CACHE_BASE = f"([^"{]+)/\{', re.MULTILINE)
+
+
+def _dockerfile_sets_hf_home(dockerfile):
+    """Whether an ENV instruction of the Dockerfile sets HF_HOME, continuation lines included."""
+    text = re.sub(r"\\\n", " ", dockerfile.read_text(encoding="utf-8"))
+    for line in text.splitlines():
+        if re.match(r"\s*ENV\b", line, re.IGNORECASE) and re.search(r"\bHF_HOME[=\s]", line):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("entrypoint", ENTRYPOINTS, ids=_ids(ENTRYPOINTS))
+def test_the_sweep_reaches_the_efs_cache_the_job_downloads_into(entrypoint):
+    match = _SWEEP_ROOT.search(entrypoint.read_text(encoding="utf-8"))
+    assert match, "the sweep's folder is HF_HOME with the pipeline's EFS cache as its fallback"
+    root = match.group(1)
+    dockerfile = entrypoint.parent / "Dockerfile"
+    assert not _dockerfile_sets_hf_home(dockerfile), (
+        f"{dockerfile.relative_to(NVIDIA)} sets HF_HOME, so the sweep scans that folder and never {root}"
+    )
+    main = entrypoint.parent / "__main__.py"
+    if main.exists():
+        base = _CACHE_BASE.search(main.read_text(encoding="utf-8"))
+        if base:
+            assert base.group(1) == root, f"__main__.py downloads under {base.group(1)}, the sweep scans {root}"
+
+
+def test_an_image_hf_home_is_detected(tmp_path):
+    # A control for the check above: both the one-line and the continued ENV form are found.
+    single = tmp_path / "single"
+    single.write_text("FROM x\nENV HF_HOME=/home/vams/.cache/huggingface\n", encoding="utf-8")
+    continued = tmp_path / "continued"
+    continued.write_text(
+        "FROM x\nENV UV_CACHE_DIR=/u \\\n    HF_HOME=/h \\\n    TRITON_CACHE_DIR=/t\n", encoding="utf-8"
+    )
+    commented = tmp_path / "commented"
+    commented.write_text("FROM x\n# HF_HOME is deliberately not set here\nENV UV_CACHE_DIR=/u\n", encoding="utf-8")
+    assert _dockerfile_sets_hf_home(single)
+    assert _dockerfile_sets_hf_home(continued)
+    assert not _dockerfile_sets_hf_home(commented)
 
 
 def test_the_job_definitions_set_the_age_the_entrypoints_read():
