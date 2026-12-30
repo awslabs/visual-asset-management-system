@@ -23,16 +23,16 @@ VAMS supports the **Cosmos 3** omnimodal Mixture-of-Transformers architecture wi
 
 :::note[A run may write more than one output object]
 A run writes back every artifact it produced, so more than one object can appear under the execution's
-output file path. The **primary** artifact -- the most recently written, then the largest, then the
-first by path -- carries the asset-facing name (`cosmos3-{variant}-{timestamp}` for the text modes,
+output file path. The **primary** artifact is the generated output: the file the framework's `sample_outputs.json`
+names for the sample, or, without that record, the most recently written file that is not a control video (`control_<type>`). It
+carries the asset-facing name (`cosmos3-{variant}-{timestamp}` for the text modes,
 `{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one a
 `.previewFile.gif` thumbnail is generated from and keyed to. The thumbnail is opt-in: the container
 writes it only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true` (see
 [Template Configuration Keys](#template-configuration-keys)), so a default run writes none. Additional artifacts are written flat
 beside the primary, with their path inside the container's output directory folded into the file name
 rather than reproduced as a folder, because the workflow's own output path extension is what separates
-one run's files from another's. Control-signal transfer is where this is most visible: when the
-framework leaves the control signal it computed beside the generated video, both videos reach the asset.
+one run's files from another's. Control-signal transfer is where this is most visible: a control video the framework computed from the source (for example `control_edge.mp4`) reaches the asset beside the generated video, with its folder and file name folded into its name (for example `{input file stem}_Cosmos3_{variant}_{timestamp}_cosmos3_sample_control_edge.mp4`).
 :::
 
 ### Approximate Run Times
