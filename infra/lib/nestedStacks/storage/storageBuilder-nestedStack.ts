@@ -109,13 +109,6 @@ export const WORKFLOW_EXECUTION_LOCKS_HOLDER_INDEX = "WorkflowExecutionLocksByHo
  * whose code reads it holds dynamodb:Query on it (infra/test/storage/assetLocationIndexReaderGrants.test.ts).
  */
 export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
-/**
- * SSM parameter holding the usage metrics table's stream ARN (#3103, slice 4). The index sync's event source
- * mapping in the search stack reads it at deploy time, so the storage stack (near CloudFormation's 200-Output
- * limit, test/api/apiStackCeilings.test.ts) exports no stream ARN Output.
- */
-export const usageMetricsStreamArnParamName = (config: Config.Config): string =>
-    `${config.resourceNamesSSMParamPrefix}/${RESOURCE_PARAM_KEYS.deployOnly.usageMetricsStreamArn}`;
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
 /**
@@ -3170,7 +3163,7 @@ export function storageResourcesBuilder(
     // only the usage metrics index sync (searchBuilder, #3103 slice 4: counter changes reach the search
     // indexes as partial updates); it is never attached to the SNS indexing fan-out. The stream is on in every
     // configuration so the table definition does not change with a switch; with no consumer (no OpenSearch)
-    // nothing reads it. Its ARN travels by SSM parameter, never as a storage Output. TTL on
+    // nothing reads it. Its ARN goes to the search stack by reference (one storage Output; the table ARN Output is gone because every grant is by name). TTL on
     // `expiresAt` (epoch seconds) removes the redirect markers a file move leaves at the old path of a file
     // (they live 24 hours; no other row carries the attribute). The table is isolated from the asset, file and database streams, so a counter write
     // never reaches an indexer or the compliance trigger. Deployed whatever app.usageMetrics.enabled
@@ -3183,14 +3176,6 @@ export function storageResourcesBuilder(
         timeToLiveAttribute: "expiresAt",
         stream: dynamodb.StreamViewType.NEW_IMAGE,
     });
-    // The stream ARN for the index sync, as an SSM parameter instead of a storage Output (see
-    // usageMetricsStreamArnParamName). Written in every configuration; read only where the sync is built.
-    new cdk.aws_ssm.StringParameter(scope, "UsageMetricsStreamArnParam", {
-        parameterName: usageMetricsStreamArnParamName(config),
-        stringValue: usageMetricsStorageTable.tableStreamArn!,
-        description: "Stream ARN of the usage metrics table, read by the usage metrics index sync",
-    });
-
     // User Favorites (#3103) — one item per favorite. PK userId (the authenticated caller, never from a
     // request), SK fav, a typed entity key: `A#<databaseId>#<assetId>` for an asset favorite now; the
     // `F#` prefix is reserved for file favorites and nothing writes it yet. The sort key `#META` holds

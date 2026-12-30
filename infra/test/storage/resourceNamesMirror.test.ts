@@ -90,8 +90,6 @@ function canonicalKeys(): string[] {
  *
  *   * the whole `lambdaFunctions` category -- taken from the registry, so a new entry needs no
  *     edit here;
- *   * the whole `deployOnly` category -- values only the CDK deployment reads (the usage metrics table's
- *     stream ARN, read by the search stack's index sync);
  *   * the whole `integration` category -- the orchestration bus ARN, event source prefix and
  *     workflow state-machine role ARN that an externally owned pipeline bridge stack resolves at
  *     its own deploy time; no handler reads them; and
@@ -113,7 +111,6 @@ function toolingOnlyKeys(): string[] {
     return [
         ...Object.values(RESOURCE_PARAM_KEYS.lambdaFunctions),
         ...Object.values(RESOURCE_PARAM_KEYS.integration),
-        ...Object.values(RESOURCE_PARAM_KEYS.deployOnly),
         legacy.assetVersionsStorageV1,
         legacy.assetFileVersionsStorageV1,
         legacy.assetLinksStorage,
@@ -196,9 +193,7 @@ describe("backend mirror matches the canonical registry", () => {
             expect(canonical.has(key)).toBe(true);
             expect(mirror.has(key)).toBe(false);
             // Bounds what may be omitted: no live table, bucket, or log group can be hidden here.
-            expect(key).toMatch(
-                /^(lambdaFunctions\/|integration\/|deployOnly\/|dynamoTables\/legacy\/)/
-            );
+            expect(key).toMatch(/^(lambdaFunctions\/|integration\/|dynamoTables\/legacy\/)/);
         }
         for (const key of deployTimeKeys()) {
             expect(canonical.has(key)).toBe(true);
