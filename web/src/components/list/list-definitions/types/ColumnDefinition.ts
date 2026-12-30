@@ -9,6 +9,7 @@ interface ColumnDefinitionType {
     header: any;
     CellWrapper: any;
     sortingField: any;
+    value?: (item: any) => any;
 }
 
 interface ColumnDefinitionConstructor {
@@ -17,12 +18,15 @@ interface ColumnDefinitionConstructor {
     propTypes: any;
 }
 
+// `value` is for a column whose value is computed from the row rather than read from its field
+// `id`: the table's cell, text filter and sorting read it instead of `item[id]`.
 const ColumnDefinition = function (this: any, props: any) {
-    const { id, header, cellWrapper, sortingField } = props;
+    const { id, header, cellWrapper, sortingField, value } = props;
     this.id = id;
     this.header = header;
     this.CellWrapper = cellWrapper;
     this.sortingField = sortingField;
+    if (typeof value === "function") this.value = value;
 } as unknown as ColumnDefinitionConstructor;
 
 export default ColumnDefinition;
@@ -32,4 +36,5 @@ ColumnDefinition.propTypes = {
     header: PropTypes.string.isRequired,
     CellWrapper: PropTypes.element.isRequired,
     sortingField: PropTypes.string,
+    value: PropTypes.func,
 };
