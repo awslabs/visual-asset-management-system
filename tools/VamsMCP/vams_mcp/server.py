@@ -1064,7 +1064,7 @@ def get_asset(database_id: str, asset_id: str, include_archived: bool = False) -
 @tool_result
 def list_asset_capabilities() -> results.AssetCapabilities:
     """Use to see which asset capabilities this deployment offers (`assetCapabilities`: id, kind, label,
-    removalEffect, available), the list the web app reads. An id goes in create_asset's asset_capabilities;
+    removalEffect, available), as the web app shows. An id goes in create_asset's asset_capabilities;
     the API decides whether you may use it."""
     secure_config = CLIENT.api.get_secure_config()
     entries = secure_config.get("assetCapabilities") if isinstance(secure_config, dict) else None
