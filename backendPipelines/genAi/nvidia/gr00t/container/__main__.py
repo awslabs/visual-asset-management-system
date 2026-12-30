@@ -185,23 +185,30 @@ def download_checkpoint_from_s3(s3_asset_path: str, checkpoint_folder: str, loca
     these folders so a training run does not re-download every previous checkpoint.
 
     Prefers the folder ROOT (where training writes the final model) over its checkpoint-N
-    subdirectories, which are intermediate saves.
+    subdirectories, which are intermediate saves and are downloaded only when the root holds no model.
     """
     local_dir.mkdir(parents=True, exist_ok=True)
     source = f"{s3_asset_path.rstrip('/')}/{checkpoint_folder}/"
     logger.info(f"Downloading checkpoint: {source} -> {local_dir}")
 
-    result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        ["aws", "s3", "sync", source, str(local_dir)],
-        capture_output=True, text=True,
-    )  # nosemgrep: dangerous-subprocess-use-audit
-    if result.returncode != 0:
-        raise RuntimeError(f"Checkpoint download failed: {result.stderr}")
+    def _sync(*extra: str) -> None:
+        result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+            ["aws", "s3", "sync", source, str(local_dir), *extra],
+            capture_output=True, text=True,
+        )  # nosemgrep: dangerous-subprocess-use-audit
+        if result.returncode != 0:
+            raise RuntimeError(f"Checkpoint download failed: {result.stderr}")
+
+    # The intermediate checkpoint-N folders (optimizer state included) are only needed when the root
+    # holds no model, so the first sync leaves out the top-level ones.
+    _sync("--exclude", "checkpoint-[0-9]*/*")
 
     # The final model sits at the folder root; fall back to the highest-numbered checkpoint-N when a
     # run was interrupted before the final save.
     if (local_dir / "config.json").exists():
         return str(local_dir)
+    logger.info("No model at the checkpoint root; downloading the checkpoint-N folders")
+    _sync()
     numbered = sorted(
         (d for d in local_dir.glob("checkpoint-*") if d.is_dir()),
         key=lambda d: int(d.name.split("-")[-1]) if d.name.split("-")[-1].isdigit() else -1,
