@@ -184,6 +184,21 @@ def test_unversioned_bucket(world):
     assert "run" in world.run()
 
 
+def test_a_registration_in_another_region_is_refused_before_any_bucket_call(world):
+    """A run-time registration outside the deployment Region ends the run with the cross-Region code (#3315)."""
+    row = {"bucketId": "b1", "bucketName:baseAssetsPrefix": f"{BUCKET}:/", "bucketName": BUCKET,
+           "baseAssetsPrefix": "/", "bucketRegion": "eu-west-1"}
+    world.buckets.put_item(Item=row)
+    outcome = refused(world.run(), "DataCatalogAssetBucketCrossRegion")
+    assert outcome["cause"] == "This asset's bucket is in another AWS Region, which Data Catalog does not support."
+    assert world.s3.calls == [] and world.asset_record() is None
+    # the deployment's own Region, or no Region on the row, passes the check
+    for region in ("us-east-1", ""):
+        world.buckets.put_item(Item={**row, "bucketRegion": region})
+        assert "run" in world.run()
+        world.states.delete_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "ASSET"})
+
+
 def test_template_value_invalid_before_any_write(world):
     """A launch context that is not valid is refused before any write."""
     for context in ({"v": 1, "reason": "direct", "runId": "r-1", "chunk": 0},
