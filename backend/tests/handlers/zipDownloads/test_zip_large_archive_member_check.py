@@ -24,7 +24,7 @@ instead of saying that a file was archived or deleted.
 - another user's link (the shared view) gets the same answers, recorded with both users.
 """
 
-import time
+import threading
 
 import pytest
 
@@ -239,6 +239,19 @@ def test_an_unselected_folder_between_two_selected_folders_is_skipped(env, monke
     assert h.body_of(response)["message"] == env.zd.MSG_ARCHIVE_FILE_UNAVAILABLE
 
 
+def test_the_bound_is_kept_on_the_service_clock_on_a_slow_host(env, monkeypatch):
+    # Each listing costs a fifth of the bound on the service's clock (two calls on the busiest pool
+    # thread), but holds its thread for four times the bound in real time, as a loaded host can. The
+    # bound is measured on the service's clock alone, so the slow host does not turn the check into a 503.
+    request_id = _gap_archive(env, monkeypatch, {"a": 1500, "c": 1500}, "b", 2000)
+    monkeypatch.setattr(env.svc, "SHARED_RECHECK_MAX_SECONDS", 0.1)
+    env.s3.page_seconds = 0.02
+    env.s3.page_hold = 0.4
+    response = _url(env, request_id)
+    assert response["statusCode"] == 200, h.body_of(response)
+    assert len(env.s3.list_calls) == 4
+
+
 def test_an_unselected_folder_before_a_run_that_spans_two_folders_is_skipped(env, monkeypatch):
     # /b/ and /d/ are selected, 60,000 files in /a/ sort before both. The first run (all of /b/ and part
     # of /d/) is listed under the asset root but starts just below its first member: 3 calls.
@@ -294,17 +307,23 @@ def test_head_checks_that_outrun_the_bound_answer_try_again(env, monkeypatch):
         {"type": "asset", "relativePath": "/"}]})
     assert len(members) <= env.svc.SHARED_RECHECK_HEAD_MAX_FILES
 
+    release = threading.Event()
+    returned = []
+
     def slow_head(*_args, **_kwargs):
-        time.sleep(2.0)
+        release.wait(30)
+        returned.append(True)
         return True
 
     monkeypatch.setattr(env.svc, "_current_member_ok", slow_head)
     monkeypatch.setattr(env.svc, "SHARED_RECHECK_MAX_SECONDS", 0.05)
     env.audit.reset_mock()
-    started = time.monotonic()
-    response = _url(env, request_id)
-    # Answered at the bound, without waiting for the head checks still running.
-    assert time.monotonic() - started < 1.5
+    try:
+        response = _url(env, request_id)
+        # Answered at the bound, without waiting for the head checks still running: none has returned.
+        assert returned == []
+    finally:
+        release.set()
     _assert_check_incomplete(env, response, request_id)
 
 
