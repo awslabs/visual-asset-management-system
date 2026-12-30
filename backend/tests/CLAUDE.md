@@ -295,6 +295,15 @@ policy generation and Casbin evaluation.
 
 ---
 
+### Bucket registration tests share one world and their contract fixtures
+
+`tests/handlers/buckets/_world.py` builds the bucket registration routes over moto tables made from the CDK storage stack's definitions. Its `RuleEnforcer` decides by the rules a test states per object type and action, and answers a Tier 1 `api` probe with `api` unless a rule names it; its `service_object` decides the unaudited advisory checks. `call(event, allow_5xx=False)` fails a test on a 5xx it did not ask for, and `probe_record` / `probe_summary` read the probe-marked records an answer wrote. These files tie the bucket contract to the other stacks:
+
+-   `tests/fixtures/bucketHistoryLines.json` is read by the web and CLI suites too: each `transitions` list with the history line it gives and each entry's step, which a backend suite asserts against `common/bucketRegistrations.transition_steps`.
+-   `tests/fixtures/bucketAccessPolicySteps.json` holds the steps the access policy route answers for one registration and the AWS CLI commands the web page marks as code; the backend suite fails when a step is reworded without it, and the web suite reads its cases from it.
+-   `tests/handlers/buckets/test_cli_refusal_fragments.py` holds the CLI's next-step fragments (`BUCKET_*_FRAGMENT` in `tools/VamsCLI/vamscli/constants.py`) and `tools/VamsCLI/tests/bucket_refusals.py`, the only copy of the API texts the CLI test fake uses, to the backend messages. A reworded message fails it until both follow.
+-   `tests/models/test_openapi_bucket_registration_contract.py` holds the bucket enums and fields of `documentation/VAMS_API.yaml` to the code.
+
 ## Import Pattern in Tests
 
 Tests import from the `backend.backend.*` path (the root `conftest.py` puts both `backend/` and `backend/backend/` on `sys.path`, so both forms resolve to the same modules — pick the explicit `backend.backend.*` form for clarity):

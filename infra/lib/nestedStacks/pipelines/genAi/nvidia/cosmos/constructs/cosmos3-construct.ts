@@ -40,6 +40,7 @@ import {
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
     addIamNagSuppressions,
+    tagRuntimeBucketAccess,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -79,6 +80,9 @@ export class Cosmos3Construct extends Construct {
     public pipelineCosmos3Super64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3Edge4BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3EdgeReason4BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3NanoReason16BVamsLambdaFunctionName?: string;
 
     constructor(parent: Construct, name: string, props: Cosmos3ConstructProps) {
         super(parent, name);
@@ -122,7 +126,10 @@ export class Cosmos3Construct extends Construct {
             cosmosConfig.modelsOmni.nano16B?.enabled ||
             cosmosConfig.modelsOmni.super64B?.enabled ||
             cosmosConfig.modelsOmni.superText2Image64B?.enabled ||
-            cosmosConfig.modelsOmni.superImage2Video64B?.enabled;
+            cosmosConfig.modelsOmni.superImage2Video64B?.enabled ||
+            cosmosConfig.modelsOmni.edge4B?.enabled ||
+            cosmosConfig.modelsOmni.edgeReason4B?.enabled ||
+            cosmosConfig.modelsOmni.nanoReason16B?.enabled;
 
         let containerImage: DockerImageAsset | null = null;
         if (anyEnabled && !props.codeBuildImageUri) {
@@ -246,6 +253,7 @@ export class Cosmos3Construct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * Batch Compute Environment
@@ -279,26 +287,28 @@ export class Cosmos3Construct extends Construct {
             "Allow NFS from Cosmos 3 Batch compute to EFS"
         );
 
-        // Determine small-tier instance types from the Nano model config (or default). Every entry
-        // must carry at least four GPUs: the Nano job reserves four so the container can shard the
-        // checkpoint's parameters, and Batch cannot place it on a smaller instance.
+        // Determine small-tier instance types from the Nano model configs (or default). Every entry
+        // must carry at least four GPUs: the Nano jobs reserve four so the container can shard the
+        // checkpoint's parameters, and Batch cannot place them on a smaller instance.
         //
-        // Not the same shape as the Super pool below: nano16B is the only model on this tier, so this
-        // is a disabled-model fallback rather than a choice between several variants' lists, and there
-        // is nothing to intersect.
-        const instanceTypes = cosmosConfig.modelsOmni.nano16B?.enabled
-            ? cosmosConfig.modelsOmni.nano16B.instanceTypes
-            : Config.unusedCosmosInstanceTypes(props.config.env, [
-                  "g6e.12xlarge",
-                  "g6e.24xlarge",
-                  "g6e.48xlarge",
-              ]);
+        // nano16B and nanoReason16B share this environment and its job queue, so the pool is the
+        // intersection of the enabled keys' lists, as for the Super pool below; with only nano16B on it
+        // is nano16B's list unchanged. With neither on it is a disabled-model fallback.
+        const nanoTierKeys = [
+            cosmosConfig.modelsOmni.nano16B,
+            cosmosConfig.modelsOmni.nanoReason16B,
+        ].filter((model) => model?.enabled);
+        const instanceTypes =
+            nanoTierKeys.length > 0
+                ? Config.intersectInstanceTypes(nanoTierKeys.map((model) => model!.instanceTypes))
+                : Config.unusedCosmosInstanceTypes(props.config.env, [
+                      "g6e.12xlarge",
+                      "g6e.24xlarge",
+                      "g6e.48xlarge",
+                  ]);
 
         // Max vCPUs for the small (Nano) tier
-        const maxVCpus = Math.max(
-            cosmosConfig.modelsOmni.nano16B?.enabled ? cosmosConfig.modelsOmni.nano16B.maxVCpus : 0,
-            48
-        );
+        const maxVCpus = Math.max(...nanoTierKeys.map((model) => model!.maxVCpus), 48);
 
         // Warm instances hold GPU capacity so a job starts without waiting for an instance to launch.
         // The floor applies only when the Nano tier is ENABLED: this environment is the Nano tier's, and
@@ -310,7 +320,7 @@ export class Cosmos3Construct extends Construct {
         // 48 vCPUs is one g6e.12xlarge, the smallest instance type this tier accepts; an operator who
         // configures a larger type gets fewer warm instances than the count says, which is a separate
         // sizing question from whether the floor should exist at all.
-        const nanoTierEnabled = cosmosConfig.modelsOmni.nano16B?.enabled === true;
+        const nanoTierEnabled = nanoTierKeys.length > 0;
         const minVCpus =
             nanoTierEnabled && cosmosConfig.useWarmInstances && cosmosConfig.warmInstanceCount > 0
                 ? cosmosConfig.warmInstanceCount * 48
@@ -592,6 +602,120 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                     {
                         order: 1,
                         computeEnvironment: batchEnvironmentSuper.ref,
+                    },
+                ],
+            });
+        }
+
+        /**
+         * Edge GPU Compute Environment for Cosmos3-Edge (conditional)
+         * One-GPU instances shared by edge4B and edgeReason4B. Built like the Nano environment above
+         * (service-linked role, progressive allocation, current AMI, launch template pinned to its
+         * latest version); minvCpus is 0, as for the Super tier, so warm instances stay a Nano feature.
+         */
+        const edgeTierKeys = [
+            cosmosConfig.modelsOmni.edge4B,
+            cosmosConfig.modelsOmni.edgeReason4B,
+        ].filter((model) => model?.enabled);
+
+        let batchEnvironmentEdge: batch.CfnComputeEnvironment | undefined;
+        let batchJobQueueEdge: batch.CfnJobQueue | undefined;
+
+        if (edgeTierKeys.length > 0) {
+            // The pool every enabled Edge key permits (intersectInstanceTypes, as for the Super tier);
+            // getConfig() rejects keys that share no type.
+            const instanceTypesEdge = Config.intersectInstanceTypes(
+                edgeTierKeys.map((model) => model!.instanceTypes)
+            );
+            const maxVCpusEdge = Math.max(...edgeTierKeys.map((model) => model!.maxVCpus), 8);
+
+            const userDataEdge = `MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="==MYBOUNDARY=="
+
+--==MYBOUNDARY==
+Content-Type: text/x-shellscript; charset="us-ascii"
+
+#!/bin/bash
+yum install -y amazon-efs-utils
+mkdir -p /mnt/efs/cosmos-models
+mount -t efs -o tls ${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models
+echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >> /etc/fstab
+chown -R 10000:10000 /mnt/efs/cosmos-models
+
+--==MYBOUNDARY==--
+`;
+
+            const launchTemplateEdge = new ec2.CfnLaunchTemplate(this, "BatchLaunchTemplateEdge", {
+                launchTemplateData: {
+                    blockDeviceMappings: [
+                        {
+                            deviceName: "/dev/xvda",
+                            ebs: {
+                                volumeSize: 200,
+                                volumeType: "gp3",
+                                encrypted: true,
+                                deleteOnTermination: true,
+                            },
+                        },
+                    ],
+                    // Fn.base64, not Buffer.from(): the script carries the EFS id token (see the Nano
+                    // launch template above).
+                    userData: cdk.Fn.base64(userDataEdge),
+                    tagSpecifications: [
+                        {
+                            resourceType: "instance",
+                            tags: [
+                                {
+                                    key: "Name",
+                                    value: `VAMS-Cosmos3-Edge-Batch`,
+                                },
+                            ],
+                        },
+                    ],
+                },
+            });
+
+            batchEnvironmentEdge = new batch.CfnComputeEnvironment(
+                this,
+                "Cosmos3GpuComputeEnvEdge",
+                {
+                    type: "MANAGED",
+                    state: "ENABLED",
+                    // Service-linked role and replaceComputeEnvironment false, so the launch template,
+                    // instance types, subnets and security groups update in place (see the Nano
+                    // environment above).
+                    replaceComputeEnvironment: false,
+                    computeResources: {
+                        type: "EC2",
+                        allocationStrategy: "BEST_FIT_PROGRESSIVE",
+                        updateToLatestImageVersion: true,
+                        minvCpus: 0,
+                        maxvCpus: maxVCpusEdge * 2,
+                        desiredvCpus: 0,
+                        instanceTypes: instanceTypesEdge,
+                        ec2Configuration: [
+                            {
+                                imageType: "ECS_AL2023_NVIDIA",
+                            },
+                        ],
+                        subnets: props.pipelineSubnets.map((subnet) => subnet.subnetId),
+                        securityGroupIds: [batchSecurityGroup.securityGroupId],
+                        instanceRole: instanceProfile.attrArn,
+                        launchTemplate: {
+                            launchTemplateId: launchTemplateEdge.ref,
+                            version: launchTemplateEdge.attrLatestVersionNumber,
+                        },
+                    },
+                }
+            );
+
+            batchJobQueueEdge = new batch.CfnJobQueue(this, "CosmosBatchJobQueueEdge", {
+                state: "ENABLED",
+                priority: 1,
+                computeEnvironmentOrder: [
+                    {
+                        order: 1,
+                        computeEnvironment: batchEnvironmentEdge.ref,
                     },
                 ],
             });
@@ -1114,6 +1238,104 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
         }
 
         /**
+         * Per-Model Resources: Edge 4B (one-GPU tier)
+         */
+        if (cosmosConfig.modelsOmni.edge4B?.enabled) {
+            const edge = createModelResources(
+                "edge4B",
+                "edge",
+                "text2video",
+                "nvidia-cosmos3-edge",
+                "NVIDIA Cosmos 3 Edge (4B) omni world model",
+                cosmosConfig.modelsOmni.edge4B.autoRegisterWithVAMS === true,
+                cosmosConfig.modelsOmni.edge4B.autoTriggerOnFileExtensionsUpload || "",
+                ".mp4",
+                containerImageName!,
+                batchEnvironmentEdge!,
+                batchJobQueueEdge!,
+                // One GPU, single-GPU launch (no torchrun). vCPU and memory fit the smallest
+                // instance the default pool names (g6e.2xlarge: 8 vCPUs, 64 GiB), which getConfig()
+                // checks against the same constants.
+                Config.COSMOS3_EDGE_GPU_COUNT,
+                Config.COSMOS3_EDGE_JOB_MEMORY_MIB,
+                Config.COSMOS3_EDGE_JOB_VCPUS
+            );
+
+            this.pipelineCosmos3Edge4BVamsLambdaFunctionName =
+                edge.vamsExecuteFunction.functionName;
+
+            new CfnOutput(this, "Cosmos3Edge4BLambdaFunctionName", {
+                value: edge.vamsExecuteFunction.functionName,
+                description:
+                    "The Cosmos 3 Edge 4B Pipeline Lambda Function Name to use in a VAMS Pipeline",
+            });
+        }
+
+        /**
+         * Per-Model Resources: Edge 4B reasoning (one-GPU tier, shares the Edge environment)
+         */
+        if (cosmosConfig.modelsOmni.edgeReason4B?.enabled) {
+            const edgeReason = createModelResources(
+                "edgeReason4B",
+                "edge-reason",
+                "reasoner",
+                "nvidia-cosmos3-edge-reason",
+                "NVIDIA Cosmos 3 Edge Reason (4B)",
+                cosmosConfig.modelsOmni.edgeReason4B.autoRegisterWithVAMS === true,
+                cosmosConfig.modelsOmni.edgeReason4B.autoTriggerOnFileExtensionsUpload || "",
+                ".json",
+                containerImageName!,
+                batchEnvironmentEdge!,
+                batchJobQueueEdge!,
+                Config.COSMOS3_EDGE_GPU_COUNT,
+                Config.COSMOS3_EDGE_JOB_MEMORY_MIB,
+                Config.COSMOS3_EDGE_JOB_VCPUS
+            );
+
+            this.pipelineCosmos3EdgeReason4BVamsLambdaFunctionName =
+                edgeReason.vamsExecuteFunction.functionName;
+
+            new CfnOutput(this, "Cosmos3EdgeReason4BLambdaFunctionName", {
+                value: edgeReason.vamsExecuteFunction.functionName,
+                description:
+                    "The Cosmos 3 Edge Reason 4B Pipeline Lambda Function Name to use in a VAMS Pipeline",
+            });
+        }
+
+        /**
+         * Per-Model Resources: Nano 16B reasoning (shares the Nano environment)
+         */
+        if (cosmosConfig.modelsOmni.nanoReason16B?.enabled) {
+            const nanoReason = createModelResources(
+                "nanoReason16B",
+                "nano-reason",
+                "reasoner",
+                "nvidia-cosmos3-nano-reason",
+                "NVIDIA Cosmos 3 Nano Reason (16B)",
+                cosmosConfig.modelsOmni.nanoReason16B.autoRegisterWithVAMS === true,
+                cosmosConfig.modelsOmni.nanoReason16B.autoTriggerOnFileExtensionsUpload || "",
+                ".json",
+                containerImageName!,
+                batchEnvironment,
+                batchJobQueue,
+                // The same four-GPU reservation and share of the host as Nano generation: the
+                // reasoner loads the same sharded 16B checkpoint.
+                Config.COSMOS3_NANO_GPU_COUNT,
+                240000,
+                32
+            );
+
+            this.pipelineCosmos3NanoReason16BVamsLambdaFunctionName =
+                nanoReason.vamsExecuteFunction.functionName;
+
+            new CfnOutput(this, "Cosmos3NanoReason16BLambdaFunctionName", {
+                value: nanoReason.vamsExecuteFunction.functionName,
+                description:
+                    "The Cosmos 3 Nano Reason 16B Pipeline Lambda Function Name to use in a VAMS Pipeline",
+            });
+        }
+
+        /**
          * CDK Nag Suppressions
          */
         const reason =
@@ -1195,6 +1417,9 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
             modelKeys.push("superText2Image64B");
         if (cosmosConfig.modelsOmni.superImage2Video64B?.enabled)
             modelKeys.push("superImage2Video64B");
+        if (cosmosConfig.modelsOmni.edge4B?.enabled) modelKeys.push("edge4B");
+        if (cosmosConfig.modelsOmni.edgeReason4B?.enabled) modelKeys.push("edgeReason4B");
+        if (cosmosConfig.modelsOmni.nanoReason16B?.enabled) modelKeys.push("nanoReason16B");
 
         for (const modelKey of modelKeys) {
             addRoleDefaultPolicySuppressionsByPath(
