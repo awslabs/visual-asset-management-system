@@ -6,7 +6,8 @@
 /**
  * The web test environment has no three.js, so the three.js objects are a stub that records what
  * was built. The segment math is asserted on its own numbers; the composer hook against a stand-in
- * with the one method it wraps, `applyTransform(obj, fields, attrs)`.
+ * with the one method it wraps, `applyTransform(obj, fields, attrs)`. The real three.js composer is
+ * exercised in `usdCurvesAndPoints.realThree.test.ts`.
  */
 
 import {
@@ -15,6 +16,7 @@ import {
     installUsdCurvesAndPoints,
     MAX_SAMPLED_CURVE_VERTICES,
     pointsWidth,
+    resetUsdCurvesAndPointsWarnings,
     SAMPLES_PER_CUBIC_SEGMENT,
 } from "./usdCurvesAndPoints";
 
@@ -236,7 +238,7 @@ describe("buildUsdCurvesOrPoints", () => {
         expect(drawn.material.options.color.space).toBe("srgb-linear");
     });
 
-    it("builds Points sized in scene units by their widths, or two pixels without widths", () => {
+    it("builds Points scaled with their widths, or two pixels without widths", () => {
         const sized = buildUsdCurvesOrPoints(THREE, "Points", {
             points: [0, 0, 0, 2, 2, 2],
             widths: [0.1, 0.1],
@@ -261,12 +263,24 @@ describe("buildUsdCurvesOrPoints", () => {
 });
 
 describe("installUsdCurvesAndPoints", () => {
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+        resetUsdCurvesAndPointsWarnings();
+        warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+    });
+
     function composerClass() {
         return class FakeComposer {
             calls = 0;
             applyTransform(...args: any[]) {
                 this.calls += 1;
                 args[0].transformed = true;
+                return "composer result";
             }
         };
     }
@@ -315,8 +329,53 @@ describe("installUsdCurvesAndPoints", () => {
         expect(composer.calls).toBe(1);
     });
 
-    it("does nothing for a bundle with no composer", () => {
+    it("does nothing for a bundle with no composer, and warns once", () => {
         expect(installUsdCurvesAndPoints(undefined, THREE)).toBe(false);
         expect(installUsdCurvesAndPoints(class {}, THREE)).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toMatch(/USDComposer\.prototype\.applyTransform/);
+    });
+
+    it("does not warn when the composer is extended", () => {
+        expect(installUsdCurvesAndPoints(composerClass(), THREE)).toBe(true);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("leaves a prim it cannot build as the composer made it, and warns once", () => {
+        const failing = {
+            ...THREE,
+            BufferGeometry: class {
+                setAttribute() {
+                    throw new RangeError("Array buffer allocation failed");
+                }
+            },
+        };
+        const Composer = composerClass();
+        installUsdCurvesAndPoints(Composer, failing);
+        const composer = new Composer();
+
+        const first = new StubObject3D();
+        const result = composer.applyTransform(
+            first,
+            { typeName: "Points" },
+            { points: [0, 0, 0] }
+        );
+        expect(result).toBe("composer result");
+        expect((first as any).transformed).toBe(true);
+        expect(first.children).toHaveLength(0);
+        expect(first.userData.usdCurvesOrPoints).toBeUndefined();
+
+        const second = new StubObject3D();
+        expect(() =>
+            composer.applyTransform(
+                second,
+                { typeName: "BasisCurves" },
+                { type: "linear", points: [0, 0, 0, 1, 0, 0] }
+            )
+        ).not.toThrow();
+        expect(second.children).toHaveLength(0);
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toMatch(/Points prim could not be drawn.*allocation failed/);
     });
 });

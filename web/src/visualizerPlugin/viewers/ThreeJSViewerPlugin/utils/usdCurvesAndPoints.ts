@@ -24,13 +24,19 @@
  *     default, `bspline` or `catmullRom`) and `wrap` (`nonperiodic`, `periodic` or `pinned`), per the
  *     UsdGeomBasisCurves segment rules. A basis this viewer does not evaluate is drawn as its
  *     control polygon.
- *   - `Points` as points, sized by the average of their `widths` (a diameter in scene units), or at
- *     a fixed two pixels when there are no widths.
+ *   - `Points` as points scaled with their `widths` (several widths are averaged into one size for
+ *     the prim), or at a fixed two pixels when there are no widths. three.js attenuates the size
+ *     with distance (`size * (viewport height / 2) / distance`), so a width is the drawn diameter in
+ *     scene units only for a 90 degree field of view.
  *   - `primvars:displayColor` with one colour as the colour of the whole prim, and with one colour
  *     per point as vertex colours (interpolated along a cubic curve with the same basis). Any other
  *     count leaves the default grey.
  *
  * Curve widths are not drawn: WebGL draws lines one pixel wide.
+ *
+ * A prim this module cannot draw (an attribute shape it does not expect, an allocation that fails
+ * for a very large prim) is logged once and left as the composer built it, so it never fails the
+ * rest of the load.
  */
 
 /** Samples drawn per cubic segment when the prim is small enough. */
@@ -47,6 +53,9 @@ const DEFAULT_COLOR = 0.5;
 const DEFAULT_POINT_SIZE_PIXELS = 2;
 
 const PATCHED = Symbol.for("vams.usdCurvesAndPoints");
+
+let warnedNotInstalled = false;
+let warnedBuildFailed = false;
 
 /** Line segments as pairs of vertices: `positions` holds 6 numbers a segment, `colors` (when the
  *  prim has per-point colours) the same layout. */
@@ -403,13 +412,27 @@ export function buildUsdCurvesOrPoints(
     return undefined;
 }
 
+/** Resets the one-time warnings; for tests. */
+export function resetUsdCurvesAndPointsWarnings(): void {
+    warnedNotInstalled = false;
+    warnedBuildFailed = false;
+}
+
 /**
  * Makes three.js's USDComposer draw `BasisCurves` and `Points` prims (see the module comment).
- * Safe to call more than once; returns false when the bundle has no composer to extend.
+ * Safe to call more than once. Returns false, and warns once, when the bundle has no composer
+ * `applyTransform` to extend (a three.js upgrade that renamed it), so curves and points would
+ * stay blank.
  */
 export function installUsdCurvesAndPoints(USDComposer: any, THREE: any): boolean {
     const prototype = USDComposer?.prototype;
     if (!prototype || typeof prototype.applyTransform !== "function" || !THREE) {
+        if (!warnedNotInstalled) {
+            warnedNotInstalled = true;
+            console.warn(
+                "USD BasisCurves and Points prims will not be drawn: the three.js bundle has no USDComposer.prototype.applyTransform to extend."
+            );
+        }
         return false;
     }
     if (prototype[PATCHED]) {
@@ -427,11 +450,22 @@ export function installUsdCurvesAndPoints(USDComposer: any, THREE: any): boolean
             obj.type === "Object3D" &&
             !obj.userData?.usdCurvesOrPoints
         ) {
-            const drawn = buildUsdCurvesOrPoints(THREE, typeName, { ...fields, ...attrs });
-            if (drawn) {
-                drawn.name = obj.name;
-                obj.userData.usdCurvesOrPoints = true;
-                obj.add(drawn);
+            try {
+                const drawn = buildUsdCurvesOrPoints(THREE, typeName, { ...fields, ...attrs });
+                if (drawn) {
+                    drawn.name = obj.name;
+                    obj.add(drawn);
+                    obj.userData.usdCurvesOrPoints = true;
+                }
+            } catch (error) {
+                if (!warnedBuildFailed) {
+                    warnedBuildFailed = true;
+                    console.warn(
+                        `A USD ${typeName} prim could not be drawn and is left empty: ${String(
+                            error
+                        )}`
+                    );
+                }
             }
         }
         return result;
