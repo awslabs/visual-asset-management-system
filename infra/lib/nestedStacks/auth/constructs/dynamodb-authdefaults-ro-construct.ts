@@ -346,6 +346,7 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                                 },
                             },
                         },
+                        ...zipDownloadReadOnlyWebRouteCriteria(props.config, roleNameIDClean),
                         ...addonReadOnlyWebRouteCriteria(props.config, roleNameIDClean),
                     ],
                 },
@@ -1670,6 +1671,9 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                     S: "api",
                 },
             },
+            // Appended after the unsubscribe item for the same index-based reason, and only with
+            // Download as Zip on.
+            ...zipDownloadReadOnlyConstraints(props.config, roleName, roleNameIDClean),
             ...addonReadOnlyDefaultConstraints(props.config, roleName, roleNameIDClean),
         ];
 
@@ -1707,4 +1711,222 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
             }
         }
     }
+}
+
+/**
+ * The web route of the My Download Queue page for the seeded read-only role, with Download as Zip on
+ * (`app.pipelines.useZipDownloads.enabled`), as the shipped read-only permission templates grant it.
+ */
+export function zipDownloadReadOnlyWebRouteCriteria(
+    config: Config,
+    roleNameIDClean: string
+): any[] {
+    if (!config.app.pipelines.useZipDownloads?.enabled) {
+        return [];
+    }
+    return [
+        {
+            M: {
+                field: {
+                    S: "route__path",
+                },
+                id: {
+                    S: `9_${roleNameIDClean}_web_paths`,
+                },
+                operator: {
+                    S: "starts_with",
+                },
+                value: {
+                    S: "/zipdownloads",
+                },
+            },
+        },
+    ];
+}
+
+/**
+ * The Download as Zip API grants of the seeded read-only role, with Download as Zip on, matching the
+ * shipped read-only permission templates: create, list and get own jobs on an asset, list every user's
+ * jobs of an asset (`/download/zip-all-users`), request download URLs (a POST) and cancel or delete own
+ * jobs; and list the caller's own jobs across assets (`GET /download/zip`). Each asset route also needs
+ * GET on the asset, which the role's asset constraint decides.
+ */
+export function zipDownloadReadOnlyConstraints(
+    config: Config,
+    roleName: string,
+    roleNameIDClean: string
+): any[] {
+    if (!config.app.pipelines.useZipDownloads?.enabled) {
+        return [];
+    }
+    return [
+        {
+            entityType: {
+                S: "constraint",
+            },
+            sk: {
+                S: `initial_${roleNameIDClean}_allow_zip_downloads_api`,
+            },
+            constraintId: {
+                S: `initial_${roleNameIDClean}_allow_zip_downloads_api`,
+            },
+            criteriaAnd: {
+                L: [
+                    {
+                        M: {
+                            field: {
+                                S: "route__path",
+                            },
+                            id: {
+                                S: `0_${roleNameIDClean}_api_paths_zip_downloads`,
+                            },
+                            operator: {
+                                S: "starts_with",
+                            },
+                            value: {
+                                S: "/database/",
+                            },
+                        },
+                    },
+                    {
+                        M: {
+                            field: {
+                                S: "route__path",
+                            },
+                            id: {
+                                S: `1_${roleNameIDClean}_api_paths_zip_downloads`,
+                            },
+                            operator: {
+                                S: "contains",
+                            },
+                            value: {
+                                S: "/download/zip",
+                            },
+                        },
+                    },
+                ],
+            },
+            description: {
+                S: "Allow GET, POST and DELETE on the Download as Zip routes of an asset for basic read only - own jobs on assets the role can read",
+            },
+            groupPermissions: {
+                L: [
+                    {
+                        M: {
+                            groupId: {
+                                S: roleName,
+                            },
+                            id: {
+                                S: `${roleNameIDClean}-allow-get-zip-downloads-api`,
+                            },
+                            permission: {
+                                S: "GET",
+                            },
+                            permissionType: {
+                                S: "allow",
+                            },
+                        },
+                    },
+                    {
+                        M: {
+                            groupId: {
+                                S: roleName,
+                            },
+                            id: {
+                                S: `${roleNameIDClean}-allow-post-zip-downloads-api`,
+                            },
+                            permission: {
+                                S: "POST",
+                            },
+                            permissionType: {
+                                S: "allow",
+                            },
+                        },
+                    },
+                    {
+                        M: {
+                            groupId: {
+                                S: roleName,
+                            },
+                            id: {
+                                S: `${roleNameIDClean}-allow-delete-zip-downloads-api`,
+                            },
+                            permission: {
+                                S: "DELETE",
+                            },
+                            permissionType: {
+                                S: "allow",
+                            },
+                        },
+                    },
+                ],
+            },
+            name: {
+                S: `${roleNameIDClean}-allow-zip-downloads-api`,
+            },
+            objectType: {
+                S: "api",
+            },
+        },
+        {
+            entityType: {
+                S: "constraint",
+            },
+            sk: {
+                S: `initial_${roleNameIDClean}_allow_zip_downloads_list_api`,
+            },
+            constraintId: {
+                S: `initial_${roleNameIDClean}_allow_zip_downloads_list_api`,
+            },
+            criteriaAnd: {
+                L: [
+                    {
+                        M: {
+                            field: {
+                                S: "route__path",
+                            },
+                            id: {
+                                S: `0_${roleNameIDClean}_api_paths_zip_downloads_list`,
+                            },
+                            operator: {
+                                S: "starts_with",
+                            },
+                            value: {
+                                S: "/download/zip",
+                            },
+                        },
+                    },
+                ],
+            },
+            description: {
+                S: "Allow GET on /download/zip for basic read only - the caller's own Download as Zip jobs across assets",
+            },
+            groupPermissions: {
+                L: [
+                    {
+                        M: {
+                            groupId: {
+                                S: roleName,
+                            },
+                            id: {
+                                S: `${roleNameIDClean}-allow-get-zip-downloads-list-api`,
+                            },
+                            permission: {
+                                S: "GET",
+                            },
+                            permissionType: {
+                                S: "allow",
+                            },
+                        },
+                    },
+                ],
+            },
+            name: {
+                S: `${roleNameIDClean}-allow-zip-downloads-list-api`,
+            },
+            objectType: {
+                S: "api",
+            },
+        },
+    ];
 }

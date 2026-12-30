@@ -1055,6 +1055,13 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 -   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
 -   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
 
+### v2.8.0 and later: Download as Zip for the seeded read-only role
+
+With `app.pipelines.useZipDownloads.enabled` on, the seeded `basicReadOnly` role grants Download as Zip as the `database-readonly` and `global-readonly` permission templates do: the My Download Queue page (web route `/zipdownloads`), `GET`, `POST` and `DELETE` on the asset Download as Zip routes, and `GET /download/zip`. Before v2.8.0 the seeded role held none of them, so its users could not create a zip download or open the queue.
+
+-   **`basicReadOnly` needs no action.** The update rewrites the default constraints and adds the grants, and turning `useZipDownloads` on or off later adds or removes them at the next deployment.
+-   **A role built from an earlier copy of a template is not changed.** Constraints already stored are not reconciled; compare such a role with the current `database-readonly.json` or `global-readonly.json` (`{{ROLE_NAME}}-api-routes-zip-downloads`, `{{ROLE_NAME}}-api-routes-zip-downloads-list` and the `/zipdownloads` web route) and add what it lacks.
+
 ### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
 
 The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaFoundationFlow`, in its own nested stack) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).

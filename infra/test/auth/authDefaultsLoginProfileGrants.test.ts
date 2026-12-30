@@ -34,6 +34,10 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import {
+    zipDownloadReadOnlyConstraints,
+    zipDownloadReadOnlyWebRouteCriteria,
+} from "../../lib/nestedStacks/auth/constructs/dynamodb-authdefaults-ro-construct";
 
 const SOURCE_PATH = path.join(
     __dirname,
@@ -136,6 +140,9 @@ function parseSeededConstraints(source: string): SeededConstraint[] {
 }
 
 const constraints = parseSeededConstraints(SOURCE);
+
+/** The Download as Zip items, last of the core items in the source (added only with the feature on). */
+const ZIP_DOWNLOAD_IDS = ["allow_zip_downloads_api", "allow_zip_downloads_list_api"];
 const pick = (parsed: SeededConstraint[], id: string): SeededConstraint => {
     const found = parsed.filter((c) => c.id === id);
     expect(found).toHaveLength(1);
@@ -256,10 +263,11 @@ describe("seeded basicReadOnly asset export grant", () => {
         // The seed custom resource ids are index-based; the add-on items follow the core items, and
         // each core item is appended after the one added before it.
         const ids = constraints.map((c) => c.id);
-        expect(ids.slice(-3)).toEqual([
+        expect(ids.slice(-5)).toEqual([
             "allow_export_api",
             "allow_all_buckets",
             "allow_unsubscribe_api",
+            ...ZIP_DOWNLOAD_IDS,
         ]);
     });
 });
@@ -267,7 +275,11 @@ describe("seeded basicReadOnly asset export grant", () => {
 describe("seeded basicReadOnly bucket read (#1978)", () => {
     it("is followed only by the later unsubscribe item and reads every registration", () => {
         const ids = constraints.map((c) => c.id);
-        expect(ids.slice(-2)).toEqual(["allow_all_buckets", "allow_unsubscribe_api"]);
+        expect(ids.slice(-4)).toEqual([
+            "allow_all_buckets",
+            "allow_unsubscribe_api",
+            ...ZIP_DOWNLOAD_IDS,
+        ]);
         const bucketRead = SOURCE.slice(
             SOURCE.indexOf("initial_${roleNameIDClean}_allow_all_buckets")
         );
@@ -306,5 +318,181 @@ describe("seeded basicReadOnly unsubscribe grant", () => {
             expect(constraint.routeValuesAnd).not.toContain("/subscriptions");
         }
         expect(byId("allow_get_apis").routeValuesOr).toContain("/subscriptions");
+    });
+});
+
+describe("seeded basicReadOnly Download as Zip grants (#3236)", () => {
+    // The shipped read-only templates (database-readonly.json, global-readonly.json) grant the
+    // My Download Queue page, the asset Download as Zip routes and the cross-asset job list; the
+    // seeded role grants the same while Download as Zip is on.
+    const config = (enabled: boolean) =>
+        ({ app: { pipelines: { useZipDownloads: { enabled } } } } as any);
+
+    it("grants GET, POST and DELETE on the asset Download as Zip routes", () => {
+        const constraint = byId("allow_zip_downloads_api");
+        expect(constraint.permissions).toEqual([
+            { permission: "GET", permissionType: "allow" },
+            { permission: "POST", permissionType: "allow" },
+            { permission: "DELETE", permissionType: "allow" },
+        ]);
+        // As in the templates: both criteria must hold, so no route outside /database/ matches.
+        expect(constraint.routeCriteriaAnd).toEqual([
+            { operator: "starts_with", value: "/database/" },
+            { operator: "contains", value: "/download/zip" },
+        ]);
+        expect(constraint.routeValuesOr).toEqual([]);
+    });
+
+    it("grants GET alone on the cross-asset job list", () => {
+        const constraint = byId("allow_zip_downloads_list_api");
+        expect(constraint.permissions).toEqual([{ permission: "GET", permissionType: "allow" }]);
+        expect(constraint.routeCriteriaAnd).toEqual([
+            { operator: "starts_with", value: "/download/zip" },
+        ]);
+        expect(constraint.routeValuesOr).toEqual([]);
+    });
+
+    it("seeds the two constraints and the page route only with Download as Zip on", () => {
+        expect(zipDownloadReadOnlyConstraints(config(false), "basicReadOnly", "basicro")).toEqual(
+            []
+        );
+        expect(zipDownloadReadOnlyWebRouteCriteria(config(false), "basicro")).toEqual([]);
+
+        const seeded = zipDownloadReadOnlyConstraints(config(true), "basicReadOnly", "basicro");
+        expect(seeded.map((c) => c.constraintId.S)).toEqual([
+            "initial_basicro_allow_zip_downloads_api",
+            "initial_basicro_allow_zip_downloads_list_api",
+        ]);
+        for (const c of seeded) {
+            expect(c.objectType.S).toBe("api");
+            expect(c.groupPermissions.L.map((p: any) => p.M.groupId.S)).toEqual(
+                c.groupPermissions.L.map(() => "basicReadOnly")
+            );
+        }
+        expect(
+            zipDownloadReadOnlyWebRouteCriteria(config(true), "basicro").map((c) => ({
+                operator: c.M.operator.S,
+                value: c.M.value.S,
+            }))
+        ).toEqual([{ operator: "starts_with", value: "/zipdownloads" }]);
+    });
+
+    it("adds the page route to the role's web paths constraint", () => {
+        expect(SOURCE).toMatch(
+            /\.\.\.zipDownloadReadOnlyWebRouteCriteria\(props\.config, roleNameIDClean\),\s*\.\.\.addonReadOnlyWebRouteCriteria/
+        );
+    });
+});
+
+describe("seeded basicReadOnly against the shipped read-only templates (#3236)", () => {
+    // Every route grant of database-readonly.json and global-readonly.json has a seeded
+    // counterpart: the same object type, allow or deny, method, operator and value. Extra seeded
+    // grants are fine; a template grant missing from the seed is how #3236 went unnoticed.
+    const TEMPLATES = ["database-readonly.json", "global-readonly.json"].map((name) => ({
+        name,
+        template: JSON.parse(
+            fs.readFileSync(
+                path.join(
+                    __dirname,
+                    "..",
+                    "..",
+                    "..",
+                    "documentation",
+                    "permissionsTemplates",
+                    name
+                ),
+                "utf-8"
+            )
+        ),
+    }));
+
+    // Seeded by the add-on lane (addonDefaultRoutes.ts) while that add-on is on, not by the core
+    // construct.
+    const ADD_ON_ROUTES = [
+        "/addon/physna/viewer",
+        "/addon/miris/asset-status",
+        "/addon/miris/viewer-key",
+    ];
+
+    type Grant = string;
+    const grant = (
+        objectType: string,
+        type: string,
+        method: string,
+        operator: string,
+        value: string
+    ): Grant => `${objectType} ${type} ${method} ${operator} ${value}`;
+
+    const OBJECT_TYPE_RE = /objectType: \{\s*S: "([^"]*)"/;
+    const seeded = new Set<Grant>();
+    const markers = [
+        ...SOURCE.matchAll(
+            /constraintId: \{\s*S: `initial_\$\{roleNameIDClean\}_([A-Za-z0-9_]+)`/g
+        ),
+    ];
+    markers.forEach((m, i) => {
+        const segment = SOURCE.slice(
+            m.index!,
+            i + 1 < markers.length ? markers[i + 1].index : SOURCE.length
+        );
+        const objectType = OBJECT_TYPE_RE.exec(segment)![1];
+        const constraint = byId(m[1]);
+        const routes = [...constraint.routeCriteriaAnd, ...criteriaRoutes(segment, "criteriaOr")];
+        // The web paths constraint also takes its Download as Zip route from a helper.
+        if (
+            m[1] === "allow_web_paths_get" &&
+            segment.includes("...zipDownloadReadOnlyWebRouteCriteria(")
+        ) {
+            routes.push({ operator: "starts_with", value: "/zipdownloads" });
+        }
+        for (const { permission, permissionType } of constraint.permissions) {
+            for (const { operator, value } of routes) {
+                seeded.add(grant(objectType, permissionType, permission, operator, value));
+            }
+        }
+    });
+
+    it.each(TEMPLATES)("$name: every route grant is seeded", ({ template }) => {
+        const missing: Grant[] = [];
+        for (const c of template.constraints) {
+            if (c.objectType !== "api" && c.objectType !== "web") continue;
+            for (const g of c.groupPermissions) {
+                for (const criterion of [...c.criteriaAnd, ...c.criteriaOr]) {
+                    if (
+                        criterion.field !== "route__path" ||
+                        ADD_ON_ROUTES.includes(criterion.value)
+                    )
+                        continue;
+                    const key = grant(
+                        c.objectType,
+                        g.type,
+                        g.action,
+                        criterion.operator,
+                        criterion.value
+                    );
+                    if (!seeded.has(key)) missing.push(key);
+                }
+            }
+        }
+        expect(missing).toEqual([]);
+    });
+
+    it("exempts only routes the add-on lane seeds", () => {
+        const addOnSource = fs.readFileSync(
+            path.join(
+                __dirname,
+                "..",
+                "..",
+                "lib",
+                "nestedStacks",
+                "addon",
+                "addonDefaultRoutes.ts"
+            ),
+            "utf-8"
+        );
+        for (const route of ADD_ON_ROUTES) {
+            expect(addOnSource).toContain(`S: "${route}"`);
+            expect(SOURCE).not.toContain(`S: "${route}"`);
+        }
     });
 });
