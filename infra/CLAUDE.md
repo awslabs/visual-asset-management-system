@@ -1062,4 +1062,3 @@ node -e "const l=require('./package-lock.json');Object.entries(l.packages).filte
 | OpenSearch                        | `lib/nestedStacks/searchAndIndexing/searchBuilder-nestedStack.ts`                                                        |
 | Templates (scaffolds)             | `infra/TEMPLATES.md`                                                                                                     |
 | Pipeline stack pattern            | `lib/nestedStacks/pipelines/CLAUDE.md`                                                                                   |
-
