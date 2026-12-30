@@ -15,6 +15,8 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
+// Called at build time only, so the import cycle with favoritesFunctions (which imports the producer grant) is safe.
+import { grantFavoritesTable } from "./favoritesFunctions";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Config from "../../config/config";
 import {
@@ -365,8 +367,9 @@ export function buildUsageMetricsServiceFunction(
     });
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
     grantUsageMetricsRead(fun, storageResources);
-    // The caller's own favorite flag on the asset metrics response: one GetItem, no write.
-    storageResources.dynamo.userFavoritesStorageTable.grant(fun, "dynamodb:GetItem");
+    // The caller's own favorite flag on the asset metrics response: one GetItem, no write. Granted by table
+    // name (grantFavoritesTable), so the storage stack exports no favorites table ARN for it.
+    grantFavoritesTable(fun, storageResources, "dynamodb:GetItem");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
