@@ -10,9 +10,12 @@
  *   bucket list only once it opens, and only for a role allowed that route. This holds for every
  *   role, so run the suite a second time signed in as a read-only role (`database-readonly`
  *   template) to cover the role that used to get a 403 and a console error on each load.
- * - At 1280 and 1440 px with the navigation open, the list (seven default columns, Base Bucket
- *   Prefix hidden until chosen in the preferences, cell text wrapped) does not scroll sideways;
- *   with map thumbnails on (a Map column), only the page itself is held to that.
+ * - At 1280 and 1440 px with the navigation open, the list (six default columns, Base Bucket
+ *   Prefix and Bucket Layout hidden until chosen in the preferences, cell text wrapped) does not
+ *   scroll sideways; with map thumbnails on (a Map column), only the page itself is held to that.
+ * - The Asset Location column (#3309) shows the folder of a new asset of each database with a
+ *   bucket: the bucket's prefix and layout resolved for the database, `{assetId}` kept, no leading
+ *   `/` and a trailing one. The case skips when no database the role can read has a bucket.
  *
  * Data-independent (Rule 1) and non-mutating (Rule 2): the create form is opened, then dismissed.
  */
@@ -85,10 +88,10 @@ async function openNavigation(page: Page): Promise<void> {
 
 /*
  * The table scrolls inside its own box, so the page itself never widens; the width that matters is
- * the table's against that box. The two upload-restriction columns start hidden, so the seven default
- * columns (the bucket's name, prefix and layout among them) fit beside an open navigation at 1280 and
- * 1440 px. With map thumbnails on, the extra Map column may
- * scroll inside the table's box, so only the page overflow is checked there.
+ * the table's against that box. The bucket's prefix and layout and the two upload-restriction
+ * columns start hidden, so the six default columns (the bucket's name and the asset location among
+ * them) fit beside an open navigation at 1280 and 1440 px. With map thumbnails on, the extra Map
+ * column may scroll inside the table's box, so only the page overflow is checked there.
  */
 test.describe("Databases list — width, navigation open", () => {
     for (const [name, viewport] of [
@@ -102,17 +105,14 @@ test.describe("Databases list — width, navigation open", () => {
                 await openDatabases(page);
                 await openNavigation(page);
                 await expect(page.getByRole("columnheader", { name: /Bucket Name/ })).toBeVisible();
+                await expect(page.getByRole("columnheader", { name: / Location\b/ })).toBeVisible();
                 await expect(
-                    page.getByRole("columnheader", { name: /Base Bucket Prefix/ })
-                ).toBeVisible();
-                await expect(
-                    page.getByRole("columnheader", { name: /Bucket Layout/ })
-                ).toBeVisible();
-                await expect(
-                    page.getByRole("columnheader", { name: /Restrict (Metadata|File Upload)/ })
+                    page.getByRole("columnheader", {
+                        name: /Base Bucket Prefix|Bucket Layout|Restrict (Metadata|File Upload)/,
+                    })
                 ).toHaveCount(0);
                 await expectNoPageOverflowX(page, "databases list");
-                // A deployment with map thumbnails adds a fixed-width Map column the seven-column
+                // A deployment with map thumbnails adds a fixed-width Map column the six-column
                 // budget does not cover; there the table may scroll inside its box, so only the
                 // page overflow above is asserted.
                 const hasMapColumn =
@@ -123,6 +123,32 @@ test.describe("Databases list — width, navigation open", () => {
             });
         });
     }
+});
+
+/**
+ * #3309: the Asset Location column shows where a new asset of a database is written. Its value is
+ * the bucket's prefix in canonical form (no leading `/`), then either `{assetId}/` or
+ * `<databaseId>/{assetId}/`, so each shown value has that shape. Data-independent: the case skips
+ * when no row shows one (no database with a bucket, or a role that reads none).
+ */
+const ASSET_LOCATION_SHAPE = /^([^/]+\/)*(\{assetId\}|[^/]+\/\{assetId\})\/$/;
+
+test.describe("Databases list — Asset Location", () => {
+    test("each shown location is a folder ending in the {assetId} placeholder", async ({
+        page,
+    }) => {
+        await openDatabases(page);
+        const header = page.getByRole("columnheader", { name: / Location\b/ });
+        await expect(header).toBeVisible();
+        // PathValue says the path once in a spoken copy beside its segmented display.
+        const shown = await page
+            .locator("table tbody [data-testid='bucket-path-spoken']")
+            .allTextContents();
+        test.skip(shown.length === 0, "No database on this page shows an asset location");
+        for (const value of shown) {
+            expect(value, `asset location ${value}`).toMatch(ASSET_LOCATION_SHAPE);
+        }
+    });
 });
 
 /**
