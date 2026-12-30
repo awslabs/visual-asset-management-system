@@ -94,6 +94,11 @@ override-dependencies = [
     "msgpack==1.2.3",
     # gitpython: upstream pins 3.1.50; wandb requires it and nothing in gr00t imports it.
     "gitpython==3.2.1",
+    # numpy: upstream pins 1.26.4 (for its simulation setups and the flash-attn source build, neither of which the
+    # pipeline runs). pyarrow 26, the lowest release that clears GHSA-9v8h-qqgm-4m35, refuses to import with
+    # NumPy 1.x, so the image takes 2.0.2, the lowest NumPy 2 release. No locked package caps numpy below 2, and
+    # the compiled ones (pandas, scipy, matplotlib, opencv, torchvision and others) are built for NumPy 2.
+    "numpy==2.0.2",
     # datasets: upstream pins 3.6.0, which also caps fsspec at 2025.3.0. Nothing in gr00t imports it (the
     # LeRobot loaders are Isaac-GR00T's own), so the marker below, which no platform matches, leaves it out.
     # pandas still needs the parquet engine datasets brought in: pyarrow is listed above as the image's own.
