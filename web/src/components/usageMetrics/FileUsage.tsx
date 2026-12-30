@@ -120,12 +120,50 @@ export const FileUsagePopover: React.FC<{ fileName: string; metrics: MetricsById
     </span>
 );
 
-/** The same usage for the selected file's details panel; a dash when the API sent none. */
-export const FileUsageDetails: React.FC<{ metrics?: MetricsById | null }> = ({ metrics }) =>
+/**
+ * One icon button that opens a popover with `children` (a hover tooltip alone is not reachable by
+ * keyboard, so the button is focusable and a click or Enter opens it). Used for the usage row of a
+ * file and of the asset root in the details pane.
+ */
+export const UsageIconPopover: React.FC<{
+    ariaLabel: string;
+    testId: string;
+    wrapperTestId: string;
+    children: React.ReactNode;
+}> = ({ ariaLabel, testId, wrapperTestId, children }) => (
+    <span data-testid={wrapperTestId}>
+        <Popover
+            header={USAGE_TEXT.usage}
+            position="right"
+            size="medium"
+            renderWithPortal
+            triggerType="custom"
+            dismissAriaLabel={USAGE_TEXT.closeUsage}
+            content={children}
+        >
+            <Button
+                variant="inline-icon"
+                iconName="status-info"
+                ariaLabel={ariaLabel}
+                data-testid={testId}
+            />
+        </Popover>
+    </span>
+);
+
+/** The selected file's usage row: one icon whose popover lists the figures; a dash when the API sent none. */
+export const FileUsageDetails: React.FC<{ metrics?: MetricsById | null; fileName?: string }> = ({
+    metrics,
+    fileName = "",
+}) =>
     metrics ? (
-        <div data-testid="file-usage-details">
+        <UsageIconPopover
+            ariaLabel={fileName ? usageOfFile(fileName) : USAGE_TEXT.usage}
+            testId="file-usage-details-button"
+            wrapperTestId="file-usage-details"
+        >
             <FileUsageList metrics={metrics} />
-        </div>
+        </UsageIconPopover>
     ) : (
         <SpokenValue
             testId="file-usage-unavailable"

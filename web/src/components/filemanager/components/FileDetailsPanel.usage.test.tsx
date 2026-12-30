@@ -26,6 +26,11 @@ jest.mock("../../../services/APIService", () => ({
     fetchFileInfo: jest.fn(),
     fetchAllowedApiRoutes: jest.fn(),
 }));
+const mockFetchAssetMetrics = jest.fn();
+jest.mock("../../../services/UsageMetricsService", () => ({
+    ...jest.requireActual("../../../services/UsageMetricsService"),
+    fetchAssetMetrics: (...args: any[]) => mockFetchAssetMetrics(...args),
+}));
 jest.mock("../../../services/FileOperationsService", () => ({
     archiveFile: jest.fn(),
     deleteAssetPreview: jest.fn(),
@@ -181,11 +186,13 @@ describe("FileDetailsPanel usage block", () => {
     it("shows the counters of a selected file with the switch on", async () => {
         appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
         renderPanel(fileNode({ metrics: METRICS }));
-        const block = await screen.findByTestId("file-usage-details");
-        expect(block).toHaveTextContent("Downloads");
-        expect(block).toHaveTextContent("7");
-        expect(block).toHaveTextContent("Last viewed");
-        expect(block).not.toHaveTextContent(" by ");
+        // One icon; the figures are in its popover.
+        await userEvent.click(await screen.findByTestId("file-usage-details-button"));
+        const popover = await screen.findByText("Last viewed");
+        expect(popover).toBeInTheDocument();
+        expect(screen.getByText("Downloads")).toBeInTheDocument();
+        expect(screen.getByText("7")).toBeInTheDocument();
+        expect(screen.queryByText(/^by /)).toBeNull();
     });
 
     it("names the actor only when the API sent it", async () => {
@@ -193,7 +200,8 @@ describe("FileDetailsPanel usage block", () => {
         renderPanel(
             fileNode({ metrics: { ...METRICS, dl: { ...METRICS.dl, lastBy: "alice" } } as any })
         );
-        expect(await screen.findByTestId("file-usage-details")).toHaveTextContent("by alice");
+        await userEvent.click(await screen.findByTestId("file-usage-details-button"));
+        expect(await screen.findByText("by alice")).toBeInTheDocument();
     });
 
     it("shows a dash when the API returned no counters for the file", async () => {
@@ -215,5 +223,32 @@ describe("FileDetailsPanel usage block", () => {
         await screen.findByText("Size:");
         expect(screen.queryByTestId("file-usage-details")).toBeNull();
         expect(screen.queryByTestId("file-usage-unavailable")).toBeNull();
+    });
+
+    it("shows the asset's usage as one icon on the root node, and nothing with the switch off", async () => {
+        mockFetchAssetMetrics.mockResolvedValue([
+            true,
+            { metrics: { ...METRICS, up: { count: 4 } }, isFavorite: false },
+        ]);
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        const { unmount } = renderPanel(root);
+        await userEvent.click(await screen.findByTestId("asset-usage-button"));
+        expect(await screen.findByText("Last upload")).toBeInTheDocument();
+        expect(screen.getByText("Workflow runs")).toBeInTheDocument();
+        unmount();
+        mockFetchAssetMetrics.mockClear();
+        appCache.setItem("config", { featuresEnabled: [] });
+        renderPanel(root);
+        await screen.findByText("Size:", {}, { timeout: 100 }).catch(() => undefined);
+        expect(screen.queryByTestId("asset-usage-panel")).toBeNull();
+        expect(mockFetchAssetMetrics).not.toHaveBeenCalled();
+    });
+
+    it("does not show the asset usage row for a file", async () => {
+        appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
+        renderPanel(fileNode({ metrics: METRICS }));
+        await screen.findByTestId("file-usage-details");
+        expect(screen.queryByTestId("asset-usage-button")).toBeNull();
+        expect(mockFetchAssetMetrics).not.toHaveBeenCalled();
     });
 });

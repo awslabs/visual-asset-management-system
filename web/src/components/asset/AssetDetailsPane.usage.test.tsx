@@ -5,7 +5,7 @@
 
 /**
  * The asset details pane with the USAGEMETRICS switch (#3103): on, it reads the counters once and
- * shows the star and the usage block; off (or archived), it requests nothing and renders nothing.
+ * shows the star (the usage row lives in the File Manager); off (or archived), it requests nothing and renders nothing.
  */
 
 import React from "react";
@@ -68,13 +68,15 @@ beforeEach(() => {
 afterEach(() => localStorage.clear());
 
 describe("asset details usage", () => {
-    it("shows the star and the usage block with the switch on, from one request", async () => {
+    it("shows the star, and no usage block, with the switch on, from one request", async () => {
         appCache.setItem("config", { featuresEnabled: ["USAGEMETRICS"] });
         renderPane();
         expect(
             await screen.findByRole("button", { name: /Remove Widget from your favorites/ })
         ).toHaveAttribute("aria-pressed", "true");
-        await waitFor(() => expect(screen.getByTestId("asset-usage-panel")).toBeInTheDocument());
+        // The usage row moved to the File Manager root node; the header carries only the star.
+        await waitFor(() => expect(mockFetchMetrics).toHaveBeenCalledTimes(1));
+        expect(screen.queryByTestId("asset-usage-panel")).toBeNull();
         expect(mockFetchMetrics).toHaveBeenCalledTimes(1);
         expect(mockFetchMetrics.mock.calls[0][0]).toMatchObject({
             databaseId: "db1",

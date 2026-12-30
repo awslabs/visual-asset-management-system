@@ -36,16 +36,16 @@ describe("database list definition", () => {
         ]);
     });
 
-    it("shows downloads, uploads and favorites by default, the rest in the preferences", () => {
+    it("shows only downloads by default, the rest in the preferences", () => {
         const def = createDatabaseListDefinition({ items, showUsageMetrics: true });
         const shown = def.visibleColumns.filter(
             (c: string) => !(def.hiddenColumns || []).includes(c)
         );
-        expect(shown).toEqual(
-            expect.arrayContaining(["usageDownloads", "usageUploads", "usageFavorites"])
-        );
+        expect(shown).toEqual(expect.arrayContaining(["usageDownloads"]));
         expect(def.hiddenColumns || []).toEqual(
             expect.arrayContaining([
+                "usageUploads",
+                "usageFavorites",
                 "usageViewerDownloads",
                 "usageLastDownload",
                 "usageLastViewed",
@@ -53,15 +53,13 @@ describe("database list definition", () => {
             ])
         );
         expect(shown).not.toContain("usageViewerDownloads");
-        // Eight default columns keep the table inside a 1280 px page: the two Restrict columns, the
+        // Six default columns keep the table inside a 1280 px page: the two Restrict columns, the
         // Metadata link column and the base prefix start hidden when the usage columns show.
         expect(shown).toEqual([
             "databaseId",
             "description",
             "assetCount",
             "usageDownloads",
-            "usageUploads",
-            "usageFavorites",
             "bucketName",
             "bucketLayout",
         ]);
@@ -73,7 +71,15 @@ describe("database list definition", () => {
             ])
         );
         const labels = def.columnDefinitions.map((c: any) => c.header);
-        expect(labels).toEqual(expect.arrayContaining(["Last viewed", "Viewer downloads"]));
+        expect(labels).toEqual(
+            expect.arrayContaining([
+                "Total Downloads",
+                "Total Uploads",
+                "Total Favorites",
+                "Total Viewer downloads",
+                "Last viewed",
+            ])
+        );
     });
 
     const cell = (def: any, id: string, row: any) => {

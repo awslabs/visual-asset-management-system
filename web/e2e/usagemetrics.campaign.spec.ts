@@ -347,16 +347,19 @@ test.describe("Usage metrics: databases list", () => {
 
     test.describe("at 1280 px", () => {
         test.use({ viewport: { width: 1280, height: 900 } });
-        test("default columns include the usage columns; the two Restrict columns are hidden; the table fits", async ({
+        test("default columns show only Total Downloads of the usage columns; the two Restrict columns are hidden; the table fits", async ({
             page,
         }) => {
             await page.goto("/#/databases/", { waitUntil: "domcontentloaded" });
-            await expect(page.getByRole("columnheader", { name: /^Downloads/ })).toBeVisible({
+            await expect(page.getByRole("columnheader", { name: /^Total Downloads/ })).toBeVisible({
                 timeout: 60_000,
             });
-            for (const name of [/^Uploads/, /^Favorites/])
-                await expect(page.getByRole("columnheader", { name })).toBeVisible();
-            for (const name of [/^Restrict Metadata/, /^Restrict File Upload/])
+            for (const name of [
+                /^Total Uploads/,
+                /^Total Favorites/,
+                /^Restrict Metadata/,
+                /^Restrict File Upload/,
+            ])
                 await expect(page.getByRole("columnheader", { name })).toHaveCount(0);
             const overflow = await page.evaluate(
                 () => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -407,7 +410,7 @@ for (const theme of ["dark", "light"]) {
 
         test("databases list", async ({ page }) => {
             await page.goto("/#/databases/", { waitUntil: "domcontentloaded" });
-            await expect(page.getByRole("columnheader", { name: /^Downloads/ })).toBeVisible({
+            await expect(page.getByRole("columnheader", { name: /^Total Downloads/ })).toBeVisible({
                 timeout: 60_000,
             });
             expect(await seriousAxeViolations(page)).toEqual([]);
