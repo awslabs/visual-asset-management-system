@@ -237,9 +237,13 @@ describe("AssetUsagePanel", () => {
         ...over,
     });
 
-    it("shows counts and dates, and the actor only when the API sent it", () => {
+    it("is one icon; the popover lists counts and dates, and the actor only when the API sent it", async () => {
+        const user = userEvent.setup();
         const { rerender } = render(<AssetUsagePanel usage={usage()} />);
-        expect(screen.getByText("Downloads")).toBeInTheDocument();
+        // Nothing is listed until the icon is opened: one row, one icon.
+        expect(screen.queryByText("Downloads")).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Asset usage" }));
+        expect(await screen.findByText("Downloads")).toBeInTheDocument();
         expect(screen.getByText("7 (31 files)")).toBeInTheDocument();
         expect(screen.queryByText(/by alice/)).toBeNull();
         rerender(
@@ -252,15 +256,10 @@ describe("AssetUsagePanel", () => {
         expect(screen.getByText(/by alice/)).toBeInTheDocument();
     });
 
-    it("lays the nine values out row by row in the grid it is given, dates with an actor last", () => {
-        const grid = [
-            { colspan: { default: 12, xs: 4 } },
-            { colspan: { default: 12, xs: 3 } },
-            { colspan: { default: 12, xs: 5 } },
-        ];
-        const { container } = render(
+    it("lists all nine fields in the popover, with a long actor kept on one line", async () => {
+        const user = userEvent.setup();
+        render(
             <AssetUsagePanel
-                gridDefinition={grid}
                 usage={usage({
                     metrics: {
                         ...METRICS,
@@ -269,13 +268,9 @@ describe("AssetUsagePanel", () => {
                 })}
             />
         );
-        expect(createWrapper(container).findAllGrids()).toHaveLength(1);
-        // Nine cells in reading order, row by row, so a narrow page that stacks them reads the
-        // same order (counts, then the dates, the dates with an actor last).
-        const fields = screen
-            .getAllByTestId("asset-usage-field")
-            .map((f) => f.firstElementChild?.textContent);
-        expect(fields).toEqual([
+        await user.click(screen.getByRole("button", { name: "Asset usage" }));
+        await screen.findByText("Downloads");
+        for (const label of [
             "Downloads",
             "Viewer downloads",
             "Uploads",
@@ -285,9 +280,10 @@ describe("AssetUsagePanel", () => {
             "Last download",
             "Last viewed",
             "Last upload",
-        ]);
-        // No ColumnLayout (its text-grid dividers did not line up with the header above).
-        expect(createWrapper(container).findColumnLayout()).toBeNull();
+        ]) {
+            expect(screen.getByText(label)).toBeInTheDocument();
+        }
+        expect(screen.getAllByTestId("asset-usage-field")).toHaveLength(9);
         const actor = screen.getByTestId("usage-actor");
         expect(actor).toHaveTextContent("by a.very.long.name@example.com");
         expect(actor).toHaveAttribute("title", "by a.very.long.name@example.com");
@@ -298,9 +294,12 @@ describe("AssetUsagePanel", () => {
         });
     });
 
-    it("says usage is not available after a failed read instead of showing zeros", () => {
+    it("says usage is not available in the popover after a failed read instead of showing zeros", async () => {
+        const user = userEvent.setup();
         render(<AssetUsagePanel usage={usage({ metrics: null, failed: true })} />);
         expect(screen.getByTestId("usage-unavailable")).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Asset usage" }));
+        expect(await screen.findByRole("status")).toHaveTextContent(/not available/);
         expect(screen.queryByText("Downloads")).toBeNull();
     });
 

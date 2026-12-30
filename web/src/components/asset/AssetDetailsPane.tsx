@@ -40,7 +40,6 @@ import PreviewModal from "../filemanager/components/PreviewModal";
 import { usageMetricsEnabled } from "../usageMetrics/usageMetricsView";
 import { useAssetUsage } from "../usageMetrics/useAssetUsage";
 import FavoriteStarButton from "../usageMetrics/FavoriteStarButton";
-import AssetUsagePanel from "../usageMetrics/AssetUsagePanel";
 import { usageHiddenForArchived } from "../../common/constants/usageMetricsLabels";
 import { downloadRefusalReason } from "../../visualizerPlugin/core/streamFailure";
 import BellIcon from "../../resources/img/bellIcon.svg";
@@ -768,11 +767,6 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     )}
                                 </div>
                             </Grid>
-                            {/* Usage under the header fields, in the same column grid, so its
-                                values line up with the columns above at every breakpoint. */}
-                            {usageOn && asset && recordIsRouteAsset && (
-                                <AssetUsagePanel usage={usage} gridDefinition={ASSET_HEADER_GRID} />
-                            )}
                         </div>
                     </div>
                     {usageSwitchOn && isArchived && asset && recordIsRouteAsset && (

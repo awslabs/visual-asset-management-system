@@ -27,6 +27,14 @@ export const USAGE_LABELS = {
     lastWorkflowRun: "Last workflow run",
 } as const;
 
+/** Column headers of the databases list: counts read "Total ...", dates keep "Last ...". */
+export const USAGE_COLUMN_LABELS = {
+    downloads: "Total Downloads",
+    viewerDownloads: "Total Viewer downloads",
+    uploads: "Total Uploads",
+    favorites: "Total Favorites",
+} as const;
+
 export const USAGE_TEXT = {
     /** Header of the file usage popover and the details-panel row. */
     usage: "Usage",

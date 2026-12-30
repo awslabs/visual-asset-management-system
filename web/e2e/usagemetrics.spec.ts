@@ -144,10 +144,10 @@ test.describe("Usage metrics: databases list", () => {
         });
         await page.waitForLoadState("networkidle").catch(() => undefined);
         expect(listRequests.filter((u) => u.includes("includeMetrics"))).toEqual([]);
-        await expect(page.getByRole("columnheader", { name: /^Downloads/ })).toHaveCount(0);
+        await expect(page.getByRole("columnheader", { name: /^Total Downloads/ })).toHaveCount(0);
     });
 
-    test("switch on: asks for includeMetrics and shows downloads, uploads and favorites", async ({
+    test("switch on: asks for includeMetrics and shows only total downloads by default", async ({
         page,
     }) => {
         const asked: string[] = [];
@@ -160,10 +160,10 @@ test.describe("Usage metrics: databases list", () => {
         await expect(page.getByRole("button", { name: /^Create / })).toBeVisible({
             timeout: 60_000,
         });
-        await expect(page.getByRole("columnheader", { name: /^Downloads/ })).toBeVisible();
-        await expect(page.getByRole("columnheader", { name: /^Uploads/ })).toBeVisible();
-        await expect(page.getByRole("columnheader", { name: /^Favorites/ })).toBeVisible();
-        // The rest are offered in the column preferences, not shown by default.
+        await expect(page.getByRole("columnheader", { name: /^Total Downloads/ })).toBeVisible();
+        // Uploads and Favorites are offered in the column preferences, not shown by default.
+        await expect(page.getByRole("columnheader", { name: /^Total Uploads/ })).toHaveCount(0);
+        await expect(page.getByRole("columnheader", { name: /^Total Favorites/ })).toHaveCount(0);
         await expect(page.getByRole("columnheader", { name: /^Last viewed/ })).toHaveCount(0);
         expect(asked.some((u) => u.includes("includeMetrics=true"))).toBe(true);
     });
@@ -224,10 +224,15 @@ test.describe("Usage metrics: asset details", () => {
         await setSwitch(page, true);
         await openAsset(page, scratch.databaseId, assetId);
 
-        const panel = page.getByTestId("asset-usage-panel");
-        await expect(panel).toBeVisible({ timeout: 30_000 });
+        // The asset's usage is one icon in the File Manager details pane (the root node is selected
+        // on open); the figures are in its popover.
+        const usageButton = page.getByTestId("asset-usage-button");
+        await expect(usageButton).toBeVisible({ timeout: 30_000 });
+        await usageButton.click();
+        const panel = page.getByRole("dialog").filter({ hasText: "Last viewed" });
         await expect(panel).toContainText("7 (31 files)");
         await expect(panel).toContainText("Last viewed");
+        await page.keyboard.press("Escape");
         const button = star(page);
         await expect(button).toHaveAttribute("aria-pressed", "false");
         await button.click();
@@ -263,6 +268,8 @@ test.describe("Usage metrics: asset details", () => {
         await setSwitch(page, true);
         await openAsset(page, scratch.databaseId, assetId);
         await expect(page.getByTestId("usage-unavailable")).toBeVisible({ timeout: 30_000 });
+        await page.getByTestId("asset-usage-button").click();
+        await expect(page.getByRole("status")).toContainText(/not available/);
         await expect(page.getByTestId("asset-usage-panel")).toHaveCount(0);
     });
 });

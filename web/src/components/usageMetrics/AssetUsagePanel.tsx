@@ -5,7 +5,7 @@
 
 import React from "react";
 import Box from "@cloudscape-design/components/box";
-import Grid, { GridProps } from "@cloudscape-design/components/grid";
+import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import Spinner from "@cloudscape-design/components/spinner";
 import {
     USAGE_LABELS,
@@ -15,6 +15,7 @@ import {
     usageUnavailableForAsset,
 } from "../../common/constants/usageMetricsLabels";
 import { SpokenValue } from "./ScreenReaderText";
+import { UsageIconPopover } from "./FileUsage";
 import ActorLine from "./ActorLine";
 import {
     EM_DASH,
@@ -86,94 +87,54 @@ export function usageRows(metrics: AssetUsageState["metrics"]): Row[] {
     ];
 }
 
-/** Three equal columns when the page passes no grid of its own (12 Cloudscape grid columns). */
-const DEFAULT_GRID: GridProps.ElementDefinition[] = [
-    { colspan: { default: 12, xs: 4 } },
-    { colspan: { default: 12, xs: 4 } },
-    { colspan: { default: 12, xs: 4 } },
-];
-
 /**
- * The panel's nine fields in reading order, row by row: counts first, then the dates. The three
- * dates that can carry "by <user>" share the last row, so a line under one of them never pushes a
- * row out of line with its neighbours.
+ * Overall usage of one asset as a single icon with a popover (the asset's Usage row in the File
+ * Manager, shown when the asset's root node is selected). The popover lists the counts, the last
+ * dates and, only when the API sent it, who acted last. A failed read says so inside the popover;
+ * it is never shown as zeros.
  */
-const FIELD_ORDER: string[] = [
-    USAGE_LABELS.downloads,
-    USAGE_LABELS.viewerDownloads,
-    USAGE_LABELS.uploads,
-    USAGE_LABELS.workflowRuns,
-    USAGE_LABELS.favorites,
-    USAGE_LABELS.lastWorkflowRun,
-    USAGE_LABELS.lastDownload,
-    USAGE_LABELS.lastViewed,
-    USAGE_LABELS.lastUpload,
-];
-
-/**
- * Overall usage of one asset: counts, last dates and, only when the API sent it, who acted last.
- * One Cloudscape `Grid` of nine cells in reading order. Each row of three repeats the column
- * definition the page passes (the asset header passes its own), so on a wide page the values line up
- * under the header's columns, and on a narrow page the cells wrap in the same order they are read:
- * row by row, never jumping between columns. Labels follow the header's fields; "by <user>" is a
- * line of its own. A failed read says so; it is never shown as zeros.
- */
-export const AssetUsagePanel: React.FC<{
-    usage: AssetUsageState;
-    gridDefinition?: GridProps.ElementDefinition[];
-}> = ({ usage, gridDefinition = DEFAULT_GRID }) => {
+export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage }) => {
     if (usage.loading) {
         return (
-            <Box margin={{ bottom: "m" }}>
+            <Box data-testid="usage-loading">
                 <Spinner /> {USAGE_TEXT.loadingUsage}
             </Box>
         );
     }
     if (usage.failed || !usage.metrics) {
         return (
-            <Box
-                margin={{ bottom: "m" }}
-                color="text-status-inactive"
-                data-testid="usage-unavailable"
+            <UsageIconPopover
+                ariaLabel={usageSectionLabel()}
+                testId="asset-usage-button"
+                wrapperTestId="usage-unavailable"
             >
                 <span role="status">{usageUnavailableForAsset()}</span>
-            </Box>
+            </UsageIconPopover>
         );
     }
-    const byLabel = new Map(usageRows(usage.metrics).map((row) => [row.label, row]));
-    const cells = FIELD_ORDER.map((_, index) => gridDefinition[index % gridDefinition.length]);
     return (
-        <section aria-label={usageSectionLabel()} data-testid="asset-usage-panel">
-            <Box margin={{ top: "xxs" }}>
-                <Grid gridDefinition={cells}>
-                    {FIELD_ORDER.map((label) => {
-                        const row = byLabel.get(label)!;
-                        return (
-                            <div key={label} data-testid="asset-usage-field">
-                                <Box
-                                    fontSize="heading-s"
-                                    fontWeight="bold"
-                                    margin={{ bottom: "xxs" }}
-                                >
-                                    {row.label}
-                                </Box>
-                                <Box margin={{ bottom: "xs" }}>
-                                    {row.value === EM_DASH ? (
-                                        <SpokenValue
-                                            visible={row.value}
-                                            spoken={USAGE_TEXT.noneRecorded}
-                                        />
-                                    ) : (
-                                        row.value
-                                    )}
-                                    {row.by && <ActorLine actor={row.by} />}
-                                </Box>
-                            </div>
-                        );
-                    })}
-                </Grid>
-            </Box>
-        </section>
+        <UsageIconPopover
+            ariaLabel={usageSectionLabel()}
+            testId="asset-usage-button"
+            wrapperTestId="asset-usage-panel"
+        >
+            <KeyValuePairs
+                columns={2}
+                items={usageRows(usage.metrics).map((row) => ({
+                    label: row.label,
+                    value: (
+                        <span data-testid="asset-usage-field">
+                            {row.value === EM_DASH ? (
+                                <SpokenValue visible={row.value} spoken={USAGE_TEXT.noneRecorded} />
+                            ) : (
+                                row.value
+                            )}
+                            {row.by && <ActorLine actor={row.by} />}
+                        </span>
+                    ),
+                }))}
+            />
+        </UsageIconPopover>
     );
 };
 

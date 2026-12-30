@@ -10,7 +10,11 @@ import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
 import { SpokenValue } from "../../usageMetrics/ScreenReaderText";
-import { USAGE_LABELS, USAGE_TEXT } from "../../../common/constants/usageMetricsLabels";
+import {
+    USAGE_COLUMN_LABELS,
+    USAGE_LABELS,
+    USAGE_TEXT,
+} from "../../../common/constants/usageMetricsLabels";
 import {
     EM_DASH,
     USAGE_UNAVAILABLE_LABEL,
@@ -101,8 +105,8 @@ const USAGE_COLUMN_IDS = [
     "usageLastViewed",
     "usageLastUpload",
 ];
-// Downloads, uploads and favorites are on by default; the rest are in the column preferences.
-const USAGE_HIDDEN_COLUMN_IDS = USAGE_COLUMN_IDS.slice(3);
+// Only Downloads is on by default; the rest are in the column preferences.
+const USAGE_HIDDEN_COLUMN_IDS = USAGE_COLUMN_IDS.slice(1);
 
 /** A usage count; a row whose metrics could not be read shows a dash, never zero. */
 const UsageCount = ({ value }: { value: number | null | undefined }) =>
@@ -250,10 +254,10 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         columnDefinitions.splice(
             3,
             0,
-            countColumn("usageDownloads", USAGE_LABELS.downloads),
-            countColumn("usageUploads", USAGE_LABELS.uploads),
-            countColumn("usageFavorites", USAGE_LABELS.favorites),
-            countColumn("usageViewerDownloads", USAGE_LABELS.viewerDownloads),
+            countColumn("usageDownloads", USAGE_COLUMN_LABELS.downloads),
+            countColumn("usageUploads", USAGE_COLUMN_LABELS.uploads),
+            countColumn("usageFavorites", USAGE_COLUMN_LABELS.favorites),
+            countColumn("usageViewerDownloads", USAGE_COLUMN_LABELS.viewerDownloads),
             dateColumn("usageLastDownload", USAGE_LABELS.lastDownload),
             // The last time a viewer pulled one of the database's files.
             dateColumn("usageLastViewed", USAGE_LABELS.lastViewed),
@@ -375,7 +379,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         // its cells and the long tokens break). The bucket name, prefix and layout say where a database's
         // files live, so they are shown; the two upload restrictions are settings of the database's edit
         // form and start hidden. With the usage columns on, the prefix, the usage columns past the first
-        // three and the Metadata link column start hidden as well, so the default view is eight columns
+        // one and the Metadata link column start hidden as well, so the default view is six columns
         // and still fits. The column preferences show every hidden column.
         hiddenColumns: [
             "restrictMetadataOutsideSchemas",
