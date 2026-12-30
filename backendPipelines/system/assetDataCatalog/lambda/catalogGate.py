@@ -65,8 +65,8 @@ CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schem
 
 
 def folder_conflict_cause(preflight) -> str:
-    """The failure text of a refused ``catalog/`` folder: it names the offending paths (up to five, then a count) and
-    says what to do."""
+    """The failure text of a refused ``catalog/`` folder: it states how many objects block the folder (never their
+    names) and says what to do."""
     return dataCatalogPreflight.describe_conflict(preflight) or CAUSE_PREFLIGHT
 
 
