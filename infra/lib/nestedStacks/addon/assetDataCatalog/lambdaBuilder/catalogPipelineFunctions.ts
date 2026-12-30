@@ -22,6 +22,7 @@ import {
     catalogBasePrefix,
     catalogEligibleAssetBucketRecords,
     grantCatalogAccessToAllAssetBuckets,
+    tagRuntimeBucketAccess,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
@@ -250,6 +251,8 @@ function grantEligibleBuckets(
 ): void {
     const records = catalogEligibleAssetBucketRecords(region);
     if (records.length === 0) return;
+    // The run-time bucket read tag (#1735): this role reads asset files, as the catalog grant helper's roles do.
+    tagRuntimeBucketAccess(fn.role, "read");
     fn.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
