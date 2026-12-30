@@ -1466,4 +1466,57 @@ describe("checks on a configured GPU list that a commercial Region reduces", () 
         expect(fired("ap-southeast-1")).toContain("cosmos3-super-instancetypes-disjoint");
         expect(fired("us-east-1")).not.toContain("cosmos3-super-instancetypes-disjoint");
     });
+
+    // The Cosmos 3 Edge keys (edge4B, edgeReason4B) and Nano keys (nano16B, nanoReason16B) share one
+    // compute environment per tier, like the Super variants.
+    const cosmos3On = (region: string, lists: Record<string, string[]>) => (c: any) => {
+        c.app.useGlobalVpc.enabled = true;
+        Object.keys(lists).forEach((model, i) =>
+            enableTier(c, "useNvidiaCosmos3", `modelsOmni.${model}`, region, i === 0)
+        );
+        for (const [model, types] of Object.entries(lists)) {
+            c.app.pipelines.useNvidiaCosmos3.modelsOmni[model].instanceTypes = types;
+        }
+    };
+    const cosmos3Rules = (region: string, lists: Record<string, string[]>) => {
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = region;
+        cosmos3On(region, lists)(cfg);
+        return evaluateRules(cfg).map((r) => r.id);
+    };
+
+    test("a Cosmos 3 Edge type too small for the job is refused although eu-west-1 drops it", () => {
+        const lists = { edge4B: ["g5.4xlarge", "g6e.xlarge"] };
+        expect(loadConfig("eu-west-1", cosmos3On("eu-west-1", lists))).toThrow(
+            /edge4B\.instanceTypes includes g6e\.xlarge \(4 vCPUs/
+        );
+        expect(cosmos3Rules("eu-west-1", lists)).toContain("cosmos3-edge-instancetypes-size");
+    });
+
+    test("a Cosmos 3 Nano Reason type with too few GPUs is refused although eu-west-1 drops it", () => {
+        const lists = { nanoReason16B: ["g5.12xlarge", "g6.4xlarge"] };
+        expect(loadConfig("eu-west-1", cosmos3On("eu-west-1", lists))).toThrow(
+            /nanoReason16B\.instanceTypes includes g6\.4xlarge, which has 1 GPU\(s\)/
+        );
+        expect(cosmos3Rules("eu-west-1", lists)).toContain(
+            "cosmos3-nanoreason16b-instancetypes-gpu-count"
+        );
+    });
+
+    test("Cosmos 3 Edge keys that share no type once eu-west-1 reduces a list: refused by both, with the reason", () => {
+        const lists = { edge4B: ["g5.4xlarge", "g6e.4xlarge"], edgeReason4B: ["g6e.4xlarge"] };
+        expect(loadConfig("eu-west-1", cosmos3On("eu-west-1", lists))).toThrow(
+            new RegExp(
+                "the enabled useNvidiaCosmos3\\.modelsOmni Edge keys share one AWS Batch compute " +
+                    "environment, and their instanceTypes have no type in common: " +
+                    "edge4B=\\[g5\\.4xlarge\\]; edgeReason4B=\\[g6e\\.4xlarge\\]\\. These are the lists after " +
+                    "VAMS left out the types eu-west-1 does not offer \\(edge4B: g6e\\.4xlarge\\)\\."
+            )
+        );
+        expect(cosmos3Rules("eu-west-1", lists)).toContain("cosmos3-edge-instancetypes-disjoint");
+        expect(loadConfig("us-east-1", cosmos3On("us-east-1", lists))).not.toThrow();
+        expect(cosmos3Rules("us-east-1", lists)).not.toContain(
+            "cosmos3-edge-instancetypes-disjoint"
+        );
+    });
 });

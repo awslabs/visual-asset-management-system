@@ -4837,6 +4837,9 @@ export function getConfig(app: cdk.App): Config {
         gr00tN1_7_3B:
             config.app.pipelines.useNvidiaGr00t?.modelsFinetune?.gr00tN1_7_3B?.instanceTypes,
         foundationFlow: config.app.pipelines.useNvidiaFoundationFlow?.instanceTypes,
+        nanoReason16B: c3Written?.nanoReason16B?.instanceTypes,
+        edge4B: c3Written?.edge4B?.instanceTypes,
+        edgeReason4B: c3Written?.edgeReason4B?.instanceTypes,
     };
     // GPU instance type lists that name no type, or some types, the deployment Region does not offer.
     const droppedGpuTypes = checkGpuInstanceTypeOfferings(config);
@@ -5022,13 +5025,28 @@ export function getConfig(app: cdk.App): Config {
                 enabled.length > 1 &&
                 intersectInstanceTypes(enabled.map(([, list]) => list)).length === 0
             ) {
+                // A list checkGpuInstanceTypeOfferings() rewrote is compared as rewritten, and the error
+                // says so, as for the Super variants below.
+                const leftOut = enabled
+                    .map(
+                        ([name]) =>
+                            [name, droppedGpuTypes[`useNvidiaCosmos3.modelsOmni.${name}`]] as const
+                    )
+                    .filter(([, types]) => types && types.length > 0);
+                const filtered = leftOut.length
+                    ? ` These are the lists after VAMS left out the types ${
+                          config.env.region
+                      } does not offer (${leftOut
+                          .map(([name, types]) => `${name}: ${types!.join(", ")}`)
+                          .join("; ")}).`
+                    : "";
                 throw new Error(
                     `Configuration Error: the enabled useNvidiaCosmos3.modelsOmni ${tier} keys share one ` +
                         `AWS Batch compute environment, and their instanceTypes have no type in common: ` +
                         enabled
                             .map(([name, list]) => `${name}=[${(list || []).join(", ")}]`)
                             .join("; ") +
-                        `. Give them at least one instance type in common.`
+                        `.${filtered} Give them at least one instance type in common.`
                 );
             }
         }
@@ -5112,7 +5130,7 @@ export function getConfig(app: cdk.App): Config {
         }
         if (c3?.nanoReason16B?.enabled) {
             validateInstanceTypeGpuCount(
-                c3.nanoReason16B.instanceTypes,
+                writtenGpuLists.nanoReason16B,
                 COSMOS3_NANO_GPU_COUNT,
                 "useNvidiaCosmos3.modelsOmni.nanoReason16B.instanceTypes"
             );
@@ -5120,12 +5138,12 @@ export function getConfig(app: cdk.App): Config {
         for (const name of ["edge4B", "edgeReason4B"] as const) {
             if (c3?.[name]?.enabled) {
                 validateInstanceTypeGpuCount(
-                    c3[name].instanceTypes,
+                    writtenGpuLists[name],
                     COSMOS3_EDGE_GPU_COUNT,
                     `useNvidiaCosmos3.modelsOmni.${name}.instanceTypes`
                 );
                 validateCosmos3EdgeInstanceTypeSize(
-                    c3[name].instanceTypes,
+                    writtenGpuLists[name],
                     `useNvidiaCosmos3.modelsOmni.${name}.instanceTypes`
                 );
             }

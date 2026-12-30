@@ -2936,17 +2936,21 @@ const CORE_RULES: Rule[] = [
                         g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`)
                     )
                     .map(
+                        // The lists as their compute environment gets them, as for the Super variants.
                         (model) =>
-                            g(
+                            deployedGpuList(
                                 c,
-                                `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                                g(
+                                    c,
+                                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                                )
                             ) as string[] | undefined
                     );
                 return lists.length > 1 && intersectInstanceTypes(lists).length === 0;
             },
             message: `The enabled useNvidiaCosmos3.modelsOmni ${tier} keys (${models.join(
                 ", "
-            )}) share one AWS Batch compute environment, and their instanceTypes have no type in common. Give them at least one instance type in common.`,
+            )}) share one AWS Batch compute environment, and their instanceTypes have no type in common (in a commercial Region, after leaving out the types the Region does not offer). Give them at least one instance type in common.`,
         })
     ),
     {
