@@ -6,10 +6,11 @@
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as path from "path";
 import { Construct } from "constructs";
-import { Duration } from "aws-cdk-lib";
+import { Aws, Duration } from "aws-cdk-lib";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
@@ -28,6 +29,7 @@ import {
     suppressCdkNagLambda,
     suppressCdkNagErrorsByGrantReadWrite,
     grantPagingTokenSecretRead,
+    addIamNagSuppressions,
 } from "../helper/security";
 
 /**
@@ -35,8 +37,10 @@ import {
  *
  * `FavoritesCleanupQueue` (with `FavoritesCleanupDLQ`) is subscribed to the asset indexer topic with a
  * filter that admits only a DynamoDB stream REMOVE of the asset table (the relay the compliance trigger
- * reads), so no existing handler is changed to learn of a permanent delete. It is built in the storage
- * stack, beside the topics. Construct ids are part of the deployed template. The queue, its subscription, the
+ * reads), so no existing handler is changed to learn of a permanent delete. It is built beside its only
+ * consumer (ApiBuilder3), so the storage stack exports none of its attributes (the storage template is the
+ * one near CloudFormation's 200-Output limit, `test/api/apiStackCeilings.test.ts`). Construct ids are part
+ * of the deployed template. The queue, its subscription, the
  * alarm and the consumer are built whatever `app.usageMetrics.enabled` says (owner ruling 2026-12-27): they act
  * only on a permanent delete, so favorites of an asset deleted while the switch was off do not pile up and count
  * against the per-user cap. The service and its routes are always built; the routes answer 404 with the switch off.
@@ -137,7 +141,10 @@ export function buildFavoritesCleanupQueue(
     );
     // No alarm action: VAMS has no notification topic, like the other dead-letter queue alarms.
     new cloudwatch.Alarm(scope, FAVORITES_CLEANUP_DLQ_ALARM_ID, {
-        alarmName: `${config.name}-${config.app.baseStackName}-favoritesCleanupDLQ`,
+        // Named apart from the alarm the storage stack held before the queue moved here: a named alarm
+        // cannot move between two stacks in one deploy (this stack would create it while the storage
+        // stack still holds it, and that stack's cleanup would then delete it).
+        alarmName: `${config.name}-${config.app.baseStackName}-favoritesCleanupDeadLetterQueue`,
         alarmDescription:
             "A permanently deleted asset's favorites and usage counters could not be removed. The " +
             "messages wait in the favorites cleanup dead-letter queue; redrive them to the favorites " +
@@ -187,6 +194,43 @@ function favoritesLambda(
  * No queue and no bucket. The per-user cap is in its environment; with `app.usageMetrics.enabled` off the
  * routes answer 404 (`USAGE_METRICS_ENABLED`) and nothing is sent to the usage metrics queue.
  */
+/**
+ * Grant `actions` on the favorites table and its indexes. The ARNs are formed in the grantee's stack from the
+ * table NAME, which the storage stack already exports for the resource-name parameter; granting through the
+ * storage stack's Table object would export the table ARN as one more storage Output, and the storage template
+ * is the one near CloudFormation's 200-Output limit (`test/api/apiStackCeilings.test.ts`). The statement is the
+ * one `Table.grant(fun, ...actions)` writes: the table ARN and `<table ARN>/index/*`, no key action (with a
+ * customer managed key, the functions reach the shared key through the key grants every VAMS Lambda gets).
+ */
+export function grantFavoritesTable(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    ...actions: string[]
+): void {
+    const name = storageResources.dynamo.userFavoritesStorageTable.tableName;
+    const tableArn = `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${name}`;
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: actions,
+            resources: [tableArn, `${tableArn}/index/*`],
+        })
+    );
+    addIamNagSuppressions(fun, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "Index ARNs of the favorites table: a table grant covers its global secondary index " +
+                "(FavoritesByEntityIndex), and a GSI query is denied without them.",
+            appliesTo: [
+                {
+                    regex: "/^Resource::arn:<AWS::Partition>:dynamodb:<AWS::Region>:<AWS::AccountId>:table/<UserFavoritesStorageTable[A-Za-z0-9]*>/index/\\*$/g",
+                },
+            ],
+        },
+    ]);
+}
+
 export function buildFavoritesServiceFunction(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
@@ -206,8 +250,9 @@ export function buildFavoritesServiceFunction(
         subnets,
         { [FAVORITES_MAX_ENV]: String(config.app.usageMetrics.maxFavoritesPerUser) }
     );
-    storageResources.dynamo.userFavoritesStorageTable.grant(
+    grantFavoritesTable(
         fun,
+        storageResources,
         "dynamodb:GetItem",
         "dynamodb:BatchGetItem",
         "dynamodb:Query",
@@ -248,8 +293,16 @@ export function buildFavoritesCleanupFunction(
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
-): lambda.Function | undefined {
-    if (!storageResources.sqs.favoritesCleanupQueue) return undefined;
+): lambda.Function {
+    // The queue, its dead-letter queue, the alarm and the asset indexer topic subscription are built here,
+    // beside their only consumer, so the storage stack exports none of their attributes. They deploy
+    // whatever app.usageMetrics.enabled says (the cleanup acts only on a permanent delete).
+    const { queue } = buildFavoritesCleanupQueue(
+        scope,
+        config,
+        storageResources.sns.assetIndexerSnsTopic,
+        storageResources.encryption.kmsKey
+    );
     const fun = favoritesLambda(
         scope,
         FAVORITES_CLEANUP_FUNCTION_NAME,
@@ -262,8 +315,9 @@ export function buildFavoritesCleanupFunction(
         {}
     );
     storageResources.dynamo.assetStorageTable.grant(fun, "dynamodb:GetItem");
-    storageResources.dynamo.userFavoritesStorageTable.grant(
+    grantFavoritesTable(
         fun,
+        storageResources,
         "dynamodb:Query",
         "dynamodb:DeleteItem",
         "dynamodb:UpdateItem"
@@ -275,7 +329,6 @@ export function buildFavoritesCleanupFunction(
         "dynamodb:UpdateItem",
         "dynamodb:BatchWriteItem"
     );
-    const queue = storageResources.sqs.favoritesCleanupQueue as sqs.Queue;
     queue.grantConsumeMessages(fun);
     // A run that ran out of time shortens its own message's visibility (ChangeMessageVisibility, part of the
     // consume grant) so the next run starts within seconds, and sends the database roll-up event.

@@ -124,7 +124,7 @@ describe("favorites service", () => {
                 .ofType("AWS::CloudWatch::Alarm")
                 .filter((a) =>
                     String(JSON.stringify(a.properties.AlarmName ?? "")).includes(
-                        "favoritesCleanupDLQ"
+                        "favoritesCleanupDeadLetterQueue"
                     )
                 );
             expect(alarms).toHaveLength(1);
@@ -238,7 +238,9 @@ describe("favorites cleanup consumer", () => {
         expect(queue.length).toBeGreaterThanOrEqual(1);
         const alarms = s
             .ofType("AWS::CloudWatch::Alarm")
-            .filter((a) => String(a.properties.AlarmName ?? "").includes("favoritesCleanupDLQ"));
+            .filter((a) =>
+                String(a.properties.AlarmName ?? "").includes("favoritesCleanupDeadLetterQueue")
+            );
         expect(alarms).toHaveLength(1);
     });
 });
