@@ -243,6 +243,7 @@ This software includes third party software subject to the following copyrights:
 | Miniforge3      | [26.5.3-0](https://github.com/conda-forge/miniforge-images) (`condaforge/miniforge3` base image of the PDAL runtime stage)                                | POTREE VIEWER                                                                      | BSD-3-Clause     |
 | SplatToolbox    | [feature/batch-sogs-vggt](https://github.com/aws-solutions-library-samples/guidance-for-open-source-3d-reconstruction-toolbox-for-gaussian-splats-on-aws) | SPLAT TOOLBOX                                                                      | MIT              |
 | FFmpeg          | Ubuntu `ffmpeg` package (installed at image build time, not version-pinned)                                                                               | NVIDIA COSMOS PREDICT, COSMOS REASON, COSMOS TRANSFER, COSMOS 3, GR00T FINE-TUNING | GPL-2.0-or-later |
+| FFmpeg          | Ubuntu `ffmpeg` package (installed at image build time, not version-pinned)                                                                               | NVIDIA FOUNDATIONFLOW                                                              | GPL-2.0-or-later |
 | FFmpeg          | Debian trixie `ffmpeg` package (7.1.x, installed at build time; 7:7.1.5-0+deb13u1 in the reference build)                                                 | VIDEO SOP/BOM EXTRACTION                                                           | GPL-2.0-or-later |
 
 The Mambaforge and Miniforge3 base images also carry the conda packages their installers add, each under its own license (recorded as SPDX identifiers in `/opt/conda/conda-meta/<package>.json`). Both images are built on Ubuntu, and their Ubuntu base layers carry the OS packages' own licenses.
@@ -357,6 +358,7 @@ release's PyPI metadata.
 | usd-core              | 26.8    | Modified Apache-2.0 (TOST-1.0) | OpenUSD Python bindings: the handler reads USD layers to find the files a scene references                                       |
 | urllib3               | 2.8.0   | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
 | setuptools            | 84.2.1  | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
+| docutils              | 0.23.2  | Public domain; BSD-2-Clause    | Installed into Blender's bundled Python, replacing the release the Blender archive ships; license per file in its COPYING.rst    |
 
 **3D render Lambda image (Dockerfile.lambda)**
 
@@ -593,6 +595,10 @@ through [rembg](https://github.com/danielgatis/rembg) (MIT), which supplies each
 verifies its checksum. The torchvision checkpoints come from `download.pytorch.org` and are named by
 content hash.
 
+### Native CAD Converter (3D Basic Conversion)
+
+Only when `app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled` is on, the `batch-cad` image build downloads NVIDIA's proprietary `usd-convert-cad` 0.4.0 wheel from PyPI and installs it only if its SHA-256 matches the pinned hash. VAMS does not store or redistribute it. The image build deletes the wheel's three unused bundled copies of the Python runtime (`libpython3.12.so`, `libpython3.12.so.1.0`, `libpython3.so`) and nothing else (a decision of the VAMS maintainers; whether it is permitted under NVIDIA's license is an open question with NVIDIA, which has not approved it), and keeps the wheel's license and third-party notices under `/licenses/native-cad/`. It is governed by the NVIDIA Software License Agreement and the Product Specific Terms for NVIDIA AI Products, which the operator accepts by building the image. The converter embeds the Tech Soft 3D HOOPS Exchange SDK (licensed to NVIDIA), which reads DWG, DXF and Revit through Open Design Alliance components. The package's license, third-party notices and per-package licenses are copied into the image under `/licenses/native-cad/`. NVIDIA's terms license Omniverse components to run on systems with NVIDIA Platforms, so the converter runs on NVIDIA GPU instances by default; running it on CPU only (`nvidiaCadConverter.cpuOnlyWithLicense`) may need a licence from NVIDIA that the operator procures first (in VAMS's reading, an enterprise licence). VAMS has not confirmed with NVIDIA whether GPU instances that the converter does not use satisfy the terms; the operator should confirm this with NVIDIA. See the Notices page of the documentation.
+
 ### Isaac Lab Training Pipeline
 
 **Isaac Lab Training Pipeline Dependencies**
@@ -615,7 +621,7 @@ content hash.
 
 **Container Base Image**
 
-The Isaac Lab Training Pipeline uses NVIDIA Isaac Sim container images which are subject to the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license). Users must accept the NVIDIA EULA to use this pipeline.
+The Isaac Lab Training Pipeline uses NVIDIA Isaac Sim container images which are subject to the [NVIDIA Software License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/). Users must accept the NVIDIA EULA to use this pipeline.
 
 **RSL-RL License Notice**
 
@@ -700,13 +706,39 @@ repository, and anyone adapting it takes on the model-licence acceptance obligat
 
 The Cosmos 3 pipeline container uses the NVIDIA CUDA 12.8.1 base image with cuDNN (`nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04`). Cosmos 3 models are licensed under the [OpenMDW-1.1 License](https://openmdw.ai/license/1-1/); the gated `Cosmos-Guardrail1` model remains under the NVIDIA Open Model License.
 
+### NVIDIA FoundationFlow Pipeline
+
+| Name                                        | Version                                                                                  | License                        | Purpose                                                                                       |
+| :------------------------------------------ | :--------------------------------------------------------------------------------------- | :----------------------------- | :-------------------------------------------------------------------------------------------- |
+| NVIDIA FoundationFlow                       | upstream commit `62f8dfbddf5872aba05513385640edcb49d37aca`                               | NVIDIA License                 | Scene-flow inference code, cloned at image build time; not distributed by VAMS                |
+| `foundationflow_v1.pth`                     | Hugging Face revision `099f320679a3a64c8564d6ceaf056211493aadd2`                         | NVIDIA License; DINOv3 License | Checkpoint (~1.3GB), downloaded at run time from the gated `nvidia/FoundationFlow` repository |
+| DINOv3 (ViT-L/16 backbone code and weights) | upstream commit `6876159a11b4df116f30f667f8c9888617df0751`, as trimmed in FoundationFlow | DINOv3 License                 | Frozen image backbone inside the checkpoint and the cloned code                               |
+| RAFT-3D, MS-RAFT-3D (adapted code)          | as listed in the upstream `THIRD_PARTY_NOTICES.md`                                       | BSD-3-Clause                   | Sampling and recurrent-update code adapted by FoundationFlow                                  |
+| torch                                       | 2.13.0 (CUDA 12.9 build)                                                                 | BSD-3-Clause                   | Deep learning framework                                                                       |
+| numpy                                       | 2.5.5                                                                                    | BSD-3-Clause                   | Array handling and the `.npz` output                                                          |
+| opencv-python-headless                      | 4.14.0.94                                                                                | Apache-2.0                     | Image decoding, resizing and the visualization                                                |
+| PyYAML                                      | 6.0.5                                                                                    | MIT                            | Model configuration                                                                           |
+| pillow                                      | 13.0.0                                                                                   | MIT-CMU                        | Image header checks                                                                           |
+| huggingface_hub                             | 0.36.2                                                                                   | Apache-2.0                     | Checkpoint download at a pinned revision                                                      |
+| AWS CLI                                     | 2.36.39                                                                                  | Apache-2.0                     | Amazon S3 input, output and model cache transfers                                             |
+| FFmpeg (`ffmpeg`)                           | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned)              | GPL-2.0-or-later               | Sequence video encoding, run as a separate process                                            |
+
+The FoundationFlow container is built from pinned NVIDIA CUDA 12.8.1 Ubuntu 24.04 base images (`nvidia/cuda:12.8.1-devel-ubuntu24.04` for the build stage, `nvidia/cuda:12.8.1-base-ubuntu24.04` for the runtime stage). FoundationFlow code and weights are licensed under the [NVIDIA License](https://huggingface.co/nvidia/FoundationFlow) for non-commercial research or evaluation use only. The checkpoint carries Meta's DINOv3 weights, and the backbone code is licensed under the [DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md), whose trade-control terms bar use subject to the International Traffic in Arms Regulations (ITAR) and military, warfare, nuclear, espionage or weapons end uses. VAMS distributes neither the code nor the weights: the image build clones the code in the operator's account, the job downloads the checkpoint with the operator's Hugging Face token, and the pipeline deploys only when `acceptNvidiaNonCommercialLicense` is set to `true`.
+
 ### NVIDIA GR00T Fine-tuning Pipeline
 
-| Name              | Version                                                                     | License          | Purpose                                                                         |
-| :---------------- | :-------------------------------------------------------------------------- | :--------------- | :------------------------------------------------------------------------------ |
-| FFmpeg (`ffmpeg`) | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later | System video codec dependency for the fine-tuning code's dataset video decoding |
+| Name                       | Version                                                                     | License                   | Purpose                                                                                |
+| :------------------------- | :-------------------------------------------------------------------------- | :------------------------ | :------------------------------------------------------------------------------------- |
+| `nvidia/GR00T-N1.7-3B`     | Hugging Face `main`, downloaded at run time                                 | NVIDIA Open Model License | Base model the pipeline fine-tunes (Built on NVIDIA Cosmos)                            |
+| `nvidia/Cosmos-Reason2-2B` | Hugging Face `main`, downloaded at run time (gated)                         | NVIDIA Open Model License | Vision-language backbone the N1.7 fine-tune loads                                      |
+| Isaac-GR00T                | Commit `83485ee431d67abd90f3d7032e917df368bef05f` of `main`                 | Apache-2.0                | Fine-tuning (`launch_finetune.py`) and open-loop evaluation (`open_loop_eval.py`) code |
+| flash-attn                 | 2.8.3 (prebuilt CUDA 12, torch 2.9, CPython 3.12 wheel)                     | BSD-3-Clause              | Flash attention for the backbone                                                       |
+| torch, torchvision         | 2.9.1, 0.24.1 (CUDA 12.8 builds)                                            | BSD-3-Clause              | Deep learning framework                                                                |
+| transformers               | 4.57.3                                                                      | Apache-2.0                | Model, processor and trainer classes                                                   |
+| torchcodec                 | 0.8.0                                                                       | BSD-3-Clause              | Dataset video decoding                                                                 |
+| FFmpeg (`ffmpeg`)          | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later          | System video codec library torchcodec decodes with                                     |
 
-The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE) and is downloaded from HuggingFace at run time after the license has been accepted there. Section 3.3 of the license limits the model and any derivative works of it, including fine-tuned checkpoints, to non-commercial use, meaning research or evaluation purposes only; section 3.1 allows redistribution only under the same license and with a complete copy of it.
+The GR00T N1.7 container uses the NVIDIA CUDA 12.8.1 base image with cuDNN (`nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04`) and installs the rest of its Python packages from the hashed lock in `backendPipelines/genAi/nvidia/gr00t/containerN1.7/`, each under its own license. The [`nvidia/GR00T-N1.7-3B`](https://huggingface.co/nvidia/GR00T-N1.7-3B) model and the [`nvidia/Cosmos-Reason2-2B`](https://huggingface.co/nvidia/Cosmos-Reason2-2B) backbone are licensed under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/), which allows commercial use. A redistribution of either model or of a derivative of it, including a fine-tuned checkpoint, carries a copy of the license and the notice "Licensed by NVIDIA Corporation under the NVIDIA Open Model License"; a product built on them carries the attribution "Built on NVIDIA Cosmos". Both are downloaded from Hugging Face at run time; `nvidia/Cosmos-Reason2-2B` only after its license has been accepted there.
 
 **Container Base Image**
 
@@ -714,7 +746,7 @@ The Cosmos Predict Pipeline uses the NVIDIA NGC PyTorch container image (`nvcr.i
 
 **FFmpeg License Notice**
 
-The NVIDIA Cosmos Predict (v2.5 and the retained v1 reference container), Cosmos Reason, Cosmos Transfer, Cosmos 3 and GR00T fine-tuning container images install the Ubuntu `ffmpeg` package from the distribution's package archive at image build time. Ubuntu builds FFmpeg with `--enable-gpl`, so the `ffmpeg` binary in these images is licensed under the GNU General Public License version 2 or later (GPL-2.0-or-later). The package is not version-pinned: the shipped FFmpeg is whatever build the archive serves for the base image's Ubuntu release (24.04 for the Cosmos 2.5 and Cosmos 3 containers, 22.04 for the GR00T and NGC PyTorch based containers) when the image is built, and `/usr/share/doc/ffmpeg/copyright` in each image records that build's license text. Where a container invokes FFmpeg itself — the Cosmos Predict and Cosmos 3 preview GIF generation — it runs the binary as a separate process over a command line and does not link against the FFmpeg libraries; elsewhere the package is present as a system dependency of the upstream inference or training code. The binaries are consumed unmodified from the Ubuntu package. The GPL terms apply only when the corresponding optional pipeline (`app.pipelines.useNvidiaCosmos`, `useNvidiaCosmos3` or `useNvidiaGr00t`) is enabled. Review the license requirements with your legal team before enabling one.
+The NVIDIA Cosmos Predict (v2.5 and the retained v1 reference container), Cosmos Reason, Cosmos Transfer, Cosmos 3, FoundationFlow and GR00T fine-tuning container images install the Ubuntu `ffmpeg` package from the distribution's package archive at image build time. Ubuntu builds FFmpeg with `--enable-gpl`, so the `ffmpeg` binary in these images is licensed under the GNU General Public License version 2 or later (GPL-2.0-or-later). The package is not version-pinned: the shipped FFmpeg is whatever build the archive serves for the base image's Ubuntu release (24.04 for the Cosmos 2.5 and Cosmos 3 containers, 22.04 for the GR00T and NGC PyTorch based containers) when the image is built, and `/usr/share/doc/ffmpeg/copyright` in each image records that build's license text. Where a container invokes FFmpeg itself — the Cosmos Predict and Cosmos 3 preview GIF generation — it runs the binary as a separate process over a command line and does not link against the FFmpeg libraries; elsewhere the package is present as a system dependency of the upstream inference or training code. The binaries are consumed unmodified from the Ubuntu package. The GPL terms apply only when the corresponding optional pipeline (`app.pipelines.useNvidiaCosmos`, `useNvidiaCosmos3` or `useNvidiaGr00t`) is enabled. Review the license requirements with your legal team before enabling one.
 
 **NVIDIA Cosmos Attribution Requirement**
 
@@ -876,7 +908,7 @@ from NVIDIA's published download URL, which the recipe exposes as a parameter.
 | NVIDIA Isaac Sim     | 6.2.0                        | NVIDIA Proprietary | Simulation application installed into the workstation image (NVIDIA Software License Agreement) |
 | NVIDIA Omniverse Kit | bundled with Isaac Sim 6.2.0 | NVIDIA Proprietary | Application framework Isaac Sim and the VAMS connector extension run on                         |
 
-Operators accept the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license)
+Operators accept the [NVIDIA Software License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
 by building this recipe; the build answers NVIDIA's first-run licence and telemetry prompts
 non-interactively, which is a record of that acceptance, not a substitute for it.
 

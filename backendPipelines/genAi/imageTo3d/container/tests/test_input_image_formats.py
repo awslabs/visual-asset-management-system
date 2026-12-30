@@ -108,9 +108,25 @@ class TestPixelCap:
         path = os.path.join(str(tmp_path), "huge.png")
         Image.new("1", (12000, 12000)).save(path, format="PNG")
         assert os.path.getsize(path) < 1_000_000
-        with pytest.warns(Image.DecompressionBombWarning):
-            with pytest.raises(preprocess.PreprocessError, match="at most 100000000 pixels"):
-                preprocess.validate_image(path)
+        with pytest.raises(preprocess.PreprocessError, match="12000x12000; it may hold at most 100000000 pixels"):
+            preprocess.validate_image(path)
+
+    def test_an_image_past_pillows_bomb_limit_gets_the_cap_message(self, tmp_path):
+        # 14000 x 14000 (196,000,000 pixels) is past Pillow's default decompression-bomb error limit
+        # (about 179,000,000), which raises inside Image.open; the refusal still names the cap.
+        path = os.path.join(str(tmp_path), "huger.png")
+        Image.new("1", (14000, 14000)).save(path, format="PNG")
+        limit = Image.MAX_IMAGE_PIXELS
+        with pytest.raises(preprocess.PreprocessError, match="14000x14000; it may hold at most 100000000 pixels"):
+            preprocess.validate_image(path)
+        assert Image.MAX_IMAGE_PIXELS == limit
+
+    def test_the_bomb_check_is_back_on_after_a_validation(self, tmp_path):
+        path = os.path.join(str(tmp_path), "small.png")
+        Image.new("RGB", (512, 512)).save(path, format="PNG")
+        limit = Image.MAX_IMAGE_PIXELS
+        preprocess.validate_image(path)
+        assert Image.MAX_IMAGE_PIXELS == limit and limit is not None
 
     def test_an_image_at_the_cap_is_accepted(self, tmp_path):
         path = os.path.join(str(tmp_path), "big.png")

@@ -9,7 +9,7 @@ and the trigger reads:
   INSERT's or MODIFY's OldImage, which the samples do not carry);
 - each S3 sample carries the S3 records the trigger unwraps (`s3_records_from_indexer_message`);
 - the trigger routes each sample to the handler for its table or to the file-event path, never to
-  "Unrecognized message format".
+  the branch that logs and counts a message it cannot read.
 
 So a change to a publisher's message shape that the filter policies were not re-derived for fails
 here or in the infra test."""

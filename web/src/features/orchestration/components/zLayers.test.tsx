@@ -57,12 +57,13 @@ describe("portalled overlays carry an explicit z-index", () => {
         render(<InfoTooltip text="explanation text" label="More info" />);
         await userEvent.hover(screen.getByLabelText("More info"));
 
-        // role="tooltip" is Radix's visually-hidden a11y copy of the text; the element that carries
-        // the positioning and z-index is its parent.
-        const a11yNode = await screen.findByRole("tooltip");
-        const positioned = a11yNode.parentElement as HTMLElement;
+        // role="tooltip" is the explanation's own element, which carries the z-index; Radix copies it
+        // onto the positioned wrapper around it.
+        const content = await screen.findByRole("tooltip");
+        const positioned = content.parentElement as HTMLElement;
         // Read the inline style: asserting the computed number is what proves the ordering, rather
         // than merely that some class is present.
+        expect(Number(content.style.zIndex)).toBeGreaterThan(Z.modal);
         expect(Number(positioned.style.zIndex)).toBeGreaterThan(Z.modal);
     });
 

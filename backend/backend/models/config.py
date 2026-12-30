@@ -28,3 +28,8 @@ class SecureConfigResponseModel(BaseModel, extra='ignore'):
     # Retired capabilities are omitted; an unavailable one is listed with available=false so a client can
     # label an id already stored on an asset.
     assetCapabilities: List[SecureConfigAssetCapabilityModel] = []
+
+    # The Regions a bucket registered at run time may be in, the deployment Region first
+    # (app.assetBuckets.runtimeRegistration.regions after it); empty with run-time registration off.
+    # The bucket routes still refuse any other Region.
+    runtimeBucketRegions: List[str] = []
