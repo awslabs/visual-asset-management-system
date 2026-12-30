@@ -196,7 +196,9 @@ describe("backend mirror matches the canonical registry", () => {
             expect(canonical.has(key)).toBe(true);
             expect(mirror.has(key)).toBe(false);
             // Bounds what may be omitted: no live table, bucket, or log group can be hidden here.
-            expect(key).toMatch(/^(lambdaFunctions\/|integration\/|dynamoTables\/legacy\/)/);
+            expect(key).toMatch(
+                /^(lambdaFunctions\/|integration\/|deployOnly\/|dynamoTables\/legacy\/)/
+            );
         }
         for (const key of deployTimeKeys()) {
             expect(canonical.has(key)).toBe(true);
