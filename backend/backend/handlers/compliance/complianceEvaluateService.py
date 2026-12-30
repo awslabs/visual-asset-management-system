@@ -522,10 +522,11 @@ def sweep_schema(event, schema_name, starting_token=None):
         return authorization_error()
     if schema_item is None:
         return general_error(body={"message": "Schema not found"}, event=event)
-    if starting_token:
-        position = _restarted_after_binding_change(
-            position, [database_id for database_id in store.databases_bound_to_schema(schema_name)
-                       if not databaseRetirement.is_deleted_scope(database_id)])
+    # A schema sweep is not refused while a binding change writes records, as Evaluate All is:
+    # while one of a covered database runs, the walk does not finish (`_first_page_token`).
+    position, records_being_written = _restarted_after_binding_change(
+        position, [database_id for database_id in store.databases_bound_to_schema(schema_name)
+                   if not databaseRetirement.is_deleted_scope(database_id)])
 
     # The evaluation object depends only on the database, so one verdict serves every asset in it.
     database_allowed = {}
@@ -610,7 +611,8 @@ def sweep_schema(event, schema_name, starting_token=None):
             return walk.answer(event, _position_token(position, SWEEP_PHASE_EVALUATE,
                                                    None, cursor), schemaName=schema_name)
         if "LastEvaluatedKey" not in response:
-            return walk.answer(event, None, schemaName=schema_name)
+            return walk.answer(event, _first_page_token(position) if records_being_written
+                               else None, schemaName=schema_name)
         cursor = response["LastEvaluatedKey"]
     return walk.answer(event, _position_token(position, SWEEP_PHASE_EVALUATE, None, cursor),
                        schemaName=schema_name)
@@ -669,7 +671,8 @@ def evaluate_database(event, database_id, starting_token=None):
     if not db_item:
         return general_error(body={"message": "Database not found"}, event=event)
     if starting_token:
-        position = _restarted_after_binding_change(position, [database_id])
+        # No change of this database is writing records here (it would have been refused above).
+        position, _ = _restarted_after_binding_change(position, [database_id])
 
     if position.phase == SWEEP_PHASE_REGISTER:
         if db_item.get("complianceSchemaName"):
@@ -884,10 +887,11 @@ class _SweepPosition:
 
 
 def _restarted_after_binding_change(position, database_ids):
-    """The position a continued walk goes on from: its first page when the binding of one of
-    `database_ids` began to change (a binding set, changed or removed, the apply of
-    `complianceBindingApply` whose `startedAt` the database's apply record keeps) after the walk
-    last took binding changes into account, else `position` itself.
+    """`(position, records_being_written)`: the position a continued walk goes on from, its first
+    page when the binding of one of `database_ids` changed (a binding set, changed or removed, the
+    apply of `complianceBindingApply` whose `startedAt` the database's apply record keeps) after
+    the walk last took binding changes into account, else `position` itself; and whether a change
+    of one of them is still writing its records (`_writing_records`).
 
     A change marks the records it reaches `pending_evaluation` (a quarantined record stays
     quarantined, awaiting re-evaluation), including the records of the pages the walk had already
@@ -897,38 +901,62 @@ def _restarted_after_binding_change(position, database_ids):
     walk's start is kept, and the instant of this check becomes the one it has seen changes up to,
     so the same change sends it back once.
 
-    A change still being applied (a schema sweep is not refused while one runs, as Evaluate All is)
-    marks pending the records it reaches after the walk has passed their place too, whenever it
-    began, before or after the walk's start. So the decision rests on the apply's state: each call
-    while one runs goes back to the first page (the records evaluated since the change are left
-    out) without moving the instant the walk has seen changes up to, and the first call after it
-    ended (its `finishedAt`, or `evaluationsFinishedAt` for an apply that went on to queue
-    evaluations, later than that instant) goes back once more and moves the instant to now."""
+    While a change's records are still being written (a change that stopped does not count), the
+    records it reaches after the walk has passed their place are marked pending too, whenever it
+    began, before or after the walk's start. A schema sweep is not refused then, as Evaluate All
+    is: each continued call goes back to the first page (the records evaluated since the change are
+    left out) without moving the instant the walk has seen changes up to, and a call that reaches
+    the end goes on to the first page instead of finishing (`sweep_schema`). The change's last
+    write is then counted once it is no longer running (`_last_binding_write`), so the first call
+    after it ended or stopped goes back once more and moves the instant to now. Its evaluations
+    phase writes no binding and does not count."""
     now = datetime.now(timezone.utc)
-    restart = False
+    restart = writing = False
     seen_at = position.bindings_seen_at
     for database_id in database_ids:
         record = binding_apply.current_record(database_id)
         if not record:
             continue
-        if binding_apply.active_phase(record) is not None:
-            logger.info(f"The binding of database {database_id} is being changed: "
-                        f"going back to its first page")
-            restart = True
+        if _writing_records(record, now):
+            logger.info(f"The records of database {database_id} are being written under its "
+                        f"changed binding: going back to its first page")
+            restart = writing = True
             continue
-        ended = max((instant for instant in (_parse_instant(record.get(field)) for field in
-                                             ("startedAt", "finishedAt", "evaluationsFinishedAt"))
-                     if instant is not None), default=None)
-        if ended is None or ended <= position.bindings_seen_at:
+        last_write = _last_binding_write(record)
+        if last_write is None or last_write <= position.bindings_seen_at:
             continue
-        logger.info(f"The binding of database {database_id} changed until {ended.isoformat()}, "
-                    f"after the walk saw binding changes up to "
+        logger.info(f"The binding of database {database_id} changed until "
+                    f"{last_write.isoformat()}, after the walk saw binding changes up to "
                     f"{position.bindings_seen_at.isoformat()}: going back to its first page")
         restart = True
         seen_at = now
     if not restart:
-        return position
-    return _SweepPosition(position.started_at, SWEEP_PHASE_REGISTER, bindings_seen_at=seen_at)
+        return position, writing
+    return _SweepPosition(position.started_at, SWEEP_PHASE_REGISTER,
+                          bindings_seen_at=seen_at), writing
+
+
+def _writing_records(record, now):
+    """Whether the apply's records phase is running and has not stopped (`is_stalled`)."""
+    return (binding_apply.active_phase(record) == binding_apply.PHASE_RECORDS
+            and not binding_apply.is_stalled(record, now))
+
+
+def _last_binding_write(record):
+    """The last instant a change that is not writing records wrote a binding: `startedAt` and
+    `finishedAt` once its records phase ended (its evaluations phase writes none), `startedAt` and
+    `lastProgressAt` for a records phase that stopped. None for neither."""
+    fields = (("startedAt", "lastProgressAt")
+              if binding_apply.active_phase(record) == binding_apply.PHASE_RECORDS
+              else ("startedAt", "finishedAt"))
+    return max((instant for instant in (_parse_instant(record.get(field)) for field in fields)
+                if instant is not None), default=None)
+
+
+def _first_page_token(position):
+    """The token of the walk's first page, the instant it has seen changes up to unchanged."""
+    return _sweep_token(position.started_at, SWEEP_PHASE_REGISTER, None, None,
+                        bindings_seen_at=position.bindings_seen_at)
 
 
 def _string_key(value, keys):

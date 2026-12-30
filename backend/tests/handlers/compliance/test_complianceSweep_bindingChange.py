@@ -170,6 +170,47 @@ def _evaluated_after_its_binding_change(row):
     return row.get("lastEvaluatedAt", "") > row["bindingChangedAt"]
 
 
+def _begin_bind(database_id, schema, auto_eval=False):
+    """Begin binding `schema` to the database in the background; its apply is left to run."""
+    response = binding_svc.lambda_handler(
+        rest_event("PUT", f"/compliance/bind/{database_id}", {"databaseId": database_id},
+                   body={"schemaName": schema, "complianceAutoEval": auto_eval}), MagicMock())
+    assert response["statusCode"] in (200, 202), body_of(response)
+    return binding_apply.get_record(database_id)
+
+
+def _run_once(sqs, database_id, page_size=100):
+    """One run of the database's apply: one page of its running phase."""
+    record = binding_apply.get_record(database_id)
+    binding_apply.run(database_id, record["applyId"], record["runId"], 0.0, clock=lambda: 1.0,
+                      sqs=sqs, queue_url=QUEUE, page_size=page_size)
+    return binding_apply.get_record(database_id)
+
+
+class SlowRegistration:
+    """Each page of a registration pass spends a whole call's time budget, so a pass over a
+    database of more than one page takes more than one call. Counts the passes over `database_id`
+    that start at its first page."""
+
+    def __init__(self, database_id):
+        self.database_id = database_id
+        self.now = 0.0
+        self.first_pages = 0
+        self.register = store.register_unrecorded_assets_page
+
+    def monotonic(self):
+        return self.now
+
+    def page(self, database_id, schema_name, cursor=None, *args, **kwargs):
+        if database_id == self.database_id and cursor is None:
+            self.first_pages += 1
+        self.now += evaluate_svc.SWEEP_TIME_BUDGET_SECONDS + 1
+        return self.register(database_id, schema_name, cursor, *args, **kwargs)
+
+    def patches(self):
+        return (patch.object(evaluate_svc, "monotonic", self.monotonic),
+                patch.object(store, "register_unrecorded_assets_page", self.page))
+
 @pytest.mark.unit
 class TestAWalkContinuedAcrossABindingChange:
 
@@ -337,3 +378,91 @@ class TestAWalkContinuedAcrossABindingChange:
         assert len(a_rows) == 300 and all(row["schemaName"] == NEW for row in a_rows)
         assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
         assert not [row for row in a_rows if row["complianceState"] != "compliant"]
+
+    def test_a_sweep_does_not_finish_while_a_change_writes_records(self, world):
+        """A sweep continued while a binding change has written 100 of DB_A's 300 records goes
+        back to its first page, and the rest of the walk fits that call: it evaluates those 100
+        and DB_B's last 50. It does not finish: while the change's records phase runs, the call
+        that reaches the end answers with the first page, and the first call after the change ends
+        goes back once more and finishes. No DB_A record is left pending."""
+        tables, sqs = world
+        _seed(tables, DB_A, OLD, 300)
+        _seed(tables, DB_B, NEW, 250, prefix="y")
+        evaluations = Evaluations(tables)
+        first = _call(evaluations, _sweep())
+        assert len(first["assetsTriggered"]) == 200 and first["NextToken"]
+
+        _begin_bind(DB_A, NEW)
+        record = _run_once(sqs, DB_A)
+        assert binding_apply.active_phase(record) == binding_apply.PHASE_RECORDS
+        assert sum(row["schemaName"] == NEW for row in _rows(tables, DB_A)) == 100
+
+        second = _call(evaluations, _sweep(first["NextToken"]))
+        assert len(second["assetsTriggered"]) == 150 and second["assetsRemaining"] == 0
+        assert second["NextToken"]
+        # Still running: the next call reads the walk again and still does not finish.
+        third = _call(evaluations, _sweep(second["NextToken"]))
+        assert third["assetsTriggered"] == [] and third["NextToken"]
+
+        _bindingApply.drain(DB_A, sqs, QUEUE)
+        responses = _finish(evaluations, _sweep, third["NextToken"])
+        assert len(responses) == 1 and len(responses[0]["assetsTriggered"]) == 200
+
+        a_rows = _rows(tables, DB_A)
+        assert len(a_rows) == 300 and all(row["schemaName"] == NEW for row in a_rows)
+        assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
+        assert not [row for row in a_rows if row["complianceState"] != "compliant"]
+
+    def test_a_stopped_records_phase_sends_the_walk_back_once(self, world):
+        """A change whose records phase stopped (at its run limit) after the walk started is
+        counted up to its last write (`lastProgressAt`): the walk goes back to its first page once
+        and then ends, though its registration pass takes more than one call."""
+        tables, sqs = world
+        _seed(tables, DB_A, OLD, 300)
+        evaluations = Evaluations(tables)
+        slow = SlowRegistration(DB_A)
+        monotonic, register = slow.patches()
+        with monotonic, register:
+            _begin_bind(DB_A, NEW)
+            first = _call(evaluations, _sweep())
+            assert first["NextToken"]
+            record = _run_once(sqs, DB_A)
+            assert binding_apply.stop_at_run_limit(record)
+            assert binding_apply.is_stalled(binding_apply.get_record(DB_A))
+            _finish(evaluations, _sweep, first["NextToken"])
+        assert slow.first_pages == 2
+        a_rows = [row for row in _rows(tables, DB_A) if row["schemaName"] == NEW]
+        assert len(a_rows) == 100
+        assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
+
+    @pytest.mark.parametrize("walk", [_evaluate_all, _sweep], ids=["evaluate-all", "sweep"])
+    @pytest.mark.parametrize("stopped", [False, True], ids=["running", "stopped"])
+    def test_an_evaluations_phase_does_not_send_the_walk_back(self, world, walk, stopped):
+        """The evaluations phase of a change writes no binding. A walk started after the records
+        phase ended is not sent back while the evaluations phase runs or after it stopped, so it
+        ends though its registration pass takes more than one call."""
+        tables, sqs = world
+        _seed(tables, DB_A, OLD, 300)
+        evaluations = Evaluations(tables)
+        _begin_bind(DB_A, NEW, auto_eval=True)
+        record = binding_apply.get_record(DB_A)
+        while binding_apply.active_phase(record) == binding_apply.PHASE_RECORDS:
+            record = _run_once(sqs, DB_A)
+        assert binding_apply.active_phase(record) == binding_apply.PHASE_EVALUATIONS
+        slow = SlowRegistration(DB_A)
+        monotonic, register = slow.patches()
+        with monotonic, register:
+            first = _call(evaluations, walk())
+            assert first["NextToken"]
+            if stopped:
+                assert binding_apply.stop_at_run_limit(binding_apply.get_record(DB_A))
+                assert binding_apply.is_stalled(binding_apply.get_record(DB_A))
+            else:
+                record = _run_once(sqs, DB_A)
+                assert binding_apply.active_phase(record) == binding_apply.PHASE_EVALUATIONS
+                assert not binding_apply.is_stalled(record)
+            _finish(evaluations, walk, first["NextToken"])
+        assert slow.first_pages == 1
+        a_rows = _rows(tables, DB_A)
+        assert len(a_rows) == 300 and all(row["schemaName"] == NEW for row in a_rows)
+        assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
