@@ -87,10 +87,16 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Audit alarm and uninstall list wording** — The audit logging guide's failure-monitoring section also advises an alarm on `AuditWriteUnconfirmed`. The uninstall guide's state machine and topic lists select only resources of the account the AWS CLI uses, and say that in a cross-Region A/B deployment the other Region's stack must be checked by hand before shared state machines or topics are deleted.
 -   **NVIDIA GR00T N1.7 fine-tuning** — A new pipeline (`app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B`, off by default): fine-tunes `nvidia/GR00T-N1.7-3B` (NVIDIA Open Model License) on a GR00T LeRobot v2 dataset in its own Python 3.12 image, with fine-tune and open-loop evaluation templates. The Hugging Face token must have accepted the gated `nvidia/Cosmos-Reason2-2B` licence. (issue #3170)
 -   **GR00T N1.7 configuration values checked at launch** — The GR00T N1.7 pipeline's launch function holds each fine-tune and evaluation value it can see to the form the image accepts (a number within bounds, `true` or `false`, up to 16 plain action keys, an N1.7 embodiment tag, modality configuration and base model) before the AWS Batch job starts, and fails the run with a message that names the field. (issue #3170, PR #3205)
+-   **NVIDIA Cosmos 3 Edge tier** — Cosmos3-Edge (4B) runs on one GPU (`useNvidiaCosmos3.modelsOmni.edge4B`, pipeline `nvidia-cosmos3-edge`, off by default) with Text-to-Video, Text-to-Image, Image-to-Video and Reasoning templates (issue #3169)
+-   **NVIDIA Cosmos 3 reasoning mode** — Video or image in, text out on Edge and Nano: a Reasoning template on both and the reasoning-first pipelines `nvidia-cosmos3-edge-reason` (`edgeReason4B`) and `nvidia-cosmos3-nano-reason` (`nanoReason16B`), which write the Cosmos Reason JSON output (issue #3169)
 
 **Removed:**
 
 -   **GR00T N1.5 fine-tuning** — The GR00T N1.5 pipeline, its image and its `app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B` configuration key (a disabled block is ignored; an enabled one fails the deployment). Use `gr00tN1_7_3B`. (issues #3170, #3201)
+
+**Deprecated:**
+
+-   **NVIDIA Cosmos Predict 2.5, Transfer 2.5 and Reason 2** — Deprecated in v2.8.0, removal planned for v2.9.0; with `useNvidiaCosmos.enabled` set to `true` they still deploy and run, and each enabled key prints a warning naming its Cosmos 3 replacement; with it off none of them deploys (issue #3169)
 
 **Key fixes:**
 
