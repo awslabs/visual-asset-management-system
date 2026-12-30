@@ -15,8 +15,9 @@ whose dotted name contains "log" (`logger.info`, `self.logger.warning`, `log.inf
 wrappers are all seen. It flags a request-content name (see CONTENT_NAME) anywhere in them, unless
 the name only appears
 
-* inside `event_log_summary(...)`, `query_clause_log_summary(...)`, `len`, `bool`, `type`,
-  `sorted` or `isinstance`, or
+* inside `event_log_summary(...)`, `query_clause_log_summary(...)`, `body_shape(...)` (the JSON type and
+  top-level key names of a message body a consumer of the indexer messages cannot read, never a value;
+  `common/indexerEvents.py`), `len`, `bool`, `type`, `sorted` or `isinstance`, or
 * as `name['key']`, `name.get('key')` or `name.key` with a constant key listed in IDENTIFIER_KEYS
   (`event['assetId']`, `record['applyId']`, `request_model.assetLinkId`).
 
@@ -78,7 +79,8 @@ IDENTIFIER_KEYS = {
     "assetLinkId", "fromAssetId", "toAssetId", "assetVersionId", "tagTypeName", "type", "basic",
     "revertMetadata",
 }
-SAFE_FUNCTIONS = {"event_log_summary", "query_clause_log_summary", "len", "bool", "type", "sorted", "isinstance"}
+SAFE_FUNCTIONS = {"event_log_summary", "query_clause_log_summary", "body_shape", "len", "bool", "type", "sorted",
+                  "isinstance"}
 
 
 def _is_log_call(call):
@@ -172,9 +174,6 @@ ALLOWED_SITES = {
     ("common/compliance/quarantineGuard.py", "quarantine_refusal", "11648e92"):
         "passes the event to a route helper that returns the method and concrete path of a refused "
         "download, copy or workflow launch (identifiers); no request text is logged",
-    ("handlers/indexing/sqsBucketSync.py", "parse_event", "c072afb1"):
-        "the Message field of an SQS or SNS wrapper around an S3 event notification (bucket and key "
-        "names), logged when its JSON cannot be parsed; not typed user text",
     ("customResources/getVpcEndpointIps.py", "lambda_handler", "93b15aea"):
         "the CloudFormation custom-resource event of the deployment (infrastructure values); "
         "not a user request",
@@ -302,6 +301,7 @@ BAD_FORMS = [
     "logger.info(request_model.searchTerm)",
     "logger.info(f'p {requestBody}')",
     "logger.info(payload)",
+    "logger.warning(f\"not JSON: {e}. Message content: {parsed_body['Message']}\")",
 ]
 
 SAFE_FORMS = [
@@ -315,6 +315,7 @@ SAFE_FORMS = [
     "logger.info(f\"Asset {record['assetId']} of {item.get('databaseId')}\")",
     "logger.info(f'Created {request_model.assetLinkId}')",
     "logger.info(f'{type(event)} {sorted(event)}')",
+    "logger.warning(f\"not JSON ({len(parsed_body['Message'])} characters): {e}\")",
 ]
 
 

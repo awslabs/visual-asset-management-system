@@ -10,12 +10,13 @@ complete stage (`handlers/assets/ingestAsset.py`) asks the same question before 
 missing asset, so a completion that cannot proceed writes nothing. Both read the record
 themselves and pass it here, so the two answer identically.
 
-`completion_refusal` and `validate_file_extension_against_database` are pure: they read no
-table and write no log. The caller audits and raises.
+`completion_refusal`, `validate_file_extension_against_database` and
+`unsupported_file_extension_refusal` are pure: they read no table and write no log. The caller
+audits and raises.
 """
 
 import time
-from typing import NamedTuple, Optional
+from typing import List, NamedTuple, Optional
 
 # Generic client messages (Critical Rule 11: no request input is echoed back).
 UPLOAD_RECORD_NOT_FOUND = "Upload record not found"
@@ -69,6 +70,47 @@ def completion_refusal(upload_record: dict, database_id: str, asset_id: str, upl
         return UploadCompletionRefusal(UPLOAD_TYPE_MISMATCH, audited=True)
 
     return None
+
+
+UNSUPPORTED_FILE_EXTENSION_REFUSAL = "Files contain an unsupported file extension"
+
+
+class UnsupportedFileExtensionRefusal(NamedTuple):
+    """A request refused for blocked file extensions. `message` is the client's text, `indexes`
+    the refused files' positions in the request, `extensions` the blocklist entries they matched
+    (sorted, each once); the positions and entries are what the caller logs."""
+
+    message: str
+    indexes: List[int]
+    extensions: List[str]
+
+
+def unsupported_file_extension_refusal(relative_keys, matched_extension) -> Optional[UnsupportedFileExtensionRefusal]:
+    """The refusal for a request whose files carry an extension VAMS does not accept, or None.
+
+    ``matched_extension(key)`` is ``common.s3.unallowedFileExtension``: the blocklist entry the key
+    matches, or "". The message names the matched entries and how many files were refused, and
+    ``indexes`` are those files' positions in ``relative_keys``. Every file of the request is
+    checked, so one refusal lists every refused file in that request. No key, name or path reaches
+    the message (Critical Rule 11): the entries are the server's own list, and a client names its
+    files from the indexes.
+    """
+    indexes, extensions = [], set()
+    for index, key in enumerate(relative_keys):
+        extension = matched_extension(key)
+        if extension:
+            indexes.append(index)
+            extensions.add(extension)
+    if not indexes:
+        return None
+    count = len(indexes)
+    entries = sorted(extensions)
+    message = (
+        f"{UNSUPPORTED_FILE_EXTENSION_REFUSAL}: {count} {'file uses' if count == 1 else 'files use'} "
+        f"{', '.join(entries)}, which uploads do not accept. Remove these files from the "
+        f"upload, or rename a file whose extension is wrong, then start the upload again."
+    )
+    return UnsupportedFileExtensionRefusal(message, indexes, entries)
 
 
 def file_name_has_extension(file_path: str, extension: str) -> bool:

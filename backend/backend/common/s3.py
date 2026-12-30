@@ -635,6 +635,40 @@ def register_bucket_region(bucket_name: str, region: str) -> None:
         _bucket_regions_by_name[bucket_name] = region
 
 
+# Pages of the bucketNameGSI read for one bucket name. A bucket has one row per registered prefix, so one page
+# holds them all; the bound only stops a runaway read.
+_BUCKET_ROWS_MAX_PAGES = 5
+
+
+# Bucket names whose rows were found to name different owning accounts, so the warning is logged once per
+# container and bucket, not on every lookup.
+_bucket_owner_disagreements_logged = set()
+
+
+def _owner_of_bucket_rows(bucket_name: str, items):
+    """The owning account to register for a bucket from all of its rows.
+
+    A bucket can carry several rows: a configured prefix without ``bucketAccountId`` (the deployment's own
+    bucket) beside a prefix registered at run time, which always names the deployment account (#1735). The
+    owner is taken from any row that names one, so ``ExpectedBucketOwner`` does not depend on which row the
+    index answers first. When the rows name different accounts, the account a configured row names wins:
+    the deployment configuration states the owner, while a run-time row's account is the deployment
+    account by assumption (the register route refuses a bucket configured with another owner, so this
+    happens only when a deployment configures another owner after the run-time row was written). The
+    disagreement is logged once."""
+    owners = [str(row.get('bucketAccountId')).strip() for row in items if row.get('bucketAccountId')]
+    if not owners:
+        return None
+    configured_owners = [str(row.get('bucketAccountId')).strip() for row in items
+                         if row.get('bucketAccountId') and row.get('source') != 'runtime']
+    if len(set(owners)) > 1 and bucket_name not in _bucket_owner_disagreements_logged:
+        _bucket_owner_disagreements_logged.add(bucket_name)
+        logger.warning(
+            f"The rows of bucket {bucket_name} name different owning accounts; calls to it name the account "
+            f"of {'its configured registration' if configured_owners else 'its first row that names one'}.")
+    return (configured_owners or owners)[0]
+
+
 def _lookup_bucket_region(bucket_name: str) -> str:
     """Read the bucket's row through the asset buckets table's bucketNameGSI.
 
@@ -650,10 +684,16 @@ def _lookup_bucket_region(bucket_name: str) -> str:
         return deployment_region()
     try:
         from boto3.dynamodb.conditions import Key
-        response = _buckets_table_resource().query(
-            IndexName='bucketNameGSI',
-            KeyConditionExpression=Key('bucketName').eq(bucket_name),
-            Limit=1)
+        # Every row of the bucket (one per registered prefix, a handful at most), not the first one: the owner
+        # comes from any row that names it (_owner_of_bucket_rows).
+        items = []
+        query = {'IndexName': 'bucketNameGSI', 'KeyConditionExpression': Key('bucketName').eq(bucket_name)}
+        for _ in range(_BUCKET_ROWS_MAX_PAGES):
+            response = _buckets_table_resource().query(**query)
+            items.extend(response.get('Items') or [])
+            if 'LastEvaluatedKey' not in response:
+                break
+            query['ExclusiveStartKey'] = response['LastEvaluatedKey']
     except ClientError as e:
         code = e.response.get('Error', {}).get('Code', 'ClientError')
         logger.error(
@@ -667,14 +707,13 @@ def _lookup_bucket_region(bucket_name: str) -> str:
             f"Could not read the Region of bucket {bucket_name} from the buckets table "
             f"({type(e).__name__}: {e}); signing this call for the deployment Region.")
         return deployment_region()
-    items = response.get('Items') or []
     if items:
         known_region = items[0].get('bucketRegion') or discover_bucket_region(bucket_name)
         # shortcut: a Region S3 did not report is not remembered, so each name-only call for such a
         # bucket reads its row again until discovery succeeds; the failure window bounds the HeadBuckets.
         register_bucket_region(bucket_name, known_region)
         region = known_region or deployment_region()
-        register_bucket_owner(bucket_name, items[0].get('bucketAccountId'))
+        register_bucket_owner(bucket_name, _owner_of_bucket_rows(bucket_name, items))
         register_bucket_accelerated(bucket_name, items[0].get('isAccelerated') is True)
         return region
     _bucket_regions_misses[bucket_name] = now
@@ -1367,9 +1406,19 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
     if mediaType in UNALLOWED_MIME_LIST:
         logger.error(f"Unallowed file content type detected in asset: {keyPath}")
         return False
-    
-    #Check if the file extension of the keyPath is in the list of unallowed file extensions. The
-    #extension is everything from the last dot of the key's final non-empty segment, read after
+
+    if unallowedFileExtension(keyPath):
+        logger.error(f"Unallowed file extension detected in asset: {keyPath}")
+        return False
+    return True
+
+
+def unallowedFileExtension(keyPath: str) -> str:
+    """The entry of the unallowed file extension list that keyPath's extension matches, or "" when
+    none does. The value returned is the list's own entry, never text taken from keyPath, so a
+    refusal can name it without echoing request input. validateUnallowedFileExtensionAndContentType
+    refuses a key on its extension exactly when this returns a non-empty value."""
+    #The extension is everything from the last dot of the key's final non-empty segment, read after
     #trailing dots and whitespace are removed: "payload.exe.", "payload.exe/", "..exe" -> ".exe".
     #The segment is split on ':' and EVERY piece is checked, since a Windows client materializes
     #whichever piece survives: on NTFS a ':' opens a stream name, so "payload.exe::$DATA" writes
@@ -1381,9 +1430,8 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             name = name[:-1]
         extension = name[name.rfind('.'):].lower() if '.' in name else ''
         if extension and extension in UNALLOWED_FILE_EXTENSION_LIST:
-            logger.error(f"Unallowed file extension detected in asset: {keyPath}")
-            return False
-    return True
+            return UNALLOWED_FILE_EXTENSION_LIST[UNALLOWED_FILE_EXTENSION_LIST.index(extension)]
+    return ""
 
 # Leading bytes of native executables. A stored object is always typed application/octet-stream by
 # VAMS, so the blocked MIME list cannot refuse an upload; upload completion reads the first bytes
@@ -1410,12 +1458,13 @@ def hasExecutableSignature(header: bytes) -> bool:
 
 def dosHeaderOffset(header: bytes, size: float):
     """The e_lfanew offset of a DOS stub ("MZ" plus an offset in bytes 60-63) that lies inside the
-    object and past the DOS header, else None. The bytes at that offset decide whether it is an
-    executable, so a text file that merely begins with MZ is not refused by its length."""
+    object, else None. The bytes at that offset decide whether it is an executable, so a text file
+    that merely begins with MZ is not refused by its length. An offset under 64 points into the
+    header already read."""
     if header[:2] != b"MZ" or len(header) < EXECUTABLE_SIGNATURE_READ_BYTES:
         return None
     offset = int.from_bytes(header[60:64], "little")
-    return offset if 64 <= offset < size else None
+    return offset if offset < size else None
 
 
 UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check its content."
@@ -1424,8 +1473,8 @@ UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check
 def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
     """True when the object at exactly this key is a DOS/PE (or NE, LE, LX), ELF, Mach-O or Java class file.
 
-    One ranged read of the first bytes of a non-empty object, and a second of 4 bytes where a DOS
-    stub points; size is the object length when the caller already holds its head, otherwise the
+    One ranged read of the first 64 bytes of a non-empty object, and a second of 4 bytes where a DOS
+    stub points at or past byte 64 (a pointer under 64 is checked in the bytes already read); size is the object length when the caller already holds its head, otherwise the
     object is headed here. A read error propagates: the caller fails the file without calling it an
     executable, and a queue consumer lets the message be redelivered.
     """
@@ -1440,9 +1489,12 @@ def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
     if not executable:
         offset = dosHeaderOffset(header, size)
         if offset is not None:
-            new_header = s3_asset_client.get_object(
-                Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}"
-            )['Body'].read()
+            if offset < EXECUTABLE_SIGNATURE_READ_BYTES:
+                new_header = header[offset:offset + 4]
+            else:
+                new_header = s3_asset_client.get_object(
+                    Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}"
+                )['Body'].read()
             executable = new_header.startswith(EXECUTABLE_NEW_HEADER_SIGNATURES)
     if executable:
         logger.error(f"Executable file signature detected in upload: {key}")

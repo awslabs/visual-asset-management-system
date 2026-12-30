@@ -162,3 +162,68 @@ def test_mz_file_with_unknown_length_reads_the_offset():
     client = _client(_mz(0x20000), at={0x20000: b"PE\x00\x00"})
     client.head_object.return_value = {"ContentType": "application/octet-stream"}
     assert _load(client)("b", "temp/a.dat") is True
+
+
+# The MZ check, the NULs of PE\0\0 and the 64-byte lower bound of the pointer are pinned below.
+
+def _stub(offset, magic=b"MZ"):
+    """A 64-byte DOS stub: ``magic``, then zeros, then e_lfanew in bytes 60-63."""
+    return magic + b"\x00" * 58 + offset.to_bytes(4, "little")
+
+
+def _no_second_read(client):
+    return client.get_object.call_count == 1
+
+
+@pytest.mark.parametrize("offset", [64, 65])
+def test_a_pointer_at_or_past_64_reads_the_signature_at_that_offset(offset):
+    client = _client(_stub(offset) + b"\x00" * 8, at={offset: b"PE\x00\x00"})
+    assert _load(client)("b", "temp/a.dat") is True
+    assert client.get_object.call_args_list[1].kwargs["Range"] == f"bytes={offset}-{offset + 3}"
+
+
+def test_a_pointer_of_63_is_not_read_again():
+    # bytes 61-63 hold the zero high bytes of e_lfanew, so no signature can start there
+    client = _client(_stub(63) + b"\x00" * 8)
+    assert _load(client)("b", "temp/a.dat") is False
+    assert _no_second_read(client)
+
+
+@pytest.mark.parametrize("signature", [b"PE\x00\x00", b"NE\x00\x00", b"LE\x00\x00", b"LX\x00\x00"])
+@pytest.mark.parametrize("offset", [4, 8, 16, 32, 56])
+def test_a_signature_inside_the_dos_header_is_refused_without_another_read(signature, offset):
+    """The tiny-PE layout: the new header overlaps the DOS header. The signature is among the 64 bytes read."""
+    header = bytearray(_stub(offset))
+    header[offset:offset + 4] = signature
+    client = _client(bytes(header))
+    assert _load(client)("b", "temp/a.dat") is True
+    assert _no_second_read(client)
+
+
+def test_a_pointer_under_64_to_other_bytes_is_accepted_without_another_read():
+    client = _client(_stub(16))
+    assert _load(client)("b", "temp/a.dat") is False
+    assert _no_second_read(client)
+
+
+def test_pe_without_its_two_nuls_is_accepted():
+    for other in (b"PE\x00\x01", b"PE\x01\x00", b"PE  ", b"PEab"):
+        client = _client(_stub(0x20000), length=0x20100, at={0x20000: other})
+        assert _load(client)("b", "temp/a.dat") is False
+
+
+def test_a_header_that_is_not_mz_is_not_followed():
+    client = _client(_stub(0x20000, magic=b"ZM"), length=0x20100, at={0x20000: b"PE\x00\x00"})
+    assert _load(client)("b", "temp/a.dat") is False
+    assert _no_second_read(client)
+
+
+def test_a_pointer_equal_to_the_length_is_not_read():
+    client = _client(_stub(0x20000), length=0x20000, at={0x20000: b"PE\x00\x00"})
+    assert _load(client)("b", "temp/a.dat") is False
+    assert _no_second_read(client)
+
+
+def test_a_pointer_one_before_the_end_is_read():
+    client = _client(_stub(0x20000), length=0x20001, at={0x20000: b"PE\x00\x00"})
+    assert _load(client)("b", "temp/a.dat") is True

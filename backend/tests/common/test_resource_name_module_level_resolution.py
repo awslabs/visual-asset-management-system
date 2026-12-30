@@ -101,12 +101,24 @@ def seeded_names(monkeypatch):
 
 @pytest.mark.unit
 class TestAuditLogGroupNamesResolveOncePerContainer:
-    def test_the_module_resolved_every_audit_log_group_at_import(self):
-        """Nine keys, nine records — the import-time pass covers the whole set."""
+    def test_the_module_resolved_every_audit_log_group_at_import(self, monkeypatch):
+        """Nine keys, nine records — the import-time pass covers the whole set.
+
+        The pass is run here with a deployed function's environment (the resource-name prefix set)
+        rather than read from the module's import: the module may have been imported by an earlier
+        test module of the same worker that named only one group in the environment, and without
+        the prefix the pass resolves only the groups the environment names (the deploy-time
+        populator's case, tests/common/test_auditLogging_import_time_groups.py)."""
         assert len(auditLogging._AUDIT_LOG_GROUP_KEYS) == 9
-        assert set(auditLogging._audit_log_group_names) == {
-            key.param_key for key in auditLogging._AUDIT_LOG_GROUP_KEYS
-        }
+        monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", "/vams/test")
+        asked = []
+        monkeypatch.setattr(auditLogging, "_resolve_audit_log_group",
+                            lambda key: asked.append(key.param_key) or f"resolved-{key.param_key}")
+        monkeypatch.setattr(auditLogging, "_audit_log_group_names", {})
+        auditLogging._resolve_audit_log_groups_at_start()
+        every = {key.param_key for key in auditLogging._AUDIT_LOG_GROUP_KEYS}
+        assert set(auditLogging._audit_log_group_names) == every
+        assert sorted(asked) == sorted(every)
 
     def test_a_resolved_name_costs_no_resolver_call(self, monkeypatch, seeded_names):
         resolver = _CountingResolver()

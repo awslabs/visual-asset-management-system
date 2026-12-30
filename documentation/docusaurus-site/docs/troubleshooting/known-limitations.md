@@ -60,7 +60,7 @@ Re-indexing hundreds of thousands to millions of files may not complete within t
 
 ### File Upload Rate Limiting
 
-File upload initialization (stage 1) is limited to **20 upload initializations per user per minute**. This is a security measure to minimize abuse potential. Both the web interface and the VamsCLI have built-in mechanisms for bulk uploading with automatic chunking, retry logic, and throttle recovery.
+File upload initialization (stage 1) is limited to **20 upload initializations per user per minute**. The limit counts initializations, not completed uploads, in one UTC-minute window per user, and a request made while the limit cannot be evaluated is answered with `503` and `Retry-After`. This is a security measure to minimize abuse potential. Both the web interface and the VamsCLI have built-in mechanisms for bulk uploading with automatic chunking, retry logic, and throttle recovery.
 
 ### Upload Request Size Limits
 

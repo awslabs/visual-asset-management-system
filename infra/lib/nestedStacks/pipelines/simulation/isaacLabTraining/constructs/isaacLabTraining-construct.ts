@@ -24,6 +24,7 @@ import * as s3AssetBuckets from "../../../../../helper/s3AssetBuckets";
 import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import * as ServiceHelper from "../../../../../helper/service-helper";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
@@ -335,6 +336,7 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(jobRole);
+        tagRuntimeBucketAccess(jobRole, "read");
 
         // Grant VAMS auxiliary bucket read/write access (for intermediate storage if needed)
         props.storageResources.s3.assetAuxiliaryBucket.grantReadWrite(jobRole);

@@ -12,6 +12,7 @@ import boto3
 import base64
 import tempfile
 import time
+from urllib.parse import urlsplit
 from botocore.exceptions import ClientError
 from urllib3.util import Retry
 
@@ -26,6 +27,13 @@ from botocore.config import Config
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 
 logger = safeLogger(service="KubernetesUtils")
+
+
+def _url_host_and_path(url):
+    """The scheme, host and path of a URL, without its query string or fragment."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+
 
 # Ensure all possible Lambda layer paths are in sys.path
 for layer_path in ['/opt/python', '/opt']:
@@ -577,7 +585,7 @@ def get_k8s_client():
 
                 # Log credential details (without exposing secrets)
                 if credentials:
-                    logger.warning(f"⚠️ AUTH DEBUG: Using credentials for: {credentials.access_key[:4]}...{credentials.access_key[-4:]}")
+                    logger.warning(f"⚠️ AUTH DEBUG: Using credentials from the boto3 session")
                     logger.warning(f"⚠️ AUTH DEBUG: Region: {region}")
                     if hasattr(credentials, 'token') and credentials.token:
                         logger.warning("⚠️ AUTH DEBUG: Using temporary credentials (with session token)")
@@ -657,7 +665,7 @@ def get_k8s_client():
                 logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Signature: {'X-Amz-Signature' in presigned_url}")
                 logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Algorithm: {'X-Amz-Algorithm' in presigned_url}")
                 logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Credential: {'X-Amz-Credential' in presigned_url}")
-                logger.warning(f"⚠️ AUTH DEBUG: URL sample: {presigned_url[:150]}...")
+                logger.warning(f"⚠️ AUTH DEBUG: URL host and path: {_url_host_and_path(presigned_url)}")
 
                 # Create the token by encoding the complete presigned URL
                 token_prefix = 'k8s-aws-v1.'
@@ -767,7 +775,7 @@ def get_k8s_client():
                     )
 
                     # Extract the signature
-                    logger.warning(f"⚠️ AUTH DEBUG: Generated presigned URL (truncated): {signed_url[:30]}...")
+                    logger.warning(f"⚠️ AUTH DEBUG: Generated presigned URL host and path: {_url_host_and_path(signed_url)}")
 
                     # Create the token
                     base64_url = base64.urlsafe_b64encode(signed_url.encode('utf-8')).decode('utf-8').rstrip('=')
@@ -776,7 +784,7 @@ def get_k8s_client():
                     token = 'k8s-aws-v1.' + base64_url
 
                     # Log token info
-                    logger.warning(f"⚠️ AUTH DEBUG: Generated official token format: {token[:20]}...")
+                    logger.warning(f"⚠️ AUTH DEBUG: Generated official token in the k8s-aws-v1 format")
                     logger.warning(f"⚠️ AUTH DEBUG: Token length: {len(token)}")
 
                     return token
@@ -826,7 +834,7 @@ def get_k8s_client():
                                 logger.error("⚠️ AUTH DEBUG: Credentials still invalid after refresh!")
                                 raise ValueError("AWS credentials missing required keys after refresh")
 
-                            logger.warning(f"⚠️ AUTH DEBUG: Validated credentials for: {credentials.access_key[:4]}...{credentials.access_key[-4:]}")
+                            logger.warning(f"⚠️ AUTH DEBUG: Validated the session credentials")
 
                         except Exception as cred_error:
                             logger.error(f"⚠️ AUTH DEBUG: Credential validation/refresh failed: {cred_error}")
@@ -876,7 +884,7 @@ def get_k8s_client():
                             try:
                                 test_access = credentials.access_key
                                 test_secret = credentials.secret_key
-                                logger.warning(f"⚠️ AUTH DEBUG: Manual method using access key: {test_access[:4]}...{test_access[-4:]}")
+                                logger.warning(f"⚠️ AUTH DEBUG: Manual method read the session credentials")
                             except Exception as cred_error:
                                 logger.error(f"⚠️ AUTH DEBUG: Credential access failed: {cred_error}")
                                 raise ValueError(f"Invalid credentials for manual signing: {cred_error}")
@@ -944,7 +952,7 @@ def get_k8s_client():
                             logger.warning(f"⚠️ AUTH DEBUG: Manual presigned URL length: {len(presigned_url)}")
 
                         # Verify the presigned URL structure
-                        logger.warning(f"⚠️ AUTH DEBUG: URL sample: {presigned_url[:150]}...")
+                        logger.warning(f"⚠️ AUTH DEBUG: URL host and path: {_url_host_and_path(presigned_url)}")
                         logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Algorithm: {'X-Amz-Algorithm' in presigned_url}")
                         logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Credential: {'X-Amz-Credential' in presigned_url}")
                         logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Signature: {'X-Amz-Signature' in presigned_url}")
@@ -956,7 +964,7 @@ def get_k8s_client():
                         # Format the token
                         token = 'k8s-aws-v1.' + base64_url
 
-                        logger.warning(f"⚠️ AUTH DEBUG: Generated corrected token (truncated): {token[:20]}...")
+                        logger.warning(f"⚠️ AUTH DEBUG: Generated corrected token in the k8s-aws-v1 format")
                         logger.warning(f"⚠️ AUTH DEBUG: Final token length: {len(token)} (should be ~600+ chars)")
                         logger.warning(f"⚠️ AUTH DEBUG: Base64 URL length: {len(base64_url)} (should be ~500+ chars)")
 

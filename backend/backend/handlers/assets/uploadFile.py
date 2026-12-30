@@ -21,7 +21,10 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
 from common.assetProvenance import asset_change_provenance
-from common.assetUploads import UPLOAD_RECORD_NOT_FOUND, completion_refusal, validate_file_extension_against_database
+from common.assetUploads import (
+    UPLOAD_RECORD_NOT_FOUND, completion_refusal, unsupported_file_extension_refusal,
+    validate_file_extension_against_database,
+)
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
     DATABASE_ID_METADATA_KEY,
@@ -78,6 +81,7 @@ from common.s3 import (
     UPLOAD_EXECUTABLE_REFUSAL,
     UPLOAD_HEADER_UNREADABLE_REFUSAL,
     validateUnallowedFileExtensionAndContentType,
+    unallowedFileExtension,
     list_all_objects,
     is_object_version_archived,
     region_routing_s3_client,
@@ -85,7 +89,7 @@ from common.s3 import (
     bucket_region_for_name,
     copy_s3_object_repeat_safe,
 )
-from models.common import BucketNotConnectedError, bucket_not_connected_error
+from models.common import BucketNotConnectedError, UnsupportedFileExtensionError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
@@ -191,40 +195,54 @@ def calculate_num_parts(file_size=None, num_parts=None, max_part_size=MAX_PART_S
         raise ValueError("Either file_size or num_parts must be provided")
 
 
+RATE_LIMIT_ITEM_SORT_KEY = "VAMS#RATELIMIT"  # not an asset id; keeps counter items apart from upload records
+RATE_LIMIT_RETRY_AFTER_SECONDS = 60
+RATE_LIMIT_ITEM_TTL_SECONDS = 180  # a minute bucket plus slack for clock skew; removed by the table's TTL
+RATE_LIMIT_UNAVAILABLE_MESSAGE = "Upload initialization is temporarily unavailable. Retry shortly."
+
+
+class UploadRateLimitUnavailable(VAMSGeneralErrorResponse):
+    """The per-user limit could not be evaluated; the request is refused (503), never allowed."""
+
+
 def check_user_rate_limit(user_id: str) -> bool:
     """
-    Check if user has exceeded rate limit of MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE upload
-    initializations per minute.
-    Uses UserIdGSI with STRING type for both UserId and createdAt fields.
-    
-    Args:
-        user_id: The user ID to check
-        
+    Count one upload initialization against the user's per-minute budget of
+    MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE initializations.
+
+    The count is one atomic conditional UpdateItem on a per-user, per-UTC-minute counter item in the
+    upload table, so concurrent initializations cannot all read a stale count. Initializations are
+    counted, not completed uploads, and a refused call is not counted.
+
     Returns:
-        True if user is within rate limit, False if exceeded
+        True if the initialization is within the limit, False if the limit is reached.
+
+    Raises:
+        UploadRateLimitUnavailable: the counter could not be updated. The limit fails closed.
     """
+    now = utc_now()
+    bucket = now.strftime("%Y%m%d%H%M")
     try:
-        # Calculate timestamp for 1 minute ago as ISO string
-        one_minute_ago = utc_now() - timedelta(minutes=1)
-        one_minute_ago_iso = one_minute_ago.isoformat()  # STRING format for DynamoDB
-        
-        logger.info(f"Checking rate limit for user {user_id} since {one_minute_ago_iso}")
-        
-        # Query UserIdGSI: partition by UserId, filter by createdAt > one_minute_ago
-        response = asset_upload_table.query(
-            IndexName='UserIdGSI',
-            KeyConditionExpression=Key('UserId').eq(user_id) & Key('createdAt').gt(one_minute_ago_iso),
-            Select='COUNT'  # Only count, don't return items for efficiency
+        asset_upload_table.update_item(
+            Key={'uploadId': f"RATE#{user_id}#{bucket}", 'assetId': RATE_LIMIT_ITEM_SORT_KEY},
+            UpdateExpression="ADD requestCount :one SET expiresAt = :expires",
+            ConditionExpression="attribute_not_exists(requestCount) OR requestCount < :limit",
+            ExpressionAttributeValues={
+                ':one': 1,
+                ':limit': MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE,
+                ':expires': int(now.timestamp()) + RATE_LIMIT_ITEM_TTL_SECONDS,
+            },
         )
-        
-        upload_count = response.get('Count', 0)
-        logger.info(f"User {user_id} has {upload_count} uploads in the last minute")
-        
-        return upload_count < MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE  # Allow up to X uploads per minute
-        
+        return True
+    except ClientError as e:
+        code = e.response.get('Error', {}).get('Code')
+        if code == 'ConditionalCheckFailedException':
+            return False
+        logger.error(f"UPLOAD_RATE_LIMIT_UNAVAILABLE: counter update failed ({code})")
+        raise UploadRateLimitUnavailable(RATE_LIMIT_UNAVAILABLE_MESSAGE)
     except Exception as e:
-        logger.warning(f"Error checking rate limit for user {user_id}: {e}")
-        return True  # Fail open for availability
+        logger.error(f"UPLOAD_RATE_LIMIT_UNAVAILABLE: counter update failed ({type(e).__name__})")
+        raise UploadRateLimitUnavailable(RATE_LIMIT_UNAVAILABLE_MESSAGE)
 
 def generate_presigned_url(key, upload_id, part_number, bucket, expiration=token_timeout):
     """Generate a presigned URL for a multipart upload part"""
@@ -1631,13 +1649,22 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     # per-file work below. Run inside that loop instead, a rejection on the second or later file leaves
     # the earlier files with multipart uploads already created in S3 and no upload record to find them
     # by, so they linger until the bucket lifecycle rule expires them.
+    # The blocked-extension rule runs over every file first, so one refusal names all the refused
+    # files: by the blocklist entries they match and their positions in the request, never by name.
+    refusal = unsupported_file_extension_refusal(
+        [file.relativeKey for file in request_model.files], unallowedFileExtension)
+    if refusal:
+        # Positions and blocklist entries, not the keys: payload values stay out of log lines.
+        logger.warning(
+            f"Upload initialization for asset {assetId} in database {databaseId} refused "
+            f"{len(refusal.indexes)} of {len(request_model.files)} files for blocked extensions "
+            f"{refusal.extensions} at positions {refusal.indexes}")
+        raise UnsupportedFileExtensionError(refusal.message, refusal.indexes)
+
     temp_s3_keys = []
     file_num_parts = []
     estimated_response_bytes = UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES
     for file in request_model.files:
-        if not validateUnallowedFileExtensionAndContentType(file.relativeKey, ""):
-            raise VAMSGeneralErrorResponse(f"Files contain an unsupported file extension")
-
         # Validate the extension of an asset preview and of a .previewFile. file
         if uploadType == "assetPreview" or is_preview_file(file.relativeKey):
             if not validate_preview_file_extension(file.relativeKey):
@@ -2974,8 +3001,9 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
                     executable_header = uploadHeaderIsExecutable(
                         bucket_name, temp_s3_key, head_response.get('ContentLength'))
                 except Exception as e:
-                    # A read error is not a verdict on the content: the file fails, the staged
-                    # object stays so the upload can be completed again.
+                    # A read error is not a verdict on the content: the file fails and the staged
+                    # object stays, but this upload cannot be completed again (a completed
+                    # multipart upload answers NoSuchUpload), so the file is uploaded again.
                     logger.exception(f"Could not read the header of {temp_s3_key}: {e}")
                     file_results.append(FileCompletionResult(
                         relativeKey=file.relativeKey,
@@ -3545,6 +3573,12 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return bucket_not_connected_error(v, event)
     except StorageAccessDeniedError:
         return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
+    except UploadRateLimitUnavailable as v:
+        return {
+            'statusCode': 503,
+            'headers': {**commonHeaders(), 'Retry-After': str(RATE_LIMIT_RETRY_AFTER_SECONDS)},
+            'body': json.dumps({'message': str(v)})
+        }
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         
@@ -3558,8 +3592,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 },
                 'body': json.dumps({'message': str(v)})
             }
-        else:
-            return general_error(body={'message': str(v)}, event=event)
+        body = {'message': str(v)}
+        if isinstance(v, UnsupportedFileExtensionError):
+            # Positions in the request's files list, so a client names its own refused files.
+            body['refusedFileIndexes'] = v.refused_file_indexes
+        return general_error(body=body, event=event)
     except Exception as e:
         if is_metadata_refusal(e):
             logger.exception(f"Object metadata refused: {type(e).__name__}")

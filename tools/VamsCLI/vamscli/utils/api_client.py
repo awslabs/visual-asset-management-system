@@ -312,6 +312,27 @@ def _generic_api_error(e: "requests.exceptions.HTTPError", prefix: str = "") -> 
     return APIError(prefix + text)
 
 
+def _bucket_registration_error(e: "requests.exceptions.HTTPError",
+                               bucket_id: Optional[str] = None) -> Optional[Exception]:
+    """The typed error of a bucket registration route's 400, 404 or 409, or None for any other status.
+
+    The 400 and 409 messages are the API's fixed reasons ("This bucket and prefix are already
+    registered", "Disable the registration before deleting it"), shown as sent. The route answers 404
+    `Bucket not found` both for a registration that does not exist and for one the role may not read,
+    so the CLI's wording says both; only a route that names a registration maps a 404.
+    """
+    status_code = e.response.status_code
+    message = _api_error_message(e.response, "no reason was given")
+    if status_code == 400:
+        return _json_as_api_error(e, InvalidBucketRegistrationError(f"Bucket registration refused: {message}"))
+    if status_code == 404 and bucket_id is not None:
+        return _json_as_api_error(e, BucketRegistrationNotFoundError(
+            f"Bucket not found: '{bucket_id}' (no such registration, or your role may not read it)"))
+    if status_code == 409:
+        return _json_as_api_error(e, BucketRegistrationConflictError(f"Bucket registration conflict: {message}"))
+    return None
+
+
 def _classify_403(response) -> str:
     """Which party answered an HTTP 403, read from the response alone; never raises.
 
@@ -399,8 +420,20 @@ def _redirected_host(response, request_url: str) -> Optional[str]:
     host = urlparse(final_url).netloc
     return host if host and host != urlparse(request_url).netloc else None
 
+
+def _redirect_target_response_summary(response) -> str:
+    """What the response log records in place of the body of an answer from a host a redirect reached.
+
+    That body is not the VAMS API's: an Amazon S3 error response to a presigned request can repeat the
+    request's signed parts. As for a refused download, only the S3 error code of an error answer is
+    kept; the status is on the log's own status line."""
+    from .upload_manager import _s3_error_field  # upload_manager imports this module
+    code = _s3_error_field(response.text, "Code") if response.status_code >= 400 else None
+    return "(body not logged: the answer came from the host a redirect reached" + (
+        f"; Amazon S3 error code {code})" if code else ")")
+
 from ..constants import (
-    AUDIT_SEARCH_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
+    AUDIT_SEARCH_UNAVAILABLE_MESSAGE, RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
     API_VERSION, API_AMPLIFY_CONFIG, DEFAULT_TIMEOUT, DEFAULT_READ_TIMEOUT, MAX_AUTH_RETRIES,
     MINIMUM_API_VERSION,
     API_LOGIN_PROFILE, API_SECURE_CONFIG, API_ASSETS, API_DATABASE_ASSETS, API_DATABASE_ASSET,
@@ -408,6 +441,7 @@ from ..constants import (
     API_ARCHIVE_FILE, API_UNARCHIVE_FILE, API_DELETE_ASSET_PREVIEW, 
     API_DELETE_AUXILIARY_PREVIEW, API_DELETE_FILE, API_REVERT_FILE_VERSION, API_SET_PRIMARY_FILE,
     API_ARCHIVE_ASSET, API_UNARCHIVE_ASSET, API_DELETE_ASSET, API_DOWNLOAD_ASSET, API_ASSET_EXPORT, API_GET_ASSET_HISTORY, API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS,
+    API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE, API_BUCKET_ACCESS_POLICY,
     API_TAGS, API_TAG_DELETE, API_TAG_TYPES, API_TAG_TYPE_DELETE,
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION, API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION,
     API_ASSET_VERSION_BY_ID, API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
@@ -451,6 +485,8 @@ from .exceptions import (
     APIUnavailableError, AssetNotFoundError, AssetAlreadyExistsError,
     DatabaseNotFoundError, DatabaseAlreadyExistsError, DatabaseDeletionError,
     BucketNotFoundError, InvalidDatabaseDataError, InvalidAssetDataError, FileUploadError,
+    BucketRegistrationNotFoundError, InvalidBucketRegistrationError, BucketRegistrationConflictError,
+    BucketRegistrationUnavailableError,
     AssetAlreadyArchivedError, AssetNotArchivedError, AssetDeletionError, TagNotFoundError, TagAlreadyExistsError,
     TagTypeNotFoundError, TagTypeAlreadyExistsError, TagTypeInUseError, 
     InvalidTagDataError, InvalidTagTypeDataError, AssetVersionError, AssetVersionNotFoundError,
@@ -648,7 +684,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             try:
                 response_data = None
                 try:
-                    if response.content:
+                    if _redirected_host(response, url):
+                        response_data = _redirect_target_response_summary(response)
+                    elif response.content:
                         # Try to parse as JSON for better formatting
                         try:
                             response_data = response.json()
@@ -2275,6 +2313,233 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except Exception as e:
             raise APIError(f"Failed to list buckets: {e}")
+
+    # Asset bucket registration API methods (POST /buckets/register, /buckets/{bucketId}, available when
+    # app.assetBuckets.runtimeRegistration.enabled is true). A 403 is raised by _make_request before these
+    # handlers run (PermissionDeniedError carrying the API's reason).
+
+    def get_bucket(self, bucket_id: str) -> Dict[str, Any]:
+        """
+        Get one bucket registration with its latest validation run (GET /buckets/{bucketId}).
+
+        Args:
+            bucket_id: The registration's bucketId
+
+        Returns:
+            The registration: the listing fields plus `validation` (or null)
+
+        Raises:
+            BucketRegistrationNotFoundError: No such registration, or the role may not read it (404)
+            APIError: When the API call fails
+        """
+        try:
+            endpoint = route_path(API_BUCKET_BY_ID, bucketId=bucket_id)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e, bucket_id)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to get bucket registration: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to get bucket registration: {e}")
+
+    def register_bucket(self, registration_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Register a bucket and prefix of the deployment account at run time (POST /buckets/register).
+
+        Args:
+            registration_data: bucketName, bucketRegion, defaultSyncDatabaseId and the optional fields of
+                RegisterBucketRequestModel (baseAssetsPrefix, bucketKmsKeyArn, assetLayout,
+                autoCreateAssets, autoCreateDatabases, tagSyncedObjects, description)
+
+        Returns:
+            `message`, `revived`, `bucket` (the registration, `pending`) and `nextSteps`
+
+        Raises:
+            InvalidBucketRegistrationError: The API refused the request (400)
+            BucketRegistrationConflictError: Already registered, or a concurrent change (409)
+            APIError: When the API call fails
+        """
+        try:
+            response = self.post(API_BUCKETS_REGISTER, data=registration_data, include_auth=True,
+                                 raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to register bucket: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to register bucket: {e}")
+
+    def update_bucket(self, bucket_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Change, enable or disable a run-time bucket registration (PUT /buckets/{bucketId}).
+
+        Args:
+            bucket_id: The registration's bucketId
+            update_data: At least one of status (`active`/`disabled`), defaultSyncDatabaseId,
+                autoCreateAssets, autoCreateDatabases, tagSyncedObjects, description, bucketKmsKeyArn
+
+        Returns:
+            `message` and `bucket` (the registration after the change)
+
+        Raises:
+            BucketRegistrationNotFoundError: No such registration, or the role may not read it (404)
+            InvalidBucketRegistrationError: The API refused the change (400)
+            BucketRegistrationConflictError: Not validated, a transition not allowed, disconnected, or a
+                concurrent change (409)
+            APIError: When the API call fails
+        """
+        try:
+            endpoint = route_path(API_BUCKET_BY_ID, bucketId=bucket_id)
+            response = self.put(endpoint, data=update_data, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e, bucket_id)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to update bucket registration: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to update bucket registration: {e}")
+
+    def validate_bucket(self, bucket_id: str) -> Dict[str, Any]:
+        """
+        Start a validation run of a registration's current settings (POST /buckets/{bucketId}/validate).
+
+        Args:
+            bucket_id: The registration's bucketId
+
+        Returns:
+            `message`, `bucketId` and `runId` (the API answers 202; the run's result is read with
+            get_bucket)
+
+        Raises:
+            BucketRegistrationNotFoundError: No such registration, or the role may not read it (404)
+            InvalidBucketRegistrationError: A registration of the deployment configuration (400)
+            BucketRegistrationConflictError: A run is already running, disconnected, or a concurrent
+                change (409)
+            APIError: When the API call fails
+        """
+        try:
+            endpoint = route_path(API_BUCKET_VALIDATE, bucketId=bucket_id)
+            response = self.post(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e, bucket_id)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to start bucket validation: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to start bucket validation: {e}")
+
+    def get_bucket_access_policy(self, bucket_id: str) -> Dict[str, Any]:
+        """
+        Get what a run-time registration's bucket needs so the deployment's roles reach it
+        (GET /buckets/{bucketId}/accessPolicy).
+
+        Args:
+            bucket_id: The registration's bucketId
+
+        Returns:
+            `bucketPolicy` (the generated statements, ids starting with `Vams`), its size and the 20 KB limit,
+            `keyPolicyStatements` (for a customer managed key), `eventBridge`, `cors`, the `*Steps` that apply
+            them and `notes`
+
+        Raises:
+            BucketRegistrationNotFoundError: No such registration, or the role may not read it (404)
+            InvalidBucketRegistrationError: A registration of the deployment configuration (400)
+            APIError: When the API call fails (a 403 is PermissionDeniedError: the role may not change it)
+        """
+        try:
+            endpoint = route_path(API_BUCKET_ACCESS_POLICY, bucketId=bucket_id)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e, bucket_id)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to get the bucket access policy: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to get the bucket access policy: {e}")
+
+    def delete_bucket(self, bucket_id: str) -> Dict[str, Any]:
+        """
+        Delete a pending or disabled run-time registration (DELETE /buckets/{bucketId}).
+
+        Args:
+            bucket_id: The registration's bucketId
+
+        Returns:
+            `message`, `bucketId` and `action`: `removed` (never active, the row is gone) or
+            `disconnected` (was active; kept, so its databases and assets still resolve)
+
+        Raises:
+            BucketRegistrationNotFoundError: No such registration, or the role may not read it (404)
+            InvalidBucketRegistrationError: A registration of the deployment configuration (400)
+            BucketRegistrationConflictError: Still active, already disconnected, or a concurrent change (409)
+            APIError: When the API call fails
+        """
+        try:
+            endpoint = route_path(API_BUCKET_BY_ID, bucketId=bucket_id)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e, bucket_id)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to delete bucket registration: ")
+
+        except RouteNotDeployedError:
+            raise BucketRegistrationUnavailableError(RUNTIME_BUCKETS_UNAVAILABLE_MESSAGE)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to delete bucket registration: {e}")
 
     # Tag Management API Methods
 

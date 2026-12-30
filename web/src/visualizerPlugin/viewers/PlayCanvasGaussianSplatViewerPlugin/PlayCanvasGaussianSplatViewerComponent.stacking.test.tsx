@@ -70,6 +70,7 @@ const makePlayCanvas = () => {
             addComponent: jest.fn(),
             setPosition: jest.fn(),
             setEulerAngles: jest.fn(),
+            setLocalEulerAngles: jest.fn(),
             lookAt: jest.fn(),
             getWorldTransform: () => ({ getX: jest.fn(), getY: jest.fn() }),
             camera: { farClip: 0, nearClip: 0 },

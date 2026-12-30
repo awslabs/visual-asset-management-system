@@ -129,7 +129,7 @@ class TestLargeFileQueueConsumer:
                 ok = env.sq.validate_and_move_large_file(
                     sqs_tests._user_upload_file_info(), {})
         assert ok is False
-        check.assert_called_once()
+        check.assert_called_once_with("asset-bucket", "temp-uploads/up-1/scan.laz")
         assert len(env.deleted_keys()) == 1
         env.copy.assert_not_called()
 

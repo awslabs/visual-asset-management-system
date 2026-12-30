@@ -2083,36 +2083,30 @@ global_settings:
           line_end: 7
           value_sha1_prefix: "8ad236ec"
           reason: hash or commit pin, a source build's commit, tree or wheel hash
-        - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
-          path: backendPipelines/genAi/nvidia/gr00t/container/upstream-requirements.json
-          line_start: 2
-          line_end: 2
-          value_sha1_prefix: "4e7a6679"
-          reason: hash or commit pin, the upstream commit
 
         # Configuration templates: the Secrets Manager name prefix of EDH session secrets, not a secret.
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.json
-          line_start: 489
-          line_end: 489
+          line_start: 542
+          line_end: 542
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.commercial.json
-          line_start: 489
-          line_end: 489
+          line_start: 542
+          line_end: 542
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.eusovereign.json
-          line_start: 489
-          line_end: 489
+          line_start: 511
+          line_end: 511
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.govcloud.json
-          line_start: 489
-          line_end: 489
+          line_start: 517
+          line_end: 517
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
 
@@ -2195,32 +2189,32 @@ global_settings:
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-3.md
-          line_start: 194
-          line_end: 194
+          line_start: 221
+          line_end: 221
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-predict.md
-          line_start: 153
-          line_end: 153
+          line_start: 157
+          line_end: 157
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-reason.md
-          line_start: 150
-          line_end: 150
+          line_start: 155
+          line_end: 155
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-transfer.md
-          line_start: 163
-          line_end: 163
+          line_start: 167
+          line_end: 167
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-gr00t-finetune.md
-          line_start: 323
-          line_end: 323
+          line_start: 234
+          line_end: 234
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
 
@@ -2326,8 +2320,8 @@ global_settings:
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/deployment/configuration-reference.md
-          line_start: 2005
-          line_end: 2006
+          line_start: 2092
+          line_end: 2093
           value_sha1_prefix: "9e1748db c3d346ce"
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD

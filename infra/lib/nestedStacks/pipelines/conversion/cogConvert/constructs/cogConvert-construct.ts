@@ -33,6 +33,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -173,6 +174,7 @@ export class CogConvertConstruct extends Construct {
         // container can read and write its objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // CodeBuild-based container build (when useCodeBuild is true)
         let codeBuildConstruct: CogConvertCodeBuildConstruct | undefined;

@@ -16,8 +16,9 @@ A light card (``light_card_keep``), the flat sheet a light rig draws behind its 
 the same way.
 
 A part that is a backdrop (``backdrop_parts``) -- a near-flat sheet, such as a ground or environment
-plane, far larger than the rest of the scene and centred on it, or one of the sheets of a room or
-environment box around it -- is left out of the render: the
+plane, far larger than the rest of the scene and centred on it, far larger than each separate object
+on it when those objects leave most of it empty, or one of the sheets of a room or environment box
+around it -- is left out of the render: the
 loader drops it before it merges the parts (``backdrop_keep``), so it is neither drawn nor framed.
 The preview has a transparent background and its own lights, so a backdrop adds nothing to it, and
 drawn it filled the whole frame. ``framing_bounds`` leaves a backdrop out of the framing of data
@@ -51,6 +52,21 @@ SHEET_RATIO = 0.1
 # which none is centred on it, leaves every sheet in the framing.
 BACKDROP_SCALE = 50.0
 CENTRE_SHARE = 0.25
+# Separate objects spread over a ground (two 10 m models 600 m apart on a 2 km ground) make the
+# content's union large while each object stays small, so against the union alone the ground is kept and
+# the camera frames all of it. A centred near-flat sheet is therefore also a backdrop when its largest
+# extent is at least BACKDROP_SCALE times that of the largest object on it and at least
+# BACKDROP_SPREAD_SCALE times the content's: the objects leave most of the sheet empty, so leaving it out
+# at least halves the framed extent, while a floor the objects cover (a room, a city tile) is kept. An
+# object is a group of content parts whose boxes touch, within OBJECT_GAP_SHARE of the content's largest
+# extent, so the links of a robot are one object, and a scene of one object follows the BACKDROP_SCALE
+# rule alone. The groups are found for at most MAX_OBJECT_PARTS content parts, each block of
+# _OBJECT_BLOCK parts compared in one vectorised pass with itself and the parts after it; a scene of more
+# content parts follows the BACKDROP_SCALE rule alone.
+BACKDROP_SPREAD_SCALE = 2.0
+OBJECT_GAP_SHARE = 0.01
+MAX_OBJECT_PARTS = 4096
+_OBJECT_BLOCK = 128
 # A room or environment box is a set of sheets (a floor and walls, often a ceiling) around the content, each
 # only a few times its size, so the BACKDROP_SCALE rule keeps them all and the camera sees the outside of
 # the box (#1427). Sheets are an enclosure when at least ENCLOSURE_MIN_SHEETS of them, in at least
@@ -186,17 +202,26 @@ def rotate_z_up_to_y_up(pv_data):
 
 def backdrop_parts(bounds):
     """A boolean mask over the parts in ``bounds``: True for a backdrop. A backdrop is a near-flat sheet
-    whose largest extent is at least ``BACKDROP_SCALE`` times that of the content, the union of the
-    parts that are not near-flat sheets, and whose centre is within ``CENTRE_SHARE`` of its extent of
-    the content's centre on the sheet's two large axes.
+    whose centre is within ``CENTRE_SHARE`` of its extent of the content's centre on the sheet's two
+    large axes (the content being the parts that are not near-flat sheets), and whose largest extent is
+    either at least ``BACKDROP_SCALE`` times that of the content's union, or at least ``BACKDROP_SCALE``
+    times that of the content's largest object and ``BACKDROP_SPREAD_SCALE`` times that of the union
+    (separate objects spread over a ground that they leave mostly empty). A scene of one object follows
+    the first test alone.
 
     A part of zero size (a single point) is neither a sheet nor content. A scene with no content (only
     sheets, such as a sign or a floor plan) has no backdrop, and a content part is never one, so the
     mask never selects every part."""
+    return _backdrop_selection(bounds)[0]
+
+
+def _backdrop_selection(bounds):
+    """The ``backdrop_parts`` mask of ``bounds`` and, as a second mask, the backdrops the spread-objects
+    test selected (``BACKDROP_SPREAD_SCALE``) that the test against the content's union did not."""
     bounds = np.asarray(bounds, dtype=np.float64)
     mask = np.zeros(len(bounds), dtype=bool)
     if len(bounds) < 2:
-        return mask
+        return mask, mask.copy()
     raw = bounds[:, 3:] - bounds[:, :3]
     order = np.argsort(raw, axis=1)
     extents = np.take_along_axis(raw, order, axis=1)
@@ -204,22 +229,74 @@ def backdrop_parts(bounds):
     flat = (largest > 0) & (extents[:, 0] <= FLAT_RATIO * largest) & (extents[:, 1] >= SHEET_RATIO * largest)
     content = ~flat & (largest > 0)
     if not content.any() or not flat.any():
-        return mask
+        return mask, mask.copy()
     content_lo = bounds[content, :3].min(axis=0)
     content_hi = bounds[content, 3:].max(axis=0)
     content_largest = float((content_hi - content_lo).max())
     if content_largest <= 0:
-        return mask
+        return mask, mask.copy()
     # Offset of the content's centre from each sheet's centre, on the sheet's two large axes.
     offset = np.abs((content_lo + content_hi) / 2.0 - (bounds[:, :3] + bounds[:, 3:]) / 2.0)
     large_axes = order[:, 1:]
     centred = np.all(np.take_along_axis(offset, large_axes, axis=1)
                      <= CENTRE_SHARE * np.take_along_axis(raw, large_axes, axis=1), axis=1)
-    selected = flat & centred & (largest >= BACKDROP_SCALE * content_largest)
+    scaled = flat & centred & (largest >= BACKDROP_SCALE * content_largest)
+    # The objects are grouped only when a sheet could pass the spread test, which is rare.
+    spread = flat & centred & ~scaled & (largest >= BACKDROP_SPREAD_SCALE * content_largest)
+    if spread.any():
+        object_largest = _largest_object(bounds[content], content_largest)
+        if object_largest is None:
+            spread[:] = False
+        else:
+            spread &= largest >= BACKDROP_SCALE * object_largest
+    selected = scaled | spread
     # Only the outermost sheet is a backdrop: a selected sheet lying on a larger selected sheet (the
     # platform a model stands on, on a ground plane) belongs to the model and is kept.
     mask = selected & ~_lies_on_larger(bounds, order, largest, selected)
-    return mask | _enclosing_sheets(bounds, order, largest, flat, content_lo, content_hi, content_largest)
+    mask |= _enclosing_sheets(bounds, order, largest, flat, content_lo, content_hi, content_largest)
+    return mask, spread & mask
+
+
+def _largest_object(bounds, content_largest):
+    """The largest extent of an object among the content parts in ``bounds``: a group of parts whose
+    boxes touch, within ``OBJECT_GAP_SHARE`` of ``content_largest`` (the connected components of the
+    box-overlap graph). None for more than ``MAX_OBJECT_PARTS`` parts. Each block of ``_OBJECT_BLOCK``
+    parts is compared in one vectorised pass with itself and the parts after it, and its links between
+    parts not yet in one group are merged into the groups found so far. One block lists at most
+    ``_OBJECT_BLOCK`` x ``MAX_OBJECT_PARTS`` pairs (524,288), which bounds the memory when every box
+    overlaps every other."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n = len(bounds)
+    if n > MAX_OBJECT_PARTS:
+        return None
+    half_gap = OBJECT_GAP_SHARE * content_largest / 2.0
+    lo, hi = bounds[:, :3] - half_gap, bounds[:, 3:] + half_gap
+    # labels[i] is the group of part i; parts of one group share a number, and numbers below n may go unused.
+    labels = np.arange(n)
+    for start in range(0, n, _OBJECT_BLOCK):
+        block = slice(start, start + _OBJECT_BLOCK)
+        # The links are symmetric, so a block is compared only with itself and the parts after it.
+        # A pair already in one group adds nothing, so it is dropped before the pairs are listed.
+        touch = labels[block, None] != labels[None, start:]
+        for axis in range(3):
+            touch &= lo[block, None, axis] <= hi[None, start:, axis]
+            touch &= lo[None, start:, axis] <= hi[block, None, axis]
+        rows, cols = np.nonzero(touch)
+        if not len(rows):
+            continue
+        a, b = labels[rows + start], labels[cols + start]
+        graph = coo_matrix((np.ones(len(rows), dtype=np.float32), (a, b)), shape=(n, n))
+        _, merged = connected_components(graph, directed=False)
+        labels = merged[labels]
+    groups = int(labels.max()) + 1
+    group_lo = np.full((groups, 3), np.inf)
+    group_hi = np.full((groups, 3), -np.inf)
+    np.minimum.at(group_lo, labels, bounds[:, :3])
+    np.maximum.at(group_hi, labels, bounds[:, 3:])
+    used = np.isfinite(group_lo[:, 0])
+    return float((group_hi[used] - group_lo[used]).max())
 
 
 def _enclosing_sheets(bounds, order, largest, flat, content_lo, content_hi, content_largest):
@@ -276,17 +353,30 @@ def _lies_on_larger(bounds, order, largest, selected):
 
 
 def _changing_backdrops(bounds):
-    """The ``backdrop_parts`` mask of ``bounds`` when leaving the backdrops out changes the scene's
-    bounds, else None: a backdrop that does not change them (an object at the centre of one of many
-    floor tiles) is left as it is."""
-    mask = backdrop_parts(bounds)
+    """The ``_backdrop_selection`` masks of ``bounds`` when leaving the backdrops out changes the
+    scene's bounds, else None: a backdrop that does not change them (an object at the centre of one of
+    many floor tiles) is left as it is."""
+    mask, spread = _backdrop_selection(bounds)
     if not mask.any():
         return None
     kept = bounds[~mask]
     lo, hi = kept[:, :3].min(axis=0), kept[:, 3:].max(axis=0)
     if np.array_equal(lo, bounds[:, :3].min(axis=0)) and np.array_equal(hi, bounds[:, 3:].max(axis=0)):
         return None
-    return mask
+    return mask, spread
+
+
+def _backdrop_rule(mask, spread) -> str:
+    """The rule a log line names for the backdrops in ``mask``; ``spread`` marks those the
+    spread-objects test selected."""
+    union = f"near-flat, at least {BACKDROP_SCALE:g}x the rest of the scene and centred on it"
+    if not spread.any():
+        return union
+    objects = (f"near-flat, centred on the rest of the scene, at least {BACKDROP_SCALE:g}x its largest "
+               f"object and {BACKDROP_SPREAD_SCALE:g}x the extent of all its objects")
+    if int(spread.sum()) == int(mask.sum()):
+        return objects
+    return f"{union}; {int(spread.sum())} of them {objects}"
 
 
 def _describe(left_out) -> str:
@@ -336,14 +426,14 @@ def backdrop_keep_bounds(bounds, counts, max_parts: int = None):
     bounds = bounds[present]
     if not np.all(np.isfinite(bounds)):
         return None
-    mask = _changing_backdrops(bounds)
-    if mask is None:
+    selection = _changing_backdrops(bounds)
+    if selection is None:
         return None
+    mask, spread = selection
     keep = np.ones(len(counts), dtype=bool)
     keep[np.asarray(present)[mask]] = False
     logger.info(f"Preview leaves out {int(mask.sum())} of {len(present)} parts as a backdrop, from "
-                f"the render and the framing (near-flat, at least {BACKDROP_SCALE:g}x the rest of the "
-                f"scene and centred on it); {_describe(bounds[mask])}")
+                f"the render and the framing ({_backdrop_rule(mask, spread)}); {_describe(bounds[mask])}")
     return keep
 
 
@@ -452,7 +542,8 @@ def framing_bounds(pv_data):
     bounds = part_bounds(pv_data)
     if bounds is None:
         return None
-    backdrops = None if BACKDROPS_DROPPED in pv_data.field_data else _changing_backdrops(bounds)
+    selection = None if BACKDROPS_DROPPED in pv_data.field_data else _changing_backdrops(bounds)
+    backdrops, spread = (None, None) if selection is None else selection
     left_out = np.zeros(len(bounds), dtype=bool) if backdrops is None else backdrops.copy()
     strays = np.zeros(len(bounds), dtype=bool)
     counts = part_points(pv_data)
@@ -468,8 +559,7 @@ def framing_bounds(pv_data):
         return None
     if backdrops is not None:
         logger.info(f"Camera framing leaves out {int(backdrops.sum())} of {len(bounds)} parts as a "
-                    f"backdrop (near-flat, at least {BACKDROP_SCALE:g}x the rest of the scene and "
-                    f"centred on it); {_describe(bounds[backdrops])}")
+                    f"backdrop ({_backdrop_rule(backdrops, spread)}); {_describe(bounds[backdrops])}")
     if strays.any():
         logger.info(f"Camera framing leaves out {int(strays.sum())} of {len(bounds)} parts as stray "
                     f"(outside the parts holding {1 - STRAY_SHARE:.0%} of the points, at most "

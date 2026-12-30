@@ -35,6 +35,14 @@ const renderForm = (over: Partial<React.ComponentProps<typeof TriggerForm>> = {}
 };
 
 describe("TriggerForm", () => {
+    it("shows a wildcard for uploads inside a folder", () => {
+        renderForm();
+        expect(screen.getByLabelText("Add trigger allow filter")).toHaveAttribute(
+            "placeholder",
+            expect.stringContaining("/models/*")
+        );
+    });
+
     it("reports every edit through onChange without mutating the draft it was given", () => {
         const { onChange, draft } = renderForm();
 
