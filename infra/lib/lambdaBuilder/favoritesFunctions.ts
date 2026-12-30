@@ -234,7 +234,7 @@ export function grantFavoritesTable(
 /**
  * Usage data for the asset list routes (`favoritesOnly`, `includeMetrics`): the switch the function reads
  * (`USAGE_METRICS_ENABLED`; `favoritesOnly` answers 404 and `includeMetrics` is ignored when it is false),
- * read access to the usage metrics table (`GetItem`, `BatchGetItem`, `Query`) and read access to the favorites
+ * read access to the usage metrics table (`BatchGetItem` only) and read access to the favorites
  * table (the caller's rows by key prefix, and the star flags by key). No write, and no queue grant: the list
  * routes count nothing.
  */
@@ -244,16 +244,24 @@ export function grantAssetListUsage(
     config: Config.Config
 ): void {
     fun.addEnvironment("USAGE_METRICS_ENABLED", config.app.usageMetrics.enabled ? "true" : "false");
-    // One statement, no index ARN: the asset service role is near the size at which IAM moves its policy into
+    // Two statements, no index ARN: the asset service role is near the size at which IAM moves its policy into
     // overflow managed policies (test/security/noCustomerManagedPolicies.test.ts). The list reads the counter
-    // rows and the star flags by key (BatchGetItem) and the caller's favorites rows from the table itself
-    // (Query, never the index). Query on the metrics table is not used and grants only another read of it.
+    // rows by key (BatchGetItem only: the routes never query or get a single row of the metrics table), and the
+    // star flags by key and the caller's favorites rows from the table itself (BatchGetItem, Query; never the
+    // index).
     const favoritesArn = `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${storageResources.dynamo.userFavoritesStorageTable.tableName}`;
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:BatchGetItem"],
+            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
             actions: ["dynamodb:BatchGetItem", "dynamodb:Query"],
-            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn, favoritesArn],
+            resources: [favoritesArn],
         })
     );
 }
