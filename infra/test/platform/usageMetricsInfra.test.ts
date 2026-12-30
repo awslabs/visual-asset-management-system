@@ -429,19 +429,28 @@ describe("usage metrics index sync (#3103, slice 4)", () => {
         }
     );
 
-    test("the stream ARN reaches the search stack by SSM parameter, never as a storage Output", () => {
+    test("the stream ARN reaches the search stack by reference (one storage Output), never through SSM", () => {
         const s = synthTemplate("commercial");
         const [mapping] = syncMappings(s);
-        // A CloudFormation parameter of the SSM value type, not a GetAtt on a parent-stack output.
-        expect(JSON.stringify(mapping.properties.EventSourceArn)).toMatch(
-            /^\{"Ref":"SsmParameterValue/
-        );
-        expect(s.grep("/deployOnly/usageMetricsStreamArn").length).toBeGreaterThan(0);
-        for (const [stack, template] of Object.entries(s.templates)) {
-            if (!/Storage/.test(stack)) continue;
-            const outputs = JSON.stringify((template as any).Outputs ?? {});
-            expect(outputs).not.toMatch(/UsageMetricsStorageTable[A-Za-z0-9]*StreamArn/);
-        }
+        // A reference to the table's stream through the storage stack's Output, not an SSM template parameter.
+        const arn = JSON.stringify(mapping.properties.EventSourceArn);
+        expect(arn).toMatch(/^\{"Ref":"referencetovamst1commercialStorageResourcesBuilder/);
+        expect(arn).toMatch(/StreamArn/);
+        expect(arn).not.toMatch(/SsmParameterValue/);
+        expect(s.grep("/deployOnly/usageMetricsStreamArn")).toEqual([]);
+        expect(s.grep("{{resolve:ssm:")).toEqual([]);
+        // The storage stack exports the stream ARN once, and no longer exports the table ARN.
+        const outputs = Object.entries(s.templates)
+            .filter(([stack]) => /Storage/.test(stack))
+            .flatMap(([, template]) => Object.keys((template as any).Outputs ?? {}));
+        expect(
+            outputs.filter((o) => /UsageMetricsStorageTable[A-Za-z0-9]*StreamArn/.test(o))
+        ).toHaveLength(1);
+        expect(
+            outputs.filter(
+                (o) => /UsageMetricsStorageTable[A-Za-z0-9]*Arn$/.test(o) && !/StreamArn$/.test(o)
+            )
+        ).toEqual([]);
     });
 
     test("a failed batch goes to a KMS-encrypted dead-letter queue with an alarm and a bounded retry", () => {
@@ -484,7 +493,7 @@ describe("usage metrics index sync (#3103, slice 4)", () => {
         expect(alarms).toHaveLength(1);
     });
 
-    test("the search stack waits for the storage stack that writes the stream ARN parameter", () => {
+    test("the search stack waits for the storage stack that owns the table stream", () => {
         const s = synthTemplate("commercial");
         const root = Object.values(s.templates).find((t: any) =>
             Object.keys(t.Resources ?? {}).some((k) => k.startsWith("SearchBuilder"))

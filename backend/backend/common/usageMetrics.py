@@ -59,6 +59,14 @@ MAX_FILE_SORT_KEY_BYTES = 1000
 SEND_CONNECT_TIMEOUT_SECONDS = 0.5
 SEND_READ_TIMEOUT_SECONDS = 1.0
 SEND_BUDGET_SECONDS = 1.5
+# A roll-up event that lowers the database's favorite total (a favorite removed, or the favorites of a
+# permanently deleted asset cleaned up) is delivered this long after it is sent. The queue is a standard
+# queue, so two events sent seconds apart can reach the aggregator in either order, and a decrement applied
+# before the favorite's own increment finds a row without the count: the floor then holds it at zero and the
+# increment that follows leaves a total of 1 for a favorite that no longer exists (L9-D4). The delay is
+# several times the queue's batching window, so the increment, sent when the favorite was added, is applied
+# first. The only cost is that a lowered total shows this much later.
+ROLLUP_DECREMENT_DELAY_SECONDS = 60
 _sqs_config = Config(
     connect_timeout=SEND_CONNECT_TIMEOUT_SECONDS,
     read_timeout=SEND_READ_TIMEOUT_SECONDS,
@@ -223,8 +231,9 @@ def record_favorite_rollup(database_id: str, asset_id: str, user_id: str, delta:
             return False
         bodies = build_messages("fav", database_id, asset_id, user_id, delta=delta, variant=ROLLUP_VARIANT)
         client, queue_url = _get_client_and_queue()
+        extra = {"DelaySeconds": ROLLUP_DECREMENT_DELAY_SECONDS} if delta < 0 else {}
         for body in bodies:
-            client.send_message(QueueUrl=queue_url, MessageBody=body)
+            client.send_message(QueueUrl=queue_url, MessageBody=body, **extra)
         return True
     except Exception as error:
         logger.warning(f"Favorite roll-up event not sent ({type(error).__name__})")
