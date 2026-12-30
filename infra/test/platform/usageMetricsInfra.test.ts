@@ -26,6 +26,11 @@ import {
     USAGE_METRICS_QUEUE_VISIBILITY_TIMEOUT,
 } from "../../lib/lambdaBuilder/usageMetricsFunctions";
 import {
+    USAGE_METRICS_INDEX_SYNC_BATCH_SIZE,
+    USAGE_METRICS_INDEX_SYNC_EVENT_SOURCE_ID,
+    USAGE_METRICS_INDEX_SYNC_WINDOW,
+} from "../../lib/lambdaBuilder/osSemanticSearchFunctions";
+import {
     ALL_TEMPLATES,
     RESTRICTED_TEMPLATES,
     Resource,
@@ -65,7 +70,7 @@ const mappings = (s: SynthResult) =>
 
 describe("UsageMetricsStorageTable", () => {
     test.each(ALL_TEMPLATES)(
-        "%s: keyed pk and sk, no stream, TTL on expiresAt only, no index",
+        "%s: keyed pk and sk, NEW_IMAGE stream (index sync only), TTL on expiresAt only, no index",
         (name) => {
             const table = metricsTable(synthTemplate(name));
             expect(
@@ -76,7 +81,7 @@ describe("UsageMetricsStorageTable", () => {
                 { AttributeName: "pk", AttributeType: "S" },
                 { AttributeName: "sk", AttributeType: "S" },
             ]);
-            expect(table.properties.StreamSpecification).toBeUndefined();
+            expect(table.properties.StreamSpecification).toEqual({ StreamViewType: "NEW_IMAGE" });
             expect(table.properties.TimeToLiveSpecification).toEqual({
                 AttributeName: "expiresAt",
                 Enabled: true,
@@ -392,5 +397,56 @@ describe("resource names", () => {
                 expect(id.includes(routed)).toBe(false);
             }
         }
+    });
+});
+
+describe("usage metrics index sync (#3103, slice 4)", () => {
+    const SYNC_HANDLER = "handlers.usageMetrics.usageMetricsIndexSync.lambda_handler";
+    const syncFunctions = (s: SynthResult) =>
+        s.where("AWS::Lambda::Function", (r) => r.properties.Handler === SYNC_HANDLER);
+    const syncMappings = (s: SynthResult) =>
+        s.where("AWS::Lambda::EventSourceMapping", (r) =>
+            r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_EVENT_SOURCE_ID)
+        );
+
+    test.each(ALL_TEMPLATES)(
+        "%s (OpenSearch on): one sync function on the table stream, a 60-second window",
+        (name) => {
+            const s = synthTemplate(name);
+            expect(syncFunctions(s)).toHaveLength(1);
+            const [mapping] = syncMappings(s);
+            expect(mapping).toBeDefined();
+            expect(mapping.properties.MaximumBatchingWindowInSeconds).toBe(
+                USAGE_METRICS_INDEX_SYNC_WINDOW.toSeconds()
+            );
+            expect(mapping.properties.BatchSize).toBe(USAGE_METRICS_INDEX_SYNC_BATCH_SIZE);
+            expect(mapping.properties.ParallelizationFactor).toBe(1);
+            expect(mapping.properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
+        }
+    );
+
+    test("the stream ARN reaches the search stack by SSM parameter, never as a storage Output", () => {
+        const s = synthTemplate("commercial");
+        const [mapping] = syncMappings(s);
+        // A CloudFormation parameter of the SSM value type, not a GetAtt on a parent-stack output.
+        expect(JSON.stringify(mapping.properties.EventSourceArn)).not.toMatch(/StreamArn/);
+        expect(s.grep("/usageMetrics/streamArn").length).toBeGreaterThan(0);
+        for (const [stack, template] of Object.entries(s.templates)) {
+            if (!/Storage/.test(stack)) continue;
+            const outputs = JSON.stringify((template as any).Outputs ?? {});
+            expect(outputs).not.toMatch(/UsageMetricsStorageTable[A-Za-z0-9]*StreamArn/);
+        }
+    });
+
+    test("without OpenSearch there is no sync function and no mapping", () => {
+        const s = synthTemplate("commercial", {
+            mutateKey: "usageMetricsIndexSync-noOpenSearch",
+            mutate: (c) => {
+                c.app.openSearch.useServerless.enabled = false;
+                c.app.openSearch.useProvisioned.enabled = false;
+            },
+        });
+        expect(syncFunctions(s)).toHaveLength(0);
+        expect(syncMappings(s)).toHaveLength(0);
     });
 });

@@ -51,7 +51,7 @@ from common.usageMetricsRead import UsageMetricsReadError, asset_metrics_for
 from customLogging.logger import safeLogger
 from models.common import VAMSGeneralErrorResponse
 
-logger = safeLogger(service_name="AssetListUsage")
+logger = safeLogger()
 
 TOKEN_PURPOSE = "assetFavorites"
 FAVORITES_ATTRIBUTE = "fav"

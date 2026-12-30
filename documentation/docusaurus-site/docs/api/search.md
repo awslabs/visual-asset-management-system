@@ -619,6 +619,12 @@ The `sort` field accepts an array of sort specifications. Each item can be a str
 When sorting by indexed fields, use the prefixed field names (e.g., `str_assetname`, `date_lastmodified`, `num_filesize`). Sorting on non-prefixed or text-analyzed fields may produce unexpected results.
 :::
 
+**Sort by usage:** the usage counter fields (see [Usage counters](#usage-counters)) sort like any numeric or date field. An asset or file with no recorded activity has no value and sorts last in both directions, and a field one index lacks (`num_um_fav_count` on the file index) sorts that index as if every record lacked it.
+
+```json
+"sort": [{"num_um_dl_count": {"order": "desc"}}]
+```
+
 Records equal on every sort key you give are ordered by their database ID, asset ID, archive state and, for files, file path, all ascending. The search adds these keys after your sort (a key your sort already names keeps your direction), so every record has one place in the order: following `from`/`size` pages lists each record once, also when records are re-indexed between pages without a change to the values they are sorted by. `POST /search/simple` sorts by `_score` with the same keys after it.
 
 ---
@@ -733,6 +739,28 @@ Fields typed `text + keyword` are analyzed text with a `.keyword` subfield that 
 | `str_s3_version_id` | text + keyword | S3 version ID.                                                                    |
 | `date_lastmodified` | date           | Last modification date.                                                           |
 | `geo_MD_location`   | geo_shape      | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
+
+### Usage counters
+
+Both indexes carry the usage counters of each asset and file (`app.usageMetrics.enabled`). The values come from the usage metrics table and reach the index within about a minute of the change (the index sync collects changes for 60 seconds, then updates the documents); under a large burst they can lag further. The asset details page, the file manager and the list APIs read the table directly and are always current. Who acted last is never indexed.
+
+| Field                       | Index       | Type | Description                         |
+| --------------------------- | ----------- | ---- | ----------------------------------- |
+| `num_um_dl_count`           | asset, file | long | Standard downloads.                 |
+| `num_um_dl_filecount`       | asset       | long | Files delivered by those downloads. |
+| `date_um_dl_last`           | asset, file | date | Last standard download.             |
+| `num_um_dlviewer_count`     | asset, file | long | Viewer loads.                       |
+| `num_um_dlviewer_filecount` | asset       | long | Files delivered to viewers.         |
+| `date_um_dlviewer_last`     | asset, file | date | Last viewer load.                   |
+| `num_um_ul_count`           | asset       | long | Completed uploads.                  |
+| `date_um_ul_last`           | asset       | date | Last completed upload.              |
+| `num_um_wf_count`           | asset       | long | Workflow runs.                      |
+| `date_um_wf_last`           | asset       | date | Last workflow run.                  |
+| `num_um_fav_count`          | asset       | long | Users who starred the asset.        |
+
+A record with no activity has none of these fields. Filter with a range in a `filters` entry, for example `{"query_string": {"query": "num_um_fav_count:>=3"}}`.
+
+**Your favorites:** `"favoritesOnly": true` limits both indexes to your own favorite assets and their files. Your favorites are read when the search runs (never stored per user in the index), up to the per-user favorites limit. Your permissions still apply. With usage metrics turned off, a `favoritesOnly` search answers `404`. `"includeMetrics": true` adds `isFavorite` to each asset hit.
 
 ### Metadata Fields
 
