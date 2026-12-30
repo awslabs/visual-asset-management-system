@@ -21,7 +21,7 @@ import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Config from "../../config/config";
-import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
+import { grantUsageMetricsProducer, grantUsageMetricsTable } from "./usageMetricsFunctions";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -260,8 +260,9 @@ export function buildFavoritesServiceFunction(
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem"
     );
-    storageResources.dynamo.usageMetricsStorageTable.grant(
+    grantUsageMetricsTable(
         fun,
+        storageResources,
         "dynamodb:UpdateItem",
         "dynamodb:GetItem",
         "dynamodb:BatchGetItem"
@@ -322,8 +323,9 @@ export function buildFavoritesCleanupFunction(
         "dynamodb:DeleteItem",
         "dynamodb:UpdateItem"
     );
-    storageResources.dynamo.usageMetricsStorageTable.grant(
+    grantUsageMetricsTable(
         fun,
+        storageResources,
         "dynamodb:Query",
         "dynamodb:DeleteItem",
         "dynamodb:UpdateItem",

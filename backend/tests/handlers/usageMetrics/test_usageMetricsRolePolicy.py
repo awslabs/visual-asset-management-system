@@ -100,7 +100,10 @@ def _function_body(file_name, name):
 @pytest.mark.unit
 class TestUsageMetricsRolePolicy:
     def test_the_aggregator_calls_only_what_its_role_grants(self):
-        granted = _builder_actions("usageMetricsFunctions.ts", "usageMetricsStorageTable.grant(")
+        granted = _builder_actions(
+            "usageMetricsFunctions.ts",
+            'grantUsageMetricsTable(\n        fun,\n        storageResources,\n        "dynamodb:UpdateItem"',
+        )
         assert granted == {"dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:BatchWriteItem"}
         calls = _calls(os.path.join(_BACKEND, "handlers", "usageMetrics", "usageMetricsAggregator.py"))
         lifecycle = _calls(os.path.join(_BACKEND, "common", "usageMetricsLifecycle.py"),
