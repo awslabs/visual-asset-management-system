@@ -189,6 +189,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Cosmos 3 preview thumbnail is opt-in** — The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3198)
 -   **Cosmos Predict v2.5 Video2World output name** — The NVIDIA Cosmos Predict page gives the name the v2.5 container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. (issue #3203)
 -   **Cosmos Predict preview thumbnail is opt-in** — The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3232)
+-   **Removing a Region's last external bucket** — The external bucket guide and the uninstall guide say that the Region's per-Region notification stack stays deployed after its last configured bucket is removed, and how to delete it. (issue #3082)
 
 **Known issues:**
 
