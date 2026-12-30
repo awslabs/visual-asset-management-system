@@ -22,7 +22,7 @@ from .iamsyntax import plan_syntax_problems
 from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .removal import is_listed, read_removal
 from .live import OWNER_TAG_KEY, Change, Desired, compare, deployment_stack, owner_tag_value, desired_roles, execute, read_live, trust_audit, verified_audiences
-from .bundle import ROLE_TAG_KEYS, ROLE_TAG_VALUE_RE
+from .bundle import ROLE_TAG_VALUE_RE, is_role_tag_key
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
 from .typewide import describe, unaccepted_type_wide
@@ -77,7 +77,7 @@ def check_plan(plan: dict, account: str, partition: str, *, require_type_wide_ac
         if not isinstance(role_tags, dict):
             raise InputError(f"{name}: tags must be an object")
         for key, value in role_tags.items():
-            if key not in ROLE_TAG_KEYS or not isinstance(value, str) or not ROLE_TAG_VALUE_RE.fullmatch(value):
+            if not is_role_tag_key(key) or not isinstance(value, str) or not ROLE_TAG_VALUE_RE.fullmatch(value):
                 raise InputError(f"{name}: tag {key!r} is not one the synth sets on a pre-created role")
         if "vams:stackname" in role_tags and role_tags["vams:stackname"] != str(role.get("path", "")).split("/", 1)[0]:
             raise InputError(f"{name}: its vams:stackname tag names another stack than the one that holds the role")

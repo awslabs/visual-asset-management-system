@@ -362,7 +362,10 @@ export class CosmosCodeBuildConstruct extends Construct {
             (cosmos3Config.modelsOmni?.nano16B?.enabled ||
                 cosmos3Config.modelsOmni?.super64B?.enabled ||
                 cosmos3Config.modelsOmni?.superText2Image64B?.enabled ||
-                cosmos3Config.modelsOmni?.superImage2Video64B?.enabled);
+                cosmos3Config.modelsOmni?.superImage2Video64B?.enabled ||
+                cosmos3Config.modelsOmni?.edge4B?.enabled ||
+                cosmos3Config.modelsOmni?.edgeReason4B?.enabled ||
+                cosmos3Config.modelsOmni?.nanoReason16B?.enabled);
 
         if (anyCosmos3Enabled) {
             this.cosmos3Repo = createPipelineBuild(
