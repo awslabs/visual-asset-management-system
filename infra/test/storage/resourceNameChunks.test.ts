@@ -70,6 +70,19 @@ jest.setTimeout(1_200_000);
 const tokenValue = (stack: cdk.Stack, id: string): string =>
     new cdk.CfnResource(stack, id, { type: "AWS::DynamoDB::Table" }).ref;
 
+/**
+ * Adds StorageResourcesBuilder2 to an expected list of stacks the chunks read from once that stack holds a table
+ * (#3122): its table names are registered names, so the chunks then read from it and wait for it.
+ */
+const withStorage2 = (s: SynthResult, stacks: string[]): string[] =>
+    Object.entries(s.templates).some(
+        ([key, t]) =>
+            /StorageResourcesBuilder2[0-9A-F]{8}\.nested$/.test(key) &&
+            Object.keys((t as { Outputs?: object }).Outputs ?? {}).length > 0
+    )
+        ? [...stacks, "StorageResourcesBuilder2"]
+        : stacks;
+
 describe("planResourceNameChunks", () => {
     const stack = () => new cdk.Stack(newTestApp(), "PlanStack");
 
@@ -645,21 +658,23 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
             stacks: ["root"],
         });
         // The six late core names fill the last core chunk's spare room; the add-on name is the lone entry of the last chunk.
-        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 11, 8, 15, 1]);
+        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 15, 1]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
         // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them. The add-on
         // chunk of the shipped Asset Data Catalog adds AddonBuilder.
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                [
+                withStorage2(s, [
                     "AddonBuilder",
                     "ApiBuilder2",
                     "LocationService",
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ].map(nestedStack)
+                ])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
@@ -684,21 +699,23 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         // Every chunk, the core ones included, waits for the add-on stack as well.
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                [
+                withStorage2(s, [
                     "AddonBuilder",
                     "ApiBuilder2",
                     "LocationService",
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ].map(nestedStack)
+                ])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
 
     test.each([
-        ["govcloud", [13, 13, 13, 13, 11, 8, 14]],
-        ["eusovereign", [13, 13, 13, 13, 11, 9, 12]],
+        ["govcloud", [13, 13, 13, 13, 10, 9, 14]],
+        ["eusovereign", [13, 13, 13, 13, 10, 10, 12]],
     ] as [TemplateName, number[]][])("%s template", (name, perChunk) => {
         const s = synthFor(name, false);
         expect(namesPerChunk(s)).toEqual(perChunk);
@@ -710,7 +727,9 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         );
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"].map(nestedStack)
+                withStorage2(s, ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
