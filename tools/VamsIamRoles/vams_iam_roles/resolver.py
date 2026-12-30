@@ -235,6 +235,9 @@ def _secret_arn(c: _Ctx) -> str | None:
 REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str | None]] = {
     ("AWS::DynamoDB::Table", "Arn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}"),
     ("AWS::DynamoDB::Table", "StreamArn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}/stream/*"),
+    # `Ref` is the table NAME: a stack that forms the table ARN from the exported name (the favorites table grants,
+    # infra lib/lambdaBuilder/favoritesFunctions.ts) joins it into `arn:<partition>:dynamodb:<region>:<account>:table/`.
+    ("AWS::DynamoDB::Table", "Ref"): lambda c: _name(c),
     ("AWS::S3::Bucket", "Arn"): lambda c: f"arn:{c.partition}:s3:::{_bucket(c)}",
     ("AWS::S3::Bucket", "Ref"): lambda c: _bucket(c),
     ("AWS::Logs::LogGroup", "Arn"): lambda c: _arn(c, "logs", f"log-group:{_name(c)}:*"),

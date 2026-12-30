@@ -41,7 +41,6 @@ import {
     buildComplianceTriggerQueue,
 } from "../../lambdaBuilder/complianceFunctions";
 import { buildUsageMetricsQueue } from "../../lambdaBuilder/usageMetricsFunctions";
-import { buildFavoritesCleanupQueue } from "../../lambdaBuilder/favoritesFunctions";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { Service, Partition } from "../../helper/service-helper";
@@ -198,10 +197,6 @@ export interface storageResources {
         // The usage metrics queue and its dead-letter queue (buildUsageMetricsQueue, #3103): the
         // producers send one message per counted action, the usage metrics aggregator sums them.
         usageMetricsQueue: sqs.Queue;
-        // The favorites cleanup queue (buildFavoritesCleanupQueue, #3103): subscribed to the asset
-        // indexer topic, it tells the cleanup consumer of a permanently deleted asset.
-        // Built whatever app.usageMetrics.enabled says (it acts only on a permanent delete).
-        favoritesCleanupQueue?: sqs.Queue;
         usageMetricsDLQ: sqs.Queue;
     };
     cloudWatchAuditLogGroups: {
@@ -898,12 +893,6 @@ export function storageResourcesBuilder(
     // depend on. The aggregator's event source mapping is the only reader, and exists only with
     // app.usageMetrics.enabled.
     const UsageMetricsQueues = buildUsageMetricsQueue(scope, config, kmsEncryptionKey);
-    const FavoritesCleanupQueues = buildFavoritesCleanupQueue(
-        scope,
-        config,
-        AssetIndexerSnsTopic,
-        kmsEncryptionKey
-    );
 
     /**
      * Create CloudWatch Log Groups for Audit Logging
@@ -3225,7 +3214,6 @@ export function storageResourcesBuilder(
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
             usageMetricsQueue: UsageMetricsQueues.queue,
-            favoritesCleanupQueue: FavoritesCleanupQueues.queue,
             usageMetricsDLQ: UsageMetricsQueues.deadLetterQueue,
         },
         cloudWatchAuditLogGroups: auditLogGroups,
