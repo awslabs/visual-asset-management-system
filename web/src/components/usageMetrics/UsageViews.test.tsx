@@ -13,6 +13,7 @@ import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createDatabaseListDefinition } from "../list/list-definitions/DatabaseListDefinition";
+import { createAssetListDefinition } from "../list/list-definitions/AssetListDefinition";
 import { FileUsageDetails, FileUsagePopover, fileUsageRows } from "./FileUsage";
 import { usageMetricsEnabled, withDatabaseUsageFields } from "./usageMetricsView";
 import { appCache } from "../../services/appCache";
@@ -24,6 +25,40 @@ const METRICS = {
     wf: { count: 0 },
     fav: { count: 4 },
 };
+
+describe("asset list definition", () => {
+    it("changes nothing with the switch off: every column shows and none is hidden", () => {
+        const def: any = createAssetListDefinition();
+        expect(def.hiddenColumns).toBeUndefined();
+        expect(def.visibleColumns).toEqual([
+            "assetName",
+            "databaseId",
+            "description",
+            "assetType",
+            "tags",
+        ]);
+    });
+
+    it("with the usage columns, starts Tags and the extra usage columns hidden but keeps them in the preferences", () => {
+        const def: any = createAssetListDefinition({ showUsageMetrics: true });
+        const shown = def.visibleColumns.filter((c: string) => !def.hiddenColumns.includes(c));
+        // The star and Total Downloads stay; six columns fit a 1280 px page with the navigation open.
+        expect(shown).toEqual([
+            "assetName",
+            "favorite",
+            "databaseId",
+            "description",
+            "assetType",
+            "usageDownloads",
+        ]);
+        expect(def.visibleColumns).toContain("tags");
+        expect(def.hiddenColumns).toEqual(
+            expect.arrayContaining(["tags", "usageUploads", "usageLastDownload"])
+        );
+        const ids = def.columnDefinitions.map((c: any) => c.id);
+        expect(ids).toContain("tags");
+    });
+});
 
 describe("database list definition", () => {
     const items = [{ databaseId: "d" }];

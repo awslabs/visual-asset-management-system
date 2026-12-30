@@ -46,7 +46,11 @@ const USAGE_COLUMN_IDS = [
     "usageViewerDownloads",
     "usageLastDownload",
 ];
-const USAGE_HIDDEN_COLUMN_IDS = USAGE_COLUMN_IDS.slice(1);
+// With the usage columns the default view starts with Tags hidden (it stays in the column preferences), so
+// the star and Total Downloads fit a 1280 px page with the navigation open. With the usage switch off no
+// column is hidden, exactly as before.
+export const ASSET_LIST_USAGE_HIDDEN_COLUMNS = ["tags", ...USAGE_COLUMN_IDS.slice(1)];
+const USAGE_HIDDEN_COLUMN_IDS = ASSET_LIST_USAGE_HIDDEN_COLUMNS;
 
 /** A usage count; a row whose metrics could not be read shows a dash, never zero. */
 const UsageCount = ({ value }: { value: number | null | undefined }) =>
