@@ -340,6 +340,13 @@ moves to that indexer's dead-letter queue, which retains it for 14 days for insp
 A dead-letter queue per indexer keeps one indexer's poison records distinguishable from another's. This
 matches the failure handling of the core VAMS indexers.
 
+Files of a bucket registered at run time reach the file indexer exactly as files of a configured bucket
+do: bucket sync writes the bucket's Amazon EventBridge event into the message a configured bucket's topic
+delivers. A message the file indexer cannot read is not retried: it logs one warning naming where in the
+message it was and its shape (field names, never content), and counts it in the
+`UnreadableIndexerMessages` metric (namespace `VAMS/Indexing`) with the dimension `Consumer`
+`garnetDataIndexFile`.
+
 ---
 
 ## Costs
