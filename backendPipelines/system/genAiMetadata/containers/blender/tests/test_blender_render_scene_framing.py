@@ -20,7 +20,8 @@ _FRAMING_NAMES = [
     "RENDER_FILE_PREFIX", "PERSPECTIVE_LENS_MM", "SENSOR_WIDTH_MM", "FRAMING_PADDING",
     "ORTHO_DISTANCE_FACTOR", "VIEW_DIRECTIONS", "VIEW_ORDER", "select_views", "render_file_name",
     "normalized", "combine_bounds", "camera_placement", "BACKDROP_FLAT_RATIO", "BACKDROP_SHEET_RATIO",
-    "BACKDROP_SCALE", "BACKDROP_CENTRE_SHARE", "backdrop_mask", "framing_bounds",
+    "BACKDROP_SCALE", "BACKDROP_CENTRE_SHARE", "BACKDROP_SPREAD_SCALE", "BACKDROP_OBJECT_GAP_SHARE",
+    "BACKDROP_MAX_OBJECT_BOXES", "largest_object", "backdrop_mask", "framing_bounds",
 ]
 
 
@@ -160,3 +161,74 @@ def test_a_scene_of_sheets_only_or_one_object_frames_everything(scene):
     sign = _box((0.0, 0.0, 1.0), (2.0, 1.0, 0.0))
     assert scene["backdrop_mask"]([floor, sign]) == [False, False]
     assert scene["backdrop_mask"]([floor]) == [False]
+
+
+# A 10 m cube model, and a ground sheet of zero thickness.
+def _model(x, y):
+    return _box((x, y, 5.0), (10.0, 10.0, 10.0))
+
+
+def _ground(side):
+    return _box((0.0, 0.0, 0.0), (side, side, 0.0))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("models, framed", [
+    # The #1637 scene: two models 600 m apart on a 2 km ground.
+    ([_model(-300.0, 0.0), _model(300.0, 0.0)], (610.0, 10.0, 10.0)),
+    # Four models on the corners of a 600 m square.
+    ([_model(x, y) for x in (-300.0, 300.0) for y in (-300.0, 300.0)], (610.0, 610.0, 10.0)),
+])
+def test_a_large_ground_under_spread_models_is_left_out_of_the_framing(scene, models, framed):
+    """The models' union (610 m) leaves the 2 km ground under 20x it, but each model is 10 m and leaves
+    the ground mostly empty: the camera frames the models, not the ground."""
+    boxes = models + [_ground(2000.0)]
+    assert scene["backdrop_mask"](boxes) == [False] * len(models) + [True]
+    _center, size = scene["framing_bounds"](boxes)
+    assert size == pytest.approx(framed)
+
+
+@pytest.mark.unit
+def test_a_floor_the_models_cover_stays_in_the_framing(scene):
+    """Models at the corners of a 90 m square on a 100 m floor: the floor is under twice their union, so
+    it is framed with them (a room, a city tile)."""
+    models = [_model(x, y) for x in (-40.0, 40.0) for y in (-40.0, 40.0)]
+    floor = _ground(100.0)
+    assert scene["backdrop_mask"](models + [floor]) == [False] * 4 + [False]
+
+
+@pytest.mark.unit
+def test_the_parts_of_one_model_are_one_object(scene):
+    """A 10 m model made of ten touching 1 m parts on a 150 m ground: the ground is 150 times each part
+    but 15 times the model, under BACKDROP_SCALE, so it stays framed as before."""
+    parts = [_box((i + 0.5, 0.0, 0.5), (1.0, 1.0, 1.0)) for i in range(-5, 5)]
+    ground = _ground(150.0)
+    assert scene["largest_object"](parts, 10.0) == pytest.approx(10.0)
+    assert scene["backdrop_mask"](parts + [ground]) == [False] * 11
+
+
+@pytest.mark.unit
+def test_largest_object_groups_boxes_within_the_gap_and_bounds_its_work(scene):
+    near = [_box((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), _box((1.05, 0.0, 0.0), (1.0, 1.0, 1.0))]
+    # A gap of 0.05 m is within 1% of a 10 m scene, so the two boxes are one 2.05 m object.
+    assert scene["largest_object"](near, 10.0) == pytest.approx(2.05)
+    # Within 1% of a 1 m scene it is not: two 1 m objects.
+    assert scene["largest_object"](near, 1.0) == pytest.approx(1.0)
+    limit = scene["BACKDROP_MAX_OBJECT_BOXES"]
+    many = [_box((3.0 * i, 0.0, 0.0), (1.0, 1.0, 1.0)) for i in range(limit + 1)]
+    assert scene["largest_object"](many, 3.0 * limit) is None
+    assert scene["largest_object"]([], 1.0) is None
+
+
+@pytest.mark.unit
+def test_a_scene_of_too_many_boxes_follows_the_union_test_alone(scene):
+    """Past BACKDROP_MAX_OBJECT_BOXES content boxes the objects are not grouped, so a ground under twice
+    but not 20 times the union stays framed."""
+    assert scene["BACKDROP_MAX_OBJECT_BOXES"] < 65 * 64
+    # 0.1 m models 1 m apart on a 65 x 64 grid: each one an object of its own (the 0.9 m gaps are over 1%
+    # of the 64 m union), so grouped they would leave the 500 m ground out.
+    models = [_box((x - 32.0, y - 31.5, 0.05), (0.1, 0.1, 0.1)) for x in range(65) for y in range(64)]
+    ground = _ground(500.0)
+    assert scene["backdrop_mask"](models + [ground])[-1] is False
+    few = models[:: 2]
+    assert scene["largest_object"](few, 64.1) == pytest.approx(0.1)
