@@ -175,3 +175,18 @@ class TestFavoritesRolePolicy:
         granted = {"favorites": {"Query"}, "usage": {"DeleteItem"}, "asset": set()}
         with pytest.raises(AssertionError):
             _check(needed, granted, "union would pass this")
+
+
+class TestAssetListUsageRolePolicy:
+    def test_the_asset_list_reads_the_counter_rows_with_batch_get_item_only(self):
+        text = _read(_BUILDER)
+        start = text.index("export function grantAssetListUsage(")
+        body = text[start:text.find(_FUNCTION_BODY_END, start + 1)]
+        statements = re.findall(r"actions: \[(.*?)\],\s*resources: \[(.*?)\]", body, re.DOTALL)
+        usage = [set(re.findall(r'"dynamodb:(\w+)"', a)) for a, r in statements if "usageMetricsStorageTable" in r]
+        assert usage == [{"BatchGetItem"}], statements
+        # the code it runs reads counter rows only through usageMetricsRead.batch_get_rows (BatchGetItem)
+        needed = _needed("common/usageMetricsRead.py@usage::batch_get_rows")
+        assert needed["usage"] == {"BatchGetItem"}, needed
+        source = _read(os.path.join(_BACKEND, "common", "assetListUsage.py"))
+        assert "metrics_table()" not in source and "usageMetricsStorage" not in source
