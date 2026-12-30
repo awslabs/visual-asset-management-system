@@ -73,9 +73,170 @@ const API_CUSTOM_DOMAIN_PARTITIONS = ["aws", "aws-us-gov"];
 // config.ts VECTOR_SEARCH_PARTITIONS.
 const VECTOR_SEARCH_PARTITIONS = ["aws", "aws-us-gov"];
 const COMMERCIAL_DNS_SUFFIX = "amazonaws.com";
-// config.ts GPU_FAMILIES_OFFERED_BY_REGION, GPU_INSTANCE_TYPE_LISTS and the PARTITION_LABELS the
-// checkGpuInstanceTypeOfferings() messages use.
-const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+// config.ts GPU_FAMILIES_OFFERED_BY_REGION (exported so infra/test/config/gpuPipelinePartitionOffering.test.ts
+// can pin the copy), GPU_INSTANCE_TYPE_LISTS and the PARTITION_LABELS the checkGpuInstanceTypeOfferings()
+// messages use.
+export const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "ap-northeast-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-3": ["g4dn", "g6e"],
+    "ap-south-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "ap-southeast-1": ["g4dn", "g5g", "p4de"],
+    "ap-southeast-2": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5e"],
+    "ca-central-1": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5en"],
+    "eu-central-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p4de",
+        "p5",
+    ],
+    "eu-north-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "eu-west-1": ["g4dn", "g5", "p3dn", "p4d"],
+    "eu-west-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p6-b300",
+    ],
+    "eu-west-3": ["g4dn", "g5", "g6", "gr6", "p5", "p6-b200"],
+    "sa-east-1": ["g4dn", "g5", "g6", "g6f", "g7", "gr6", "gr6f", "p4d", "p5", "p5e", "p6-b300"],
+    "us-east-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+    ],
+    "us-east-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "us-west-1": ["g4dn", "p5", "p5en"],
+    "us-west-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+        "p7-rubin",
+    ],
     "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
     "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
     "eusc-de-east-1": ["g6"],
@@ -109,6 +270,9 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
             ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaCosmos3", "modelsOmni.edge4B", ["g6e", "g5"]],
+            ["useNvidiaCosmos3", "modelsOmni.edgeReason4B", ["g6e", "g5"]],
+            ["useNvidiaCosmos3", "modelsOmni.nanoReason16B", ["g6e"]],
             ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
         ] as const
     ).map(([pipeline, tier, sizedFor]) => ({
@@ -158,6 +322,8 @@ function gpuListOffering(cfg: ConfigShape, entry: (typeof GPU_INSTANCE_TYPE_LIST
     return {
         region,
         partition,
+        // config.ts RESTRICTED_GPU_PARTITIONS: only there is a list with no offered type an error.
+        restricted: partition === "aws-us-gov" || partition === "aws-eusc",
         where: `${region} (${GPU_PARTITION_LABELS[partition] ?? `'${partition}' partition`})`,
         offered,
         types,
@@ -168,6 +334,56 @@ function gpuListOffering(cfg: ConfigShape, entry: (typeof GPU_INSTANCE_TYPE_LIST
             (t) => offered.includes(familyOf(t)) && (entry.sizedFor?.includes(familyOf(t)) ?? false)
         ),
     };
+}
+
+// config.ts DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES and RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES.
+export const SPLAT_TOOLBOX_INSTANCE_TYPES = [
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+export const RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES = ["g6.4xlarge", "g6.8xlarge"];
+
+/**
+ * What checkGpuInstanceTypeOfferings() in config.ts sees for the Gaussian splat toolbox: undefined when it is
+ * off or the Region is unset or not in the offering table, and otherwise its partition's list and the types
+ * the Region offers.
+ */
+function splatToolboxOffering(cfg: ConfigShape) {
+    const region = g(cfg, "env.region");
+    if (typeof region !== "string" || !g(cfg, "app.pipelines.useSplatToolbox.enabled"))
+        return undefined;
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    if (!offered) return undefined;
+    const partition = partitionForRegionName(region) ?? "";
+    const types =
+        partition === "aws-us-gov" || partition === "aws-eusc"
+            ? RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES
+            : SPLAT_TOOLBOX_INSTANCE_TYPES;
+    return {
+        where: `${region} (${GPU_PARTITION_LABELS[partition] ?? `'${partition}' partition`})`,
+        types,
+        listed: types.filter((t) => offered.includes(t.split(".")[0])),
+    };
+}
+
+/**
+ * A configured GPU list as config.ts checkGpuInstanceTypeOfferings() leaves it for the compute environment:
+ * in a commercial Region of the offering table, a list that names a type the Region offers loses the types it
+ * does not offer; otherwise the list as written. The caller applies it only where that check runs (the
+ * list's pipeline switches on).
+ */
+function deployedGpuList(cfg: ConfigShape, list: unknown): unknown {
+    const region = g(cfg, "env.region");
+    if (typeof region !== "string" || !Array.isArray(list)) return list;
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    const partition = partitionForRegionName(region) ?? "";
+    if (!offered || partition === "aws-us-gov" || partition === "aws-eusc") return list;
+    const kept = list.filter(
+        (t): t is string => typeof t === "string" && offered.includes(t.split(".")[0])
+    );
+    return kept.length > 0 ? kept : list;
 }
 
 /**
@@ -519,8 +735,47 @@ function anyCosmos3ModelEnabled(cfg: ConfigShape): boolean {
         !!g(cfg, `${p}.modelsOmni.nano16B.enabled`) ||
         !!g(cfg, `${p}.modelsOmni.super64B.enabled`) ||
         !!g(cfg, `${p}.modelsOmni.superText2Image64B.enabled`) ||
-        !!g(cfg, `${p}.modelsOmni.superImage2Video64B.enabled`)
+        !!g(cfg, `${p}.modelsOmni.superImage2Video64B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.edge4B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.edgeReason4B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.nanoReason16B.enabled`)
     );
+}
+
+// The Cosmos 2.x model keys deprecated in v2.8.0 with their replacements, mirroring
+// COSMOS2_DEPRECATED_MODEL_KEYS and enabledDeprecatedCosmos2Keys in infra/config/config.ts: each key
+// deploys only with useNvidiaCosmos.enabled and its own enabled flag (the family gate, #3171), so with
+// the family off no key warns.
+const COSMOS2_DEPRECATED_MODEL_KEYS: ReadonlyArray<{ key: string; replacement: string }> = [
+    {
+        key: "modelsPredict.text2world2B_v2",
+        replacement: "useNvidiaCosmos3.modelsOmni.edge4B (or nano16B)",
+    },
+    {
+        key: "modelsPredict.text2world14B_v2",
+        replacement: "useNvidiaCosmos3.modelsOmni.nano16B (or super64B)",
+    },
+    {
+        key: "modelsPredict.video2world2B_v2",
+        replacement:
+            "the Image-to-Video template of useNvidiaCosmos3.modelsOmni.edge4B or the Video-to-Video template of nano16B",
+    },
+    {
+        key: "modelsPredict.video2world14B_v2",
+        replacement:
+            "the Video-to-Video template of useNvidiaCosmos3.modelsOmni.nano16B (or superImage2Video64B)",
+    },
+    {
+        key: "modelsTransfer.transfer2B",
+        replacement: "the Control-Signal Transfer template of useNvidiaCosmos3.modelsOmni.nano16B",
+    },
+    { key: "modelsReason.reason2B", replacement: "useNvidiaCosmos3.modelsOmni.edgeReason4B" },
+    { key: "modelsReason.reason8B", replacement: "useNvidiaCosmos3.modelsOmni.nanoReason16B" },
+];
+
+function cosmos2DeprecatedKeyDeployed(cfg: ConfigShape, key: string): boolean {
+    const p = "app.pipelines.useNvidiaCosmos";
+    return g(cfg, `${p}.enabled`) === true && g(cfg, `${p}.${key}.enabled`) === true;
 }
 
 /** True if any Image to 3D model is enabled (config.ts:1122-1127). */
@@ -591,6 +846,11 @@ function modelInstanceTypesEmpty(cfg: ConfigShape, modelPath: string): boolean {
 // because AWS Batch has nowhere to place them and reports no error.
 const COSMOS3_NANO_GPU_COUNT = 4;
 const COSMOS3_SUPER_GPU_COUNT = 8;
+// The Cosmos3-Edge job's reservation, mirroring COSMOS3_EDGE_GPU_COUNT, COSMOS3_EDGE_JOB_VCPUS and
+// COSMOS3_EDGE_JOB_MEMORY_MIB in infra/config/config.ts.
+const COSMOS3_EDGE_GPU_COUNT = 1;
+const COSMOS3_EDGE_JOB_VCPUS = 6;
+const COSMOS3_EDGE_JOB_MEMORY_MIB = 52000;
 
 // GPUs per accelerated Amazon EC2 instance type, mirroring GPU_COUNT_BY_INSTANCE_TYPE in
 // infra/config/config.ts. The count is not derivable from the size — g6e.16xlarge carries one GPU
@@ -726,6 +986,20 @@ function isaacLabInstanceTypeProblem(instanceType: string): string | undefined {
     return undefined;
 }
 
+/** The configured Edge instance types too small for the Edge job (validateCosmos3EdgeInstanceTypeSize). */
+function undersizedEdgeInstanceTypes(cfg: ConfigShape, path: string): string[] {
+    const types = g(cfg, path);
+    if (!Array.isArray(types)) return [];
+    return types.filter((t): t is string => {
+        const spec = typeof t === "string" ? ISAAC_LAB_CAPABLE_INSTANCE_SPECS[t] : undefined;
+        return (
+            spec !== undefined &&
+            (spec.vcpus < COSMOS3_EDGE_JOB_VCPUS ||
+                estimatedRegisteredMemoryMiB(spec.memoryMiB) < COSMOS3_EDGE_JOB_MEMORY_MIB)
+        );
+    });
+}
+
 /** The Isaac Lab instanceTypes entries, or undefined when the field is absent (getConfig() defaults it). */
 function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
     const types = g(cfg, "app.pipelines.useIsaacLabTraining.instanceTypes");
@@ -763,6 +1037,13 @@ function gr00tUnsuitedGpuInstanceTypes(cfg: ConfigShape, key: string): string[] 
     );
 }
 
+/** The NVIDIA Cosmos 3 keys that share the Edge and the Nano compute environments. */
+const COSMOS3_SHARED_POOLS: ReadonlyArray<{ tier: string; models: readonly string[] }> = [
+    { tier: "Edge", models: ["edge4B", "edgeReason4B"] },
+    { tier: "Nano", models: ["nano16B", "nanoReason16B"] },
+];
+const COSMOS3_EDGE_MODELS = ["edge4B", "edgeReason4B"];
+
 /** The three NVIDIA Cosmos 3 Super variants that share one AWS Batch compute environment. */
 const COSMOS3_SUPER_MODELS = ["super64B", "superText2Image64B", "superImage2Video64B"];
 
@@ -776,7 +1057,10 @@ function enabledSuperInstanceTypeLists(cfg: ConfigShape): [string, string[] | un
         g(cfg, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`)
     ).map((model): [string, string[] | undefined] => [
         model,
-        g(cfg, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`),
+        deployedGpuList(
+            cfg,
+            g(cfg, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`)
+        ) as string[] | undefined,
     ]);
 }
 
@@ -1858,7 +2142,10 @@ const CORE_RULES: Rule[] = [
                 id: `gpu-instance-types-not-offered-${entry.block}`,
                 severity: "error",
                 fieldPaths,
-                appliesWhen: (c) => gpuListOffering(c, entry)?.listed.length === 0,
+                appliesWhen: (c) => {
+                    const o = gpuListOffering(c, entry);
+                    return !!o && o.listed.length === 0 && o.restricted;
+                },
                 message: `${block}.instanceTypes names no GPU type the deployment Region offers, so AWS Batch could never start its jobs there.`,
                 describe: (c) => {
                     const o = gpuListOffering(c, entry)!;
@@ -1903,11 +2190,33 @@ const CORE_RULES: Rule[] = [
                 fieldPaths,
                 appliesWhen: (c) => {
                     const o = gpuListOffering(c, entry);
-                    return !!o && o.listed.length > 0 && o.unoffered.length > 0;
+                    return !!o && o.unoffered.length > 0 && (o.listed.length > 0 || !o.restricted);
                 },
                 message: `${block}.instanceTypes names a type the deployment Region does not offer. Remove it.`,
                 describe: (c) => {
                     const o = gpuListOffering(c, entry)!;
+                    if (o.listed.length === 0) {
+                        return (
+                            `${block}.instanceTypes (${o.types.join(", ")}) names no type that ${
+                                o.where
+                            } offers ` +
+                            `in VAMS's Region table, and is used as given. If AWS does not offer them there, ` +
+                            `AWS Batch can never start its jobs: list types of the GPU families the Region ` +
+                            `offers (${joinAnd(
+                                o.offered.map(gpuFamilyName)
+                            )}), or set ${enabledPath} to false.`
+                        );
+                    }
+                    if (!o.restricted) {
+                        // config.ts prints one warning per type it leaves out; this rule names them together.
+                        return (
+                            `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
+                                o.where
+                            } does not offer, so its compute environment leaves them out. AWS Batch sets a ` +
+                            `compute environment that lists a type its Region does not offer to INVALID, and ` +
+                            `then it starts no job on any of its types.`
+                        );
+                    }
                     return (
                         `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
                             o.where
@@ -1925,7 +2234,8 @@ const CORE_RULES: Rule[] = [
                 fieldPaths,
                 appliesWhen: (c) => {
                     const o = gpuListOffering(c, entry);
-                    return !!o && o.listed.length > 0 && !o.listsSizedFor;
+                    // config.ts warns only in AWS GovCloud (US) and the AWS European Sovereign Cloud.
+                    return !!o && o.restricted && o.listed.length > 0 && !o.listsSizedFor;
                 },
                 message: `${block}.instanceTypes names only GPU families this model tier has not been run on.`,
                 describe: (c) => {
@@ -1943,6 +2253,27 @@ const CORE_RULES: Rule[] = [
         }
         return rules;
     }),
+    // The Gaussian splat toolbox has no instanceTypes key (config.ts checkGpuInstanceTypeOfferings: "The Gaussian
+    // splat toolbox has no instanceTypes key: its compute environment takes VAMS's list without the types the
+    // Region does not offer"). The types its compute environment leaves out are a synth warning only.
+    {
+        id: "gpu-splat-toolbox-not-offered",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSplatToolbox.enabled", "env.region"],
+        appliesWhen: (c) => splatToolboxOffering(c)?.listed.length === 0,
+        message:
+            "app.pipelines.useSplatToolbox is enabled, and the deployment Region offers none of the GPU instance types it runs on.",
+        describe: (c) => {
+            const o = splatToolboxOffering(c)!;
+            return (
+                `app.pipelines.useSplatToolbox is enabled while deploying to ${o.where}, which offers none ` +
+                `of VAMS's default GPU instance types for it (${o.types.join(
+                    ", "
+                )}), so AWS Batch could ` +
+                `never start its jobs there. Set app.pipelines.useSplatToolbox.enabled to false.`
+            );
+        },
+    },
 
     // ----- NVIDIA Cosmos (config.ts: "Cosmos Predict/Transfer validation") -----
     {
@@ -2626,6 +2957,124 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos3.modelsOmni.superImage2Video64B.instanceTypes must be a non-empty array.",
     },
+    ...["edge4B", "edgeReason4B", "nanoReason16B"].map(
+        (model): Rule => ({
+            id: `cosmos3-${model.toLowerCase()}-instancetypes`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                modelInstanceTypesEmpty(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}`),
+            message: `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes must be a non-empty array.`,
+        })
+    ),
+    // ----- NVIDIA Cosmos 3 Edge and Nano shared compute environments (config.ts: "The Edge keys
+    // share one compute environment, and so do nano16B and nanoReason16B") -----
+    ...COSMOS3_SHARED_POOLS.map(
+        ({ tier, models }): Rule => ({
+            id: `cosmos3-${tier.toLowerCase()}-instancetypes-disjoint`,
+            severity: "error",
+            fieldPaths: models.map(
+                (model) => `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+            ),
+            appliesWhen: (c) => {
+                if (!g(c, "app.pipelines.useNvidiaCosmos3.enabled")) return false;
+                const lists = models
+                    .filter((model) =>
+                        g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`)
+                    )
+                    .map(
+                        // The lists as their compute environment gets them, as for the Super variants.
+                        (model) =>
+                            deployedGpuList(
+                                c,
+                                g(
+                                    c,
+                                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                                )
+                            ) as string[] | undefined
+                    );
+                return lists.length > 1 && intersectInstanceTypes(lists).length === 0;
+            },
+            message: `The enabled useNvidiaCosmos3.modelsOmni ${tier} keys (${models.join(
+                ", "
+            )}) share one AWS Batch compute environment, and their instanceTypes have no type in common (in a commercial Region, after leaving out the types the Region does not offer). Give them at least one instance type in common.`,
+        })
+    ),
+    {
+        id: "cosmos3-edge-instancetypes-size",
+        severity: "error",
+        fieldPaths: COSMOS3_EDGE_MODELS.map(
+            (model) => `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+        ),
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+            COSMOS3_EDGE_MODELS.some(
+                (model) =>
+                    g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                    undersizedEdgeInstanceTypes(
+                        c,
+                        `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                    ).length > 0
+            ),
+        message:
+            `A useNvidiaCosmos3 Edge key's instanceTypes includes a type too small for the Edge job ` +
+            `(${COSMOS3_EDGE_JOB_VCPUS} vCPUs and ${COSMOS3_EDGE_JOB_MEMORY_MIB} MiB), so AWS Batch can ` +
+            `never place it there. Use g6e.2xlarge, g5.4xlarge or a larger size.`,
+    },
+    ...[
+        { model: "nanoReason16B", gpus: COSMOS3_NANO_GPU_COUNT },
+        { model: "edge4B", gpus: COSMOS3_EDGE_GPU_COUNT },
+        { model: "edgeReason4B", gpus: COSMOS3_EDGE_GPU_COUNT },
+    ].flatMap(({ model, gpus }): Rule[] => [
+        {
+            id: `cosmos3-${model.toLowerCase()}-instancetypes-gpu-count`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                underGpuInstanceTypes(
+                    c,
+                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`,
+                    gpus
+                ).length > 0,
+            message:
+                `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes includes an instance type with ` +
+                `fewer than ${gpus} GPU(s). Its jobs reserve ${gpus}, so AWS Batch can never place them ` +
+                `on it and they stay RUNNABLE without reporting an error.`,
+        },
+        {
+            id: `cosmos3-${model.toLowerCase()}-instancetypes-gpu-unverified`,
+            severity: "warning",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                unverifiedGpuInstanceTypes(
+                    c,
+                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                ).length > 0,
+            message:
+                `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes includes an instance type whose GPU ` +
+                `count cannot be verified here. Its jobs reserve ${gpus} GPU(s); confirm the type ` +
+                `carries at least that many.`,
+        },
+    ]),
+    // ----- Cosmos 2.x deprecation (config.ts: COSMOS2_DEPRECATED_MODEL_KEYS) -----
+    ...COSMOS2_DEPRECATED_MODEL_KEYS.map(
+        ({ key, replacement }): Rule => ({
+            id: `cosmos2-deprecated-${key.split(".").pop()!.toLowerCase()}`,
+            severity: "warning",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos.${key}.enabled`],
+            appliesWhen: (c) => cosmos2DeprecatedKeyDeployed(c, key),
+            message:
+                `app.pipelines.useNvidiaCosmos.${key} is deprecated in v2.8.0 and is planned for removal ` +
+                `in v2.9.0: NVIDIA no longer actively develops the Cosmos 2.5 and Reason 2 models and ` +
+                `points users to Cosmos 3. It still deploys and runs. Replace it with ${replacement}; ` +
+                `the NVIDIA Cosmos migration page of the documentation lists what changes.`,
+        })
+    ),
 
     // ----- Image to 3D (config.ts: "Image to 3D validation") -----
     {
@@ -2869,7 +3318,7 @@ const CORE_RULES: Rule[] = [
             return intersectInstanceTypes(enabled.map(([, list]) => list)).length === 0;
         },
         message:
-            "The enabled useNvidiaCosmos3.modelsOmni Super variants share one AWS Batch compute environment, and their instanceTypes have no type in common. Give them at least one instance type in common, or enable only one Super variant per deployment.",
+            "The enabled useNvidiaCosmos3.modelsOmni Super variants share one AWS Batch compute environment, and their instanceTypes have no type in common (in a commercial Region, after leaving out the types the Region does not offer). Give them at least one instance type in common, or enable only one Super variant per deployment.",
     },
 
     // ----- Asset buckets
@@ -5868,12 +6317,18 @@ function nativeCadInstanceFitnessProblem(cfg: any): string | undefined {
     if (g(cfg, `${base}.nvidiaCadConverter.enabled`) !== true) return undefined;
     if (g(cfg, `${base}.nvidiaCadConverter.cpuOnlyWithLicense`) === true) return undefined;
     if (g(cfg, `${base}.batchTier.enabled`) !== true) return undefined;
-    const types = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
-    if (!Array.isArray(types) || types.length === 0) return undefined; // absent: the default list fits
-    if (types.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
+    const written = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
+    if (!Array.isArray(written) || written.length === 0) return undefined; // absent: the default list fits
+    if (written.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
+    // config.ts checks the families on the list as written, and the memory again on the list
+    // its compute environment gets when the pipeline is on (a list short of memory as written
+    // is short when reduced too).
+    if (written.some((t: string) => !/^(g|p)\d/.test(t))) return "family";
+    const types: string[] = g(cfg, `${base}.enabled`)
+        ? (deployedGpuList(cfg, written) as string[])
+        : written;
     const maxMemory = g(cfg, `${base}.batchTier.maxMemoryGiB`);
     const needed = (typeof maxMemory === "number" ? maxMemory : 120) / 0.9375;
-    if (types.some((t: string) => !/^(g|p)\d/.test(t))) return "family";
     const fits = types.some((t: string) => {
         const memory = NATIVE_CAD_MEMORY_GIB_BY_INSTANCE_TYPE[t];
         return memory === undefined || memory >= needed;
