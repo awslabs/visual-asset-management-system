@@ -666,7 +666,9 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ]).map(nestedStack)
+                ])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
@@ -695,7 +697,9 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ]).map(nestedStack)
+                ])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
@@ -714,9 +718,9 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         );
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                withStorage2(s, ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"]).map(
-                    nestedStack
-                )
+                withStorage2(s, ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
