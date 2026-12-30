@@ -30,6 +30,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { IamRoleBundle } from "../../lib/helper/iamRoleBundle";
+import { runtimeBucketContributionTagKeys } from "../../common/addonRuntimeBucketAccess";
 import { SynthResult, synthTemplate, writeIamRolesToolInput } from "../support/templateSynth";
 
 const TOOL_DIR = path.join(__dirname, "..", "..", "..", "tools", "VamsIamRoles");
@@ -169,7 +170,10 @@ describe("switch on, pre-created roles", () => {
     test("each tagged role carries the core stack's name and the read tag, and no other tag", () => {
         for (const bundle of [discovery, mapped]) {
             for (const role of taggedOf(bundle)) {
-                const keys = Object.keys(role.tags!).sort();
+                // An add-on's contribution tag (add-on lane, #3315) may come beside the core tags, never alone.
+                const keys = Object.keys(role.tags!)
+                    .filter((key) => !runtimeBucketContributionTagKeys().includes(key))
+                    .sort();
                 expect([role.path, keys]).toEqual([
                     role.path,
                     role.tags![WRITE] ? [STACK, READ, WRITE].sort() : [STACK, READ].sort(),
@@ -181,6 +185,20 @@ describe("switch on, pre-created roles", () => {
                 ]);
                 expect(role.status).not.toBe("service-linked");
             }
+        }
+    });
+
+    test("the catalog tiers are listed for the pre-created catalog roles, with the read tag and never the write tag", () => {
+        for (const bundle of [discovery, mapped]) {
+            const tiers = taggedOf(bundle)
+                .filter((r) => r.tags!["vams:assetBucketsCatalog"] !== undefined)
+                .map((r) => {
+                    expect(r.tags![READ]).toBe("true");
+                    expect(r.tags![WRITE]).toBeUndefined();
+                    return r.tags!["vams:assetBucketsCatalog"];
+                })
+                .sort();
+            expect(tiers).toEqual(["gate", "schema", "stage", "write", "write"]);
         }
     });
 

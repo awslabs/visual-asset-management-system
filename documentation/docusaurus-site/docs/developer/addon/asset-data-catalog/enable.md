@@ -19,3 +19,15 @@ A configuration with no block for the add-on, or with no `enabled` key, deploys 
 -   An external bucket under SSE-KMS whose assets are catalogued needs `bucketKmsKeyArn` in its `externalAssetBuckets` record, or the catalog gate refuses it with `DataCatalogBucketKeyNotConfigured`.
 -   A bucket policy that denies requests from outside a network (`aws:SourceVpce`, `aws:SourceIp`) must exempt calls made on the role's behalf by an AWS service, through `aws:ViaAWSService` or `aws:CalledVia`, because Athena reads the objects through forward access sessions.
 -   A bucket in another account is read only when its bucket policy, its key policy and the querying role's IAM policy each allow the request.
+
+## Buckets registered at run time
+
+With `app.assetBuckets.runtimeRegistration.enabled`, a bucket an administrator registers at run time is catalogued like a configured one. Every catalog role reads it through the read tag of the run-time bucket access (see the external bucket setup guide). The roles that write also carry the `vams:assetBucketsCatalog` tag, and the bucket policy VAMS generates for the registration holds one statement per tier, so the catalog writes only inside the `catalog/` folders of the registered prefix:
+
+-   The extract function and the Fargate extractor (tier `stage`) write under `catalog/tables/`.
+-   The commit step and the prune function (tier `write`) write anywhere under `catalog/` and remove object versions there. Nothing in the catalog may delete an object (no delete markers).
+-   The schema step (tier `schema`) writes `catalog/schema.json` only, and the ROS 2 job role (tier `ros2`) writes under `catalog/ros2/`.
+-   The gate step (tier `gate`) and the writing roles may read the bucket's versioning and default encryption.
+-   For a bucket with a customer managed key, the generated key policy also lets the writing tiers generate data keys through Amazon S3.
+
+After you enable the add-on, apply the regenerated bucket policy (and key policy) of each registered bucket again: until you do, the bucket's validation warns that the bucket policy lacks statements, and a catalog run on an asset in that bucket fails when it first writes. A bucket outside the deployment Region is not catalogued; the gate refuses its assets.
