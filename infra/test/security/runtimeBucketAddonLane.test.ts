@@ -13,7 +13,8 @@
  * - a tag key or value core's tags or a policy may not hold is refused when synthesizing.
  */
 
-import { App, Stack } from "aws-cdk-lib";
+import { Stack } from "aws-cdk-lib";
+import { newTestApp } from "../support/testApp";
 import * as iam from "aws-cdk-lib/aws-iam";
 import {
     RUNTIME_BUCKET_ADDON_CONTRIBUTIONS,
@@ -43,7 +44,7 @@ const EXAMPLE: RuntimeBucketAddonContribution = {
 };
 
 function roleIn(runtimeBuckets: boolean) {
-    const app = new App();
+    const app = newTestApp();
     const stack = new Stack(app, "Probe");
     const role = new iam.Role(stack, "Role", {
         assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
