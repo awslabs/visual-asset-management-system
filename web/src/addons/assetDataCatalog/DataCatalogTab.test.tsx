@@ -151,8 +151,9 @@ describe("status header", () => {
         ).toBeTruthy();
     });
 
-    test("the failure detail shows as text and a hostile name is not markup", () => {
-        const detail = `The asset's catalog/ folder holds catalog/<img src=x onerror=alert(1)>, which the catalog does not own.`;
+    test("the failure detail shows as text: the count of objects, no name", () => {
+        const detail =
+            "3 objects in the asset's catalog/ folder are not catalog files. Remove them; the next run or a reprocess recovers the asset.";
         seed({
             catalogStatus: "failed",
             failureReason: "DataCatalogFolderConflict",
