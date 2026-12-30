@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the GR00T fine-tuning pipeline: a run whose downloaded files (the asset's files and, for an evaluation, the checkpoint folder) include a Brotli-compressed Parquet file, or a Parquet file whose footer cannot be read, now fails when the job starts, before training or evaluation reads data, with a message that names the first such file. Write such files again with Snappy or Zstandard, as the GR00T fine-tuning pipeline page shows. ([PR #3319](https://github.com/awslabs/visual-asset-management-system/pull/3319))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
@@ -14,6 +17,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 -   **Backend** A large upload or a large object copy into an asset bucket registration that is no longer connected (removed by a deployment while the upload was in flight) is refused with the same not-connected message as the other upload paths, instead of completing into that registration. ([#3018](https://github.com/awslabs/visual-asset-management-system/issues/3018))
 -   **Documentation** In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. ([#3247](https://github.com/awslabs/visual-asset-management-system/issues/3247))
+-   **Pipelines/Security** NVIDIA GR00T fine-tuning: the GR00T N1.5 container refuses Brotli-compressed Parquet before it reads any data, so the image's pyarrow 23.0.1 never runs its bundled Brotli decoder, which has an out-of-bounds write advisory (GHSA-9v8h-qqgm-4m35). The fixed pyarrow, 26.0.1, needs Python 3.11 and NumPy 2, which the N1.5 image does not support, so the image keeps 23.0.1 and dependency scanners still report the advisory for it. ([PR #3319](https://github.com/awslabs/visual-asset-management-system/pull/3319))
 
 ### Chores
 

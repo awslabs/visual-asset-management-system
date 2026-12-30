@@ -42,6 +42,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the GR00T fine-tuning pipeline: a run whose downloaded files include a Brotli-compressed Parquet file, or a Parquet file whose footer cannot be read, now fails when the job starts, before training or evaluation reads data, with a message that names the first such file. Write such files again with Snappy or Zstandard. (PR #3319)
+
 **Breaking changes:**
 
 **Added:**
@@ -50,6 +53,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration. (issue #3018)
 -   **Diagrams in dark mode** — In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. (issue #3247)
+-   **GR00T refuses Brotli-compressed Parquet** — The GR00T N1.5 fine-tuning container reads the footer of every Parquet file a run downloaded and stops the run before training or evaluation reads data when a file uses Brotli compression or a footer cannot be read, so the image's pyarrow 23.0.1 never runs its bundled Brotli decoder, which has an out-of-bounds write advisory (GHSA-9v8h-qqgm-4m35). The fixed pyarrow needs Python 3.11 and NumPy 2, which the N1.5 image does not support. (PR #3319)
 
 **Other changes:**
 
