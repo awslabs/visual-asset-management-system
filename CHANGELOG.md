@@ -255,6 +255,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Infrastructure** Added a second storage nested stack, `StorageResourcesBuilder2`, for every new storage resource, so the storage stack stays under the AWS CloudFormation limit of 200 Outputs per template. No existing resource moves and nothing is replaced on upgrade. ([#3122](https://github.com/awslabs/visual-asset-management-system/issues/3122))
 -   **Docs** Asset Data Catalog documentation, steering and Kiro mirrors, the viewer, permission, configuration and API pages, the agent scenarios and the v2.7 to v2.8 upgrade notes. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Security** The IAM roles tool's trust guard accepts every AWS Step Functions state machine role: with `aws-cdk-lib` 2.279.0, each one keeps the `aws:SourceAccount` trust condition that the core stack's property injector adds back. (issue #2891)
 -   **Security** Dependency update: `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server). Lockfiles only.
