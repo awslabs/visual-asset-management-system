@@ -215,6 +215,25 @@ describe("Config.crossRegionS3EndpointRegions", () => {
         expect(Config.crossRegionS3EndpointRegions(c)).toEqual([]);
     });
 
+    test("adds the run-time registration Regions after the external buckets' ones, each once, only with the switch on (#1735)", () => {
+        const c = base();
+        withCrossRegionBuckets(["eu-west-1"])(c);
+        (c.app.assetBuckets as any).runtimeRegistration = {
+            enabled: true,
+            regions: ["ap-southeast-2", "eu-west-1"],
+            maxBuckets: 25,
+        };
+        expect(Config.crossRegionS3EndpointRegions(c)).toEqual(["eu-west-1", "ap-southeast-2"]);
+
+        (c.app.assetBuckets as any).runtimeRegistration.enabled = false;
+        expect(Config.crossRegionS3EndpointRegions(c)).toEqual(["eu-west-1"]);
+
+        // The same flags gate them: no endpoint for a run-time Region without addCrossRegionS3Endpoints.
+        (c.app.assetBuckets as any).runtimeRegistration.enabled = true;
+        c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+        expect(Config.crossRegionS3EndpointRegions(c)).toEqual([]);
+    });
+
     test("is empty when the VPC is off, on a context-only synth, and with same-Region buckets only", () => {
         const noVpc = base();
         withCrossRegionBuckets(["eu-west-1"])(noVpc);

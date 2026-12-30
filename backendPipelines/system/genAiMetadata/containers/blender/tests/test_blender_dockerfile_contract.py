@@ -266,7 +266,7 @@ def test_the_image_installs_the_hash_locked_requirements():
 
 @pytest.mark.unit
 def test_blenders_bundled_python_takes_the_hash_locked_package_upgrades():
-    """Blender's own Python gets urllib3 and setuptools from bundledPython's hashed export, through that
+    """Blender's own Python gets urllib3, setuptools and docutils from bundledPython's hashed export, through that
     interpreter's pip, after the Blender download and before the build probe; no other pip install touches it."""
     instructions = _instructions(_text())
     installs = [i for i in instructions if i.startswith("RUN") and "pip install" in i]
@@ -284,6 +284,13 @@ def test_blenders_bundled_python_takes_the_hash_locked_package_upgrades():
     assert "chmod" not in run, "a chmod over Blender's Python copies the whole tree into the layer"
     for probe in ("md.distribution(name).files", "stat.S_IROTH", "stat.S_IXOTH", "assert paths and not bad"):
         assert probe in run, probe
+    for name in ("urllib3", "setuptools", "docutils"):
+        assert f"'{name}'" in run, f"the world-readable check skips {name}"
+    # Each pinned package must be installed once, at its pin: a second copy on Blender's sys.path would keep
+    # the advisory the pin is there for (#3099).
+    for probe in ("open('/tmp/blender-python-requirements.txt')", "md.distributions()", "versions != [pins[name]]",
+                  "assert pins and not wrong"):
+        assert probe in run, probe
     download = next(i for i, x in enumerate(instructions) if "sha256sum -c" in x)
     probe = next(i for i, x in enumerate(instructions) if "get_rna_type()" in x)
     assert download < instructions.index(copy) < instructions.index(run) < probe
@@ -297,7 +304,9 @@ def test_the_bundled_python_lock_pins_exactly_its_direct_dependencies():
         project = tomllib.load(handle)
     assert project["project"]["requires-python"] == "==3.13.*", "the interpreter the Dockerfile names"
     pins = dict(line.split("==") for line in project["project"]["dependencies"])
-    assert set(pins) == {"urllib3", "setuptools"}
+    assert set(pins) == {"urllib3", "setuptools", "docutils"}
+    # docutils 0.22.4, which Blender 5.2.5 bundles, carries GHSA-c3cf-rq9c-2hg9 and GHSA-v94f-35v7-v735 (#3099).
+    assert tuple(int(part) for part in pins["docutils"].split(".")) >= (0, 23, 1)
     locked = _locked(BUNDLED_LOCK)
     assert {name: version for name, (version, _) in locked.items()} == pins
     assert all(hashes >= 1 for _, hashes in locked.values())

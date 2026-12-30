@@ -62,3 +62,15 @@ class TestFallbackDatabaseRegistrationCheck:
         monkeypatch.setattr(m, "lookup_database_row", MagicMock(
             return_value=({"databaseId": uid, "defaultBucketId": "other-registration"}, False)))
         assert m._fallback_database("reg-1", "bkt", "p/", "k", []) is None
+
+    def test_the_database_it_creates_is_the_name_the_registration_routes_give(self, monkeypatch):
+        """The bucket registration routes refuse a fallback database on another bucket naming the database
+        bucket sync creates instead; both take the name from common.bucketRegistrations."""
+        from common.bucketRegistrations import generated_fallback_database_id, location_prefix
+        m = _module(monkeypatch, None)
+        m.create_new_database.side_effect = lambda bucket_id, database_id: database_id
+        for prefix in ("p/", "/"):
+            expected = generated_fallback_database_id("fallback", "bkt", location_prefix(prefix))
+            assert m._fallback_database("reg-1", "bkt", location_prefix(prefix), "k", []) == expected
+            assert m.create_new_database.call_args.args == ("reg-1", expected)
+        assert expected == _unique_id(m, "bkt", "/")
