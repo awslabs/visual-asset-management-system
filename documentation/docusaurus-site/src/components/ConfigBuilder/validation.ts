@@ -109,6 +109,9 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
             ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaCosmos3", "modelsOmni.edge4B", ["g6e", "g5"]],
+            ["useNvidiaCosmos3", "modelsOmni.edgeReason4B", ["g6e", "g5"]],
+            ["useNvidiaCosmos3", "modelsOmni.nanoReason16B", ["g6e"]],
             ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
         ] as const
     ).map(([pipeline, tier, sizedFor]) => ({
@@ -502,8 +505,47 @@ function anyCosmos3ModelEnabled(cfg: ConfigShape): boolean {
         !!g(cfg, `${p}.modelsOmni.nano16B.enabled`) ||
         !!g(cfg, `${p}.modelsOmni.super64B.enabled`) ||
         !!g(cfg, `${p}.modelsOmni.superText2Image64B.enabled`) ||
-        !!g(cfg, `${p}.modelsOmni.superImage2Video64B.enabled`)
+        !!g(cfg, `${p}.modelsOmni.superImage2Video64B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.edge4B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.edgeReason4B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.nanoReason16B.enabled`)
     );
+}
+
+// The Cosmos 2.x model keys deprecated in v2.8.0 with their replacements, mirroring
+// COSMOS2_DEPRECATED_MODEL_KEYS and enabledDeprecatedCosmos2Keys in infra/config/config.ts: each key
+// deploys only with useNvidiaCosmos.enabled and its own enabled flag (the family gate, #3171), so with
+// the family off no key warns.
+const COSMOS2_DEPRECATED_MODEL_KEYS: ReadonlyArray<{ key: string; replacement: string }> = [
+    {
+        key: "modelsPredict.text2world2B_v2",
+        replacement: "useNvidiaCosmos3.modelsOmni.edge4B (or nano16B)",
+    },
+    {
+        key: "modelsPredict.text2world14B_v2",
+        replacement: "useNvidiaCosmos3.modelsOmni.nano16B (or super64B)",
+    },
+    {
+        key: "modelsPredict.video2world2B_v2",
+        replacement:
+            "the Image-to-Video template of useNvidiaCosmos3.modelsOmni.edge4B or the Video-to-Video template of nano16B",
+    },
+    {
+        key: "modelsPredict.video2world14B_v2",
+        replacement:
+            "the Video-to-Video template of useNvidiaCosmos3.modelsOmni.nano16B (or superImage2Video64B)",
+    },
+    {
+        key: "modelsTransfer.transfer2B",
+        replacement: "the Control-Signal Transfer template of useNvidiaCosmos3.modelsOmni.nano16B",
+    },
+    { key: "modelsReason.reason2B", replacement: "useNvidiaCosmos3.modelsOmni.edgeReason4B" },
+    { key: "modelsReason.reason8B", replacement: "useNvidiaCosmos3.modelsOmni.nanoReason16B" },
+];
+
+function cosmos2DeprecatedKeyDeployed(cfg: ConfigShape, key: string): boolean {
+    const p = "app.pipelines.useNvidiaCosmos";
+    return g(cfg, `${p}.enabled`) === true && g(cfg, `${p}.${key}.enabled`) === true;
 }
 
 /** True if any Image to 3D model is enabled (config.ts:1122-1127). */
@@ -574,6 +616,11 @@ function modelInstanceTypesEmpty(cfg: ConfigShape, modelPath: string): boolean {
 // because AWS Batch has nowhere to place them and reports no error.
 const COSMOS3_NANO_GPU_COUNT = 4;
 const COSMOS3_SUPER_GPU_COUNT = 8;
+// The Cosmos3-Edge job's reservation, mirroring COSMOS3_EDGE_GPU_COUNT, COSMOS3_EDGE_JOB_VCPUS and
+// COSMOS3_EDGE_JOB_MEMORY_MIB in infra/config/config.ts.
+const COSMOS3_EDGE_GPU_COUNT = 1;
+const COSMOS3_EDGE_JOB_VCPUS = 6;
+const COSMOS3_EDGE_JOB_MEMORY_MIB = 52000;
 
 // GPUs per accelerated Amazon EC2 instance type, mirroring GPU_COUNT_BY_INSTANCE_TYPE in
 // infra/config/config.ts. The count is not derivable from the size — g6e.16xlarge carries one GPU
@@ -709,6 +756,20 @@ function isaacLabInstanceTypeProblem(instanceType: string): string | undefined {
     return undefined;
 }
 
+/** The configured Edge instance types too small for the Edge job (validateCosmos3EdgeInstanceTypeSize). */
+function undersizedEdgeInstanceTypes(cfg: ConfigShape, path: string): string[] {
+    const types = g(cfg, path);
+    if (!Array.isArray(types)) return [];
+    return types.filter((t): t is string => {
+        const spec = typeof t === "string" ? ISAAC_LAB_CAPABLE_INSTANCE_SPECS[t] : undefined;
+        return (
+            spec !== undefined &&
+            (spec.vcpus < COSMOS3_EDGE_JOB_VCPUS ||
+                estimatedRegisteredMemoryMiB(spec.memoryMiB) < COSMOS3_EDGE_JOB_MEMORY_MIB)
+        );
+    });
+}
+
 /** The Isaac Lab instanceTypes entries, or undefined when the field is absent (getConfig() defaults it). */
 function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
     const types = g(cfg, "app.pipelines.useIsaacLabTraining.instanceTypes");
@@ -745,6 +806,13 @@ function gr00tUnsuitedGpuInstanceTypes(cfg: ConfigShape, key: string): string[] 
         (t) => typeof t === "string" && GR00T_N1_7_UNSUITED_GPU_FAMILIES.includes(t.split(".")[0])
     );
 }
+
+/** The NVIDIA Cosmos 3 keys that share the Edge and the Nano compute environments. */
+const COSMOS3_SHARED_POOLS: ReadonlyArray<{ tier: string; models: readonly string[] }> = [
+    { tier: "Edge", models: ["edge4B", "edgeReason4B"] },
+    { tier: "Nano", models: ["nano16B", "nanoReason16B"] },
+];
+const COSMOS3_EDGE_MODELS = ["edge4B", "edgeReason4B"];
 
 /** The three NVIDIA Cosmos 3 Super variants that share one AWS Batch compute environment. */
 const COSMOS3_SUPER_MODELS = ["super64B", "superText2Image64B", "superImage2Video64B"];
@@ -2640,6 +2708,120 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos3.modelsOmni.superImage2Video64B.instanceTypes must be a non-empty array.",
     },
+    ...["edge4B", "edgeReason4B", "nanoReason16B"].map(
+        (model): Rule => ({
+            id: `cosmos3-${model.toLowerCase()}-instancetypes`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                modelInstanceTypesEmpty(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}`),
+            message: `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes must be a non-empty array.`,
+        })
+    ),
+    // ----- NVIDIA Cosmos 3 Edge and Nano shared compute environments (config.ts: "The Edge keys
+    // share one compute environment, and so do nano16B and nanoReason16B") -----
+    ...COSMOS3_SHARED_POOLS.map(
+        ({ tier, models }): Rule => ({
+            id: `cosmos3-${tier.toLowerCase()}-instancetypes-disjoint`,
+            severity: "error",
+            fieldPaths: models.map(
+                (model) => `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+            ),
+            appliesWhen: (c) => {
+                if (!g(c, "app.pipelines.useNvidiaCosmos3.enabled")) return false;
+                const lists = models
+                    .filter((model) =>
+                        g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`)
+                    )
+                    .map(
+                        (model) =>
+                            g(
+                                c,
+                                `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                            ) as string[] | undefined
+                    );
+                return lists.length > 1 && intersectInstanceTypes(lists).length === 0;
+            },
+            message: `The enabled useNvidiaCosmos3.modelsOmni ${tier} keys (${models.join(
+                ", "
+            )}) share one AWS Batch compute environment, and their instanceTypes have no type in common. Give them at least one instance type in common.`,
+        })
+    ),
+    {
+        id: "cosmos3-edge-instancetypes-size",
+        severity: "error",
+        fieldPaths: COSMOS3_EDGE_MODELS.map(
+            (model) => `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+        ),
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+            COSMOS3_EDGE_MODELS.some(
+                (model) =>
+                    g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                    undersizedEdgeInstanceTypes(
+                        c,
+                        `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                    ).length > 0
+            ),
+        message:
+            `A useNvidiaCosmos3 Edge key's instanceTypes includes a type too small for the Edge job ` +
+            `(${COSMOS3_EDGE_JOB_VCPUS} vCPUs and ${COSMOS3_EDGE_JOB_MEMORY_MIB} MiB), so AWS Batch can ` +
+            `never place it there. Use g6e.2xlarge, g5.4xlarge or a larger size.`,
+    },
+    ...[
+        { model: "nanoReason16B", gpus: COSMOS3_NANO_GPU_COUNT },
+        { model: "edge4B", gpus: COSMOS3_EDGE_GPU_COUNT },
+        { model: "edgeReason4B", gpus: COSMOS3_EDGE_GPU_COUNT },
+    ].flatMap(({ model, gpus }): Rule[] => [
+        {
+            id: `cosmos3-${model.toLowerCase()}-instancetypes-gpu-count`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                underGpuInstanceTypes(
+                    c,
+                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`,
+                    gpus
+                ).length > 0,
+            message:
+                `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes includes an instance type with ` +
+                `fewer than ${gpus} GPU(s). Its jobs reserve ${gpus}, so AWS Batch can never place them ` +
+                `on it and they stay RUNNABLE without reporting an error.`,
+        },
+        {
+            id: `cosmos3-${model.toLowerCase()}-instancetypes-gpu-unverified`,
+            severity: "warning",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                unverifiedGpuInstanceTypes(
+                    c,
+                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                ).length > 0,
+            message:
+                `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes includes an instance type whose GPU ` +
+                `count cannot be verified here. Its jobs reserve ${gpus} GPU(s); confirm the type ` +
+                `carries at least that many.`,
+        },
+    ]),
+    // ----- Cosmos 2.x deprecation (config.ts: COSMOS2_DEPRECATED_MODEL_KEYS) -----
+    ...COSMOS2_DEPRECATED_MODEL_KEYS.map(
+        ({ key, replacement }): Rule => ({
+            id: `cosmos2-deprecated-${key.split(".").pop()!.toLowerCase()}`,
+            severity: "warning",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos.${key}.enabled`],
+            appliesWhen: (c) => cosmos2DeprecatedKeyDeployed(c, key),
+            message:
+                `app.pipelines.useNvidiaCosmos.${key} is deprecated in v2.8.0 and is planned for removal ` +
+                `in v2.9.0: NVIDIA no longer actively develops the Cosmos 2.5 and Reason 2 models and ` +
+                `points users to Cosmos 3. It still deploys and runs. Replace it with ${replacement}; ` +
+                `the NVIDIA Cosmos migration page of the documentation lists what changes.`,
+        })
+    ),
 
     // ----- Image to 3D (config.ts: "Image to 3D validation") -----
     {
