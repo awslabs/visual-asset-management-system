@@ -1,0 +1,33 @@
+{
+    "templateId": "cosmos3-edge-reasoning",
+    "templateName": "Reasoning (Edge)",
+    "description": "Describe or answer a question about a video or an image with the Cosmos 3 Edge (4B) reasoner (video or image in, text out).",
+    "configFormat": "json",
+    "configBody": "{\"MODEL_VARIANT\": \"edge\", \"TASK_MODE\": \"reasoner\", \"DISABLE_GUARDRAILS\": {{DISABLE_GUARDRAILS}}, \"PROMPT\": \"{{PROMPT}}\"}",
+    "allowCustomEdit": true,
+    "inputInstructions": "Runs the Cosmos3-Edge reasoner on one video (.mp4, .mov) or image (.jpg, .jpeg, .png, .webp) and writes {input name}_CosmosReason_{YYYYMMDD-HHMMSS}.json next to the input file, in the format the Cosmos Reason pipeline writes (model, modelSize, inputFile, timestamp, systemPrompt, userPrompt, result, jobLogs, and reasoning when the model returns a separate reasoning block). Frames are sampled from a video at 2 per second.\n\nThis template consumes ONE input file, so run it from a workflow whose inputFileArity is 'one' or 'multi'. The built-in \"NVIDIA Cosmos 3 Edge (4B)\" workflow takes no input files and serves the text-only templates; the reasoning-first \"NVIDIA Cosmos 3 Edge Reason\" pipeline has a built-in workflow that takes one.\n\nMetadata this template reads for the prompt, in this order (all optional):\n  1. The Prompt field above.\n  2. COSMOS3_PROMPT on the input FILE, then COSMOS_REASON_PROMPT on the input FILE.\n  3. COSMOS3_PROMPT on the ASSET, then COSMOS_REASON_PROMPT on the ASSET.\n  4. The default: \"Caption the video in detail.\" for a video, \"Describe the image in detail.\" for an image.\n\nCOSMOS_REASON_PROMPT is the key the Cosmos Reason pipeline reads, so metadata set for it keeps working here. How to supply metadata: set the keys on the file or the asset (Metadata tab, or `vamscli metadata create`). Keys are case-sensitive.\n\nContent safety: Disable content-safety guardrails ships CHECKED, so the NVIDIA guardrail models are skipped. They load alongside the model and need more GPU memory than the shipped instance types provide, so they are off by default for capacity reasons. Clear the field to run them, after raising the pipeline's instanceTypes to a larger GPU tier.",
+    "tagSchema": [
+        {
+            "tagKey": "PROMPT",
+            "type": "string",
+            "required": false,
+            "label": "Prompt",
+            "description": "The question or instruction for the reasoner. Leave blank to fall back to COSMOS3_PROMPT, then COSMOS_REASON_PROMPT metadata, then the default caption prompt."
+        },
+        {
+            "tagKey": "DISABLE_GUARDRAILS",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "label": "Disable content-safety guardrails",
+            "description": "Checked by default, which skips the NVIDIA guardrail models. They load alongside the model and need more GPU memory than the shipped instance types provide, so guardrails ship off for capacity reasons. Clear this to run them, after raising the pipeline's instanceTypes to a larger GPU tier."
+        }
+    ],
+    "overrides": {
+        "inputFileArity": "one",
+        "inputFileFilters": {
+            "allow": ["*.mp4", "*.mov", "*.jpg", "*.jpeg", "*.png", "*.webp"],
+            "exclude": []
+        }
+    }
+}

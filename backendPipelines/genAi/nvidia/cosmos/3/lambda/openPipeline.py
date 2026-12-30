@@ -38,7 +38,17 @@ BATCH_STATE_NAME = os.environ.get("COSMOS_BATCH_STATE_NAME", "")
 REGISTER_DETAIL_TYPE = "pipeline.execution.register"
 
 # Task modes / variants that require an input file
-INPUT_FILE_MODES = ("image2video", "video2video", "transfer")
+INPUT_FILE_MODES = ("image2video", "video2video", "transfer", "reasoner")
+# Variants whose checkpoint consumes an input file whatever the task mode says.
+INPUT_FILE_VARIANTS = ("super-image2video", "nano-reason", "edge-reason")
+
+# Cosmos3-Edge: the modes it offers in VAMS (its generator has no video input) and its video frame
+# range. Mirrors EDGE_MODES and inference.EDGE_* in the container, which checks the same rules again.
+EDGE_VARIANTS = ("edge", "edge-reason")
+EDGE_MODES = ("text2video", "text2image", "image2video", "reasoner")
+EDGE_MIN_FRAMES = 50
+EDGE_MAX_FRAMES = 150
+EDGE_DEFAULT_FRAMES = 121
 
 # Variants whose model supports control-signal transfer. The container downgrades a transfer request
 # on any other variant to that variant's default mode and ignores the control settings, so those runs
@@ -109,6 +119,27 @@ def control_path_setting_error(raw):
     return None
 
 
+def edge_setting_error(event, model_variant, task_mode):
+    """The reason an Edge run's mode or frame count cannot be used, or None."""
+    if model_variant not in EDGE_VARIANTS:
+        return None
+    if task_mode and task_mode not in EDGE_MODES and task_mode != "transfer":
+        # transfer is dropped by the container for a variant that cannot do it, as for Super's
+        # specializations, so it is not refused here.
+        return (f"Cosmos3-Edge does not offer the '{task_mode}' mode in VAMS "
+                f"(offered: {', '.join(EDGE_MODES)})")
+    if task_mode in ("text2image", "reasoner"):
+        return None
+    raw = event.get('cosmosNumFrames', '')
+    if raw is None or str(raw).strip() == "" or numeric_setting_error(raw, "cosmosNumFrames", integer=True):
+        return None
+    frames = int(float(raw))
+    if frames < EDGE_MIN_FRAMES or frames > EDGE_MAX_FRAMES:
+        return (f"cosmosNumFrames must be between {EDGE_MIN_FRAMES} and {EDGE_MAX_FRAMES} on "
+                f"Cosmos3-Edge (default {EDGE_DEFAULT_FRAMES}), but {raw!r} was supplied")
+    return None
+
+
 def run_setting_error(event, model_variant, task_mode):
     """The first reason this run's settings cannot be used, or None.
 
@@ -130,6 +161,7 @@ def run_setting_error(event, model_variant, task_mode):
                 event.get('cosmosControlGuidance', ''), "cosmosControlGuidance"),
             control_path_setting_error(event.get('cosmosControlPath', '')),
         ])
+    errors.append(edge_setting_error(event, model_variant, task_mode))
     for error in errors:
         if error:
             return error
@@ -279,7 +311,7 @@ def lambda_handler(event, context):
         abort_external_workflow(setting_error, external_sfn_task_token)
         return {'statusCode': 400, 'body': {"message": setting_error}}
 
-    needs_input = task_mode in INPUT_FILE_MODES or model_variant == "super-image2video"
+    needs_input = task_mode in INPUT_FILE_MODES or model_variant in INPUT_FILE_VARIANTS
 
     if needs_input:
         if not input_s3_asset_files_uri:
