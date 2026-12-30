@@ -53,7 +53,7 @@ from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH
 from common.assetLocations import layout_fields, normalize_base_prefix, object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
-from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
+from common.indexerEvents import UnreadableMessages, carry_bucket_id_stamp, stamped_bucket_id
 from common.dynamoDbMetadataKeys import is_excluded_metadata_record
 from models.common import VAMSGeneralErrorResponse
 
@@ -76,6 +76,8 @@ dynamodb = boto3.resource('dynamodb', config=retry_config)
 s3_client = region_routing_s3_client()
 sqs = boto3.client('sqs', config=retry_config)
 logger = safeLogger(service_name="GarnetFileIndexer")
+# The Consumer dimension of the count of the bodies this function cannot read.
+UNREADABLE_CONSUMER = "garnetDataIndexFile"
 
 # System type identifier for outbound sync tracking records.
 SYNC_SYSTEM_TYPE = "garnetFramework"
@@ -958,8 +960,12 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
     Lambda handler for Garnet Framework file indexing.
     Uses same pattern as OpenSearch fileIndexer.py lambda_handler().
     
-    Handles both DynamoDB metadata streams AND S3 bucket sync events.
+    Handles both DynamoDB metadata streams AND S3 bucket sync events. A configured bucket's and a run-time
+    registered bucket's file indexer messages have the same envelope (bucket sync writes a run-time bucket's
+    event into the configured path's SNS notification). A body this function cannot read is logged once with
+    its shape and counted (`UnreadableMessages`), never dropped silently.
     """
+    unreadable = UnreadableMessages(UNREADABLE_CONSUMER, logger)
     try:
         logger.info(f"Processing file indexing event: {event_log_summary(event)}")
         
@@ -987,14 +993,19 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                             body = json.loads(body)
                         
                         # Check if this is an SNS message
-                        if body.get('Type') == 'Notification' and body.get('Message'):
+                        if isinstance(body, dict) and body.get('Type') == 'Notification' and body.get('Message'):
                             # Parse SNS message
                             sns_message = body.get('Message')
                             if isinstance(sns_message, str):
                                 sns_message = json.loads(sns_message)
                             
+                            if not isinstance(sns_message, dict):
+                                unreadable.note("SNS Message", sns_message)
+                                failed_records += 1
+                                batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
+
                             # Check if SNS message is a direct DynamoDB stream record
-                            if sns_message.get('eventSource') == 'aws:dynamodb' or \
+                            elif sns_message.get('eventSource') == 'aws:dynamodb' or \
                                sns_message.get('eventName') in ['INSERT', 'MODIFY', 'REMOVE']:
                                 # Direct DynamoDB stream record from SNS queuing Lambda
                                 success = handle_file_metadata_stream(sns_message)
@@ -1007,7 +1018,7 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                             # Check if SNS message contains Records array (nested from sqsBucketSync)
                             elif 'Records' in sns_message:
                                 for inner_record in sns_message['Records']:
-                                    inner_event_source = inner_record.get('eventSource', '')
+                                    inner_event_source = inner_record.get('eventSource', '') if isinstance(inner_record, dict) else ''
                                     
                                     if inner_event_source == 'aws:s3':
                                         # S3 record in SNS message
@@ -1029,14 +1040,16 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                                             if isinstance(inner_body, str):
                                                 inner_body = json.loads(inner_body)
                                             
-                                            if inner_body.get('Type') == 'Notification' and inner_body.get('Message'):
+                                            if isinstance(inner_body, dict) and inner_body.get('Type') == 'Notification' \
+                                                    and inner_body.get('Message'):
                                                 inner_sns_message = inner_body.get('Message')
                                                 if isinstance(inner_sns_message, str):
                                                     inner_sns_message = json.loads(inner_sns_message)
                                                 
-                                                if 'Records' in inner_sns_message:
+                                                if isinstance(inner_sns_message, dict) and \
+                                                        isinstance(inner_sns_message.get('Records'), list):
                                                     for s3_record in inner_sns_message['Records']:
-                                                        if s3_record.get('eventSource') == 'aws:s3':
+                                                        if isinstance(s3_record, dict) and s3_record.get('eventSource') == 'aws:s3':
                                                             nested_bucket_name = inner_sns_message.get('ASSET_BUCKET_NAME', asset_bucket_name)
                                                             nested_bucket_prefix = inner_sns_message.get('ASSET_BUCKET_PREFIX', asset_bucket_prefix)
                                                             
@@ -1051,26 +1064,33 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                                                             else:
                                                                 failed_records += 1
                                                                 batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
-                                        except json.JSONDecodeError as inner_e:
-                                            logger.exception(f"Error parsing nested SQS/SNS message: {inner_e}")
+                                                        else:
+                                                            unreadable.note("record of the S3 event in the file indexer message",
+                                                                            s3_record)
+                                                else:
+                                                    unreadable.note("S3 event in the file indexer message", inner_sns_message)
+                                            else:
+                                                unreadable.note("SQS body in the file indexer message", inner_body)
+                                        except json.JSONDecodeError:
+                                            unreadable.note("SQS body in the file indexer message", inner_record.get('body'))
                                             failed_records += 1
                                             batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
                                     
                                     else:
-                                        logger.warning(f"Unknown inner event source: {inner_event_source}")
+                                        unreadable.note("record of the file indexer message", inner_record)
                                         failed_records += 1
                                         batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
                             
                             else:
-                                logger.warning(f"SNS message format not recognized: {list(sns_message.keys())}")
+                                unreadable.note("SNS Message", sns_message)
                                 failed_records += 1
                                 batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
                         else:
-                            logger.warning("SQS message is not an SNS notification")
+                            unreadable.note("SQS body", body)
                             failed_records += 1
                             batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
-                    except json.JSONDecodeError as e:
-                        logger.exception(f"Error parsing SQS/SNS message: {e}")
+                    except json.JSONDecodeError:
+                        unreadable.note("SQS body", record.get('body'))
                         failed_records += 1
                         batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
                         
@@ -1079,19 +1099,23 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                     failed_records += 1
                     batch_failures.append({'itemIdentifier': batch_item_identifier(record)})
         
-        logger.info(f"Garnet file indexing completed: {successful_records} successful, {failed_records} failed")
+        unreadable_records = unreadable.report()
+        logger.info(f"Garnet file indexing completed: {successful_records} successful, {failed_records} failed, "
+                    f"{unreadable_records} unreadable")
         
         return with_batch_item_failures({
             'statusCode': 200,
             'body': {
                 'message': 'Garnet file indexing completed',
                 'successful_records': successful_records,
-                'failed_records': failed_records
+                'failed_records': failed_records,
+                'unreadable_records': unreadable_records,
             }
         }, event, batch_failures)
         
     except Exception as e:
         logger.exception(f"Error in Garnet file indexer lambda handler: {e}")
+        unreadable.report()
         return with_batch_item_failures({
             'statusCode': 500,
             'body': {
