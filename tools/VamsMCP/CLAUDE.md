@@ -288,7 +288,7 @@ asymmetry other callers rely on):
     pre-flight (`_require_usage_metrics`) and map the API's "Not found" to `USAGE_METRICS_DISABLED_MESSAGE` through
     `_metrics_call()`. A 403 on a favorites call answers `FAVORITES_ROLE_MESSAGE` (an older role template; no CLI step). `list_databases` and `list_asset_files` take `include_metrics`; `list_assets`
     takes `favorites_only` (sends `favoritesOnly=true` after `_require_favorites()`) and `include_metrics` (sends
-    `includeMetrics=true`, not gated: the API ignores it with the switch off). The favorites route pages on `maxItems` (at most 100) and the file metrics
+    `includeMetrics=true`, not gated: the API ignores it with the switch off). `search_assets` takes the same two (sent as `favoritesOnly`/`includeMetrics` in the `POST /search` body) and `search_files` takes `favorites_only`; `trim_search_results` keeps a hit's `isFavorite` (`tests/test_search_usage_metrics_tools.py`). The favorites route pages on `maxItems` (at most 100) and the file metrics
     route on `pageSize` (at most 1000): their `fetch_page` callables rename and clamp the page size.
 
     **A required-true request field is not a confirmation to re-expose.**

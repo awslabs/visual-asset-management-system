@@ -1494,6 +1494,8 @@ def search_assets(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
 ) -> results.SearchResult:
     """Use to find assets by name, text, metadata or location (OpenSearch).
 
@@ -1503,16 +1505,24 @@ def search_assets(
       plus an optional `relation` (intersects, within, contains, disjoint).
     - size / from_offset: one page of hits; advance from_offset to page.
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
-      "date_asset_version_createdate" for the newest.
+      "date_asset_version_createdate" for the newest, "num_um_dl_count" for the most downloaded.
+    - favorites_only: only the caller's own favorites. include_metrics: `isFavorite` per hit. Usage
+      counters (num_um_*, date_um_*) are in each hit's source and can lag by a minute or more.
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
     error; use list_assets there."""
     _require_search()
+    if favorites_only:
+        _require_favorites()
     request = _build_search_request(
         ["asset"], query, database_id, metadata_query, size, include_archived, geo_search,
         from_offset=from_offset, sort_field=sort_field, sort_desc=sort_desc,
     )
+    if favorites_only:
+        request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
     raw = CLIENT.api.search_query(request)
     # Trimmed with the same clamp the request carries: a size of 0 or a negative asks OpenSearch for
     # one hit, so trimming to the raw value would report an empty list for a query that matched.
@@ -1531,14 +1541,20 @@ def search_files(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    favorites_only: bool = False,
 ) -> results.SearchResult:
     """Use to find files across assets, or to test whether one file exists. Same parameters and
-    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified")."""
+    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified").
+    favorites_only: only files of the caller's own favorite assets."""
     _require_search()
+    if favorites_only:
+        _require_favorites()
     request = _build_search_request(
         ["file"], query, database_id, metadata_query, size, include_archived, geo_search,
         from_offset=from_offset, sort_field=sort_field, sort_desc=sort_desc,
     )
+    if favorites_only:
+        request["favoritesOnly"] = True
     raw = CLIENT.api.search_query(request)
     return CLIENT.trim_search_results(raw, max_hits=request["size"])
 
