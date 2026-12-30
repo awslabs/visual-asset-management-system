@@ -291,11 +291,12 @@ def test_preflight_conflict(world):
     assert "run" in world.run()
 
 
-def test_a_foreign_file_in_catalog_is_named_and_removing_it_recovers(world):
+def test_a_foreign_file_in_catalog_is_counted_not_named_and_removing_it_recovers(world):
     world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=VALID_SCHEMA)
     version = world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/notes/readme.txt", Body=b"x")["VersionId"]
     outcome = refused(world.run(), "DataCatalogFolderConflict")
-    assert "catalog/notes/" in outcome["cause"] and "Remove it" in outcome["cause"]
+    assert outcome["cause"].startswith("1 object in the asset's catalog/ folder is not a catalog file. Remove it;")
+    assert "notes" not in outcome["cause"] and "readme" not in outcome["cause"]
     assert "next run or a reprocess recovers" in outcome["cause"]
     world.raw.delete_object(Bucket=BUCKET, Key="a1/catalog/notes/readme.txt", VersionId=version)
     assert "run" in world.run()
