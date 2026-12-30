@@ -37,7 +37,8 @@ _FUNCTION_BODY_END = "\nexport function"
 
 def _granted(function_name):
     """Per table, the `dynamodb:` actions the builder function grants on it: `<table>.grant(fun, ...)` lists,
-    `grantReadData` (the read actions) and the shared usage metrics read helper."""
+    `grantFavoritesTable(fun, storageResources, ...)` lists (the favorites table, granted by name so the storage
+    stack exports no table ARN), `grantReadData` (the read actions) and the shared usage metrics read helper."""
     text = _read(_BUILDER)
     start = text.index(f"export function {function_name}")
     end = text.find(_FUNCTION_BODY_END, start + 1)
@@ -48,9 +49,23 @@ def _granted(function_name):
             granted[name] |= {a.split(":")[1] for a in re.findall(r'"(dynamodb:\w+)"', match.group(1))}
         if re.search(rf"dynamo\.{attribute}\.grantReadData\(", body):
             granted[name] |= _READ_DATA
+    for match in re.finditer(r"grantFavoritesTable\(\s*fun,\s*storageResources,(.*?)\);", body, re.DOTALL):
+        granted["favorites"] |= {a.split(":")[1] for a in re.findall(r'"(dynamodb:\w+)"', match.group(1))}
     if "grantUsageMetricsRead(fun" in body:
         granted["usage"] |= {"GetItem", "BatchGetItem", "Query"}
     return granted
+
+
+def test_the_favorites_table_helper_grants_exactly_the_listed_actions_on_the_table_and_its_indexes():
+    # The guard above counts `grantFavoritesTable(...)` lists as grants on the favorites table, so the helper
+    # must grant those actions, on that table's ARN and index ARN only.
+    text = _read(_BUILDER)
+    start = text.index("export function grantFavoritesTable(")
+    body = text[start:text.find(_FUNCTION_BODY_END, start + 1)]
+    assert "userFavoritesStorageTable.tableName" in body
+    assert "actions: actions," in body
+    assert "resources: [tableArn, `${tableArn}/index/*`]" in body
+    assert ":table/${name}`" in body
 
 
 def _classify(text, default):
