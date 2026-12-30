@@ -1,0 +1,76 @@
+{
+    "templateId": "foundationflow-pair-files",
+    "templateName": "FoundationFlow: five pair files",
+    "description": "Dense 3D scene flow between two RGB-D frames supplied as five selected files. NVIDIA License: non-commercial research or evaluation use only.",
+    "configFormat": "json",
+    "configBody": "{\"INPUT_FORM\": \"pairFiles\", \"DEPTH_SCALE\": {{DEPTH_SCALE}}, \"DEPTH_PNG_UNITS_PER_METER\": {{DEPTH_PNG_UNITS_PER_METER}}, \"PRECISION\": \"{{PRECISION}}\", \"CAMERA_MOTION_FUSION\": {{CAMERA_MOTION_FUSION}}, \"WRITE_POINT_CLOUD\": {{WRITE_POINT_CLOUD}}, \"POINT_CLOUD_MAX_POINTS\": {{POINT_CLOUD_MAX_POINTS}}, \"DOWNSCALE_TO_FIT\": {{DOWNSCALE_TO_FIT}}}",
+    "allowCustomEdit": true,
+    "overrides": {
+        "inputFileArity": "multi",
+        "inputFileFilters": {
+            "allow": ["*.png", "*.jpg", "*.jpeg", "*.npy", "*.txt", "*.json"],
+            "exclude": []
+        }
+    },
+    "inputInstructions": "Select exactly five files of one asset, named for their role: rgb1 and rgb2 (or image1, image2) .png or .jpg, depth1 and depth2 (16-bit .png or .npy), and K or intrinsics (.txt or .json). The role comes from the file name, never from the order of selection; a missing, repeated or unknown role is refused before any GPU starts. Outputs are named after the rgb1 file and written beside it.\n\nDepth scale: the model works in its own depth units. 2.0 units per metre suits indoor, tabletop and room-scale scenes; driving scenes need about 0.19. A wrong value degrades the result without an error.\n\nOutputs, beside the input at its folder in the asset: <name>.sceneflow.npz (flow2d in pixels, inverse_depth_change in 1/m, flow3d in metres in the frame-1 camera, depth2 in metres, the camera matrix, the valid-depth mask), <name>.sceneflow.png (frames on top; optical flow and depth change below, blue toward the camera, red away) and <name>.sceneflow.ply. Each output gets file attributes naming the model, checkpoint, licence, depth scale, resolution, GPU and run time; the run's sceneflow-report.json is on the execution.\n\nLicensing: FoundationFlow code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and the checkpoint carries Meta's DINOv3 weights under the DINOv3 License (no ITAR-subject, military, warfare, nuclear, espionage or weapons end uses). Use it only where your use complies with both.",
+    "isDefault": false,
+    "tagSchema": [
+        {
+            "tagKey": "DEPTH_SCALE",
+            "type": "number",
+            "required": false,
+            "default": 2.0,
+            "label": "Depth scale (model units per metre)",
+            "description": "2.0 for indoor, tabletop and room-scale scenes (the scale of the paper's indoor benchmarks); about 0.19 for driving scenes. Greater than 0 and at most 100. A wrong value degrades the result without an error."
+        },
+        {
+            "tagKey": "DEPTH_PNG_UNITS_PER_METER",
+            "type": "number",
+            "required": false,
+            "default": 1000,
+            "label": "Depth PNG units per metre",
+            "description": "How many 16-bit depth PNG units make one metre: 1000 for millimetre depth (RealSense, ZED, Kinect, Isaac Sim exports). .npy depth in float is read in metres."
+        },
+        {
+            "tagKey": "PRECISION",
+            "type": "enum",
+            "required": false,
+            "default": "bf16",
+            "enumValues": ["bf16", "fp32"],
+            "label": "Precision",
+            "description": "bf16 runs the network in bfloat16: faster, less GPU memory, results within about 1% of fp32."
+        },
+        {
+            "tagKey": "CAMERA_MOTION_FUSION",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "label": "Camera-motion fusion",
+            "description": "Runs FoundationFlow's training-free camera-motion fusion, which separates the camera's own motion from the scene's. On by default, as upstream ships it."
+        },
+        {
+            "tagKey": "WRITE_POINT_CLOUD",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "label": "Write a point cloud",
+            "description": "Writes <name>.sceneflow.ply: the frame-1 points with valid depth, in metres in OpenCV camera axes (x right, y down, z forward), coloured by 3D motion direction and speed (grey below 5 mm), with flow_dx/flow_dy/flow_dz per point."
+        },
+        {
+            "tagKey": "POINT_CLOUD_MAX_POINTS",
+            "type": "integer",
+            "required": false,
+            "default": 2000000,
+            "label": "Point cloud: most points",
+            "description": "The point cloud keeps every k-th point so it has at most this many (1 to 20,000,000)."
+        },
+        {
+            "tagKey": "DOWNSCALE_TO_FIT",
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "label": "Downscale frames to fit the GPU",
+            "description": "A frame larger than the GPU's memory fits fails before inference. On: RGB is resized with area filtering, depth with nearest neighbour and the camera matrix by the same factor, which is recorded on the outputs."
+        }
+    ]
+}

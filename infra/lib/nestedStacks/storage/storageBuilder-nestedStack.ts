@@ -26,7 +26,11 @@ import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../config/config";
 import { kmsKeyPolicyStatementPrincipalGenerator } from "../../helper/security";
 import * as s3AssetBuckets from "../../helper/s3AssetBuckets";
-import { createPopulateS3AssetBucketsTableCustomResource } from "./customResources/populateS3AssetBucketsTable";
+import {
+    connectPopulatorToRulesReconcile,
+    createPopulateS3AssetBucketsTableCustomResource,
+} from "./customResources/populateS3AssetBucketsTable";
+import { buildRuntimeBucketIngest, RuntimeBucketIngest } from "./runtimeBucketIngest";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as cr from "aws-cdk-lib/custom-resources";
@@ -48,6 +52,8 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { dynamodbTableDefaultProps } from "./storageTableDefaults";
+import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
 import { uploadSessionFinaliserQueueHandle } from "../apiLambda/constructs/uploadSessionQueues";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
@@ -217,6 +223,9 @@ export interface storageResources {
         actions: logs.LogGroup;
         errors: logs.LogGroup;
     };
+    // The ingest of buckets registered at run time (#1735): its queues, shared bucket sync functions,
+    // rules and rules reconcile. Only when app.assetBuckets.runtimeRegistration.enabled is true.
+    runtimeBucketIngest?: RuntimeBucketIngest;
     eventBridge: {
         orchestrationBus: events.EventBus;
         orchestrationBusAuditLogGroup: logs.LogGroup;
@@ -420,29 +429,11 @@ export function storageResourcesBuilder(
         }
     }
 
-    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = {
-        // Regarding DynamoDB contributorInsightsEnabled setting:
-        // - there is a low quota on the number of tables that can use this setting:
-        //      https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Limits.html
-        // Note: contributor insights is disabled (by default) to avoid reaching rule limits
-        // on tables (LimitExceededException) during regular deployments.
-        //
-        contributorInsightsSpecification: {
-            enabled: false,
-        },
-        pointInTimeRecoverySpecification: {
-            pointInTimeRecoveryEnabled: true,
-        },
-        // RETAIN so DynamoDB tables survive a stack teardown and protect their data. All VAMS
-        // tables are auto-named (no explicit tableName), so retained orphans never collide with
-        // the freshly-named tables a redeploy creates.
-        removalPolicy: RemovalPolicy.RETAIN,
-        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-        encryption: config.app.useKmsCmkEncryption.enabled
-            ? dynamodb.TableEncryption.CUSTOMER_MANAGED
-            : dynamodb.TableEncryption.AWS_MANAGED,
-        encryptionKey: config.app.useKmsCmkEncryption.enabled ? kmsEncryptionKey : undefined,
-    };
+    // Shared with StorageResourcesBuilder2 (storageTableDefaults.ts).
+    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = dynamodbTableDefaultProps(
+        config,
+        kmsEncryptionKey
+    );
 
     const s3DefaultProps: Partial<s3.BucketProps> = {
         // Uncomment the next two lines to enable auto deletion of objects for easier cleanup of test environments.
@@ -1450,7 +1441,12 @@ export function storageResourcesBuilder(
         ASSET_BUCKETS_TABLE_POPULATOR_ID,
         s3AssetBucketsStorageTable,
         newlyCreatedBucket,
-        { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX }
+        { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX },
+        {
+            lambdaCommonBaseLayer,
+            auditActionsLogGroup: auditLogGroups.actions,
+            runtimeRegistrationEnabled: Config.isRuntimeBucketsEnabled(config),
+        }
     );
 
     assetStorageTable.addGlobalSecondaryIndex({
@@ -3220,7 +3216,7 @@ export function storageResourcesBuilder(
     ///DEPRECATED TABLES
 
     //Build storage resources object
-    const storageResources = {
+    const storageResources: storageResources = {
         encryption: {
             kmsKey: kmsEncryptionKey,
             pagingTokenSecret: pagingTokenSecret,
@@ -3248,6 +3244,9 @@ export function storageResourcesBuilder(
             orchestrationBusAuditLogGroup: orchestrationBusAuditLogGroup,
             eventSourcePrefix: eventSourcePrefix,
         },
+        // The members StorageResourcesBuilder2 builds (Storage2DynamoTables) are left out here and merged in by
+        // core-stack.ts once that stack exists. Nothing in this builder may read them: Storage never
+        // references Storage2 (CloudFormation would see a cycle).
         dynamo: {
             appFeatureEnabledStorageTable: appFeatureEnabledStorageTable,
             assetLinksStorageTableV2: assetLinksStorageTableV2,
@@ -3312,7 +3311,10 @@ export function storageResourcesBuilder(
             complianceEvaluationStorageTable: complianceEvaluationStorageTable,
             complianceCascadeStorageTable: complianceCascadeStorageTable,
             complianceAuditStorageTable: complianceAuditStorageTable,
-        },
+        } satisfies Omit<
+            storageResources["dynamo"],
+            keyof Storage2DynamoTables
+        > as storageResources["dynamo"],
     };
 
     /////////////////////////////////////////////////////////////////////////////
@@ -3903,6 +3905,29 @@ export function storageResourcesBuilder(
         }
 
         bucketSyncIndex = bucketSyncIndex + 1;
+    }
+
+    // Buckets registered at run time (#1735): their EventBridge rules, queues and shared bucket sync
+    // functions, and the rules reconcile (runtimeBucketIngest.ts). Nothing is built with the switch off.
+    if (Config.isRuntimeBucketsEnabled(config)) {
+        const runtimeBucketIngest = buildRuntimeBucketIngest(scope, {
+            config,
+            lambdaCommonBaseLayer,
+            storageResources,
+            kmsKey: kmsEncryptionKey,
+            vpc,
+            subnets,
+            rejectedQueue: bucketSyncRejectedQueue,
+            maxReceiveCount: bucketSyncQueueMaxReceiveCount,
+        });
+        storageResources.runtimeBucketIngest = runtimeBucketIngest;
+        bucketSyncDlqs.push(...runtimeBucketIngest.dlqs);
+        connectPopulatorToRulesReconcile(
+            scope,
+            ASSET_BUCKETS_TABLE_POPULATOR_ID,
+            runtimeBucketIngest.rulesFunction,
+            runtimeBucketIngest.rules
+        );
     }
 
     // Readiness marker of the asset location index for a new deployment: written once, on Create, and

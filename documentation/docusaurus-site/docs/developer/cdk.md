@@ -77,18 +77,18 @@ graph TD
 
 ### Key Nested Stacks
 
-| Stack                   | File                                                             | Purpose                                                                                                         |
-| ----------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| VPCBuilder              | `nestedStacks/vpc/vpcBuilder-nestedStack.ts`                     | VPC, subnets, VPC endpoints                                                                                     |
-| StorageResourcesBuilder | `nestedStacks/storage/storageBuilder-nestedStack.ts`             | Amazon DynamoDB tables, Amazon S3, Amazon SNS, Amazon SQS, Amazon EventBridge, AWS KMS                          |
-| ResourceNamesBuilder    | `nestedStacks/resourceNames/resourceNamesBuilder-nestedStack.ts` | AWS Systems Manager Parameter Store parameters that publish resource names                                      |
-| AuthBuilder             | `nestedStacks/auth/authBuilder-nestedStack.ts`                   | Amazon Cognito, SAML, external OAuth                                                                            |
-| ApiBuilder              | `nestedStacks/apiLambda/apiBuilder-nestedStack.ts`               | Primary API routes and Lambda wiring                                                                            |
-| ApiBuilder2             | `nestedStacks/apiLambda/apiBuilder2-nestedStack.ts`              | Secondary API routes and Lambda wiring                                                                          |
-| ApiBuilder3             | `nestedStacks/apiLambda/apiBuilder3-nestedStack.ts`              | Third API stack: audit log search (own template size budget; built only when `app.auditLogging.search.enabled`) |
-| RestApi                 | `nestedStacks/apiLambda/api-nestedStack.ts`                      | Amazon API Gateway REST API and Lambda authorizer, built from the route registry                                |
-| StaticWeb               | `nestedStacks/staticWebApp/staticWebBuilder-nestedStack.ts`      | Amazon S3 + Amazon CloudFront or ALB hosting                                                                    |
-| PipelineBuilder         | `nestedStacks/pipelines/pipelineBuilder-nestedStack.ts`          | Processing pipeline orchestrator                                                                                |
+| Stack                   | File                                                             | Purpose                                                                                                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VPCBuilder              | `nestedStacks/vpc/vpcBuilder-nestedStack.ts`                     | VPC, subnets, VPC endpoints                                                                                                                                                                                    |
+| StorageResourcesBuilder | `nestedStacks/storage/storageBuilder-nestedStack.ts`             | Amazon DynamoDB tables, Amazon S3, Amazon SNS, Amazon SQS, Amazon EventBridge, AWS KMS                                                                                                                         |
+| ResourceNamesBuilder    | `nestedStacks/resourceNames/resourceNamesBuilder-nestedStack.ts` | AWS Systems Manager Parameter Store parameters that publish resource names                                                                                                                                     |
+| AuthBuilder             | `nestedStacks/auth/authBuilder-nestedStack.ts`                   | Amazon Cognito, SAML, external OAuth                                                                                                                                                                           |
+| ApiBuilder              | `nestedStacks/apiLambda/apiBuilder-nestedStack.ts`               | Primary API routes and Lambda wiring                                                                                                                                                                           |
+| ApiBuilder2             | `nestedStacks/apiLambda/apiBuilder2-nestedStack.ts`              | Secondary API routes and Lambda wiring                                                                                                                                                                         |
+| ApiBuilder3             | `nestedStacks/apiLambda/apiBuilder3-nestedStack.ts`              | Third API stack: audit log search and the run-time bucket registration routes (own template size budget; built when `app.auditLogging.search.enabled` or `app.assetBuckets.runtimeRegistration.enabled` is on) |
+| RestApi                 | `nestedStacks/apiLambda/api-nestedStack.ts`                      | Amazon API Gateway REST API and Lambda authorizer, built from the route registry                                                                                                                               |
+| StaticWeb               | `nestedStacks/staticWebApp/staticWebBuilder-nestedStack.ts`      | Amazon S3 + Amazon CloudFront or ALB hosting                                                                                                                                                                   |
+| PipelineBuilder         | `nestedStacks/pipelines/pipelineBuilder-nestedStack.ts`          | Processing pipeline orchestrator                                                                                                                                                                               |
 
 **Resource-name keys.** Core keys are declared in `common/resourceParamKeys.ts` (`RESOURCE_PARAM_KEYS`) and published by ResourceNamesBuilder, except the names of resources built after it: those stacks publish theirs with `publishLateCoreResourceName()` (`nestedStacks/resourceNames/lateCoreResourceNames.ts`), such as the OpenSearch endpoint and index names, the web URL and the map API key ARN, whose backend mirror is `backend/backend/common/deployTimeValues.py`. The add-on and custom lanes declare theirs in `common/addonResourceParamKeys.ts` (`ADDON_RESOURCE_PARAM_KEYS`) and `common/customResourceParamKeys.ts` (`CUSTOM_RESOURCE_PARAM_KEYS`), both shipped empty. The stack that creates the resource publishes the key with `publishAddonResourceName()` (`nestedStacks/addon/addonStackHelpers.ts`) or `publishCustomResourceName()` (`nestedStacks/custom/customStackHelpers.ts`). Both helpers fail synthesis on a key equal to a core key or to one the other lane declares. Each lane's keys are mirrored in a backend file (`backend/backend/common/addonResourceNames.py`, `backend/backend/custom/customResourceNames.py`), and `test/storage/resourceNamesMirror.test.ts` compares each pair.
 
@@ -268,6 +268,21 @@ if (config.app.myNewFeature.enabled && !config.app.myNewFeature.someOption) {
 
 Also update all three template files: `config.template.commercial.json`, `config.template.govcloud.json`, and `config.template.eusovereign.json`.
 
+### GPU instance types by Region
+
+`GPU_FAMILIES_OFFERED_BY_REGION` in `infra/config/config.ts` lists the GPU instance families (the part of a type name before the dot, such as `g6e`) that each Region offers. `getConfig()` checks every GPU compute environment's `instanceTypes` against it, and VAMS's own default lists drop the types a Region does not offer. A Region missing from the table is not checked. To update the table when AWS adds a family to a Region, or to add a Region:
+
+1. In each Region, read the offered G and P types with credentials for that partition:
+
+    ```bash
+    aws ec2 describe-instance-type-offerings --region <region> --location-type region \
+        --filters Name=instance-type,Values=g*,p* --query 'InstanceTypeOfferings[].InstanceType' --output text
+    ```
+
+2. Write the sorted families into the Region's entry, and the read date and source into the comment above the table. For the AWS European Sovereign Cloud, use the Amazon EC2 instance types by Region page if you have no credentials there.
+3. Check that each Region that offers a family offers every size the shipped lists name (the templates' `instanceTypes`, `DEFAULT_ISAAC_LAB_INSTANCE_TYPES`, `DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES` and `DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES`). The table records families, so a Region that offers only some sizes of a family needs the list changed, not the table.
+4. Copy the table into `GPU_FAMILIES_OFFERED_BY_REGION` in `documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts` and into the expected table in `infra/test/config/gpuPipelinePartitionOffering.test.ts`, then run that test.
+
 ## Service Helper
 
 The service helper provides partition-aware ARN and endpoint generation. It supports the `aws` (commercial), `aws-us-gov` (GovCloud), `aws-eusc` (European Sovereign Cloud), `aws-cn` (China), and `aws-iso` (isolated) partitions.
@@ -389,6 +404,7 @@ enum VAMS_APP_FEATURES {
     VECTORSEARCH,
     ZIPDOWNLOADS,
     AUDITLOGSEARCH,
+    RUNTIMEBUCKETS,
     UPLOADSESSIONS,
 }
 

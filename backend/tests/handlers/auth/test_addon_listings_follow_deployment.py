@@ -28,6 +28,7 @@ os.environ.setdefault("AUDIT_LOG_AUTHORIZATION", "test-auditAuthorization")
 from common.addonFeatures import ADDON_FEATURES_ENABLED_ENV  # noqa: E402
 from backend.backend.handlers.auth import authConstraintsService as svc  # noqa: E402
 from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
+from common import denialAuditBatch as batch_module  # noqa: E402
 from backend.backend.models.roleConstraints import ImportConstraintsTemplateRequestModel  # noqa: E402
 
 _CLAIMS = {"tokens": ["u1"], "roles": ["admin"], "externalAttributes": [], "mfaEnabled": False}
@@ -228,7 +229,7 @@ def _allowed_probe(deny):
     enforcer.service_object.enforce.side_effect = lambda obj, act: not deny
     with patch.object(routes_module, "request_to_claims", return_value=dict(_CLAIMS)), \
             patch.object(routes_module, "CasbinEnforcer", return_value=enforcer), \
-            patch.object(routes_module.auditLogging, "_write_batch_to_cloudwatch", create=True,
+            patch.object(batch_module.auditLogging, "_write_batch_to_cloudwatch", create=True,
                          side_effect=lambda group, batch, event: written.extend(batch)):
         response = routes_module.lambda_handler(_event("GET", "/auth/routes/api/allowed"), {})
     assert response["statusCode"] == 200, response
