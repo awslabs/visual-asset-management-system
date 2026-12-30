@@ -52,6 +52,8 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { dynamodbTableDefaultProps } from "./storageTableDefaults";
+import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -259,6 +261,7 @@ export interface storageResources {
         workflowTriggersStorageTable: dynamodb.Table;
         workflowExecutionLocksStorageTable: dynamodb.Table; // PK lockKey; TTL expiresAt; one row per concurrency lock a running execution holds
         // Run cap and fair queue (PK lane, SK sortKey; TTL expiresAt): counter, group, queued and running-slot rows.
+        // Built in StorageResourcesBuilder2 (storageBuilder2-nestedStack.ts, #3122).
         // Built whatever app.workflows.executionQueue.enabled says (reused when the queue is turned off and on).
         workflowExecutionQueueStorageTable: dynamodb.Table;
         // Vector search tables
@@ -408,29 +411,11 @@ export function storageResourcesBuilder(
         }
     }
 
-    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = {
-        // Regarding DynamoDB contributorInsightsEnabled setting:
-        // - there is a low quota on the number of tables that can use this setting:
-        //      https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Limits.html
-        // Note: contributor insights is disabled (by default) to avoid reaching rule limits
-        // on tables (LimitExceededException) during regular deployments.
-        //
-        contributorInsightsSpecification: {
-            enabled: false,
-        },
-        pointInTimeRecoverySpecification: {
-            pointInTimeRecoveryEnabled: true,
-        },
-        // RETAIN so DynamoDB tables survive a stack teardown and protect their data. All VAMS
-        // tables are auto-named (no explicit tableName), so retained orphans never collide with
-        // the freshly-named tables a redeploy creates.
-        removalPolicy: RemovalPolicy.RETAIN,
-        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-        encryption: config.app.useKmsCmkEncryption.enabled
-            ? dynamodb.TableEncryption.CUSTOMER_MANAGED
-            : dynamodb.TableEncryption.AWS_MANAGED,
-        encryptionKey: config.app.useKmsCmkEncryption.enabled ? kmsEncryptionKey : undefined,
-    };
+    // Shared with StorageResourcesBuilder2 (storageTableDefaults.ts).
+    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = dynamodbTableDefaultProps(
+        config,
+        kmsEncryptionKey
+    );
 
     const s3DefaultProps: Partial<s3.BucketProps> = {
         // Uncomment the next two lines to enable auto deletion of objects for easier cleanup of test environments.
@@ -1891,27 +1876,6 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.KEYS_ONLY,
     });
 
-    // Workflow Execution Queue — the run cap and fair queue (backend common/workflows/executionQueue.py). PK lane
-    // (user or system), SK sortKey: one COUNTER row per lane (inFlight, queued, vclock), one GROUP# row per
-    // fairness group, one Q# row per queued run in promotion order and one RUN# row per running slot. Every
-    // change is one TransactWriteItems. expiresAt is the TTL attribute (epoch seconds); no stream, no index.
-    //
-    // The table stays in the stack whatever app.workflows.executionQueue.enabled says, like the audit log
-    // queries table: it is retained on removal, so a table that followed the switch would leave a retained,
-    // unreferenced copy behind on every off-and-on cycle. It is empty and costs nothing idle (on-demand).
-    // Only the promoter, the rules, the grants, the queue environment and the SSM table-name parameter follow
-    // the switch, so with the queue off no function can reach it.
-    const workflowExecutionQueueStorageTable = new dynamodb.Table(
-        scope,
-        "WorkflowExecutionQueueStorageTable",
-        {
-            ...dynamodbDefaultProps,
-            partitionKey: { name: "lane", type: dynamodb.AttributeType.STRING },
-            sortKey: { name: "sortKey", type: dynamodb.AttributeType.STRING },
-            timeToLiveAttribute: "expiresAt",
-        }
-    );
-
     // Large Object Copy Jobs — the large object copy engine's state. One row per copy job (PK jobId:
     // `{executionId or uploadId}#{hash of the relative key}`): status, the destination multipart upload
     // id, the planned part size and count, the job's Step Functions execution ARN and its outcome. One
@@ -3189,6 +3153,9 @@ export function storageResourcesBuilder(
             orchestrationBusAuditLogGroup: orchestrationBusAuditLogGroup,
             eventSourcePrefix: eventSourcePrefix,
         },
+        // The members StorageResourcesBuilder2 builds (Storage2DynamoTables) are left out here and merged in by
+        // core-stack.ts once that stack exists. Nothing in this builder may read them: Storage never
+        // references Storage2 (CloudFormation would see a cycle).
         dynamo: {
             appFeatureEnabledStorageTable: appFeatureEnabledStorageTable,
             assetLinksStorageTableV2: assetLinksStorageTableV2,
@@ -3242,7 +3209,6 @@ export function storageResourcesBuilder(
             workflowStorageTableV2: workflowStorageTableV2,
             workflowTriggersStorageTable: workflowTriggersStorageTable,
             workflowExecutionLocksStorageTable: workflowExecutionLocksStorageTable,
-            workflowExecutionQueueStorageTable: workflowExecutionQueueStorageTable,
             // Vector search tables
             vectorEmbeddingsStorageTable: vectorEmbeddingsStorageTable,
             largeObjectCopyJobsStorageTable: largeObjectCopyJobsStorageTable,
@@ -3254,7 +3220,10 @@ export function storageResourcesBuilder(
             complianceEvaluationStorageTable: complianceEvaluationStorageTable,
             complianceCascadeStorageTable: complianceCascadeStorageTable,
             complianceAuditStorageTable: complianceAuditStorageTable,
-        },
+        } satisfies Omit<
+            storageResources["dynamo"],
+            keyof Storage2DynamoTables
+        > as storageResources["dynamo"],
     };
 
     /////////////////////////////////////////////////////////////////////////////
@@ -4003,10 +3972,6 @@ export function storageResourcesBuilder(
             storageResources.dynamo.workflowTriggersStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.workflowExecutionLocksStorage]:
             storageResources.dynamo.workflowExecutionLocksStorageTable.tableName,
-        // Published whatever the queue switch says, like the table itself: a run still QUEUED when the
-        // queue is turned off is aborted (and its status read) through this name.
-        [RESOURCE_PARAM_KEYS.dynamoTables.workflowExecutionQueueStorage]:
-            storageResources.dynamo.workflowExecutionQueueStorageTable.tableName,
         // Vector search tables
         [RESOURCE_PARAM_KEYS.dynamoTables.vectorEmbeddingsStorage]:
             storageResources.dynamo.vectorEmbeddingsStorageTable.tableName,
