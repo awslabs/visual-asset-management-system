@@ -27,10 +27,13 @@ const METRICS = {
 
 describe("database list definition", () => {
     const items = [{ databaseId: "d" }];
-    it("has no usage column with the switch off, and keeps the Restrict columns shown", () => {
+    it("has no usage column with the switch off, and keeps the default hidden columns", () => {
         const def = createDatabaseListDefinition({ items });
         expect(def.visibleColumns.some((c: string) => c.startsWith("usage"))).toBe(false);
-        expect(def.hiddenColumns).toEqual(["baseAssetsPrefix"]);
+        expect(def.hiddenColumns).toEqual([
+            "restrictMetadataOutsideSchemas",
+            "restrictFileUploadsToExtensions",
+        ]);
     });
 
     it("shows downloads, uploads and favorites by default, the rest in the preferences", () => {
@@ -50,7 +53,7 @@ describe("database list definition", () => {
             ])
         );
         expect(shown).not.toContain("usageViewerDownloads");
-        // Seven default columns keep the table inside a 1280 px page: the two Restrict columns, the
+        // Eight default columns keep the table inside a 1280 px page: the two Restrict columns, the
         // Metadata link column and the base prefix start hidden when the usage columns show.
         expect(shown).toEqual([
             "databaseId",
@@ -60,6 +63,7 @@ describe("database list definition", () => {
             "usageUploads",
             "usageFavorites",
             "bucketName",
+            "bucketLayout",
         ]);
         expect(def.hiddenColumns).toEqual(
             expect.arrayContaining([
