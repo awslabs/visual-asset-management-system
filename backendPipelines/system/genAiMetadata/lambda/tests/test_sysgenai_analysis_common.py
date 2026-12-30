@@ -52,9 +52,25 @@ class TestReservedNames:
         assert common.ANALYSIS_MANIFEST_SCHEMA_VERSION == 1
         assert (common.ERROR_BEDROCK_ACCESS_DENIED, common.ERROR_BEDROCK_MODEL,
                 common.ERROR_BEDROCK_THROTTLED, common.ERROR_BEDROCK_EMBEDDING,
-                common.ERROR_BEDROCK_GUARDRAIL_INTERVENED) == (
+                common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, common.ERROR_BEDROCK_NO_USABLE_REPLY) == (
             "BedrockAccessDenied", "BedrockModelError", "BedrockThrottled", "BedrockEmbeddingError",
-            "BedrockGuardrailIntervened")
+            "BedrockGuardrailIntervened", "BedrockNoUsableReply")
+
+    def test_the_skipped_failures_and_their_reasons(self):
+        assert common.skipped_reason(common.ERROR_BEDROCK_GUARDRAIL_INTERVENED) == "skipped: content filter"
+        assert common.skipped_reason(common.ERROR_BEDROCK_NO_USABLE_REPLY) == "skipped: no usable model reply"
+        for code in (common.ERROR_BEDROCK_ACCESS_DENIED, common.ERROR_BEDROCK_MODEL, common.ERROR_BEDROCK_THROTTLED,
+                     common.ERROR_BEDROCK_EMBEDDING, ""):
+            assert common.skipped_reason(code) is None, code
+
+    def test_a_no_usable_reply_record_names_its_reason_and_logs_no_guardrail_event(self):
+        s3 = h.FakeS3()
+        common.logger.reset_mock()
+        common.write_skipped_record(s3, "s3://abkt/results/", common.ERROR_BEDROCK_NO_USABLE_REPLY, "3 attempts")
+        record = s3.json_at("abkt", "results/analysis-skipped.json")
+        assert record == {"status": "SKIPPED", "reason": "skipped: no usable model reply",
+                          "error": "BedrockNoUsableReply", "cause": "3 attempts"}
+        common.logger.warning.assert_not_called()
 
 
 @pytest.mark.unit

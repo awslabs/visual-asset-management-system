@@ -395,7 +395,10 @@ class TestIndexerMessagesAreUnwrapped:
         mocks["run_evaluation"].assert_not_called()
         mocks["s3"].head_object.assert_not_called()
         mocks["asset"].query.assert_not_called()
-        assert any("no s3 data" in text for text in _info_messages(mocks))
+        # The body it cannot read is logged once with its shape (key names, no value) and counted.
+        [warning] = [str(call.args[0]) for call in mocks["logger"].warning.call_args_list
+                     if "complianceTrigger" in str(call.args[0])]
+        assert "dynamodb" in warning and "eventName" in warning
 
     def test_an_empty_records_list_queues_nothing(self):
         mocks = _run(_sns_event({"Records": []}), database_item=AUTO_EVAL_DB,
