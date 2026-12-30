@@ -155,12 +155,13 @@ RUN chmod -R a+rX /opt/ml/code
 # Add the venv bin to PATH so python/torchrun are available without activation
 ENV PATH="/opt/cosmos-transfer2.5/.venv/bin:$PATH"
 
-# Point the caches uid 10000 writes to at home-owned dirs (HF cache is redirected to EFS at
-# runtime by the entrypoint; these are the fallbacks and Triton's JIT cache) and pre-create them,
-# then hand the runtime user ownership of everything it writes: the venv/framework tree (the
-# entrypoint patches checkpoint_db.py under it), the code dir, and $HOME.
-ENV HF_HOME=/home/vams/.cache/huggingface \
-    UV_CACHE_DIR=/home/vams/.cache/uv \
+# Point the uv and Triton caches uid 10000 writes to at home-owned dirs and pre-create them, then hand
+# the runtime user ownership of everything it writes: the venv/framework tree (the entrypoint patches
+# checkpoint_db.py under it), the code dir, and $HOME. HF_HOME is deliberately not set here: __main__.py
+# points it at this pipeline's directory of the EFS cache, and entrypoint.sh, which runs first, sweeps
+# stale download files under /mnt/efs/cosmos-models/hf_cache only while HF_HOME is unset. Until then
+# huggingface_hub uses its default, $HOME/.cache/huggingface.
+ENV UV_CACHE_DIR=/home/vams/.cache/uv \
     TRITON_CACHE_DIR=/home/vams/.triton
 RUN mkdir -p /home/vams/.cache/uv /home/vams/.cache/huggingface /home/vams/.triton && \
     chown -R vams:vams /home/vams /opt/cosmos-transfer2.5 /opt/ml/code
