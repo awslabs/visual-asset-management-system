@@ -222,7 +222,8 @@ web/
                                 #   detail route + the Tier-1 route the link is gated on
       list/                   # TableList.tsx (the standard list page: search + refresh left, filters
                               #   right, collection-hooks filtering/sorting/paging); ListToolbar.tsx (that
-                              #   toolbar for a page with its own Table, 7.7); tableSorting.ts (column
+                              #   toolbar for a page with its own Table, 7.7; a column with value(item) shows,
+                              #   filters and sorts by that value instead of item[id]); tableSorting.ts (column
                               #   comparators byText/byDate/byNumber, useSortedItems for a page the server
                               #   returned, useBrowserPagedItems for a whole list, PAGE_SORTING_NOTE)
       loading/ metadata/ metadataSchema/ metadataV2/ modals/
