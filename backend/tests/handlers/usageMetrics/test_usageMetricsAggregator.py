@@ -417,6 +417,17 @@ class TestFavoriteRollup:
         _call(_record("m3", self._fav("e3", -5)))
         assert _item(table, "D#db1", "#D")["favCount"] == 0
 
+    def test_a_removal_applied_before_its_add_leaves_one_which_is_why_the_sender_delays_removals(self, table):
+        # L9-D4 repro with the fakes: the queue can deliver the removal first. The aggregator cannot know the
+        # add is still on its way, so the order is kept by delaying the decrement at the sender
+        # (common.usageMetrics.ROLLUP_DECREMENT_DELAY_SECONDS, tested in test_usageMetrics.py).
+        _call(_record("m1", self._fav("e1", -1)))
+        _call(_record("m2", self._fav("e2", 1)))
+        assert _item(table, "D#db1", "#D")["favCount"] == 1
+        _call(_record("m3", self._fav("e3", 1)))
+        _call(_record("m4", self._fav("e4", -1)))
+        assert _item(table, "D#db1", "#D")["favCount"] == 1
+
     def test_a_cleanup_of_far_more_favorites_than_were_counted_stops_at_zero(self, table):
         # A favorites cleanup rolls up minus the rows it removed, in pages. Rows that were written without a
         # counted add (restored or synthetic data, or lost add events) must not leave the database below
