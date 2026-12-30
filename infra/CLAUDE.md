@@ -455,11 +455,11 @@ Routes are registered via `attachFunctionToApi(this, lambdaFunction, { routePath
 
 The API builder stacks stay split, and consolidating them would remove headroom rather than tidy anything up. Three limits govern how many endpoints a deployment can carry, and they are not the same limit:
 
-| Limit                                     | Value                           | Scope            | Current (worst-case commercial cell)                                  |
+| Limit                                     | Value                           | Scope            | Current (worst-case commercial cell)                                              |
 | ----------------------------------------- | ------------------------------- | ---------------- | --------------------------------------------------------------------------------- |
 | CloudFormation resources per template     | 500, not adjustable             | Per nested stack | `apiBuilder` 152, `apiBuilder2` 251, `apiBuilder3` 18 (run-time registration off) |
-| CloudFormation template body in Amazon S3 | 1,000,000 bytes, not adjustable | Per nested stack | `apiBuilder` ~0.48 MB, `apiBuilder2` ~0.81 MB, `apiBuilder3` ~0.06 MB |
-| API Gateway resources per REST API        | 300 default, adjustable         | Per REST API     | 168 path-tree nodes (135 OpenAPI paths) across **all** the API stacks |
+| CloudFormation template body in Amazon S3 | 1,000,000 bytes, not adjustable | Per nested stack | `apiBuilder` ~0.48 MB, `apiBuilder2` ~0.81 MB, `apiBuilder3` ~0.06 MB             |
+| API Gateway resources per REST API        | 300 default, adjustable         | Per REST API     | 168 path-tree nodes (135 OpenAPI paths) across **all** the API stacks             |
 
 The figures are for the commercial template with a customer managed key, every Lambda in the VPC, Deadline Cloud and Download as Zip enabled, with run-time bucket registration off (with it on, `apiBuilder3` also holds the bucket registration routes, and `test/api/apiStackCeilings.test.ts` and `test/api/nestedTemplateSizeGuard.test.ts` hold that cell too), measured with the construct-path and asset metadata a deployment writes, each asset path counted as the staged `asset.<hash>` name a deployment records rather than the checkout's absolute path, so the figures do not depend on where the repository is cloned (MB here is 1,000,000 bytes). That is the cell where the API templates are largest. `test/api/apiStackCeilings.test.ts` also holds both API stacks under 900,000 bytes in that cell and in the GovCloud and EU sovereign equivalents.
 
