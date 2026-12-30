@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file. See [standa
 ### Bug Fixes
 
 -   **Pipelines/CDK** With `useNvidiaCosmos.enabled` set to `false` and NVIDIA Cosmos 3 enabled, the NVIDIA Cosmos Transfer and Reason pipelines, and the CodeBuild image builds of Cosmos Predict, Transfer and Reason, are no longer deployed because a model flag of that family was left on ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
+-   **Backend** A large upload or a large object copy into an asset bucket registration that is no longer connected (removed by a deployment while the upload was in flight) is refused with the same not-connected message as the other upload paths, instead of completing into that registration. ([#3018](https://github.com/awslabs/visual-asset-management-system/issues/3018))
+-   **Documentation** In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. ([#3247](https://github.com/awslabs/visual-asset-management-system/issues/3247))
 
 ### Chores
 
