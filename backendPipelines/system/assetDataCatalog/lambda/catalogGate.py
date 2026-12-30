@@ -31,7 +31,8 @@ import dataCatalogKeys
 import dataCatalogPreflight
 import executionLogKeys
 from catalogConstants import (
-    ARCHIVED_DATABASE_SUFFIX, CAUSE_NESTED_IN_CATALOG, ASSET_LOCATION_INDEX, ERROR_ASSET_BUCKET_NOT_VERSIONED,
+    ARCHIVED_DATABASE_SUFFIX, CAUSE_NESTED_IN_CATALOG, ASSET_LOCATION_INDEX, CROSS_REGION_CAUSE,
+    ERROR_ASSET_BUCKET_CROSS_REGION, ERROR_ASSET_BUCKET_NOT_VERSIONED,
     ERROR_ASSET_LOCATION_NOT_SUPPORTED, ERROR_ASSET_LOCATION_SHARED, ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG,
     ERROR_BUCKET_KEY_NOT_CONFIGURED, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_TEMPLATE_VALUE_INVALID,
     HIDDEN_ROOT_SEGMENTS_SUPPORTED, LOCATION_BUCKET_ATTRIBUTE, LOCATION_KEY_ATTRIBUTE, NOT_SET_CAUSE,
@@ -190,6 +191,15 @@ def lambda_handler(state, context=None):
     bucket = (bucket_row or {}).get("bucketName") or (asset_row or {}).get(LOCATION_BUCKET_ATTRIBUTE)
     if not bucket:
         raise BucketNotResolved("the asset's bucket is not resolved")
+
+    # A registration in another Region than this deployment is refused before any call to the bucket (the launch
+    # already refuses it from the run manifest; this keeps a run that reaches the gate any other way, such as a
+    # run-time registration, from a failure at its first write). The row's Region is a registration value; an
+    # empty one means the deployment Region.
+    deployment_region = os.environ.get("AWS_REGION", "")
+    bucket_region = str((bucket_row or {}).get("bucketRegion") or "")
+    if bucket_region and deployment_region and bucket_region != deployment_region:
+        return _fail(state, ERROR_ASSET_BUCKET_CROSS_REGION, CROSS_REGION_CAUSE)
 
     if not _bucket_is_versioned(bucket):
         return _fail(state, ERROR_ASSET_BUCKET_NOT_VERSIONED, CAUSE_NOT_VERSIONED)
