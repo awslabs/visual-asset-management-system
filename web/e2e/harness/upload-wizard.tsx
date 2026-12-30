@@ -30,6 +30,8 @@ const DATABASE = {
     description: "Survey database",
     restrictMetadataOutsideSchemas: false,
     restrictFileUploadsToExtensions: config.restrictExtensions ?? "",
+    // The spec's extra fields of the database record (a bound compliance schema, its auto-evaluation).
+    ...(config.database ?? {}),
 };
 
 const harness = (window as any).__harness;
@@ -39,6 +41,12 @@ harness.api = (method: string, path: string, options?: any) => {
     if (custom) {
         const answer = custom(method, path, options);
         if (answer !== undefined) return answer;
+    }
+    if (method === "GET" && path === "compliance/schemas") {
+        // `schemas` and `schemaDelayMs` come from the spec: the listing answers after the delay.
+        const answer = { schemas: (window as any).__harnessConfig?.schemas ?? [] };
+        const delay = (window as any).__harnessConfig?.schemaDelayMs ?? 0;
+        return new Promise((resolve) => setTimeout(() => resolve(answer), delay));
     }
     if (method === "GET" && path === "database") return { Items: [DATABASE] };
     if (method === "GET" && path === "database/db-1") return DATABASE;

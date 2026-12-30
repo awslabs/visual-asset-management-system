@@ -1445,9 +1445,14 @@ const AssetUploadReview = ({
 }) => {
     const assetDetailContext = useContext(AssetDetailContext) as AssetDetailContextType;
     const { assetDetailState } = assetDetailContext;
-    const { can: canCallRoute } = useAllowedRoutes({ databaseId: assetDetailState?.databaseId });
+    const { can: canCallRoute, loading: routesLoading } = useAllowedRoutes({
+        databaseId: assetDetailState?.databaseId,
+    });
     const canReadSchemas = canCallRoute("GET", COMPLIANCE_SCHEMAS_API_ROUTE);
     const [schema, setSchema] = useState<ReviewComplianceSchema | null>(null);
+    // True from opening the step until the schema read has answered (or turned out not to apply),
+    // so the details block reserves the schema row instead of growing when it arrives.
+    const [schemaSettled, setSchemaSettled] = useState(false);
 
     // The schema in force: the one chosen for this asset, else the database's. Read through the
     // existing listing only to show what it requires; the review never decides anything from it.
@@ -1456,10 +1461,17 @@ const AssetUploadReview = ({
         assetDetailState.databaseInfo?.complianceSchemaName;
     useEffect(() => {
         setSchema(null);
-        if (!canReadSchemas || !schemaName || !assetDetailState.databaseId) return;
+        setSchemaSettled(false);
+        if (routesLoading) return;
+        if (!canReadSchemas || !schemaName || !assetDetailState.databaseId) {
+            setSchemaSettled(true);
+            return;
+        }
         let cancelled = false;
         fetchComplianceSchemas(assetDetailState.databaseId).then(([ok, result]) => {
-            if (cancelled || !ok || !Array.isArray(result)) return;
+            if (cancelled) return;
+            setSchemaSettled(true);
+            if (!ok || !Array.isArray(result)) return;
             const found = result.find((s) => s.schemaName === schemaName);
             const rules = (found?.schemaBody as any)?.rules;
             if (!found) return;
@@ -1479,7 +1491,7 @@ const AssetUploadReview = ({
         return () => {
             cancelled = true;
         };
-    }, [canReadSchemas, schemaName, assetDetailState.databaseId]);
+    }, [canReadSchemas, routesLoading, schemaName, assetDetailState.databaseId]);
 
     // Create a preview file item if it exists
     const previewFileItem = assetDetailState.Preview
@@ -1510,8 +1522,9 @@ const AssetUploadReview = ({
                 sessionsEnabled: uploadSessionsEnabled(),
                 completionMode: readCompletionMode(),
                 schema,
+                schemaLoading: !schemaSettled && !!schemaName,
             }),
-        [assetDetailState, metadata, schema]
+        [assetDetailState, metadata, schema, schemaSettled, schemaName]
     );
 
     const typeOf = (item: FileUploadTableItem) =>

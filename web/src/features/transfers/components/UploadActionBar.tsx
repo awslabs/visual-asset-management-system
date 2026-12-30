@@ -57,7 +57,10 @@ const UploadActionBar: React.FC<{
                         {blockedReason}
                     </span>
                 )}
-                <div className="ml-auto flex flex-wrap items-center gap-2">
+                {/* Wide: one row, right aligned. Narrow (under 640 px): Cancel and Previous share the
+                    first line and the main action is last, on a line of its own at full width, the
+                    same in every theme. */}
+                <div className="flex flex-wrap items-center gap-2 max-sm:w-full sm:ml-auto">
                     <Button variant="link" onClick={onCancel} data-testid="upload-action-cancel">
                         {cancelLabel}
                     </Button>
@@ -66,15 +69,19 @@ const UploadActionBar: React.FC<{
                             {previousLabel}
                         </Button>
                     )}
-                    <Button
-                        variant="primary"
-                        onClick={onPrimary}
-                        disabled={primaryDisabled}
-                        ariaDescribedby={primaryDisabled && blockedReason ? reasonId : undefined}
-                        data-testid="upload-action-primary"
-                    >
-                        {primaryLabel}
-                    </Button>
+                    <div className="max-sm:w-full max-sm:[&>button]:w-full">
+                        <Button
+                            variant="primary"
+                            onClick={onPrimary}
+                            disabled={primaryDisabled}
+                            ariaDescribedby={
+                                primaryDisabled && blockedReason ? reasonId : undefined
+                            }
+                            data-testid="upload-action-primary"
+                        >
+                            {primaryLabel}
+                        </Button>
+                    </div>
                 </div>
             </div>
         </div>

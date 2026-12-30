@@ -112,6 +112,74 @@ describe("buildReviewModel", () => {
         expect(row(buildReviewModel(input()).details, "Compliance schema")).toMatch(/^None/);
     });
 
+    it("says '1 rule' for one rule and 'N rules' otherwise", () => {
+        const one = buildReviewModel(
+            input(
+                { databaseInfo: { complianceSchemaName: "Studio" } },
+                {
+                    schema: {
+                        name: "Studio",
+                        rules: [{ name: "a", ruleType: "metadata", enforcement: "warn" }],
+                    },
+                }
+            )
+        );
+        expect(row(one.details, "Required by the schema")).toBe("1 rule");
+        const two = buildReviewModel(
+            input(
+                { databaseInfo: { complianceSchemaName: "Studio" } },
+                {
+                    schema: {
+                        name: "Studio",
+                        rules: [
+                            { name: "a", ruleType: "metadata", enforcement: "warn" },
+                            { name: "b", ruleType: "metadata", enforcement: "warn" },
+                        ],
+                    },
+                }
+            )
+        );
+        expect(row(two.details, "Required by the schema")).toBe("2 rules");
+    });
+
+    it("keeps a placeholder row for the schema rules while they are read", () => {
+        const loading = buildReviewModel(
+            input({ databaseInfo: { complianceSchemaName: "Studio" } }, { schemaLoading: true })
+        );
+        const placeholder = loading.details.find((r) => r.label === "Required by the schema");
+        expect(placeholder).toMatchObject({ value: "Loading...", loading: true });
+        // No schema in force: nothing to wait for, so no placeholder.
+        const none = buildReviewModel(input({}, { schemaLoading: true }));
+        expect(none.details.find((r) => r.label === "Required by the schema")).toBeUndefined();
+    });
+
+    it("omits metadata fields with no value from the summary", () => {
+        const model = buildReviewModel(
+            input(
+                {},
+                {
+                    metadata: {
+                        owner: { metadataValue: "Ana", metadataValueType: "string" },
+                        Location: { metadataValue: "", metadataValueType: "string" },
+                        blank: { metadataValue: "   ", metadataValueType: "string" },
+                    } as any,
+                }
+            )
+        );
+        expect(model.metadata?.map((r) => r.label)).toEqual(["owner"]);
+        const onlyEmpty = buildReviewModel(
+            input(
+                {},
+                {
+                    metadata: {
+                        Location: { metadataValue: "", metadataValueType: "string" },
+                    } as any,
+                }
+            )
+        );
+        expect(onlyEmpty.metadata).toBeNull();
+    });
+
     it("has no files section when nothing was chosen", () => {
         expect(buildReviewModel(input()).files).toBeNull();
     });
@@ -234,6 +302,14 @@ describe("UploadReview", () => {
         expect(onEdit).toHaveBeenLastCalledWith("files");
         fireEvent.click(within(screen.getByTestId("review-details")).getByText("Edit"));
         expect(onEdit).toHaveBeenLastCalledWith("details");
+    });
+
+    it("marks a row that is still being read as busy", () => {
+        mount({ databaseInfo: { complianceSchemaName: "Studio" } }, { schemaLoading: true });
+        const rows = screen.getByTestId("review-details-rows");
+        const busy = rows.querySelector("[aria-busy=true]");
+        expect(busy).toHaveTextContent("Required by the schema");
+        expect(busy).toHaveTextContent("Loading...");
     });
 
     it("opens the details and collapses a long file list by default, and a section toggles", () => {

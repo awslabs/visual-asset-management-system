@@ -22,6 +22,8 @@ export interface ReviewRow {
     value: string;
     /** Several values, one per line (names of linked assets, rules). */
     values?: string[];
+    /** The value is still being read: a placeholder that keeps the row's place until it settles. */
+    loading?: boolean;
 }
 
 /** The rules the compliance schema in force requires, read through the existing schema listing. */
@@ -39,6 +41,8 @@ export interface ReviewInput {
     completionMode: CompletionMode;
     /** The schema in force, when the caller could read it; otherwise only its name is shown. */
     schema?: ReviewComplianceSchema | null;
+    /** The schema read is still running: its row is shown as loading so the block does not jump. */
+    schemaLoading?: boolean;
 }
 
 export interface ReviewModel {
@@ -86,12 +90,17 @@ function complianceRows(input: ReviewInput): ReviewRow[] {
             ? `${name} (chosen for this ${Synonyms.asset})`
             : `${name} (inherited from the ${Synonyms.database})`,
     });
-    if (schema && schema.name === name) {
+    if (input.schemaLoading) {
+        rows.push({ label: "Required by the schema", value: "Loading...", loading: true });
+    } else if (schema && schema.name === name) {
         if (schema.description)
             rows.push({ label: "Schema description", value: schema.description });
         rows.push({
             label: "Required by the schema",
-            value: schema.rules.length === 0 ? "No rules" : `${schema.rules.length} rules`,
+            value:
+                schema.rules.length === 0
+                    ? "No rules"
+                    : `${schema.rules.length} ${schema.rules.length === 1 ? "rule" : "rules"}`,
             values: schema.rules.map((r) => `${r.name}: ${r.ruleType}, ${r.enforcement}`),
         });
     }
@@ -193,10 +202,13 @@ export function buildReviewModel(input: ReviewInput): ReviewModel {
         };
     }
 
-    const metadataRows = Object.keys(metadata || {}).map((key) => ({
-        label: key,
-        value: metadataDisplayValue(metadata[key as keyof Metadata]),
-    }));
+    // A field with no value (an empty field the editor holds) is not part of the summary.
+    const metadataRows = Object.keys(metadata || {})
+        .map((key) => ({
+            label: key,
+            value: metadataDisplayValue(metadata[key as keyof Metadata]),
+        }))
+        .filter((row) => row.value.trim() !== "");
 
     const linkRows: ReviewRow[] = [];
     const fe = assetDetail.assetLinksFe;

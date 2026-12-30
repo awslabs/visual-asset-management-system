@@ -13,9 +13,14 @@ import type { ReviewModel, ReviewRow } from "./reviewModel";
 const Rows: React.FC<{ rows: ReviewRow[]; testId: string }> = ({ rows, testId }) => (
     <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2" data-testid={testId}>
         {rows.map((row) => (
-            <div key={row.label} className="min-w-0">
+            <div key={row.label} className="min-w-0" aria-busy={row.loading || undefined}>
                 <dt className="text-xs font-semibold uppercase text-text-secondary">{row.label}</dt>
-                <dd className="m-0 break-words text-sm text-text-primary">
+                <dd
+                    className={`m-0 break-words text-sm ${
+                        row.loading ? "text-text-secondary" : "text-text-primary"
+                    }`}
+                    data-loading={row.loading || undefined}
+                >
                     {row.values && row.values.length > 1 ? (
                         <ul className="m-0 list-none p-0">
                             {row.values.map((value) => (

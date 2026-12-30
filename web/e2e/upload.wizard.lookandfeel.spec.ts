@@ -363,3 +363,138 @@ test.describe("Create Asset review step", () => {
         }
     }
 });
+
+/** Adds a metadata row on the metadata step; `commit` saves the pending rows. */
+async function addMetadataRow(page: Page, key: string, value: string) {
+    await page.getByRole("button", { name: "Add Row" }).first().click();
+    await page.locator('input[aria-label="Metadata key"]').last().fill(key);
+    if (value) await page.locator('input[placeholder="Enter value"]').last().fill(value);
+}
+
+test.describe("Create Asset UAT round 5 fixes", () => {
+    const SCHEMA_CONFIG = {
+        ...BASE_CONFIG,
+        apiRoutes: ["POST /uploads", "GET /compliance/schemas"],
+        database: { complianceSchemaName: "Studio", complianceAutoEval: true },
+        schemas: [
+            {
+                schemaName: "Studio",
+                schemaBody: {
+                    rules: { "has-preview": { ruleType: "fileStructure", enforcement: "warn" } },
+                },
+            },
+        ],
+        schemaDelayMs: 1500,
+    };
+
+    for (const viewport of [
+        { name: "1440", width: 1440, height: 900 },
+        { name: "390", width: 390, height: 844 },
+    ]) {
+        for (const theme of ["light", "dark"] as const) {
+            test(`N5-1 and N5-2: the schema row keeps its place and says 1 rule at ${viewport.name}px, ${theme}`, async ({
+                page,
+            }) => {
+                await page.setViewportSize({ width: viewport.width, height: viewport.height });
+                await open(page, theme, SCHEMA_CONFIG);
+                await toFileStep(page);
+                await page.getByTestId("upload-action-primary").click();
+                const details = page.getByTestId("review-details");
+                const rows = page.getByTestId("review-details-rows");
+                // While the read runs the row is there as a placeholder.
+                await expect(rows).toContainText("Required by the schema");
+                await expect(rows.locator("[data-loading]")).toHaveText("Loading...");
+                const during = (await details.boundingBox())!.height;
+                // Once it answers the block is as tall as before, and the count is singular.
+                await expect(rows.locator("[data-loading]")).toHaveCount(0, { timeout: 10_000 });
+                await expect(rows).toContainText("1 rule");
+                await expect(rows).not.toContainText("1 rules");
+                const after = (await details.boundingBox())!.height;
+                expect(Math.abs(after - during)).toBeLessThan(2);
+                await expectNoHorizontalOverflow(page);
+            });
+        }
+    }
+
+    test("N5-1: without a bound schema no schema row is reserved", async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page);
+        await toFileStep(page);
+        await page.getByTestId("upload-action-primary").click();
+        await expect(page.getByTestId("review-details")).toBeVisible();
+        await expect(page.getByTestId("review-details-rows")).not.toContainText(
+            "Required by the schema"
+        );
+        await expect(page.locator("[data-loading]")).toHaveCount(0);
+    });
+
+    test("N5-3: a metadata field with no value is left out of the review summary", async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page);
+        await page.getByTestId("assetid-input").locator("input").fill("Survey scan");
+        await page.getByTestId("asset-description-textarea").locator("textarea").fill("A survey");
+        const next = wizardNext(page).first();
+        await expect(async () => {
+            await next.click();
+            await expect(page.getByRole("button", { name: "Add Row" }).first()).toBeVisible({
+                timeout: 3_000,
+            });
+        }).toPass({ timeout: 30_000 });
+        await addMetadataRow(page, "Owner", "Ana");
+        await page.getByRole("button", { name: /Commit Changes/ }).click();
+        await addMetadataRow(page, "Location", "");
+        await page.getByRole("button", { name: /Commit Changes/ }).click();
+        // The editor holds the empty field (it is in the table), so the review has to leave it out.
+        await expect(page.getByText("Location", { exact: true }).first()).toBeVisible();
+        for (const marker of [page.getByText("Related Assets", { exact: true })]) {
+            await expect(async () => {
+                if (!(await marker.isVisible())) await next.click();
+                await expect(marker).toBeVisible({ timeout: 3_000 });
+            }).toPass({ timeout: 30_000 });
+        }
+        await next.click();
+        await expect(page.getByTestId("file-selection")).toBeVisible();
+        await page.getByTestId("upload-action-primary").click();
+        const metadata = page.getByTestId("review-metadata-rows");
+        await expect(metadata).toContainText("Owner");
+        await expect(metadata).toContainText("Ana");
+        await expect(metadata).not.toContainText("Location");
+    });
+
+    for (const viewport of [
+        { name: "1440", width: 1440, height: 900 },
+        { name: "390", width: 390, height: 844 },
+    ]) {
+        for (const theme of ["light", "dark"] as const) {
+            test(`N5-4: the action row at ${viewport.name}px, ${theme}`, async ({ page }, info) => {
+                await page.setViewportSize({ width: viewport.width, height: viewport.height });
+                await open(page, theme);
+                await toFileStep(page);
+                await addFiles(page, 12);
+                const bar = page.getByTestId("upload-action-bar");
+                const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+                const cancel = await box("upload-action-cancel");
+                const previous = await box("upload-action-previous");
+                const primary = await box("upload-action-primary");
+                const barBox = (await bar.boundingBox())!;
+                // Cancel, then Previous, then Next, in reading order.
+                expect(cancel.x).toBeLessThan(previous.x);
+                if (viewport.width >= 640) {
+                    // One row.
+                    expect(Math.abs(cancel.y - primary.y)).toBeLessThan(8);
+                    expect(previous.x).toBeLessThan(primary.x);
+                } else {
+                    // Cancel and Previous share a line; Next is last, below them, the width of the row.
+                    expect(Math.abs(cancel.y - previous.y)).toBeLessThan(8);
+                    expect(primary.y).toBeGreaterThan(previous.y + previous.height - 1);
+                    expect(primary.width).toBeGreaterThan(barBox.width - 48);
+                    expect(primary.x + primary.width).toBeLessThanOrEqual(barBox.x + barBox.width);
+                }
+                await expectNoHorizontalOverflow(page);
+                await shot(page, `${info.project.name}-${viewport.name}-${theme}-actionrow`);
+            });
+        }
+    }
+});
