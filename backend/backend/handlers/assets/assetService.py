@@ -17,6 +17,8 @@ from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
 from common.apiRoutes import API_ARCHIVE_ASSET, API_UNARCHIVE_ASSET, API_DELETE_ASSET
 from common.validators import validate
+from common.usageMetrics import usage_metrics_enabled
+from common.assetListUsage import attach_usage, list_favorite_assets
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from handlers.assets.assetCount import update_asset_count
@@ -1400,6 +1402,30 @@ def get_all_assets(query_params, showArchived=False):
         raise VAMSGeneralErrorResponse(f"Error retrieving all assets.")
 
 
+def get_favorite_assets(query_params, showArchived=False, databaseId=None):
+    """The caller's favorite assets that the caller may read, one page (database-scoped when databaseId is given).
+
+    See common/assetListUsage.py for the rules. Returns {"Items", "NextToken"?, "truncated"?}."""
+    if len(claims_and_roles["tokens"]) == 0:
+        raise VAMSGeneralErrorResponse("Error retrieving assets.")
+    try:
+        return list_favorite_assets(asset_database_table_name(), claims_and_roles,
+                                    CasbinEnforcer(claims_and_roles), _listing_limit(query_params),
+                                    query_params.get('startingToken'), databaseId, showArchived)
+    except (InvalidPagingTokenError, PagingTokenUnavailableError, VAMSGeneralErrorResponse):
+        raise
+    except Exception as e:
+        logger.exception(f"Error listing favorite assets: {e}")
+        raise VAMSGeneralErrorResponse("Error retrieving assets.")
+
+def asset_database_table_name():
+    return asset_database
+
+def attach_listing_usage(formatted_items, source_items):
+    """Add metrics, isFavorite and favCount to a formatted page (includeMetrics=true, usage metrics on)."""
+    attach_usage(formatted_items, source_items, claims_and_roles, CasbinEnforcer(claims_and_roles))
+
+
 def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None):
     """Update an existing asset with new data
     
@@ -2402,6 +2428,8 @@ def handle_get_request(event):
                     'startingToken': request_model.startingToken
                 }
                 show_archived = request_model.showArchived
+                favorites_only = request_model.favoritesOnly
+                include_metrics = request_model.includeMetrics
             except ValidationError as v:
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
@@ -2414,17 +2442,25 @@ def handle_get_request(event):
                     {"object__type": "database", "databaseId": path_parameters['databaseId']}, "GET"):
                 return authorization_error()
 
-            # Get the assets
-            assets_result = get_assets(path_parameters['databaseId'], query_params, show_archived)
+            # Get the assets: the caller's favorites (favoritesOnly) or the database's listing
+            if favorites_only:
+                if not usage_metrics_enabled():
+                    return general_error(status_code=404, body={'message': 'Not found'}, event=event)
+                assets_result = get_favorite_assets(query_params, show_archived, path_parameters['databaseId'])
+            else:
+                assets_result = get_assets(path_parameters['databaseId'], query_params, show_archived)
             log_action(event, "assetList", database_id=path_parameters['databaseId'],
                        item_count=len(assets_result.get('Items', [])),
-                       request_parameters={**query_params, "showArchived": show_archived})
+                       request_parameters={**query_params, "showArchived": show_archived,
+                                           "favoritesOnly": favorites_only, "includeMetrics": include_metrics})
 
             # Enhance the page with version information and bucket details (batched reads)
             enhanced_items = enrich_asset_listing_page(assets_result.get('Items', []))
             
             # Convert enhanced items to AssetResponseModel instances
             formatted_items = [format_asset_response(item) for item in enhanced_items]
+            if include_metrics and usage_metrics_enabled():
+                attach_listing_usage(formatted_items, assets_result.get('Items', []))
             
             # Build response with formatted items
             response = {
@@ -2463,20 +2499,30 @@ def handle_get_request(event):
                     'startingToken': request_model.startingToken
                 }
                 show_archived = request_model.showArchived
+                favorites_only = request_model.favoritesOnly
+                include_metrics = request_model.includeMetrics
             except ValidationError as v:
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
 
-            # Get all assets
-            assets_result = get_all_assets(query_params, show_archived)
+            # Get all assets: the caller's favorites (favoritesOnly) or the whole listing
+            if favorites_only:
+                if not usage_metrics_enabled():
+                    return general_error(status_code=404, body={'message': 'Not found'}, event=event)
+                assets_result = get_favorite_assets(query_params, show_archived, None)
+            else:
+                assets_result = get_all_assets(query_params, show_archived)
             log_action(event, "assetList", item_count=len(assets_result.get('Items', [])),
-                       request_parameters={**query_params, "showArchived": show_archived})
+                       request_parameters={**query_params, "showArchived": show_archived,
+                                           "favoritesOnly": favorites_only, "includeMetrics": include_metrics})
 
             # Enhance the page with version information and bucket details (batched reads)
             enhanced_items = enrich_asset_listing_page(assets_result.get('Items', []))
             
             # Convert enhanced items to AssetResponseModel instances
             formatted_items = [format_asset_response(item) for item in enhanced_items]
+            if include_metrics and usage_metrics_enabled():
+                attach_listing_usage(formatted_items, assets_result.get('Items', []))
             
             # Build response with formatted items
             response = {

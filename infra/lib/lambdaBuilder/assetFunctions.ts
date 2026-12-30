@@ -60,6 +60,7 @@ import {
     grantUsageMetricsProducer,
     grantUsageMetricsRead,
 } from "./usageMetricsFunctions";
+import { grantAssetListUsage } from "./favoritesFunctions";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -224,6 +225,8 @@ export function buildAssetService(
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    // favoritesOnly and includeMetrics on the asset list routes (#3103): read-only.
+    grantAssetListUsage(fun, storageResources, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
 

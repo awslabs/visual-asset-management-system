@@ -224,7 +224,7 @@ paths:
               - DefaultCognitoAuthorizer: []
         get:
             summary: "List all assets."
-            description: "Paginated list of every asset the caller can read, across all databases."
+            description: "Paginated list of every asset the caller can read, across all databases. With favoritesOnly=true, only the caller's own favorites they can read (see the parameter)."
             responses:
                 "200":
                     description: OK
@@ -237,7 +237,7 @@ paths:
                                         type: array
                                         maxItems: 10000
                                         items:
-                                            $ref: "#/components/schemas/asset"
+                                            $ref: "#/components/schemas/assetListItem"
                                     NextToken:
                                         type: string
                                         description: "Token for pagination"
@@ -269,6 +269,8 @@ paths:
                 schema:
                     type: boolean
                     default: false
+              - $ref: "#/components/parameters/favoritesOnlyAssetListParam"
+              - $ref: "#/components/parameters/includeMetricsAssetListParam"
             security:
               - DefaultCognitoAuthorizer: []
     /asset-links:
@@ -2196,7 +2198,7 @@ paths:
                                         type: array
                                         maxItems: 10000
                                         items:
-                                            $ref: "#/components/schemas/asset"
+                                            $ref: "#/components/schemas/assetListItem"
                                     NextToken:
                                         type: string
                                         description: "Token for pagination"
@@ -2239,6 +2241,8 @@ paths:
               required: false
               schema:
                   type: "boolean"
+            - $ref: "#/components/parameters/favoritesOnlyAssetListParam"
+            - $ref: "#/components/parameters/includeMetricsAssetListParam"
     /database/{databaseId}/assets/{assetId}:
         get:
             summary: "Get an asset."
@@ -14061,6 +14065,24 @@ components:
                   required:
                       - apiKey
 
+        assetListItem:
+            description: "An asset as the asset list routes return it: the asset record, plus three fields only with includeMetrics=true."
+            allOf:
+              - $ref: "#/components/schemas/asset"
+              - type: object
+                properties:
+                    metrics:
+                        $ref: "#/components/schemas/usageMetricsByMetricId"
+                    isFavorite:
+                        type: boolean
+                        nullable: true
+                        readOnly: true
+                        description: "Present only with includeMetrics=true: whether the caller starred this asset. null means the caller's favorites could not be read."
+                    favCount:
+                        type: integer
+                        nullable: true
+                        readOnly: true
+                        description: "Present only with includeMetrics=true: how many users starred this asset (the fav count). null means the counters could not be read."
         asset:
             type: object
             description: "An asset record as the asset listing and get operations return it."
@@ -22049,6 +22071,14 @@ components:
                         explanations are built from the highlights.
                 geoSearch:
                     $ref: "#/components/schemas/geoSearch"
+                favoritesOnly:
+                    type: boolean
+                    default: false
+                    description: "true narrows both indexes to the caller's own favorite assets and their files, read from the caller's favorites at query time (at most the per-user favorites limit, 5000 by default). The caller's permissions still apply on top. Answers 404 when usage metrics are turned off in the deployment, and 500 when the favorites could not be read. A JSON boolean; any other value is a 400."
+                includeMetrics:
+                    type: boolean
+                    default: false
+                    description: "true adds `isFavorite` (the caller's star; null when it could not be read) to each asset hit. Ignored when usage metrics are turned off. The usage counters themselves are in each hit's `_source` (`num_um_*`, `date_um_*`) whether or not this is set."
                 from:
                     type: integer
                     minimum: 0
@@ -22544,6 +22574,10 @@ components:
                 explanation:
                     $ref: "#/components/schemas/searchHitExplanation"
                     description: "Match explanation (if requested)"
+                isFavorite:
+                    type: boolean
+                    nullable: true
+                    description: "Asset hits only, with includeMetrics=true: whether the caller starred the asset; null when the caller's favorites could not be read."
             required:
                 - _index
                 - _id
@@ -24876,6 +24910,22 @@ components:
         schema:
             type: string
         allowEmptyValue: true
+      favoritesOnlyAssetListParam:
+        name: favoritesOnly
+        in: query
+        required: false
+        schema:
+            type: boolean
+            default: false
+        description: "true lists only the caller's own favorite assets that the caller can read (on the database route, only that database's). Favorites whose asset is archived appear only with showArchived=true; favorites of deleted assets and of assets the caller cannot read are left out without a trace, so a page can be short, even empty, with a NextToken: follow NextToken until it is absent. Order is database id, then asset id, ascending; do not rely on it. A token from a request without favoritesOnly is refused (400 Invalid pagination token), and the reverse. Accepts true/false/1/0; any other value is a 400. Answers 404 when usage metrics are turned off in the deployment (app.usageMetrics.enabled false)."
+      includeMetricsAssetListParam:
+        name: includeMetrics
+        in: query
+        required: false
+        schema:
+            type: boolean
+            default: false
+        description: "true adds metrics, isFavorite and favCount to each listed asset (one batched read per page of 100 assets). Accepts true/false/1/0; any other value is a 400. Ignored when usage metrics are turned off in the deployment: the items then carry none of the three fields."
       showArchivedAssetParam:
         name: showArchived
         in: query

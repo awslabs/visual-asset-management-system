@@ -30,13 +30,15 @@ Returns a paginated list of all assets in the specified database. By default, ar
 
 **Request Parameters:**
 
-| Parameter       | Location | Type    | Required | Description                                                                                     |
-| --------------- | -------- | ------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `databaseId`    | path     | string  | Yes      | Database identifier. Pattern: `^[-_a-zA-Z0-9]{3,63}$`                                           |
-| `showArchived`  | query    | boolean | No       | When `true`, returns archived (soft-deleted) assets as well as active assets. Default: `false`. |
-| `maxItems`      | query    | integer | No       | Maximum number of assets to return. Default: `30000`.                                           |
-| `pageSize`      | query    | integer | No       | Page size for pagination. Default: `3000`.                                                      |
-| `startingToken` | query    | string  | No       | Continuation token from a previous response.                                                    |
+| Parameter        | Location | Type    | Required | Description                                                                                                                                                                 |
+| ---------------- | -------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`     | path     | string  | Yes      | Database identifier. Pattern: `^[-_a-zA-Z0-9]{3,63}$`                                                                                                                       |
+| `showArchived`   | query    | boolean | No       | When `true`, returns archived (soft-deleted) assets as well as active assets. Default: `false`.                                                                             |
+| `maxItems`       | query    | integer | No       | Maximum number of assets to return. Default: `30000`.                                                                                                                       |
+| `pageSize`       | query    | integer | No       | Page size for pagination. Default: `3000`.                                                                                                                                  |
+| `startingToken`  | query    | string  | No       | Continuation token from a previous response.                                                                                                                                |
+| `favoritesOnly`  | query    | boolean | No       | When `true`, lists only your own favorite assets in this database. See [Favorites and usage on the asset lists](#favorites-and-usage-on-the-asset-lists). Default: `false`. |
+| `includeMetrics` | query    | boolean | No       | When `true`, adds `metrics`, `isFavorite` and `favCount` to each asset. Default: `false`.                                                                                   |
 
 **Response:**
 
@@ -82,6 +84,7 @@ Returns a paginated list of all assets in the specified database. By default, ar
 | ------ | ------------------------------------------------------------------------------------------------------ |
 | `400`  | Invalid `databaseId`, query parameters or pagination token.                                            |
 | `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`). |
+| `404`  | `favoritesOnly=true` while usage metrics are turned off.                                               |
 | `500`  | Internal server error.                                                                                 |
 
 ---
@@ -94,12 +97,14 @@ Returns a paginated list of all assets across all databases that the user has pe
 
 **Request Parameters:**
 
-| Parameter       | Location | Type    | Required | Description                                                                                     |
-| --------------- | -------- | ------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `maxItems`      | query    | integer | No       | Maximum number of assets to return. Default: `30000`.                                           |
-| `pageSize`      | query    | integer | No       | Page size for pagination. Default: `3000`.                                                      |
-| `startingToken` | query    | string  | No       | Continuation token from a previous response.                                                    |
-| `showArchived`  | query    | boolean | No       | When `true`, returns archived (soft-deleted) assets as well as active assets. Default: `false`. |
+| Parameter        | Location | Type    | Required | Description                                                                                                                                                |
+| ---------------- | -------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxItems`       | query    | integer | No       | Maximum number of assets to return. Default: `30000`.                                                                                                      |
+| `pageSize`       | query    | integer | No       | Page size for pagination. Default: `3000`.                                                                                                                 |
+| `startingToken`  | query    | string  | No       | Continuation token from a previous response.                                                                                                               |
+| `showArchived`   | query    | boolean | No       | When `true`, returns archived (soft-deleted) assets as well as active assets. Default: `false`.                                                            |
+| `favoritesOnly`  | query    | boolean | No       | When `true`, lists only your own favorite assets. See [Favorites and usage on the asset lists](#favorites-and-usage-on-the-asset-lists). Default: `false`. |
+| `includeMetrics` | query    | boolean | No       | When `true`, adds `metrics`, `isFavorite` and `favCount` to each asset. Default: `false`.                                                                  |
 
 **Response:**
 
@@ -125,9 +130,45 @@ Returns a paginated list of all assets across all databases that the user has pe
 
 **Error Responses:**
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `500`  | Internal server error. |
+| Status | Description                                              |
+| ------ | -------------------------------------------------------- |
+| `400`  | Invalid query parameters or pagination token.            |
+| `404`  | `favoritesOnly=true` while usage metrics are turned off. |
+| `500`  | Internal server error.                                   |
+
+### Favorites and usage on the asset lists
+
+Both asset list routes accept two optional parameters. Without them, the response is unchanged.
+
+`includeMetrics=true` adds three fields to each asset:
+
+-   `metrics`: the asset's usage counters keyed by metric id (`dl`, `dlViewer`, `ul`, `wf`, `fav`), the same shape as `GET .../metrics`. The last actor (`lastBy`) appears only on assets you may also edit.
+-   `isFavorite`: whether you starred the asset.
+-   `favCount`: how many users starred the asset.
+
+A field is `null` when its data could not be read; it is never reported as zero in that case. The extra reads are one batch per 100 assets on the page.
+
+```json
+{
+    "databaseId": "my-database",
+    "assetId": "asset-001",
+    "assetName": "Building Model",
+    "metrics": {
+        "dl": { "count": 12, "fileCount": 40, "lastAt": "2026-12-30T10:00:00.000Z" },
+        "fav": { "count": 3 }
+    },
+    "isFavorite": true,
+    "favCount": 3
+}
+```
+
+`favoritesOnly=true` lists only your own favorites that you can read; on the database route, only that database's. It reads your favorites rather than the whole asset table, so its cost follows the number of favorites you have (at most 5,000 by default):
+
+-   A favorite whose asset is archived appears only with `showArchived=true`. Favorites of deleted assets, and of assets you can no longer read, are left out without notice. A page can therefore be shorter than `maxItems`, even empty, while `NextToken` is present: keep following `NextToken` until it is absent.
+-   Order is database id, then asset id, ascending. Do not rely on it; sort on the client.
+-   A `NextToken` from a list without `favoritesOnly` is refused (`400 Invalid pagination token`), and the reverse.
+
+Both parameters accept `true`, `false`, `1` and `0`; any other value is a `400`. When usage metrics are turned off in the deployment (`app.usageMetrics.enabled` is `false`), `includeMetrics` is ignored and `favoritesOnly=true` answers `404`.
 
 ---
 
