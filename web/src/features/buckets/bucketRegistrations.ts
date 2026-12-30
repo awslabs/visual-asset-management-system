@@ -35,6 +35,7 @@ import {
     HISTORY_TEXT,
     LAYOUT_ASSET,
     LAYOUT_DATABASE_ASSET,
+    LAYOUT_DATABASE_ID_PLACEHOLDER,
     LAYOUT_DEFAULT_CHOICE,
     MAX_DESCRIPTION_LENGTH,
     MAX_PREFIX_LENGTH,
@@ -145,6 +146,43 @@ export const locationText = (bucket: Pick<BucketRegistration, "bucketName" | "ba
     `${bucket.bucketName}/${
         bucket.baseAssetsPrefix && bucket.baseAssetsPrefix !== "/" ? bucket.baseAssetsPrefix : ""
     }`;
+
+/**
+ * A registration's `baseAssetsPrefix` in the API's canonical form (backend
+ * `assetLocations.normalize_base_prefix`): every leading and trailing `/` dropped and one trailing `/`
+ * added, "" for the bucket root. `aba`, `aba/`, `/aba` and `/aba/` are one prefix; `/` and `//` are the
+ * root.
+ */
+export const normalizeBasePrefix = (prefix: string | null | undefined): string => {
+    const trimmed = (prefix ?? "").replace(/^\/+|\/+$/g, "");
+    return trimmed ? `${trimmed}/` : "";
+};
+
+/**
+ * Where a new asset of a database is written in its bucket, as the backend derives it
+ * (`assetLocations.derive_location`): the registration's canonical prefix, then the layout's folders
+ * with `{databaseId}` replaced by the database's id and `{assetId}` kept as the placeholder, ending
+ * with `/`. `/aba` with `{databaseId}/{assetId}` on the database `test` is `aba/test/{assetId}/`; `cfg/`
+ * with `{assetId}` is `cfg/{assetId}/`. An asset that already has a stored location keeps it.
+ *
+ * `null` when the layout is not one of the two (`bucketLayout` is null for a database without a
+ * bucket, and a server before 2.8.0 does not answer it), or a `{databaseId}/{assetId}` layout has no
+ * database id: no layout is guessed. The 2.8.0 API answers only the two layouts (`layout_of` reads a
+ * row without one, or with another value, as `{assetId}`), so another value would come from a
+ * different server, whose stored row this page cannot know.
+ */
+export const resolveAssetLocation = (
+    baseAssetsPrefix: string | null | undefined,
+    bucketLayout: string | null | undefined,
+    databaseId: string | null | undefined
+): string | null => {
+    if (bucketLayout === LAYOUT_ASSET)
+        return `${normalizeBasePrefix(baseAssetsPrefix)}${LAYOUT_ASSET}/`;
+    if (bucketLayout !== LAYOUT_DATABASE_ASSET || !databaseId) return null;
+    return `${normalizeBasePrefix(baseAssetsPrefix)}${LAYOUT_DATABASE_ASSET.split(
+        LAYOUT_DATABASE_ID_PLACEHOLDER
+    ).join(databaseId)}/`;
+};
 
 /** Whether the row comes from the deployment configuration (also a row written before `source`). */
 export const isConfigurationRow = (row: Pick<BucketRegistration, "source">): boolean =>
