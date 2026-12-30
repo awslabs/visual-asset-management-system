@@ -17540,7 +17540,7 @@ components:
                     type: string
                     nullable: true
                     maxLength: 1000
-                    description: "Plain text naming the cause, only with a `failureReason`. For `DataCatalogFolderConflict`: the items in the asset's catalog/ folder that the catalog does not own, up to five paths and a count of the rest. Show it as text, never as markup."
+                    description: "Plain text naming the cause, only with a `failureReason`. For `DataCatalogFolderConflict`: how many objects in the asset's catalog/ folder are not catalog files, as a count and never a name. Show it as text, never as markup."
                 noTableReason:
                     type: string
                     nullable: true
