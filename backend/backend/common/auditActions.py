@@ -654,6 +654,7 @@ AUDIT_SYSTEM_EXEMPT: Dict[str, str] = {
     "handlers.indexing.snsQueuing": "fans a recorded change out to the indexers",
     "handlers.sendEmail.sendEmail": "delivers the notification of a recorded subscription",
     "handlers.usageMetrics.usageMetricsAggregator": "usage counters derived from recorded downloads, uploads and workflow launches",
+    "handlers.usageMetrics.usageMetricsIndexSync": "search index upkeep derived from a recorded usage counter change",
     "handlers.usageMetrics.favoritesCleanup": "favorites and counters of an asset removed after its recorded permanent delete",
 }
 

@@ -22067,6 +22067,14 @@ components:
                         explanations are built from the highlights.
                 geoSearch:
                     $ref: "#/components/schemas/geoSearch"
+                favoritesOnly:
+                    type: boolean
+                    default: false
+                    description: "true narrows both indexes to the caller's own favorite assets and their files, read from the caller's favorites at query time (at most the per-user favorites limit, 5000 by default). The caller's permissions still apply on top. Answers 404 when usage metrics are turned off in the deployment, and 500 when the favorites could not be read. A JSON boolean; any other value is a 400."
+                includeMetrics:
+                    type: boolean
+                    default: false
+                    description: "true adds `isFavorite` (the caller's star; null when it could not be read) to each asset hit. Ignored when usage metrics are turned off. The usage counters themselves are in each hit's `_source` (`num_um_*`, `date_um_*`) whether or not this is set."
                 from:
                     type: integer
                     minimum: 0
@@ -22562,6 +22570,10 @@ components:
                 explanation:
                     $ref: "#/components/schemas/searchHitExplanation"
                     description: "Match explanation (if requested)"
+                isFavorite:
+                    type: boolean
+                    nullable: true
+                    description: "Asset hits only, with includeMetrics=true: whether the caller starred the asset; null when the caller's favorites could not be read."
             required:
                 - _index
                 - _id
