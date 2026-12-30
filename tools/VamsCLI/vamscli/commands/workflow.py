@@ -15,11 +15,15 @@ Global execution operations (details, logs, abort, rerun, delete) live under `va
 """
 
 import json
+import re
 from typing import Dict, Any, Optional, List
 
 import click
 
-from ..constants import EXECUTION_LIST_INCLUDE_SYSTEM_PARAM, MAX_WORKFLOW_EXECUTION_PAGE_SIZE
+from ..constants import (
+    EXECUTION_LIST_INCLUDE_SYSTEM_PARAM, MAX_TRIGGER_EXCLUDE_CAPABILITIES,
+    MAX_WORKFLOW_EXECUTION_PAGE_SIZE, TRIGGER_EXCLUDE_CAPABILITY_ID_PATTERN,
+)
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.asset_paths import AssetPathResolver
@@ -540,6 +544,52 @@ def unarchive_workflow(ctx: click.Context, database_id: str, workflow_id: str,
 # Trigger sub-group
 # ---------------------------------------------------------------------------
 
+def _trigger_exclusions(trigger_row: Dict[str, Any]) -> List[str]:
+    """A trigger's excluded capability ids, from a response row (nested under `triggerConfig`, or flat)."""
+    config = trigger_row.get('triggerConfig') or {}
+    ids = config.get('excludeAssetCapabilities', trigger_row.get('excludeAssetCapabilities'))
+    return [str(i) for i in ids] if isinstance(ids, list) else []
+
+
+def _format_trigger(data: Any) -> str:
+    """Human-readable view of one trigger, including the capabilities it excludes."""
+    row = data if isinstance(data, dict) else {}
+    config = row.get('triggerConfig') or {}
+    filters = config.get('inputFileFilters') or {}
+    exclusions = _trigger_exclusions(row)
+    lines = [
+        f"Trigger: {row.get('triggerType', '?')}",
+        f"Enabled: {row.get('enabled', '?')}",
+        f"Allow filters: {', '.join(filters.get('allow') or []) or '(any file)'}",
+        f"Exclude filters: {', '.join(filters.get('exclude') or []) or '(none)'}",
+        f"Default templates: {json.dumps(config.get('defaultTemplateIds') or {}, sort_keys=True)}",
+        f"Excluded asset capabilities: {', '.join(exclusions) if exclusions else '(none)'}",
+    ]
+    return '\n'.join(lines)
+
+
+def _exclusion_body(capabilities: tuple, clear: bool) -> Optional[List[str]]:
+    """The `excludeAssetCapabilities` value a `trigger set` sends: None when neither option is given
+    (the API keeps the stored list), [] for --clear-exclude-asset-capabilities, else the ids."""
+    if clear and capabilities:
+        raise click.UsageError(
+            "--exclude-asset-capability and --clear-exclude-asset-capabilities cannot be combined")
+    if clear:
+        return []
+    if not capabilities:
+        return None
+    ids = list(capabilities)
+    if len(ids) > MAX_TRIGGER_EXCLUDE_CAPABILITIES:
+        raise click.UsageError(f"At most {MAX_TRIGGER_EXCLUDE_CAPABILITIES} capability ids per trigger")
+    if len(set(ids)) != len(ids):
+        raise click.UsageError("--exclude-asset-capability must not repeat an id")
+    bad = [i for i in ids if not re.fullmatch(TRIGGER_EXCLUDE_CAPABILITY_ID_PATTERN, i)]
+    if bad:
+        raise click.UsageError(
+            "A capability id starts with a lower-case letter and has 3 to 64 letters and digits")
+    return ids
+
+
 @workflow.group('trigger')
 def trigger():
     """Workflow trigger management commands (currently fileUpload)."""
@@ -592,8 +642,10 @@ def list_triggers(ctx: click.Context, database_id: str, workflow_id: str,
         out.append(f"Found {len(items)} trigger(s)"
                    f"{' on this page' if data.get('NextToken') else ''}:")
         for t in items:
+            excluded = _trigger_exclusions(t)
             out.append(f"  {t.get('triggerType', '?')}"
-                       f" (enabled={t.get('enabled', '?')})")
+                       f" (enabled={t.get('enabled', '?')})"
+                       + (f" excludes capabilities: {', '.join(excluded)}" if excluded else ""))
         if not data.get('autoPaginated') and data.get('NextToken'):
             out.append(f"\nNext token: {data['NextToken']}")
         return '\n'.join(out)
@@ -657,7 +709,7 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
     output_status(f"Retrieving trigger '{trigger_type}'...", json_output)
     try:
         result = api_client.get_workflow_trigger(database_id, workflow_id, trigger_type)
-        output_result(_message(result), json_output)
+        output_result(_message(result), json_output, cli_formatter=_format_trigger)
         return result
     except WorkflowTriggerNotFoundError as e:
         output_error(e, json_output, error_type="Trigger Not Found")
@@ -677,6 +729,12 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
                                              '({"pipelineDatabaseId:pipelineId": "templateId"})')
 @click.option('--default-template-ids-file', type=click.Path(exists=True),
               help='defaultTemplateIds from a JSON file')
+@click.option('--exclude-asset-capability', 'exclude_asset_capabilities', multiple=True,
+              help='Capability id; an upload to an asset that holds any listed capability does not '
+                   'fire the trigger (repeatable, at most 16). Replaces the stored list. Omit both '
+                   'this and --clear-exclude-asset-capabilities to keep the stored list')
+@click.option('--clear-exclude-asset-capabilities', 'clear_exclude_asset_capabilities', is_flag=True,
+              help="Remove every excluded capability id from the trigger")
 @click.option('--enable/--disable', 'enabled', default=True, help='Enable or disable the trigger (default enabled)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
@@ -684,21 +742,37 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
 def set_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_type: str,
                 input_file_filters: Optional[str], input_file_filters_file: Optional[str],
                 default_template_ids: Optional[str], default_template_ids_file: Optional[str],
+                exclude_asset_capabilities: tuple, clear_exclude_asset_capabilities: bool,
                 enabled: bool, json_output: bool):
     """Set (create or replace) a workflow trigger.
 
     System workflows are read-only except the enabled flag: 'workflow trigger set --disable' (and
     '--enable') is the supported toggle; other edits are answered with 400.
 
+    WARNING: 'trigger set' replaces the whole trigger. A filter or template option you leave out is
+    reset (no input file filters, no default templates), not kept; only the excluded capability list is
+    kept when you give neither capability option. To change one thing on an existing trigger, run
+    'workflow trigger get', then pass its current --input-file-filters and --default-template-ids
+    again with the change.
+
+    --exclude-asset-capability keeps the trigger from firing for an asset that holds that capability
+    (a manual run still works). Without it the stored list is kept; --clear-exclude-asset-capabilities
+    empties it.
+
     Examples:
         vamscli workflow trigger set -d my-db -w my-workflow \\
             --input-file-filters '{"allow": ["*.glb"], "exclude": []}' --enable
+        vamscli workflow trigger set -d my-db -w my-workflow --exclude-asset-capability myCapability
     """
     api_client = _api(ctx)
     filters = _load_json_option(input_file_filters, input_file_filters_file, "inputFileFilters")
     template_ids = _load_json_option(default_template_ids, default_template_ids_file, "defaultTemplateIds")
 
+    exclusions = _exclusion_body(exclude_asset_capabilities, clear_exclude_asset_capabilities)
+
     body: Dict[str, Any] = {'enabled': enabled}
+    if exclusions is not None:
+        body['excludeAssetCapabilities'] = exclusions
     if filters is not None:
         body['inputFileFilters'] = filters
     if template_ids is not None:
