@@ -69,7 +69,9 @@ class TestCatalogContribution:
 
     def test_a_root_registration_has_no_prefix(self):
         writes = [s for s in catalog_statements(prefix="") if s["Sid"].startswith("VamsCatalogWrite")]
-        assert writes and all(s["Resource"] == "arn:aws:s3:::team-data/*/catalog/*" for s in writes)
+        assert len(writes) == 2
+        for statement in writes:
+            assert statement["Resource"] == "arn:aws:s3:::team-data/*/catalog/*"
 
     def test_acl_condition_only_on_put_object(self):
         for statement in catalog_statements():
