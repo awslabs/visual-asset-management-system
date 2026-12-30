@@ -4,10 +4,12 @@
  */
 
 /**
- * The Databases list offers eight columns, several holding long single tokens (bucket names,
+ * The Databases list offers nine columns, several holding long single tokens (bucket names,
  * prefixes, extension lists). Unwrapped, the table was about 1,480 px wide at 1280 and 1440 px.
- * It wraps its cells, lets the long tokens break, and starts with Base Bucket Prefix hidden so seven
- * columns fit a 1280 px page beside the navigation.
+ * It wraps its cells and lets the long tokens break, and seven columns fit a 1280 px page beside the
+ * navigation. Bucket Name, Base Bucket Prefix and Bucket Layout (#1735: the layout of the database's
+ * bucket registration, as the API answers it in `bucketLayout`) say where a database's files live, so
+ * they are shown; the two upload restrictions start hidden, and the column preferences show them.
  *
  * The Databases list carries the compliance page link beneath the database name, not in a column
  * of its own. The list already has many columns; a Compliance column (about 120 px) made it wider
@@ -28,7 +30,7 @@ const nameCell = (definition: any, item: any) => {
 const columnIds = (definition: any) => definition.columnDefinitions.map((c: any) => c.id);
 
 describe("DatabaseListDefinition", () => {
-    it("asks the table to wrap and offers all eight columns, with the prefix hidden", () => {
+    it("asks the table to wrap and shows the bucket's name, prefix and layout, the upload restrictions hidden", () => {
         const definition: any = createDatabaseListDefinition();
         expect(definition.wrapLines).toBe(true);
         expect(definition.visibleColumns).toEqual([
@@ -40,8 +42,44 @@ describe("DatabaseListDefinition", () => {
             "restrictFileUploadsToExtensions",
             "bucketName",
             "baseAssetsPrefix",
+            "bucketLayout",
         ]);
-        expect(definition.hiddenColumns).toEqual(["baseAssetsPrefix"]);
+        expect(definition.hiddenColumns).toEqual([
+            "restrictMetadataOutsideSchemas",
+            "restrictFileUploadsToExtensions",
+        ]);
+        expect(
+            definition.visibleColumns.filter((id: string) => !definition.hiddenColumns.includes(id))
+        ).toHaveLength(7);
+        const headers = Object.fromEntries(
+            definition.columnDefinitions.map((c: any) => [c.id, c.header])
+        );
+        expect(headers.bucketName).toBe("Bucket Name");
+        expect(headers.baseAssetsPrefix).toBe("Base Bucket Prefix");
+        expect(headers.bucketLayout).toBe("Bucket Layout");
+    });
+
+    it.each(["{databaseId}/{assetId}", "{assetId}"])(
+        "shows the layout %s as Bucket Management shows it",
+        (layout) => {
+            const definition: any = createDatabaseListDefinition();
+            const Cell = definition.columnDefinitions.find(
+                (c: any) => c.id === "bucketLayout"
+            ).CellWrapper;
+            render(<Cell item={{ bucketLayout: layout }}>{layout}</Cell>);
+            const value = screen.getByTestId("bucket-path-value");
+            expect(value).toHaveTextContent(layout);
+            expect(value.className).toContain("font-mono");
+        }
+    );
+
+    it("shows nothing for a database without a bucket layout", () => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "bucketLayout"
+        ).CellWrapper;
+        const { container } = render(<Cell item={{ bucketLayout: null }}>{null}</Cell>);
+        expect(container).toBeEmptyDOMElement();
     });
 
     it.each([

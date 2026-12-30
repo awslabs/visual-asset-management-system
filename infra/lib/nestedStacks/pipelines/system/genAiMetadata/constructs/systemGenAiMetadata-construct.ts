@@ -24,6 +24,7 @@ import {
     kmsKeyPolicyStatementGenerator,
     grantExternalAssetBucketKmsKeys,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     BatchFargatePipelineConstruct,
@@ -340,6 +341,7 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
             });
             // Cross-account encrypted asset buckets (no-op when no external keys are configured).
             grantExternalAssetBucketKmsKeys(containerJobRole);
+            tagRuntimeBucketAccess(containerJobRole, "read");
 
             // The container's stdout/stderr. A named vended group under the /aws/vendedlogs/Pipelines/
             // prefix the execution-service role is granted to read; KMS-encrypted and retained for a

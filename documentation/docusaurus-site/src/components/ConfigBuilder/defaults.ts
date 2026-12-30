@@ -96,7 +96,7 @@ const GR00T_DEFAULT = {
     useWarmInstances: false,
     warmInstanceCount: 1,
     modelsFinetune: {
-        gr00tN1_5_3B: {
+        gr00tN1_7_3B: {
             enabled: false,
             autoRegisterWithVAMS: true,
             instanceTypes: ["g6e.4xlarge", "g6e.12xlarge"],
@@ -104,6 +104,22 @@ const GR00T_DEFAULT = {
         },
     },
 };
+
+const FOUNDATIONFLOW_DEFAULT = {
+    enabled: false,
+    acceptNvidiaNonCommercialLicense: false,
+    huggingFaceToken: "",
+    huggingFaceTokenSecretArn: "",
+    useCodeBuild: false,
+    autoRegisterWithVAMS: true,
+    autoTriggerOnFileExtensionsUpload: "",
+    instanceTypes: ["g6.2xlarge", "g5.2xlarge", "g6e.xlarge"],
+    maxVCpus: 32,
+};
+
+/** FoundationFlow's instance types in GovCloud and the EU Sovereign Cloud, mirroring config.ts
+ * RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES: G6 only, the family both offer. */
+const RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES = ["g6.2xlarge", "g6.4xlarge"];
 
 const COSMOS3_DEFAULT = {
     enabled: false,
@@ -138,6 +154,27 @@ const COSMOS3_DEFAULT = {
             autoRegisterWithVAMS: true,
             autoTriggerOnFileExtensionsUpload: "",
             instanceTypes: ["p5.48xlarge", "p5e.48xlarge", "p4de.24xlarge"],
+            maxVCpus: 192,
+        },
+        edge4B: {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6e.2xlarge", "g6e.4xlarge", "g5.4xlarge", "g5.8xlarge"],
+            maxVCpus: 64,
+        },
+        edgeReason4B: {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6e.2xlarge", "g6e.4xlarge", "g5.4xlarge", "g5.8xlarge"],
+            maxVCpus: 64,
+        },
+        nanoReason16B: {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6e.12xlarge", "g6e.24xlarge", "g6e.48xlarge"],
             maxVCpus: 192,
         },
     },
@@ -198,6 +235,11 @@ const COMMERCIAL: ConfigShape = {
             tagSyncedObjects: true,
             autoCreateAssets: true,
             autoCreateDatabases: false,
+            runtimeRegistration: {
+                enabled: false,
+                regions: [],
+                maxBuckets: 25,
+            },
             externalAssetBuckets: null,
         },
         adminUserId: "administrator",
@@ -464,6 +506,7 @@ const COMMERCIAL: ConfigShape = {
             useNvidiaCosmos: cloneConfig(COSMOS_DEFAULT),
             useNvidiaCosmos3: cloneConfig(COSMOS3_DEFAULT),
             useNvidiaGr00t: cloneConfig(GR00T_DEFAULT),
+            useNvidiaFoundationFlow: cloneConfig(FOUNDATIONFLOW_DEFAULT),
             useImageTo3d: cloneConfig(IMAGE_TO_3D_DEFAULT),
             useZipDownloads: {
                 enabled: false,
@@ -656,6 +699,9 @@ function buildGovCloud(): ConfigShape {
         "p5.48xlarge",
     ];
     cfg.app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.instanceTypes = ["p5.48xlarge"];
+    cfg.app.pipelines.useNvidiaFoundationFlow.instanceTypes = [
+        ...RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES,
+    ];
     cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.super64B.instanceTypes = ["p5.48xlarge"];
     cfg.app.pipelines.useNvidiaCosmos3.modelsOmni.superText2Image64B.instanceTypes = [
         "p5.48xlarge",
@@ -713,6 +759,9 @@ function buildEuSovereign(): ConfigShape {
         "g6.16xlarge",
     ];
     cfg.app.pipelines.useNvidiaCosmos = cloneConfig(COSMOS_DEFAULT);
+    cfg.app.pipelines.useNvidiaFoundationFlow.instanceTypes = [
+        ...RESTRICTED_PARTITION_FOUNDATIONFLOW_INSTANCE_TYPES,
+    ];
     cfg.app.pipelines.useNvidiaCosmos3 = cloneConfig(COSMOS3_DEFAULT);
     return cfg;
 }

@@ -61,6 +61,9 @@ export class CosmosBuilderNestedStack extends NestedStack {
     public pipelineCosmos3Super64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3Edge4BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3EdgeReason4BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3NanoReason16BVamsLambdaFunctionName?: string;
 
     constructor(parent: Construct, name: string, props: CosmosBuilderNestedStackProps) {
         super(parent, name);
@@ -101,6 +104,18 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 buildCosmos3Repos: cosmos3UseCodeBuild,
                 kmsKey: props.storageResources.encryption.kmsKey,
             });
+        }
+
+        // Cosmos Predict 2.5, Transfer 2.5 and Reason 2 are deprecated in v2.8.0 (upstream maintenance
+        // mode; Cosmos 3 replaces them) and still build below. One synth warning per enabled key, for
+        // exactly the keys this stack builds (Config.enabledDeprecatedCosmos2Keys mirrors the gates).
+        for (const { key, replacement } of Config.enabledDeprecatedCosmos2Keys(
+            props.config.app.pipelines
+        )) {
+            cdk.Annotations.of(this).addWarningV2(
+                `@vams/cosmos2-deprecated-${key.split(".").pop()}`,
+                Config.cosmos2DeprecationMessage(key, replacement)
+            );
         }
 
         // Create Predict pipeline (conditional on useNvidiaCosmos.enabled)
@@ -212,7 +227,10 @@ export class CosmosBuilderNestedStack extends NestedStack {
             (cosmos3Config.modelsOmni?.nano16B?.enabled ||
                 cosmos3Config.modelsOmni?.super64B?.enabled ||
                 cosmos3Config.modelsOmni?.superText2Image64B?.enabled ||
-                cosmos3Config.modelsOmni?.superImage2Video64B?.enabled);
+                cosmos3Config.modelsOmni?.superImage2Video64B?.enabled ||
+                cosmos3Config.modelsOmni?.edge4B?.enabled ||
+                cosmos3Config.modelsOmni?.edgeReason4B?.enabled ||
+                cosmos3Config.modelsOmni?.nanoReason16B?.enabled);
 
         if (anyCosmos3Enabled) {
             const cosmos3Construct = new Cosmos3Construct(this, "Cosmos3Pipeline", {
@@ -240,6 +258,12 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmos3Construct.pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName;
             this.pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName =
                 cosmos3Construct.pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName;
+            this.pipelineCosmos3Edge4BVamsLambdaFunctionName =
+                cosmos3Construct.pipelineCosmos3Edge4BVamsLambdaFunctionName;
+            this.pipelineCosmos3EdgeReason4BVamsLambdaFunctionName =
+                cosmos3Construct.pipelineCosmos3EdgeReason4BVamsLambdaFunctionName;
+            this.pipelineCosmos3NanoReason16BVamsLambdaFunctionName =
+                cosmos3Construct.pipelineCosmos3NanoReason16BVamsLambdaFunctionName;
         }
 
         // Future: other Cosmos model types would be added here

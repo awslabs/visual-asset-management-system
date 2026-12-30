@@ -109,13 +109,22 @@ const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
             ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
             ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
             ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
-            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.edge4B", ["g6e", "g5"]],
+            ["useNvidiaCosmos3", "modelsOmni.edgeReason4B", ["g6e", "g5"]],
+            ["useNvidiaCosmos3", "modelsOmni.nanoReason16B", ["g6e"]],
+            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", ["g6e"]],
         ] as const
     ).map(([pipeline, tier, sizedFor]) => ({
         block: `${pipeline}.${tier}`,
         switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
         sizedFor,
     })),
+    // One model, so the block is the tier: its shipped lists are drawn from G6, G5 and G6e.
+    {
+        block: "useNvidiaFoundationFlow",
+        switches: ["useNvidiaFoundationFlow.enabled"],
+        sizedFor: ["g6", "g5", "g6e"],
+    },
 ];
 const GPU_PARTITION_LABELS: Record<string, string> = {
     aws: "commercial partition",
@@ -440,6 +449,55 @@ function anyCosmosModelEnabled(cfg: ConfigShape): boolean {
     );
 }
 
+// The families NVIDIA FoundationFlow cannot run on, with their GPU, mirroring
+// FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES in infra/config/config.ts (Ampere, Ada Lovelace and Hopper
+// only; the image builds its correlation kernel for those).
+const FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES: Record<string, string> = {
+    g4dn: "NVIDIA T4 (Turing)",
+    p3: "NVIDIA V100 (Volta)",
+    p3dn: "NVIDIA V100 (Volta)",
+};
+const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
+// What one FoundationFlow pair job reserves, mirroring FOUNDATIONFLOW_JOB_GPUS, FOUNDATIONFLOW_JOB_VCPUS
+// and FOUNDATIONFLOW_JOB_MEMORY_MIB in infra/config/config.ts.
+const FOUNDATIONFLOW_JOB_GPUS = 1;
+const FOUNDATIONFLOW_JOB_VCPUS = 4;
+const FOUNDATIONFLOW_JOB_MEMORY_MIB = 16384;
+
+/** True when FoundationFlow is enabled (config.ts validateFoundationFlowConfig). */
+function foundationFlowEnabled(cfg: ConfigShape): boolean {
+    return !!g(cfg, `${FOUNDATIONFLOW}.enabled`);
+}
+
+/** FoundationFlow's instanceTypes entries on a family it does not support. */
+function foundationFlowUnsupportedTypes(cfg: ConfigShape): string[] {
+    const types = g(cfg, `${FOUNDATIONFLOW}.instanceTypes`);
+    if (!Array.isArray(types)) return [];
+    return types.filter(
+        (t) =>
+            typeof t === "string" &&
+            FOUNDATIONFLOW_UNSUPPORTED_GPU_FAMILIES[t.split(".")[0]] !== undefined
+    );
+}
+
+/**
+ * FoundationFlow's instanceTypes entries too small for the pair job (config.ts
+ * validateFoundationFlowConfig, "A FoundationFlow pair job asks for"). A type the size table does not
+ * list is not checked.
+ */
+function foundationFlowUndersizedTypes(cfg: ConfigShape): string[] {
+    const types = g(cfg, `${FOUNDATIONFLOW}.instanceTypes`);
+    if (!Array.isArray(types)) return [];
+    return types.filter((t): t is string => {
+        const spec = typeof t === "string" ? ISAAC_LAB_CAPABLE_INSTANCE_SPECS[t] : undefined;
+        return (
+            spec !== undefined &&
+            (spec.vcpus < FOUNDATIONFLOW_JOB_VCPUS ||
+                estimatedRegisteredMemoryMiB(spec.memoryMiB) < FOUNDATIONFLOW_JOB_MEMORY_MIB)
+        );
+    });
+}
+
 /** True if any Cosmos 3 model is enabled (config.ts: "Enable at least one model in useNvidiaCosmos3.modelsOmni."). */
 function anyCosmos3ModelEnabled(cfg: ConfigShape): boolean {
     const p = "app.pipelines.useNvidiaCosmos3";
@@ -447,8 +505,47 @@ function anyCosmos3ModelEnabled(cfg: ConfigShape): boolean {
         !!g(cfg, `${p}.modelsOmni.nano16B.enabled`) ||
         !!g(cfg, `${p}.modelsOmni.super64B.enabled`) ||
         !!g(cfg, `${p}.modelsOmni.superText2Image64B.enabled`) ||
-        !!g(cfg, `${p}.modelsOmni.superImage2Video64B.enabled`)
+        !!g(cfg, `${p}.modelsOmni.superImage2Video64B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.edge4B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.edgeReason4B.enabled`) ||
+        !!g(cfg, `${p}.modelsOmni.nanoReason16B.enabled`)
     );
+}
+
+// The Cosmos 2.x model keys deprecated in v2.8.0 with their replacements, mirroring
+// COSMOS2_DEPRECATED_MODEL_KEYS and enabledDeprecatedCosmos2Keys in infra/config/config.ts: each key
+// deploys only with useNvidiaCosmos.enabled and its own enabled flag (the family gate, #3171), so with
+// the family off no key warns.
+const COSMOS2_DEPRECATED_MODEL_KEYS: ReadonlyArray<{ key: string; replacement: string }> = [
+    {
+        key: "modelsPredict.text2world2B_v2",
+        replacement: "useNvidiaCosmos3.modelsOmni.edge4B (or nano16B)",
+    },
+    {
+        key: "modelsPredict.text2world14B_v2",
+        replacement: "useNvidiaCosmos3.modelsOmni.nano16B (or super64B)",
+    },
+    {
+        key: "modelsPredict.video2world2B_v2",
+        replacement:
+            "the Image-to-Video template of useNvidiaCosmos3.modelsOmni.edge4B or the Video-to-Video template of nano16B",
+    },
+    {
+        key: "modelsPredict.video2world14B_v2",
+        replacement:
+            "the Video-to-Video template of useNvidiaCosmos3.modelsOmni.nano16B (or superImage2Video64B)",
+    },
+    {
+        key: "modelsTransfer.transfer2B",
+        replacement: "the Control-Signal Transfer template of useNvidiaCosmos3.modelsOmni.nano16B",
+    },
+    { key: "modelsReason.reason2B", replacement: "useNvidiaCosmos3.modelsOmni.edgeReason4B" },
+    { key: "modelsReason.reason8B", replacement: "useNvidiaCosmos3.modelsOmni.nanoReason16B" },
+];
+
+function cosmos2DeprecatedKeyDeployed(cfg: ConfigShape, key: string): boolean {
+    const p = "app.pipelines.useNvidiaCosmos";
+    return g(cfg, `${p}.enabled`) === true && g(cfg, `${p}.${key}.enabled`) === true;
 }
 
 /** True if any Image to 3D model is enabled (config.ts:1122-1127). */
@@ -519,6 +616,11 @@ function modelInstanceTypesEmpty(cfg: ConfigShape, modelPath: string): boolean {
 // because AWS Batch has nowhere to place them and reports no error.
 const COSMOS3_NANO_GPU_COUNT = 4;
 const COSMOS3_SUPER_GPU_COUNT = 8;
+// The Cosmos3-Edge job's reservation, mirroring COSMOS3_EDGE_GPU_COUNT, COSMOS3_EDGE_JOB_VCPUS and
+// COSMOS3_EDGE_JOB_MEMORY_MIB in infra/config/config.ts.
+const COSMOS3_EDGE_GPU_COUNT = 1;
+const COSMOS3_EDGE_JOB_VCPUS = 6;
+const COSMOS3_EDGE_JOB_MEMORY_MIB = 52000;
 
 // GPUs per accelerated Amazon EC2 instance type, mirroring GPU_COUNT_BY_INSTANCE_TYPE in
 // infra/config/config.ts. The count is not derivable from the size — g6e.16xlarge carries one GPU
@@ -654,29 +756,63 @@ function isaacLabInstanceTypeProblem(instanceType: string): string | undefined {
     return undefined;
 }
 
+/** The configured Edge instance types too small for the Edge job (validateCosmos3EdgeInstanceTypeSize). */
+function undersizedEdgeInstanceTypes(cfg: ConfigShape, path: string): string[] {
+    const types = g(cfg, path);
+    if (!Array.isArray(types)) return [];
+    return types.filter((t): t is string => {
+        const spec = typeof t === "string" ? ISAAC_LAB_CAPABLE_INSTANCE_SPECS[t] : undefined;
+        return (
+            spec !== undefined &&
+            (spec.vcpus < COSMOS3_EDGE_JOB_VCPUS ||
+                estimatedRegisteredMemoryMiB(spec.memoryMiB) < COSMOS3_EDGE_JOB_MEMORY_MIB)
+        );
+    });
+}
+
 /** The Isaac Lab instanceTypes entries, or undefined when the field is absent (getConfig() defaults it). */
 function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
     const types = g(cfg, "app.pipelines.useIsaacLabTraining.instanceTypes");
     return types === undefined ? undefined : Array.isArray(types) ? types : [];
 }
 
-// The families in GPU_COUNT_BY_INSTANCE_TYPE whose GPU has 24 GB of memory or less, mirroring
-// GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES in infra/config/config.ts. The default GR00T fine-tune runs
-// out of memory at step 0 on them. A family outside that table (g6f, gr6f) is not checked.
-const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES = ["g4dn", "g5", "g6", "gr6", "p3"];
+// The families a GR00T N1.7 fine-tune cannot run on (an NVIDIA GPU older than Ampere, or under 40 GB), mirroring
+// GR00T_N1_7_UNSUITED_GPU_FAMILIES in infra/config/config.ts, which refuses them.
+const GR00T_N1_7_UNSUITED_GPU_FAMILIES = [
+    "g3",
+    "g4ad",
+    "g4dn",
+    "g5",
+    "g5g",
+    "g6",
+    "g6f",
+    "gr6",
+    "gr6f",
+    "p2",
+    "p3",
+    "p3dn",
+];
 
-/** The enabled GR00T model's instanceTypes entries whose GPU is too small for the default fine-tune. */
-function gr00tUndersizedGpuInstanceTypes(cfg: ConfigShape): string[] {
-    const modelPath = "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B";
+/** The GR00T fine-tune models, config.ts "Gr00t Fine-Tuning validation". */
+const GR00T_MODEL_KEYS = ["gr00tN1_7_3B"];
+
+/** The enabled GR00T model's instanceTypes entries whose GPU GR00T N1.7 cannot run on. */
+function gr00tUnsuitedGpuInstanceTypes(cfg: ConfigShape, key: string): string[] {
+    const modelPath = `app.pipelines.useNvidiaGr00t.modelsFinetune.${key}`;
     if (!g(cfg, `${modelPath}.enabled`)) return [];
     const types = g(cfg, `${modelPath}.instanceTypes`);
     if (!Array.isArray(types)) return [];
     return types.filter(
-        (t) =>
-            typeof t === "string" &&
-            GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.includes(t.split(".")[0])
+        (t) => typeof t === "string" && GR00T_N1_7_UNSUITED_GPU_FAMILIES.includes(t.split(".")[0])
     );
 }
+
+/** The NVIDIA Cosmos 3 keys that share the Edge and the Nano compute environments. */
+const COSMOS3_SHARED_POOLS: ReadonlyArray<{ tier: string; models: readonly string[] }> = [
+    { tier: "Edge", models: ["edge4B", "edgeReason4B"] },
+    { tier: "Nano", models: ["nano16B", "nanoReason16B"] },
+];
+const COSMOS3_EDGE_MODELS = ["edge4B", "edgeReason4B"];
 
 /** The three NVIDIA Cosmos 3 Super variants that share one AWS Batch compute environment. */
 const COSMOS3_SUPER_MODELS = ["super64B", "superText2Image64B", "superImage2Video64B"];
@@ -728,7 +864,8 @@ function usesPrivateSubnetPipeline(cfg: ConfigShape): boolean {
         !!g(cfg, "app.pipelines.useIsaacLabTraining.enabled") ||
         !!g(cfg, "app.pipelines.useNvidiaCosmos.enabled") ||
         !!g(cfg, "app.pipelines.useNvidiaCosmos3.enabled") ||
-        !!g(cfg, "app.pipelines.useNvidiaGr00t.enabled")
+        !!g(cfg, "app.pipelines.useNvidiaGr00t.enabled") ||
+        !!g(cfg, "app.pipelines.useNvidiaFoundationFlow.enabled")
     );
 }
 
@@ -821,6 +958,17 @@ export function s3taIpRangeRuleApplies(
 
 /** Region-name shape accepted for bucketRegion (config.ts: `AWS_REGION_NAME_PATTERN`, copied verbatim). */
 const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
+
+/** config.ts getConfig(): the Regions of app.assetBuckets.runtimeRegistration.regions other than the
+ * deployment Region, with run-time registration on (#1735). */
+function runtimeBucketOtherRegions(cfg: ConfigShape): string[] {
+    if (g(cfg, "app.assetBuckets.runtimeRegistration.enabled") !== true) return [];
+    const regions = g(cfg, "app.assetBuckets.runtimeRegistration.regions");
+    const region = g(cfg, "env.region");
+    return Array.isArray(regions)
+        ? regions.filter((r) => typeof r === "string" && String(r) !== String(region))
+        : [];
+}
 
 /**
  * External asset bucket entries whose bucketRegion is set and differs from env.region (config.ts:
@@ -1132,6 +1280,12 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         appliesWhen: (c) => !!g(c, "app.pipelines.useNvidiaGr00t.enabled"),
     },
     {
+        id: "vpc-required-nvidia-foundationflow",
+        label: "pipelines.useNvidiaFoundationFlow",
+        fieldPaths: ["app.pipelines.useNvidiaFoundationFlow.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.useNvidiaFoundationFlow.enabled"),
+    },
+    {
         id: "vpc-required-image-to-3d",
         label: "pipelines.useImageTo3d",
         fieldPaths: ["app.pipelines.useImageTo3d.enabled"],
@@ -1276,6 +1430,96 @@ const AUDIT_SEARCH_RULES: Rule[] = [
             outOfRange(auditSearchValue(c, "longPollWaitSeconds"), 0, auditSearchLongPollMax(c)),
         message:
             "app.auditLogging.search.longPollWaitSeconds must be an integer from 0 to 25 and at most the API Gateway timeout minus 4 seconds. Leave it out for the default.",
+    },
+];
+
+// config.ts validateRuntimeBucketRegistration (app.assetBuckets.runtimeRegistration, #1735).
+const RUNTIME_BUCKETS_PATH = "app.assetBuckets.runtimeRegistration";
+
+function runtimeBucketRegions(c: ConfigShape): unknown {
+    return g(c, `${RUNTIME_BUCKETS_PATH}.regions`);
+}
+
+function runtimeBucketRegionList(c: ConfigShape): string[] {
+    const regions = runtimeBucketRegions(c);
+    return Array.isArray(regions) ? regions.filter((r): r is string => typeof r === "string") : [];
+}
+
+const RUNTIME_BUCKET_RULES: Rule[] = [
+    {
+        id: "runtime-buckets-enabled-boolean",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.enabled`],
+        appliesWhen: (c) => {
+            const value = g(c, `${RUNTIME_BUCKETS_PATH}.enabled`);
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.enabled must be a boolean (true or false, not a string).`,
+    },
+    {
+        id: "runtime-buckets-max-in-range",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.maxBuckets`],
+        appliesWhen: (c) => outOfRange(g(c, `${RUNTIME_BUCKETS_PATH}.maxBuckets`), 1, 250),
+        message: `${RUNTIME_BUCKETS_PATH}.maxBuckets must be an integer from 1 to 250. Leave it out for the default (25).`,
+    },
+    {
+        id: "runtime-buckets-regions-list",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegions(c);
+            if (regions === undefined || regions === null) return false;
+            return !Array.isArray(regions) || regions.some((r) => typeof r !== "string");
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be a list of AWS Region names, for example ["us-west-2"].`,
+    },
+    {
+        id: "runtime-buckets-regions-valid",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegionList(c);
+            const region = g(c, "env.region");
+            const deploymentPartition = isUnset(region)
+                ? undefined
+                : partitionForRegionName(region);
+            return regions.some(
+                (entry, index) =>
+                    !AWS_REGION_NAME_PATTERN.test(entry) ||
+                    regions.indexOf(entry) !== index ||
+                    entry === region ||
+                    (deploymentPartition !== undefined &&
+                        partitionForRegionName(entry) !== deploymentPartition)
+            );
+        },
+        message: `Each ${RUNTIME_BUCKETS_PATH}.regions entry must be a Region name of the deployment's partition, listed once, and not the deployment Region (which is always allowed).`,
+    },
+    {
+        id: "runtime-buckets-regions-restricted-partition",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`, "env.region"],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                (partition === "aws-us-gov" || partition === "aws-eusc") &&
+                runtimeBucketRegionList(c).length > 0
+            );
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be empty in AWS GovCloud (US) and the AWS European Sovereign Cloud. Buckets registered at run time stay in the deployment Region there until other Regions are validated.`,
+    },
+    {
+        id: "runtime-buckets-custom-roles-need-tags",
+        severity: "warning",
+        fieldPaths: [
+            `${RUNTIME_BUCKETS_PATH}.enabled`,
+            "app.iamRoleConfig.useCustomVamsStackRoles",
+        ],
+        appliesWhen: (c) =>
+            g(c, `${RUNTIME_BUCKETS_PATH}.enabled`) === true &&
+            g(c, "app.iamRoleConfig.useCustomVamsStackRoles") === true,
+        message:
+            "Pre-created VAMS roles must carry vams:stackname and the access tags vams:assetBucketsRead and vams:assetBucketsWrite that the synth lists for each role in cdk.out/vams-iam-role-bundle.json, or they cannot reach buckets registered at run time; vams-iam-roles plan and apply set them. Check a role with: aws iam list-role-tags --role-name <role name>. See the external bucket guide.",
     },
 ];
 
@@ -1457,6 +1701,7 @@ const CORE_RULES: Rule[] = [
             "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
     },
     ...AUDIT_SEARCH_RULES,
+    ...RUNTIME_BUCKET_RULES,
     {
         id: "audit-search-enabled-boolean",
         severity: "error",
@@ -1885,6 +2130,142 @@ const CORE_RULES: Rule[] = [
         message: "useNvidiaCosmos.modelsReason.reason8B.instanceTypes must be a non-empty array.",
     },
 
+    // ----- NVIDIA FoundationFlow (config.ts: validateFoundationFlowConfig) -----
+    {
+        id: "foundationflow-licence",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            g(c, `${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`) !== true,
+        message:
+            "useNvidiaFoundationFlow is enabled, but useNvidiaFoundationFlow.acceptNvidiaNonCommercialLicense is not true. FoundationFlow code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Read both licences, then set useNvidiaFoundationFlow.acceptNvidiaNonCommercialLicense to true to confirm that this deployment's use complies, or set useNvidiaFoundationFlow.enabled to false.",
+    },
+    {
+        id: "foundationflow-instancetypes",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) => {
+            if (!foundationFlowEnabled(c)) return false;
+            const types = g(c, `${FOUNDATIONFLOW}.instanceTypes`);
+            return (
+                !Array.isArray(types) ||
+                types.length === 0 ||
+                types.some((t) => typeof t !== "string" || t.trim() === "")
+            );
+        },
+        message:
+            "useNvidiaFoundationFlow.instanceTypes must be a non-empty list of EC2 instance type names (for example g6.2xlarge).",
+    },
+    {
+        id: "foundationflow-instancetypes-gpu-architecture",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) && foundationFlowUnsupportedTypes(c).length > 0,
+        message:
+            "useNvidiaFoundationFlow.instanceTypes includes a g4dn (NVIDIA T4, Turing), p3 or p3dn (NVIDIA V100, Volta) instance type, which FoundationFlow does not support: it runs on NVIDIA Ampere, Ada Lovelace and Hopper GPUs, and its correlation kernel is built for those only. Use a G5, G6, G6e or P4/P5 type (for example g6.2xlarge).",
+    },
+    {
+        id: "foundationflow-instancetypes-gpu-unverified",
+        severity: "warning",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            unverifiedGpuInstanceTypes(c, `${FOUNDATIONFLOW}.instanceTypes`).length > 0,
+        message:
+            `useNvidiaFoundationFlow.instanceTypes includes an instance type whose GPU count cannot be ` +
+            `verified here. Its pair job reserves ${FOUNDATIONFLOW_JOB_GPUS} GPU; confirm the type ` +
+            `carries at least that many.`,
+    },
+    {
+        id: "foundationflow-instancetypes-size",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.instanceTypes`],
+        appliesWhen: (c) => foundationFlowEnabled(c) && foundationFlowUndersizedTypes(c).length > 0,
+        describe: (c) =>
+            `useNvidiaFoundationFlow.instanceTypes includes ${foundationFlowUndersizedTypes(c).join(
+                ", "
+            )}, too small for a FoundationFlow pair job (${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ` +
+            `${FOUNDATIONFLOW_JOB_MEMORY_MIB} MiB), so AWS Batch can never place it there. Use ` +
+            `g6.2xlarge, g5.2xlarge, g6e.xlarge or a larger size.`,
+        message:
+            `useNvidiaFoundationFlow.instanceTypes includes a type too small for a FoundationFlow pair ` +
+            `job (${FOUNDATIONFLOW_JOB_VCPUS} vCPUs and ${FOUNDATIONFLOW_JOB_MEMORY_MIB} MiB), so AWS ` +
+            `Batch can never place it there. Use g6.2xlarge, g5.2xlarge, g6e.xlarge or a larger size.`,
+    },
+    {
+        id: "foundationflow-maxvcpus",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.maxVCpus`],
+        appliesWhen: (c) => {
+            if (!foundationFlowEnabled(c)) return false;
+            const value = g(c, `${FOUNDATIONFLOW}.maxVCpus`);
+            return (
+                value !== undefined &&
+                (typeof value !== "number" || !Number.isInteger(value) || value < 1)
+            );
+        },
+        message:
+            "useNvidiaFoundationFlow.maxVCpus must be a positive whole number (the default is 32).",
+    },
+    {
+        id: "foundationflow-hf-token",
+        severity: "error",
+        fieldPaths: [
+            `${FOUNDATIONFLOW}.huggingFaceToken`,
+            `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        ],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceToken`)) &&
+            isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`)),
+        message:
+            "useNvidiaFoundationFlow requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "foundationflow-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            `${FOUNDATIONFLOW}.huggingFaceToken`,
+            `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        ],
+        appliesWhen: (c) =>
+            foundationFlowEnabled(c) &&
+            !isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceToken`)) &&
+            !isBlank(g(c, `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`)),
+        message:
+            "useNvidiaFoundationFlow sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "foundationflow-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: [`${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`],
+        appliesWhen: (c) => {
+            const arn = g(c, `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`);
+            return (
+                foundationFlowEnabled(c) &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaFoundationFlow.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
+    },
+    hfTokenLiteralWarnRule("foundationflow", "useNvidiaFoundationFlow"),
+    {
+        id: "foundationflow-restricted-partition-licence-terms",
+        severity: "warning",
+        fieldPaths: [`${FOUNDATIONFLOW}.enabled`, "env.region"],
+        appliesWhen: (c) => {
+            if (!foundationFlowEnabled(c)) return false;
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return partition === "aws-us-gov" || partition === "aws-eusc";
+        },
+        message:
+            "useNvidiaFoundationFlow is enabled in the AWS GovCloud (US) or AWS European Sovereign Cloud partition. The FoundationFlow checkpoint carries Meta's DINOv3 weights, whose DINOv3 License bars use that is subject to the International Traffic in Arms Regulations (ITAR) and military, warfare, nuclear, espionage or weapons end uses. Confirm that this deployment's workload is outside those terms before you run the pipeline.",
+    },
+
     // ----- NVIDIA Gr00t (config.ts: "Gr00t Fine-Tuning validation") -----
     {
         id: "gr00t-no-model",
@@ -1892,9 +2273,12 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.pipelines.useNvidiaGr00t.enabled"],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            !g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled"),
+            !GR00T_MODEL_KEYS.some((k) =>
+                g(c, `app.pipelines.useNvidiaGr00t.modelsFinetune.${k}.enabled`)
+            ),
         message:
-            "useNvidiaGr00t is enabled but no model is enabled. Enable at least one model in modelsFinetune.",
+            "useNvidiaGr00t is enabled but no model types are enabled. " +
+            "Enable useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.",
     },
     {
         id: "gr00t-hf-token",
@@ -1940,30 +2324,65 @@ const CORE_RULES: Rule[] = [
             "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     hfTokenLiteralWarnRule("gr00t", "useNvidiaGr00t"),
+    ...GR00T_MODEL_KEYS.flatMap((key) => [
+        {
+            id: `gr00t-instancetypes-${key}`,
+            severity: "error" as const,
+            fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
+            appliesWhen: (c: ConfigShape) =>
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                modelInstanceTypesEmpty(c, `app.pipelines.useNvidiaGr00t.modelsFinetune.${key}`),
+            message: `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes must be a non-empty array.`,
+        },
+        {
+            id: `gr00t-instancetypes-gpu-memory-${key}`,
+            severity: "error" as const,
+            fieldPaths: [`app.pipelines.useNvidiaGr00t.modelsFinetune.${key}.instanceTypes`],
+            appliesWhen: (c: ConfigShape) =>
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                gr00tUnsuitedGpuInstanceTypes(c, key).length > 0,
+            message:
+                `useNvidiaGr00t.modelsFinetune.${key}.instanceTypes includes an instance type GR00T N1.7 ` +
+                `cannot run on (${GR00T_N1_7_UNSUITED_GPU_FAMILIES.join(
+                    ", "
+                )}). GR00T N1.7 fine-tuning ` +
+                "needs one NVIDIA GPU of the Ampere generation or newer with 40 GB of memory or more. " +
+                "Use g6e (L40S, 48 GB), p4d or p4de (A100) or p5 (H100) types where the Region offers them.",
+        },
+    ]),
     {
-        id: "gr00t-instancetypes",
+        id: "gr00t-n1-7-maxvcpus",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes"],
-        appliesWhen: (c) =>
-            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            modelInstanceTypesEmpty(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B"),
+        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useNvidiaGr00t.enabled")) return false;
+            if (!g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled"))
+                return false;
+            const v = g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus");
+            return typeof v !== "number" || !(v > 0);
+        },
         message:
-            "useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes must be a non-empty array.",
+            "useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.maxVCpus must be a number greater than 0.",
     },
     {
-        id: "gr00t-instancetypes-gpu-memory",
-        severity: "warning",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes"],
+        // config.ts GR00T_N1_5_REMOVED_ERROR. Only an N1.5 block whose enabled is exactly true, under an enabled
+        // useNvidiaGr00t, fails; getConfig() drops any other N1.5 block, so it passes here too.
+        id: "gr00t-n1-5-removed",
+        severity: "error",
+        // The N1.5 key has no form field; the error shows on the N1.7 switch that replaces it.
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled",
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled",
+        ],
         appliesWhen: (c) =>
-            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            gr00tUndersizedGpuInstanceTypes(c).length > 0,
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") === true &&
+            g(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled") === true,
         message:
-            "useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes includes an instance type whose " +
-            "GPU has 24 GB of memory or less " +
-            `(${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.join(", ")}). ` +
-            "Each fine-tune job uses one GPU, and the default fine-tune (loraRank 0, projector and " +
-            "diffusion model tuned) runs out of GPU memory at step 0 on a 24 GB GPU. Use GPUs with " +
-            "48 GB (for example g6e.4xlarge), unless you have checked that your fine-tune settings fit.",
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled, and it is not a supported " +
+            "configuration option: VAMS v2.8.0 replaced GR00T N1.5 fine-tuning with GR00T N1.7. Enable " +
+            "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B instead, and set gr00tN1_5_3B.enabled to " +
+            "false or remove the block. GR00T N1.7 cannot load a GR00T N1.5 checkpoint, so fine-tune your " +
+            "datasets again on N1.7 (see NVIDIA GR00T fine-tuning, Upgrading from GR00T N1.5).",
     },
 
     // ----- RapidPipeline EKS cluster version (config.ts: "RapidPipeline EKS cluster version") -----
@@ -2227,6 +2646,120 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos3.modelsOmni.superImage2Video64B.instanceTypes must be a non-empty array.",
     },
+    ...["edge4B", "edgeReason4B", "nanoReason16B"].map(
+        (model): Rule => ({
+            id: `cosmos3-${model.toLowerCase()}-instancetypes`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                modelInstanceTypesEmpty(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}`),
+            message: `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes must be a non-empty array.`,
+        })
+    ),
+    // ----- NVIDIA Cosmos 3 Edge and Nano shared compute environments (config.ts: "The Edge keys
+    // share one compute environment, and so do nano16B and nanoReason16B") -----
+    ...COSMOS3_SHARED_POOLS.map(
+        ({ tier, models }): Rule => ({
+            id: `cosmos3-${tier.toLowerCase()}-instancetypes-disjoint`,
+            severity: "error",
+            fieldPaths: models.map(
+                (model) => `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+            ),
+            appliesWhen: (c) => {
+                if (!g(c, "app.pipelines.useNvidiaCosmos3.enabled")) return false;
+                const lists = models
+                    .filter((model) =>
+                        g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`)
+                    )
+                    .map(
+                        (model) =>
+                            g(
+                                c,
+                                `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                            ) as string[] | undefined
+                    );
+                return lists.length > 1 && intersectInstanceTypes(lists).length === 0;
+            },
+            message: `The enabled useNvidiaCosmos3.modelsOmni ${tier} keys (${models.join(
+                ", "
+            )}) share one AWS Batch compute environment, and their instanceTypes have no type in common. Give them at least one instance type in common.`,
+        })
+    ),
+    {
+        id: "cosmos3-edge-instancetypes-size",
+        severity: "error",
+        fieldPaths: COSMOS3_EDGE_MODELS.map(
+            (model) => `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+        ),
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+            COSMOS3_EDGE_MODELS.some(
+                (model) =>
+                    g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                    undersizedEdgeInstanceTypes(
+                        c,
+                        `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                    ).length > 0
+            ),
+        message:
+            `A useNvidiaCosmos3 Edge key's instanceTypes includes a type too small for the Edge job ` +
+            `(${COSMOS3_EDGE_JOB_VCPUS} vCPUs and ${COSMOS3_EDGE_JOB_MEMORY_MIB} MiB), so AWS Batch can ` +
+            `never place it there. Use g6e.2xlarge, g5.4xlarge or a larger size.`,
+    },
+    ...[
+        { model: "nanoReason16B", gpus: COSMOS3_NANO_GPU_COUNT },
+        { model: "edge4B", gpus: COSMOS3_EDGE_GPU_COUNT },
+        { model: "edgeReason4B", gpus: COSMOS3_EDGE_GPU_COUNT },
+    ].flatMap(({ model, gpus }): Rule[] => [
+        {
+            id: `cosmos3-${model.toLowerCase()}-instancetypes-gpu-count`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                underGpuInstanceTypes(
+                    c,
+                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`,
+                    gpus
+                ).length > 0,
+            message:
+                `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes includes an instance type with ` +
+                `fewer than ${gpus} GPU(s). Its jobs reserve ${gpus}, so AWS Batch can never place them ` +
+                `on it and they stay RUNNABLE without reporting an error.`,
+        },
+        {
+            id: `cosmos3-${model.toLowerCase()}-instancetypes-gpu-unverified`,
+            severity: "warning",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`],
+            appliesWhen: (c) =>
+                g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                g(c, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`) &&
+                unverifiedGpuInstanceTypes(
+                    c,
+                    `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`
+                ).length > 0,
+            message:
+                `useNvidiaCosmos3.modelsOmni.${model}.instanceTypes includes an instance type whose GPU ` +
+                `count cannot be verified here. Its jobs reserve ${gpus} GPU(s); confirm the type ` +
+                `carries at least that many.`,
+        },
+    ]),
+    // ----- Cosmos 2.x deprecation (config.ts: COSMOS2_DEPRECATED_MODEL_KEYS) -----
+    ...COSMOS2_DEPRECATED_MODEL_KEYS.map(
+        ({ key, replacement }): Rule => ({
+            id: `cosmos2-deprecated-${key.split(".").pop()!.toLowerCase()}`,
+            severity: "warning",
+            fieldPaths: [`app.pipelines.useNvidiaCosmos.${key}.enabled`],
+            appliesWhen: (c) => cosmos2DeprecatedKeyDeployed(c, key),
+            message:
+                `app.pipelines.useNvidiaCosmos.${key} is deprecated in v2.8.0 and is planned for removal ` +
+                `in v2.9.0: NVIDIA no longer actively develops the Cosmos 2.5 and Reason 2 models and ` +
+                `points users to Cosmos 3. It still deploys and runs. Replace it with ${replacement}; ` +
+                `the NVIDIA Cosmos migration page of the documentation lists what changes.`,
+        })
+    ),
 
     // ----- Image to 3D (config.ts: "Image to 3D validation") -----
     {
@@ -2598,6 +3131,7 @@ const CORE_RULES: Rule[] = [
         id: "cross-region-bucket-isolated-lambdas-no-endpoint",
         severity: "warning",
         fieldPaths: [
+            "app.assetBuckets.runtimeRegistration.regions",
             "app.useGlobalVpc.useForAllLambdas",
             "app.useGlobalVpc.addCrossRegionS3Endpoints",
             "app.openSearch.useProvisioned.enabled",
@@ -2609,9 +3143,9 @@ const CORE_RULES: Rule[] = [
             !!g(c, "app.useGlobalVpc.enabled") &&
             searchLambdasInVpc(c) &&
             g(c, "app.useGlobalVpc.addCrossRegionS3Endpoints") === false &&
-            crossRegionExternalBuckets(c).length > 0,
+            (crossRegionExternalBuckets(c).length > 0 || runtimeBucketOtherRegions(c).length > 0),
         message:
-            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
+            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region, or app.assetBuckets.runtimeRegistration.regions lets a bucket be registered at run time in another Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
     },
     {
         id: "externalbucket-account-id-format",
