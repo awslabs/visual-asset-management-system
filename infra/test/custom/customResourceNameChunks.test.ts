@@ -51,6 +51,14 @@ jest.mock("../../lib/nestedStacks/custom/customResources", () => {
 
 jest.setTimeout(900_000);
 
+/** Whether StorageResourcesBuilder2 holds anything another stack reads (a table, since #3122). */
+const storage2HoldsOutputs = (s: SynthResult): boolean =>
+    Object.entries(s.templates).some(
+        ([key, t]) =>
+            /StorageResourcesBuilder2[0-9A-F]{8}\.nested$/.test(key) &&
+            Object.keys((t as { Outputs?: object }).Outputs ?? {}).length > 0
+    );
+
 describe("a fork's custom resource name", () => {
     let s: SynthResult;
 
@@ -114,7 +122,11 @@ describe("a fork's custom resource name", () => {
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ].map((id) => `${id}NestedStack${id}NestedStackResource`)
+                    // The second storage stack once it holds a table, whose name the chunks then read (#3122).
+                    ...(storage2HoldsOutputs(s) ? ["StorageResourcesBuilder2"] : []),
+                ]
+                    .map((id) => `${id}NestedStack${id}NestedStackResource`)
+                    .sort()
             );
             expect(dependsOnOf(chunk)).toEqual(stacksReadByChunks(all));
         }
