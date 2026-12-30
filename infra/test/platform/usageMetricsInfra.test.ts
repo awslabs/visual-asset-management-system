@@ -27,6 +27,10 @@ import {
 } from "../../lib/lambdaBuilder/usageMetricsFunctions";
 import {
     USAGE_METRICS_INDEX_SYNC_BATCH_SIZE,
+    USAGE_METRICS_INDEX_SYNC_DLQ_ALARM_ID,
+    USAGE_METRICS_INDEX_SYNC_DLQ_ID,
+    USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE,
+    USAGE_METRICS_INDEX_SYNC_RETRY_ATTEMPTS,
     USAGE_METRICS_INDEX_SYNC_EVENT_SOURCE_ID,
     USAGE_METRICS_INDEX_SYNC_WINDOW,
 } from "../../lib/lambdaBuilder/osSemanticSearchFunctions";
@@ -429,13 +433,88 @@ describe("usage metrics index sync (#3103, slice 4)", () => {
         const s = synthTemplate("commercial");
         const [mapping] = syncMappings(s);
         // A CloudFormation parameter of the SSM value type, not a GetAtt on a parent-stack output.
-        expect(JSON.stringify(mapping.properties.EventSourceArn)).not.toMatch(/StreamArn/);
-        expect(s.grep("/usageMetrics/streamArn").length).toBeGreaterThan(0);
+        expect(JSON.stringify(mapping.properties.EventSourceArn)).toMatch(
+            /^\{"Ref":"SsmParameterValue/
+        );
+        expect(s.grep("/deployOnly/usageMetricsStreamArn").length).toBeGreaterThan(0);
         for (const [stack, template] of Object.entries(s.templates)) {
             if (!/Storage/.test(stack)) continue;
             const outputs = JSON.stringify((template as any).Outputs ?? {});
             expect(outputs).not.toMatch(/UsageMetricsStorageTable[A-Za-z0-9]*StreamArn/);
         }
+    });
+
+    test("a failed batch goes to a KMS-encrypted dead-letter queue with an alarm and a bounded retry", () => {
+        const s = synthTemplate("commercial");
+        const [mapping] = syncMappings(s);
+        expect(mapping.properties.BisectBatchOnFunctionError).toBe(true);
+        expect(mapping.properties.MaximumRetryAttempts).toBe(
+            USAGE_METRICS_INDEX_SYNC_RETRY_ATTEMPTS
+        );
+        expect(mapping.properties.MaximumRecordAgeInSeconds).toBe(
+            USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE.toSeconds()
+        );
+        const target = JSON.stringify(
+            mapping.properties.DestinationConfig?.OnFailure?.Destination ?? ""
+        );
+        expect(target).toMatch(/UsageMetricsIndexSyncDLQ/);
+        const queues = s.where("AWS::SQS::Queue", (r) =>
+            r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_DLQ_ID)
+        );
+        expect(queues).toHaveLength(1);
+        // Encrypted with the deployment key when there is one, else with the SQS-managed key.
+        expect(
+            queues[0].properties.KmsMasterKeyId !== undefined ||
+                queues[0].properties.SqsManagedSseEnabled === true
+        ).toBe(true);
+        const cmk = synthTemplate("commercial", {
+            mutateKey: "usageMetricsIndexSync-cmk",
+            mutate: (c) => {
+                c.app.useKmsCmkEncryption.enabled = true;
+            },
+        });
+        const cmkQueues = cmk.where("AWS::SQS::Queue", (r) =>
+            r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_DLQ_ID)
+        );
+        expect(cmkQueues).toHaveLength(1);
+        expect(cmkQueues[0].properties.KmsMasterKeyId).toBeDefined();
+        const alarms = s.where("AWS::CloudWatch::Alarm", (r) =>
+            r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_DLQ_ALARM_ID)
+        );
+        expect(alarms).toHaveLength(1);
+    });
+
+    test("the search stack waits for the storage stack that writes the stream ARN parameter", () => {
+        const s = synthTemplate("commercial");
+        const root = Object.values(s.templates).find((t: any) =>
+            Object.keys(t.Resources ?? {}).some((k) => k.startsWith("SearchBuilder"))
+        ) as any;
+        const key = Object.keys(root.Resources).find(
+            (k) =>
+                k.startsWith("SearchBuilder") &&
+                root.Resources[k].Type === "AWS::CloudFormation::Stack"
+        )!;
+        const dependsOn = JSON.stringify(root.Resources[key].DependsOn ?? []);
+        expect(dependsOn).toMatch(/StorageResourcesBuilder/);
+    });
+
+    test("with app.usageMetrics.enabled off there is no sync function, mapping or queue (the stream stays on)", () => {
+        const s = synthTemplate("commercial", {
+            mutateKey: "usageMetricsIndexSync-switchOff",
+            mutate: (c) => {
+                c.app.usageMetrics.enabled = false;
+            },
+        });
+        expect(syncFunctions(s)).toHaveLength(0);
+        expect(syncMappings(s)).toHaveLength(0);
+        expect(
+            s.where("AWS::SQS::Queue", (r) =>
+                r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_DLQ_ID)
+            )
+        ).toHaveLength(0);
+        expect(metricsTable(s).properties.StreamSpecification).toEqual({
+            StreamViewType: "NEW_IMAGE",
+        });
     });
 
     test("without OpenSearch there is no sync function and no mapping", () => {
