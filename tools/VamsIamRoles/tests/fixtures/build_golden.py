@@ -7,7 +7,9 @@ A full synth is several hundred megabytes. The golden keeps what the tool reads 
 - the manifest reduced to its stack artifacts, a tree reduced to the aws-cdk-lib version and the stack and
   nested stack nodes;
 - the templates reduced to the resources the report refers to (type, path, the name properties and
-  whether a table has indexes), plus a stub for every selected role.
+  whether a table has indexes), plus a stub for every selected role;
+- the `vams-iam-role-bundle.json` sidecar, when the synth wrote one, reduced to the selected roles (their tags,
+  passed roles and trusted roles).
 
 Usage:
   python build_golden.py <real cdk.out> <golden dir> [<golden dir whose features are already covered>]
@@ -130,6 +132,26 @@ def _reduced(resource: dict, path: str) -> dict:
     return keep
 
 
+SIDECAR = "vams-iam-role-bundle.json"
+
+
+def _reduce_sidecar(source: Path, target: Path) -> None:
+    """The synth's `vams-iam-role-bundle.json` cut down to the golden's roles, when the synth wrote one.
+
+    The tool reads `roles` (tags), `passedRoles` and `trustedRoles` of it, keyed by role path, and checks
+    `schemaVersion`, `vamsVersion` and `status`; every other key is kept as the synth wrote it, and each list keeps
+    the entries of the golden's roles only.
+    """
+    if not (source / SIDECAR).is_file():
+        return
+    data = json.loads((source / SIDECAR).read_text())
+    held = {role["roleConstructPath"] for role in json.loads((target / "iam-policy-report.json").read_text())["roles"]}
+    for key, field in (("roles", "path"), ("statements", "rolePath"), ("passedRoles", "passedBy"), ("trustedRoles", "trustingRolePath")):
+        if isinstance(data.get(key), list):
+            data[key] = [entry for entry in data[key] if entry.get(field) in held]
+    (target / SIDECAR).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
 def add_roles(source: Path, target: Path, expression: str) -> None:
     """Add the roles of a real synth whose path matches `expression` to an existing golden."""
     pattern = re.compile(expression)
@@ -172,6 +194,7 @@ def add_roles(source: Path, target: Path, expression: str) -> None:
         body = json.loads(out.read_text()) if out.exists() else {"Resources": {}}
         body["Resources"].update(resources)
         out.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
+    _reduce_sidecar(source, target)
     print(f"{target}: added {len(added)} roles, {len(needed)} template resources")
 
 
@@ -235,6 +258,7 @@ def build(source: Path, target: Path, known: Path | None = None) -> None:
         if full.name in {f"{key}.template.json" for key in stacks}:
             body["Description"] = json.loads(full.read_text()).get("Description", "")  # the VAMS version is read from it
         (target / file).write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
+    _reduce_sidecar(source, target)
     print(f"{target}: {len(chosen)} of {len(report)} roles, {len(needed)} template resources")
 
 
