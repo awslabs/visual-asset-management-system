@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # The file kinds that mean a repository's weights are really present. A snapshot directory exists as
 # soon as a download starts, so its presence proves nothing.
-WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pth", ".ckpt")
+WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pth", ".pt", ".ckpt")
 
 # Filesystem types that mean the cache is genuinely shared between instances.
 NETWORK_FILESYSTEMS = ("nfs", "nfs4", "efs")
