@@ -158,7 +158,12 @@ const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [];
  * three index names and the two resource-name keys. Anything else (a handler, a function, a wiring line)
  * belongs in the add-on.
  */
-const CORE_STORAGE_FILE = "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts";
+// The two storage stacks: the tables are built in the second (#3122), their index names are exported by the first.
+const CORE_STORAGE_FILES = [
+    "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts",
+    "infra/lib/nestedStacks/storage/storageBuilder2-nestedStack.ts",
+];
+const CORE_STORAGE2_FILE = "infra/lib/nestedStacks/storage/storageBuilder2-nestedStack.ts";
 const CORE_STORAGE_CATALOG_TABLE_LINES: RegExp[] = [
     /^\s*\/\/ .*(Asset Data Catalog|asset data catalog)/,
     /^\s*\/\/ .*Asset Data Catalog state/,
@@ -386,16 +391,19 @@ describe("core files behind a generic add-on seam name no EDH identifier", () =>
 });
 
 describe("core files that hold an add-on's tables name no asset data catalog identifier", () => {
-    test("the storage stack names the catalog only on the lines of its two state tables", () => {
-        const offending = read(CORE_STORAGE_FILE)
-            .split("\n")
-            .filter((line) => DATA_CATALOG_NAME.test(line))
-            .filter((line) => !CORE_STORAGE_CATALOG_TABLE_LINES.some((rx) => rx.test(line)));
-        expect(offending).toEqual([]);
-    });
+    test.each(CORE_STORAGE_FILES)(
+        "%s names the catalog only on the lines of its two state tables",
+        (relative) => {
+            const offending = read(relative)
+                .split("\n")
+                .filter((line) => DATA_CATALOG_NAME.test(line))
+                .filter((line) => !CORE_STORAGE_CATALOG_TABLE_LINES.some((rx) => rx.test(line)));
+            expect(offending).toEqual([]);
+        }
+    );
 
-    test("[control] the storage stack does name the two tables", () => {
-        const text = read(CORE_STORAGE_FILE);
+    test("[control] the second storage stack does name the two tables", () => {
+        const text = read(CORE_STORAGE2_FILE);
         expect(text).toContain('"AssetDataCatalogStateStorageTable"');
         expect(text).toContain('"AssetDataCatalogQueryStorageTable"');
     });
