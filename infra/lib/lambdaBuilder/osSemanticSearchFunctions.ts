@@ -7,10 +7,7 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as path from "path";
 import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
-import {
-    storageResources,
-    usageMetricsStreamArnParamName,
-} from "../nestedStacks/storage/storageBuilder-nestedStack";
+import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import * as cdk from "aws-cdk-lib";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
@@ -34,6 +31,7 @@ import {
     addIamNagSuppressions,
 } from "../helper/security";
 import { searchLambdasInVpc } from "../helper/searchPlacement";
+import { usageMetricsTableArn } from "./usageMetricsFunctions";
 
 export function buildSearchFunction(
     scope: Construct,
@@ -246,7 +244,7 @@ export function grantIndexerUsageMetricsRead(
     fun.addToRolePolicy(
         new cdk.aws_iam.PolicyStatement({
             actions: ["dynamodb:BatchGetItem"],
-            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn],
+            resources: [usageMetricsTableArn(storageResources)],
         })
     );
 }
@@ -309,14 +307,14 @@ export function buildUsageMetricsIndexSyncFunction(
             resources: [Service.IAMArn("*" + config.name + "*").ssm],
         })
     );
-    // The mapping reads the stream ARN from SSM at deploy time (usageMetricsStreamArnParamName), not from the
-    // storage stack, which would add a storage Output. The role's grant names the table's streams
-    // (`<table ARN>/stream/*`, the table ARN being an existing export) rather than that deploy-time value, so
-    // the IAM role bundle (tools/VamsIamRoles) can plan it before the stream exists.
-    const streamArn = cdk.aws_ssm.StringParameter.valueForStringParameter(
-        scope,
-        usageMetricsStreamArnParamName(config)
-    );
+    // The mapping takes the stream ARN by reference to the table (one storage Output). It is never read from
+    // SSM: CloudFormation resolves an SSM parameter value when it creates the change set, before the storage
+    // stack of the same deployment has written it, so a fresh deploy and every upgrade from a release without
+    // this table stream would fail (L9-D1). The storage stack's Output count is kept at the threshold by
+    // granting the usage metrics table by name everywhere (usageMetricsTableArn), which removes its Arn Output.
+    // The role's grant names the table's streams (`<table ARN>/stream/*`, formed from the table name) rather
+    // than the stream ARN, so the IAM role bundle (tools/VamsIamRoles) can plan it before the stream exists.
+    const streamArn = storageResources.dynamo.usageMetricsStorageTable.tableStreamArn!;
     fun.addToRolePolicy(
         new cdk.aws_iam.PolicyStatement({
             actions: [
@@ -324,7 +322,7 @@ export function buildUsageMetricsIndexSyncFunction(
                 "dynamodb:GetRecords",
                 "dynamodb:GetShardIterator",
             ],
-            resources: [`${storageResources.dynamo.usageMetricsStorageTable.tableArn}/stream/*`],
+            resources: [`${usageMetricsTableArn(storageResources)}/stream/*`],
         })
     );
     addIamNagSuppressions(fun, [
@@ -333,7 +331,11 @@ export function buildUsageMetricsIndexSyncFunction(
             reason:
                 "The streams of the usage metrics table only: a stream ARN ends in a creation timestamp " +
                 "known only after the stream is enabled, and the role must be plannable before that.",
-            appliesTo: [{ regex: "/^Resource::<.*UsageMetricsStorageTable.*>\\/stream\\/\\*$/g" }],
+            appliesTo: [
+                {
+                    regex: "/^Resource::arn:<AWS::Partition>:dynamodb:<AWS::Region>:<AWS::AccountId>:table/<[A-Za-z0-9]+>/stream/\\*$/g",
+                },
+            ],
         },
     ]);
     fun.addToRolePolicy(

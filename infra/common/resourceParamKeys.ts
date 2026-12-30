@@ -164,11 +164,4 @@ export const RESOURCE_PARAM_KEYS = {
     location: {
         apiKeyArn: "location/apiKeyArn", // pragma: allowlist secret - constant, a parameter name, not a value
     },
-    // Values the CDK deployment itself reads at deploy time (no handler and no tooling reads them; they are in
-    // neither resourceNames.py nor the chunk parameters). The stream ARN of the usage metrics table (#3103),
-    // published by the storage stack and read by the search stack's usage metrics index sync through an
-    // SSM-typed CloudFormation parameter, so the storage stack exports no stream ARN Output.
-    deployOnly: {
-        usageMetricsStreamArn: "deployOnly/usageMetricsStreamArn",
-    },
 } as const;

@@ -224,9 +224,8 @@ CANONICAL_KEYS_TS = (
 
 # Categories only deployment and data-migration tooling resolves (through
 # infra/deploymentDataMigration/tools/ssm_resource_lookup.py) or an externally owned pipeline bridge
-# stack reads at its own deploy time (integration/), or only the CDK deployment reads (deployOnly/), so no handler
-# mirrors them.
-TOOLING_ONLY_PREFIXES = ("lambdaFunctions/", "integration/", "deployOnly/")
+# stack reads at its own deploy time (integration/), so no handler mirrors them.
+TOOLING_ONLY_PREFIXES = ("lambdaFunctions/", "integration/")
 
 # The deploy-time values (OpenSearch endpoint and index names, web URL, map key ARN): mirrored by
 # common/deployTimeValues.py, not ResourceKeys (tests/common/test_deployTimeValues.py compares them).
