@@ -50,12 +50,14 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration. (issue #3018)
 -   **Diagrams in dark mode** — In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. (issue #3247)
+-   **Gaussian splat toolbox GPU types by Region** — The toolbox's AWS Batch compute environment lists only the GPU instance types the deployment Region offers, so splat jobs start in Regions without G6 such as `eu-west-1`, and in AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5. The deployment warns about each type left out. In a Region that offers none of `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge`, the list stays as it is and the deployment warns that the toolbox cannot run there. (issue #3089)
 
 **Other changes:**
 
 **Known issues:**
 
 -   The Image to 3D SAM 3D image, off by default, installs `bleach` 6.4.0, which `nbconvert` pulls in through upstream's `jupyter` pin. It has an advisory about CPU exhaustion in `bleach.linkify` with `parse_email=True` (GHSA-g75f-g53v-794x) that no `bleach` release fixes yet. No VAMS code imports `bleach`, and `nbconvert` uses only `bleach.clean`, so the image does not run the affected function. The CI dependency audit accepts the advisory, and the image moves to a fixed `bleach` release once one is published; the advisory is re-checked by 2027-02-28. (issue #1909)
+-   In a commercial Region that does not offer every GPU type a pipeline's `instanceTypes` list names (for example `eu-west-1`, which offers G5 and no G6 or G6e), AWS Batch sets that pipeline's compute environment to `INVALID` at its first job, and no job of that pipeline runs. This applies to the lists in `config.template.commercial.json` (Isaac Lab, Image to 3D, the NVIDIA Cosmos, Cosmos 3 and GR00T models) and to Isaac Lab when `instanceTypes` is not set. Workaround: set `instanceTypes` to the types the Region offers (`aws ec2 describe-instance-type-offerings --location-type region`). From v2.8.0, VAMS leaves the types a Region does not offer out of a list that names at least one type the Region offers. (issue #3089)
 
 ### 2.7.1
 
