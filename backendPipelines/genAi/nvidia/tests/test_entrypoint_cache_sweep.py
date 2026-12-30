@@ -61,8 +61,8 @@ def _cache(root):
 
 
 def test_every_entrypoint_with_a_sweep_is_covered():
-    # Cosmos 3, Predict v1 and v2.5, Reason, Transfer, GR00T
-    assert len(ENTRYPOINTS) == 6, _ids(ENTRYPOINTS)
+    # Cosmos 3, Predict v1 and v2.5, Reason, Transfer, FoundationFlow, GR00T N1.7
+    assert len(ENTRYPOINTS) == 7, _ids(ENTRYPOINTS)
 
 
 @pytest.mark.parametrize("entrypoint", ENTRYPOINTS, ids=_ids(ENTRYPOINTS))
@@ -89,7 +89,7 @@ def test_the_job_definitions_set_the_age_the_entrypoints_read():
     source = HF_CACHE_STALE_TS.read_text(encoding="utf-8")
     assert 'name: "HF_CACHE_STALE_MINUTES"' in source
     pipelines = [c for c in CONSTRUCTS if "NVIDIA_DRIVER_CAPABILITIES" in c.read_text(encoding="utf-8")]
-    assert len(pipelines) == 5, [c.name for c in pipelines]
+    assert len(pipelines) == 6, [c.name for c in pipelines]
     for construct in pipelines:
         text = construct.read_text(encoding="utf-8")
         assert "NVIDIA_HF_CACHE_STALE_ENV" in text, construct.name

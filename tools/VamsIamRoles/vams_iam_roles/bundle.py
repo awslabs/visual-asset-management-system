@@ -46,6 +46,9 @@ _COMMERCIAL_REGION = re.compile(r"^(us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-\d+$")
 # A CloudFormation stack name: a letter, then letters, digits and hyphens, at most 128 characters. The manifest key of a
 # stack artifact is its stack name, and the resolver builds name patterns from it, so a key that is not one is refused.
 STACK_NAME_RE = re.compile(r"[A-Za-z][-A-Za-z0-9]{0,127}", re.ASCII)
+# The tags a pre-created role can be given from the sidecar: what a run-time bucket's policy matches (#1735).
+ROLE_TAG_KEYS = ("vams:assetBucketsRead", "vams:assetBucketsWrite", "vams:stackname")
+ROLE_TAG_VALUE_RE = re.compile(r"[A-Za-z0-9-]{1,128}", re.ASCII)
 
 
 def partition_for_region(region: str, override: str | None = None) -> str:
@@ -116,6 +119,13 @@ class Bundle:
     # `vams-iam-role-bundle.json` sidecar of the same synth (VAMS 2.8.0 and later); empty when the sidecar is absent or not usable.
     passed_roles: dict = field(default_factory=dict)
     sidecar: str = "absent"  # absent | used | ignored: <reason>
+    # Construct path of a role whose trust names another VAMS role -> the construct path of that trusted role, from the
+    # sidecar's `trustedRoles` (VAMS 2.8.0 and later: the bucket validation canary trusts the validation function's role).
+    # Read only from a complete sidecar of this synth, like `passed_roles`.
+    trusted_roles: dict = field(default_factory=dict)
+    # Construct path of a role -> the tags the sidecar says the pre-created role must carry (VAMS 2.8.0 and later: the
+    # run-time bucket access tags and vams:stackname). Read whenever the sidecar is of this synth, complete or not.
+    role_tags: dict = field(default_factory=dict)
     # Construct paths of the stacks and nested stacks the construct tree lists (a reduced tree may list none), and
     # whether the tree is split into subtree files that this tool does not read.
     tree_stacks: set = field(default_factory=set)
@@ -316,8 +326,28 @@ def read_bundle(cdk_out: str | Path) -> Bundle:
 SIDECAR_FILE = "vams-iam-role-bundle.json"
 
 
+def _sidecar_role_tags(data: dict) -> dict:
+    """`roles[].tags` of the sidecar by construct path. Only the tags VAMS defines for pre-created roles are accepted
+    (ROLE_TAG_KEYS); anything else in the field is an input error (exit 2), never dropped."""
+    out: dict = {}
+    roles = data.get("roles")
+    for role in roles if isinstance(roles, list) else []:
+        if not isinstance(role, dict) or "tags" not in role:
+            continue
+        path, tags = role.get("path"), role.get("tags")
+        if not isinstance(path, str) or not isinstance(tags, dict) or not tags:
+            raise InputError(f"{SIDECAR_FILE}: role tags must be a non-empty object on a role with a path")
+        for key, value in tags.items():
+            if key not in ROLE_TAG_KEYS or not isinstance(value, str) or not ROLE_TAG_VALUE_RE.fullmatch(value):
+                raise InputError(f"{SIDECAR_FILE}: {path} carries a tag this tool does not set: {key!r}")
+        out[path] = dict(sorted(tags.items()))
+    return out
+
+
 def _read_sidecar(directory: Path, bundle: Bundle) -> None:
-    """Read `passedRoles` of the sidecar when it is schema 1, complete, and written by the VAMS version of this synth; else ignore it."""
+    """Read `passedRoles` of the sidecar when it is schema 1, complete, and written by the VAMS version of this synth; else ignore it.
+    Its role tags are read when it is schema 1 and of this synth's VAMS version, complete or not; a sidecar that lists
+    role tags and cannot be used is an input error, so a pre-created role never silently loses its tags."""
     path = directory / SIDECAR_FILE
     if not path.is_file():
         return
@@ -326,15 +356,26 @@ def _read_sidecar(directory: Path, bundle: Bundle) -> None:
     except (OSError, ValueError):
         bundle.sidecar = "ignored: not readable JSON"
         return
+    lists_tags = isinstance(data, dict) and isinstance(data.get("roles"), list) and any(isinstance(r, dict) and "tags" in r for r in data["roles"])
     if not isinstance(data, dict) or data.get("schemaVersion") != 1:
         bundle.sidecar = "ignored: schema version is not 1"
     elif not bundle.vams_version or data.get("vamsVersion") != bundle.vams_version:
         bundle.sidecar = "ignored: vamsVersion differs from the synthesized stacks"
-    elif data.get("status") != "complete" or not isinstance(data.get("passedRoles"), list):
+    else:
+        bundle.role_tags = _sidecar_role_tags(data)
+    if lists_tags and bundle.sidecar.startswith("ignored"):
+        raise InputError(f"{SIDECAR_FILE} lists the tags of pre-created roles but cannot be used ({bundle.sidecar[len('ignored: '):]}); synthesize again with this VAMS version")
+    if bundle.sidecar.startswith("ignored"):
+        return
+    if data.get("status") != "complete" or not isinstance(data.get("passedRoles"), list):
         bundle.sidecar = "ignored: not complete"
     else:
         for entry in data["passedRoles"]:
             if isinstance(entry, dict) and isinstance(entry.get("passedBy"), str) and isinstance(entry.get("statementIndex"), int):
                 target = entry.get("passedRolePath")
                 bundle.passed_roles[(entry["passedBy"], entry["statementIndex"])] = target if isinstance(target, str) else None
+        trusted = data.get("trustedRoles", [])
+        for entry in trusted if isinstance(trusted, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("trustingRolePath"), str) and isinstance(entry.get("trustedRolePath"), str):
+                bundle.trusted_roles[entry["trustingRolePath"]] = entry["trustedRolePath"]
         bundle.sidecar = "used"

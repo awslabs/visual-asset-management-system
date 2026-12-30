@@ -1025,7 +1025,7 @@ function pinDirectUrls(text: string): { text?: string; error?: string } {
     });
 
     test("the committed GR00T export keeps flash-attn as a wheel URL the audit can pin", () => {
-        const lock = read("backendPipelines/genAi/nvidia/gr00t/container/requirements.lock");
+        const lock = read("backendPipelines/genAi/nvidia/gr00t/containerN1.7/requirements.lock");
         const pinned = pinDirectUrls(lock);
         expect(pinned.error).toBeUndefined();
         expect(pinned.text).toMatch(/^flash-attn==2\.8\.3 ; /m);

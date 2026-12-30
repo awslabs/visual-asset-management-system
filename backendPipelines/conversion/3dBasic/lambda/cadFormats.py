@@ -32,7 +32,10 @@ AUTOCAD_REVIT_EXTENSIONS = frozenset({".dwg", ".dxf", ".rvt", ".rfa"})
 REVIT_EXTENSIONS = frozenset({".rvt", ".rfa"})
 ALL_CAD_EXTENSIONS = NATIVE_CAD_EXTENSIONS | AUTOCAD_REVIT_EXTENSIONS
 
-_CREO_VERSIONED = re.compile(r"\.(prt|asm)\.\d+$", re.IGNORECASE)
+# Creo writes a new version on every save. No upper bound is documented, so six digits are accepted here and
+# by the template filter (``tests/test_3dbasic_cad_templates.py`` holds the bound equal).
+CREO_VERSION_MAX_DIGITS = 6
+_CREO_VERSIONED = re.compile(r"\.(prt|asm)\.[0-9]{1,%d}$" % CREO_VERSION_MAX_DIGITS, re.IGNORECASE)
 
 FAMILY_NATIVE = "native"
 FAMILY_AUTOCAD = "autocad"
@@ -41,6 +44,19 @@ FAMILY_LABELS = {FAMILY_NATIVE: "native CAD", FAMILY_AUTOCAD: "AutoCAD", FAMILY_
 
 NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"
 AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
+
+# The template a CAD input must be converted with. A CAD template writes ``cadTemplate`` (the kind below) into
+# the run's configuration, a literal in its ``configBody``; the template files and these names are held equal
+# by ``lambdaContainer/tests/test_3dbasic_cad_drift.py``. The pipeline-level input filter of the bundle holds no
+# CAD extension, so the core's execute check already refuses a CAD file under another template; this check is the
+# second one, for a run that reaches the launcher by another route (a custom template body, a direct invocation).
+TEMPLATE_KEY = "cadTemplate"
+TEMPLATE_NATIVE = "native"
+TEMPLATE_AUTOCAD_REVIT = "autocad-revit"
+TEMPLATE_NAMES = {
+    TEMPLATE_NATIVE: "Native CAD to USD",
+    TEMPLATE_AUTOCAD_REVIT: "AutoCAD and Revit to USD",
+}
 
 GIB = 1024 ** 3
 MB = 1024 ** 2
@@ -116,6 +132,30 @@ def route(name, native_enabled, autocad_revit_enabled):
             f"deployment. An administrator can set {AUTOCAD_REVIT_CONFIG_KEY} to true in the deployment "
             f"configuration and deploy again.")
     return True
+
+
+def required_template(extension):
+    """The kind of template that converts this CAD extension, ``None`` for a file that is not CAD."""
+    if (extension or "").lower() in AUTOCAD_REVIT_EXTENSIONS:
+        return TEMPLATE_AUTOCAD_REVIT
+    if (extension or "").lower() in NATIVE_CAD_EXTENSIONS:
+        return TEMPLATE_NATIVE
+    return None
+
+
+def check_template(name, extension, configuration):
+    """Raise ``CadRefused``, naming the template that converts this format, when the run's configuration does not
+    come from it. ``configuration`` is the parsed input configuration of the run (``None`` when it could not be
+    read)."""
+    needed = required_template(extension)
+    if needed is None:
+        return
+    chosen = configuration.get(TEMPLATE_KEY) if isinstance(configuration, dict) else None
+    if chosen != needed:
+        raise CadRefused(
+            f"{os.path.basename(name)} was not converted: {extension} files are converted only by the "
+            f"'{TEMPLATE_NAMES[needed]}' template, and this run uses another configuration. Run the workflow again "
+            f"and choose the '{TEMPLATE_NAMES[needed]}' template.")
 
 
 def memory_limit_bytes(extension, task_memory_bytes):

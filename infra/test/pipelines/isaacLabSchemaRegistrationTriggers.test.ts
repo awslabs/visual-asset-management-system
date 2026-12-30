@@ -303,6 +303,7 @@ describe("deploy-time trigger enable across the pipeline constructs", () => {
             "cosmosPredict-construct.ts",
             "cosmosReason-construct.ts",
             "cosmosTransfer-construct.ts",
+            "foundationFlow-construct.ts",
             "imageTo3d-construct.ts",
             "mirisUpload-construct.ts",
             "pcPotreeViewer-construct.ts",
