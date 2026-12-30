@@ -18,7 +18,7 @@ from customLogging.auditLogging import log_file_upload, audited_handler
 from common.dynamodb import to_update_expr
 from common.assetLocations import contains, held_objects, legacy_location_in_key
 from common.fileAttribution import nested_locations_for_asset_type
-from common.s3 import validateS3AssetExtensionsAndContentType, list_all_objects, is_object_version_archived, region_routing_s3_client, region_routing_s3_resource, register_bucket_region
+from common.s3 import validateS3AssetExtensionsAndContentType, uploadHeaderIsExecutable, UPLOAD_EXECUTABLE_REFUSAL, list_all_objects, is_object_version_archived, region_routing_s3_client, region_routing_s3_resource, register_bucket_region
 from common.assetProvenance import asset_change_provenance
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
@@ -43,6 +43,7 @@ from common.s3PathPatterns import (
 from models.common import VAMSGeneralErrorResponse
 from common import largeObjectCopy as loc
 from common import uploadStatus
+from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE, STATE_ACTIVE, registration_state
 from common.resourceNames import ResourceKeys, get_table_name
 from common.constants import SYSTEM_USER_ID
 
@@ -545,7 +546,12 @@ def registration_refusal(file_info: Dict[str, Any]) -> str:
     staged in the run bucket, the source registration (`sourceBucketId`) beside the bucket names. The
     file is written only when the asset is in the destination registration and each bucketId resolves
     to the bucket name the message carries. A message from an earlier release carries no bucketId and
-    is processed as before."""
+    is processed as before.
+
+    The destination registration must also still be connected: one a deployment removed (`retired`)
+    or a run-time one that is pending or disabled is refused with BUCKET_NOT_CONNECTED_MESSAGE, the
+    answer every other upload path gives (`bucketRegistrations.require_connected`), when the upload was
+    started before the registration changed."""
     bucket_id = file_info.get('bucketId')
     if not bucket_id:
         return ''
@@ -561,6 +567,8 @@ def registration_refusal(file_info: Dict[str, Any]) -> str:
             return f"registration {registration_id} does not exist"
         if registration.get('bucketName') != bucket_name:
             return f"registration {registration_id} is not bucket {bucket_name}"
+        if registration_id == bucket_id and registration_state(registration) != STATE_ACTIVE:
+            return BUCKET_NOT_CONNECTED_MESSAGE
     return ''
 
 
@@ -925,6 +933,11 @@ def validate_and_move_large_file(file_info: Dict[str, Any], correlation_ids: Dic
         logger.info(f"Validating and moving file {relative_key} from {temp_s3_key} to {final_s3_key}")
 
         # Validate file content type and check for malicious executables (in the source bucket).
+        if uploadHeaderIsExecutable(source_bucket, temp_s3_key):
+            logger.error(f"File {relative_key} refused: file content is an executable")
+            file_info['rejectReason'] = UPLOAD_EXECUTABLE_REFUSAL
+            delete_s3_object(source_bucket, temp_s3_key)
+            return False
         if not validateS3AssetExtensionsAndContentType(source_bucket, temp_s3_key):
             logger.error(f"File {relative_key} contains a potentially malicious executable type object")
             # Delete the uploaded file
@@ -1422,6 +1435,14 @@ def process_large_file(file_info: Dict[str, Any], correlation_ids: Dict[str, str
         # before anything is read or written, and nothing is cleaned up in a bucket the message may
         # have misnamed.
         refusal = registration_refusal(file_info)
+        if refusal == BUCKET_NOT_CONNECTED_MESSAGE:
+            # The registration was disconnected or disabled after the upload started. Its bucket names
+            # matched, so the staged parts are removed as for any other refused upload.
+            logger.error(f"Large file refused: the destination registration is not connected - {correlation_str}")
+            cleanup_failed_processing(file_info, correlation_ids)
+            audit_rejected_large_file(file_info, correlation_ids, "Bucket registration not connected")
+            record_file_outcome(file_info, False, BUCKET_NOT_CONNECTED_MESSAGE)
+            return False
         if refusal:
             logger.error(f"Large file refused: {refusal} - {correlation_str}")
             audit_rejected_large_file(file_info, correlation_ids, "Bucket registration mismatch")
@@ -1449,8 +1470,9 @@ def process_large_file(file_info: Dict[str, Any], correlation_ids: Dict[str, str
         if not validate_and_move_large_file(file_info, correlation_ids):
             logger.error(f"Step 2 rejected: file validation - {correlation_str}")
             cleanup_failed_processing(file_info, correlation_ids)
-            audit_rejected_large_file(file_info, correlation_ids, "File type or extension not allowed")
-            record_file_outcome(file_info, False, loc.REASON_BLOCKED)
+            reject_reason = file_info.get('rejectReason')
+            audit_rejected_large_file(file_info, correlation_ids, reject_reason or "File type or extension not allowed")
+            record_file_outcome(file_info, False, reject_reason or loc.REASON_BLOCKED)
             return False
 
         step2_duration = (utc_now() - step2_start).total_seconds()

@@ -40,6 +40,21 @@ filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
 # The two-dot lookahead uses [\s\S], not '.', so a line break before the dots
 # does not hide them.
 new_asset_id_pattern = r'^(?![\s\S]*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
+# The pattern counts characters, but an asset id travels in bytes: percent-encoded in
+# every API path (a 3-byte character is 9 characters there), and in UTF-8 inside the
+# DynamoDB keys that carry it with the database id and a file key (1,024 bytes for
+# the workflow execution range key) and in the indexer's OpenSearch writes. A
+# 255-character id of 3-byte characters (765 bytes) made an asset that every asset
+# route answered 414 for (#2588). Bucket sync names a new asset after a folder, so
+# it also bounds the folder name by its UTF-8 length. 255 bytes keeps every ASCII id
+# the pattern admits, encodes to at most 765 characters of path, and leaves the rest
+# of a 1,024-byte key for the database id and the file key.
+NEW_ASSET_ID_MAX_UTF8_BYTES = 255
+
+
+def new_asset_id_fits_byte_bound(asset_id: str) -> bool:
+    """Whether a new asset id's UTF-8 encoding is within NEW_ASSET_ID_MAX_UTF8_BYTES."""
+    return len(asset_id.encode('utf-8', errors='surrogatepass')) <= NEW_ASSET_ID_MAX_UTF8_BYTES
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'

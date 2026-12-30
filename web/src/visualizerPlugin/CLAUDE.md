@@ -428,6 +428,7 @@ The viewer reads the main file and every referenced file from a presigned S3 URL
 -   `usdDependencies.ts` — collects USD asset paths (USDA `@…@` scan; USDC: only asset-path-typed fields, read with the bundled `USDCParser`); `subLayers` entries are listed as `sublayer` (not shown) instead of downloaded while `USD_FETCH_SUBLAYERS` is `false` (`buildUsdPackage` option `fetchSubLayers`), stores each file under the exact key three's `USDComposer` looks up (un-normalized join), and repacks an in-memory `.usdz` (root first) for `USDLoader.parse`. `checkZipSize()` (`ZIP_LIMITS`) runs before any `.usdz` is extracted, and before every `.3mf` (also a zip package) is parsed, whatever its first bytes; without the bundle's `unzipSync` a `.3mf` is not parsed (`load3MF` in `fileLoaders.ts`).
 -   `fileLoaders.ts` — `loadFile()` passes a `LoadingManager` to every loader; without one it uses an isolating manager, so no loader fetches by URL on its own. The one exception is the Draco decoder (#924): `loadGLTF()` gives the `GLTFLoader` a `DRACOLoader` on three's default manager, which fetches only `draco_wasm_wrapper.js` and `draco_decoder.wasm` (`DRACO_DECODER_FILES`, under `DRACO_DECODER_PATH` `/viewers/threejs/draco/`: same origin, copied there by `web/customInstalls/threejs/install.js`, never a CDN; named explicitly so there is no pure-JavaScript fallback to request), and only for a file that uses `KHR_draco_mesh_compression`; it is disposed when the parse settles, so no decoder worker outlives the load. The bundle's `webpack.config.js` emits none of the decoder files DRACOLoader names by default. `USD_FORMATS` and `OCCT_FORMATS` are checked against `viewerConfig.json` by `config/viewerConfig.test.ts`.
 -   `occtLoader.ts` — STEP/IGES/BREP share `buildOcctObject()`: meshes without triangles are left out, and a result with none left throws `occtNoGeometryMessage(format)` (#1734). `loadFile()` passes that message through unprefixed so `isOcctNoGeometryError()` matches it and the component shows it like `USD_NO_GEOMETRY_MESSAGE`. Indexes past 65,535 vertices are 32-bit.
+-   **USD parser patch (#2901)** — `web/customInstalls/threejs/usdPatches.js` (run by `usdPatchLoader.js` from `webpack.config.js`) patches three.js's `USDCParser` while the bundle is built: inlined `Vec2d`/`Vec3d`/`Vec4d` in `_readInlinedValue`. The patch fails the build when its anchor is missing, when three already has the behaviour, or when three is not the version in `PATCHED_THREE_VERSION`: after a three upgrade, re-read the patch, drop it if three now fixes it, and change the constant. `ThreeJSViewerPlugin/utils/usdPatches.realThree.test.ts` applies it to the real source and loads the fixture in `customInstalls/threejs/fixtures/`; CI sets `REQUIRE_THREEJS_BUNDLE=1`.
 -   The bundle (`web/customInstalls/threejs/threejsInstall.js`) exports `DRACOLoader`, `USDLoader`, `USDCParser`, `MTLLoader` and `fflate` (`zipSync`, `unzipSync`) for these modules.
 
 ---
@@ -520,6 +521,17 @@ When adding a viewer that needs `eval`, add the feature-flag gate and update the
 **No runtime CDN fetches.** A viewer library that loads a helper module from a public CDN at run time (unpkg, jsDelivr) is blocked by the CSP and cannot work in an air-gapped, GovCloud or EU Sovereign deployment. The install script rewrites each such URL in the built bundle to a same-origin copy (or turns the feature off), fails when an expected URL is missing, and fails when any reachable CDN URL remains: `web/customInstalls/online3dviewer/online3dviewerInstall.js` and `web/customInstalls/babylonjs/runtimeFetches.js`. Babylon.js 9's `@adobe/spz` path (SPZ version 4) stays off because Babylon loads it through an inline module script and it needs `unsafe-eval`; the BabylonJS viewer refuses SPZ version 4 with a message (`splatFileHead.ts`).
 
 ---
+
+## Gaussian Splat Orientation
+
+A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
+tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
+splat-transform writes both rotate the splat entity 180 degrees about Z, and splat-transform labels the
+space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
+(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`), and its Reset Splat Transform restores that
+rotation rather than zero. For PLY-space data the display rotation belongs in the viewer, not in the
+pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
+would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
 ## A Framed Viewer Must Not Receive a Signed URL in the Query String
 

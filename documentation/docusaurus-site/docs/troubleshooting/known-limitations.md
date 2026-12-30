@@ -60,7 +60,7 @@ Re-indexing hundreds of thousands to millions of files may not complete within t
 
 ### File Upload Rate Limiting
 
-File upload initialization (stage 1) is limited to **20 upload initializations per user per minute**. This is a security measure to minimize abuse potential. Both the web interface and the VamsCLI have built-in mechanisms for bulk uploading with automatic chunking, retry logic, and throttle recovery.
+File upload initialization (stage 1) is limited to **20 upload initializations per user per minute**. The limit counts initializations, not completed uploads, in one UTC-minute window per user, and a request made while the limit cannot be evaluated is answered with `503` and `Retry-After`. This is a security measure to minimize abuse potential. Both the web interface and the VamsCLI have built-in mechanisms for bulk uploading with automatic chunking, retry logic, and throttle recovery.
 
 ### Upload Request Size Limits
 
@@ -213,7 +213,7 @@ To limit the exposure, shorten the access token lifetime in the identity provide
 
 ### File Extension Upload Restrictions
 
-The blocked extension list is enforced only on files written through the VAMS API: uploads, and the destination file name of a move, rename or copy. Files added directly to the Amazon S3 asset bucket bypass it when they are written. The blocked MIME type list does not refuse an upload (see [Blocked File Types](../architecture/security.md#blocked-file-types)). Both lists are checked against a stored file's name and content type when it is downloaded, streamed, exported or zipped. The following file extensions are blocked on upload:
+The blocked extension list is enforced only on files written through the VAMS API: uploads, and the destination file name of a move, rename or copy. Files added directly to the Amazon S3 asset bucket bypass it when they are written. The blocked MIME type list does not refuse an upload, because VAMS stores every upload as `application/octet-stream`; an upload that completes with a Windows executable, ELF, Mach-O or Java class header is refused by its first bytes instead (see [Blocked File Types](../architecture/security.md#blocked-file-types)). Both lists are checked against a stored file's name and content type when it is downloaded, streamed, exported or zipped. The following file extensions are blocked on upload:
 
 | Extension                                   | Description                                                                        |
 | ------------------------------------------- | ---------------------------------------------------------------------------------- |

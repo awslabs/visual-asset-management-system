@@ -23,7 +23,7 @@
 #   curl -sI -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.oci.image.index.v1+json" \
 #        https://public.ecr.aws/v2/docker/library/python/manifests/3.12-slim | grep -i docker-content-digest
 #
-# Both stages pin the same digest; move them together. The digest resolves to 3.12.15-slim-trixie.
+# Both stages pin the same digest; move them together. The digest resolves to 3.12.16-slim-trixie.
 #
 # The pin fixes the Debian packages at the day the digest was built, so each stage's package layer runs
 # `apt-get upgrade -y` first: the security updates Debian has published since then go into the image that
@@ -39,7 +39,7 @@
 # results are copied into the runtime stage, so gcc/g++/cmake/make and xz never reach the image a job
 # pulls.
 # ---------------------------------------------------------------------------------------------------
-FROM --platform=linux/amd64 public.ecr.aws/docker/library/python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2 AS builder
+FROM --platform=linux/amd64 public.ecr.aws/docker/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -99,7 +99,7 @@ RUN chmod -R a+rX /opt/splat-transform && \
 # ---------------------------------------------------------------------------------------------------
 # Runtime stage: the same pinned base, rendering libraries only.
 # ---------------------------------------------------------------------------------------------------
-FROM --platform=linux/amd64 public.ecr.aws/docker/library/python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2
+FROM --platform=linux/amd64 public.ecr.aws/docker/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # python environment variables
 ENV PYTHONDONTWRITEBYTECODE=1

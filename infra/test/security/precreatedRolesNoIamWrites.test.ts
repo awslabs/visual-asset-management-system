@@ -39,6 +39,17 @@ function everyPipeline(c: any): void {
         if (value && typeof value === "object" && "enabled" in value) value.enabled = true;
     }
     if (c.app.pipelines.useSplatToolbox) c.app.pipelines.useSplatToolbox.useCodeBuild = true;
+    // 3D Basic native CAD: the default GPU mode creates an instance profile; it needs the Batch tier.
+    const basic = c.app.pipelines.useConversion3dBasic;
+    if (basic) {
+        basic.batchTier = { ...(basic.batchTier ?? {}), enabled: true };
+        basic.nvidiaCadConverter = {
+            ...(basic.nvidiaCadConverter ?? {}),
+            enabled: true,
+            cpuOnlyWithLicense: false,
+            useCodeBuild: true,
+        };
+    }
 }
 
 interface Cell {
@@ -110,6 +121,7 @@ const INSTANCE_PROFILE_PIPELINE_STACKS = [
     "CosmosTransfer",
     "Gr00tFinetune",
     "IsaacLab",
+    "Conversion3dBasic",
     "ModelOps",
     "RapidPipeline",
     "SplatToolbox",
@@ -198,5 +210,7 @@ describe.each(CELLS)("pre-created roles carry no IAM writes, $name", (cell) => {
                 INSTANCE_PROFILE_PIPELINE_STACKS.some((name) => stack.includes(name))
             );
         expect(profiles.length).toBeGreaterThan(0);
+        // the native CAD converter's instance profile (default GPU mode) is one of them
+        expect(profiles.some((s) => s.includes("Conversion3dBasic"))).toBe(true);
     });
 });

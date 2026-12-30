@@ -703,7 +703,7 @@ export function buildEdhRootKeySyncFunction(
                 actions: ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"],
                 resources: [storageKey.keyArn],
                 conditions: {
-                    StringEquals: { "kms:ViaService": Service("DYNAMODB", false).Endpoint },
+                    StringEquals: { "kms:ViaService": Service("DYNAMODB").ViaServiceName },
                 },
             })
         );

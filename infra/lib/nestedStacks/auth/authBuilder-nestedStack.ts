@@ -174,8 +174,8 @@ export class AuthBuilderNestedStack extends NestedStack {
                             conditions: {
                                 StringEquals: {
                                     "kms:ViaService": [
-                                        Service("DYNAMODB", false).Endpoint,
-                                        Service("S3", false).Endpoint,
+                                        Service("DYNAMODB").ViaServiceName,
+                                        Service("S3").ViaServiceName,
                                     ],
                                 },
                             },

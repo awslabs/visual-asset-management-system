@@ -15,13 +15,6 @@ import pytest
 from botocore.exceptions import ClientError
 from unittest.mock import MagicMock
 
-# models.assetsV3 fails to import under Python 3.13 (pre-existing pydantic v1 regex incompatibility);
-# the handler needs it only inside create_external_upload_record, which these tests never reach.
-if "models.assetsV3" not in sys.modules:
-    _assetsv3_stub = types.ModuleType("models.assetsV3")
-    _assetsv3_stub.AssetUploadTableModel = MagicMock()
-    sys.modules["models.assetsV3"] = _assetsv3_stub
-
 for _name, _value in [
     ("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "t-buckets"),
     ("METADATA_SERVICE_LAMBDA_FUNCTION_NAME", "t-md"),
@@ -166,6 +159,7 @@ class TestBothEndStatePathsReachTheReleaseSite:
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(po, "record_execution_outputs", recorded)
             mp.setattr(po, "_fetch_execution_logs", lambda *a, **k: ("", ""))
+            mp.setattr(po, "_refresh_execution_log", lambda *a, **k: None)
             mp.setattr(po, "verify_get_path_objects", lambda *a, **k: {})
             po._process_results_only({
                 "workflowExecutionId": EXEC, "endStatePipelineExecutionId": "P9",

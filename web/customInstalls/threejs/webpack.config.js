@@ -57,6 +57,12 @@ module.exports = {
     module: {
         rules: [
             {
+                // Build-time patch of three's USD parser (#2901); see usdPatches.js. The
+                // loader fails the build when three no longer matches what the patch expects.
+                test: /[\\/]three[\\/]examples[\\/]jsm[\\/]loaders[\\/]usd[\\/]USDCParser\.js$/,
+                loader: path.resolve(__dirname, "usdPatchLoader.js"),
+            },
+            {
                 // DRACOLoader names its default decoder files with `new URL(..., import.meta.url)`,
                 // which webpack would emit into dist as hashed copies of both decoder builds. The
                 // viewer sets its own decoder path (install.js copies the glTF build to draco/), so

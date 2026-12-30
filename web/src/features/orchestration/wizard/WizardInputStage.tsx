@@ -190,6 +190,7 @@ const WizardInputStage: React.FC<WizardInputStageProps> = ({
                     systemConfig: c.systemConfig,
                     templateOverrides: c.templateOverrides,
                     templateKnown: c.templateKnown,
+                    candidateTemplateOverrides: c.candidateTemplateOverrides,
                 }))
             ),
         [workflow.systemConfig, pipelineConstraints]

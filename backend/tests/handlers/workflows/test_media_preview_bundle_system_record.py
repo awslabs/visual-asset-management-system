@@ -128,7 +128,12 @@ class TestTheNextDeploymentMakesAnEarlierRegistrationASystemRecord:
         stored = _ordinary(dict(pipelines.SYSTEM_ROW, pipelineId=RECORD_ID, pipelineName=NAME))
         event = pipelines._event("PUT", body, pipelines.IMPORT_CALL, path=f"/database/{GLOBAL}/pipelines/{RECORD_ID}",
                                  params={"databaseId": GLOBAL, "pipelineId": RECORD_ID})
-        resp, table = pipelines._call(event, stored, tokens=("SYSTEM_USER",))
+        # The update changes the execution target, so the service schedules the referencing-workflow
+        # refresh. Pin the function name and stub the client, so the request is answered here whichever
+        # module set WORKFLOW_SERVICE_V2_FUNCTION_NAME first.
+        with patch(f"{pipelines.MOD}.workflow_service_function", "t-workflow-service"), \
+                patch(f"{pipelines.MOD}.lambda_client"):
+            resp, table = pipelines._call(event, stored, tokens=("SYSTEM_USER",))
         assert resp["statusCode"] == 200, resp["body"]
         saved = table.put_item.call_args.kwargs["Item"]
         assert saved["category"] == CATEGORY and saved["isSystem"] is True

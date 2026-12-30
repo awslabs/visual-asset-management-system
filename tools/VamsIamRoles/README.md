@@ -84,7 +84,9 @@ team's own tooling and are not an import source (they lose the findings, pending
 timestamp). Compare it with `plan.mapping.json` before the CDK deploy: `audit` reports a difference as drift (exit 7,
 kind `roles-applied-mismatch`).
 
-Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition` (must match the Region; needed only for a Region the tool does not know), `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE`
+Each role's own tags come from the synth's `vams-iam-role-bundle.json` (the run-time bucket access tags and `vams:stackname`); `apply` sets them on new roles and adds them to existing ones, and never removes one.
+
+Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition` (must match the Region; needed only for a Region the tool does not know), `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE` (not a `vams:` key)
 (repeatable), `--permissions-boundary ARN`, `--role-path /` (the only supported path), `--scope-match prefix|contains`,
 `--fail-on-wildcard`. Every command takes `--json` (one JSON document on stdout, also on failure) and `-v`.
 Logs go to stderr and never carry a CDK token, a credential or a policy body.
@@ -172,7 +174,7 @@ review when synthesis succeeds but the permissions changed.
     (`allowedManagedPolicies`, covered by the plan hash) and in the manifest. `AdministratorAccess` (and its variants),
     `PowerUserAccess`, `IAMFullAccess` and every policy named `...FullAccess` (which includes the IAM, Organizations
     and STS-wide ones) are always refused, with or without the flag. Also refused: an Allow with Action `*`, `*:*`, `iam:*`, `sts:*` or NotAction, and an Allow of the IAM actions that
-    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials, create a role, user or policy, put or delete a permissions boundary, and a wildcard action that covers one of them such as `iam:Attach*`; `sts:AssumeRole` and `iam:PassRole` on every role of an account). An
+    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials, create a role, user or policy, put or delete a permissions boundary, and a wildcard action that covers one of them such as `iam:Attach*`; `sts:AssumeRole` and `iam:PassRole` on every role of an account, meaning any pattern that matches a role outside the plan: `arn:aws:iam::<account>:*`, `role*`, `role/?*`, `arn:aws:*`, or a role pattern that is not a literal name or a literal prefix with one trailing `*`, such as `role/*Admin`, `role/?dmin`, `role/*/vams`; a policy variable `${...}` in the Resource of any Allow statement is refused too). An
     action wildcard (`s3:*`, `s3:Get*`) on `Resource: "*"` is a review finding: `apply` and `validate` refuse it until
     the plan lists the statement's SHA-256 under `reviewedAllow` (the message prints it), and `iam:PassRole` on
     `Resource: "*"` is always refused. A wildcard action on a scoped resource (`aoss:*` on the account's collections)

@@ -40,7 +40,7 @@ from boto3.dynamodb.conditions import Key
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
-from common.validators import has_dot_dot_segment, validate
+from common.validators import dot_dot_segment_refusal, has_dot_dot_segment, validate
 from common.assetLocations import (
     derive_location, folder_listing_prefix, in_folder, is_folder_location, layout_fields,
     normalize_base_prefix, normalize_location, object_key_for_request, relative_path_in,
@@ -1838,6 +1838,18 @@ def _ignored_template_tag_warnings(pipeline_records, pipeline_exec_params, resol
     return warnings
 
 
+def _unused_pipeline_parameter_warnings(pipeline_records, pipeline_exec_params):
+    """Non-blocking warnings for a pipelineExecutionParameters key that names no pipeline of the
+    workflow. Parameters are read only by the id of each of the workflow's pipelines, so a mistyped key,
+    or the workflow id used where the pipeline id belongs, would start the run with the template
+    defaults and no sign that the options were dropped (#2667). One message per such key, in request
+    order; the run still starts."""
+    pipeline_ids = {record.get("pipelineId", "") for record in pipeline_records}
+    return [f"pipelineExecutionParameters names '{key}', which is not a pipeline of this workflow; "
+            "its parameters were not used."
+            for key in (pipeline_exec_params or {}) if key not in pipeline_ids]
+
+
 #######################
 # Input key resolution + existence
 #######################
@@ -2151,8 +2163,18 @@ def _render_output_path_extension(extension, manifest, execution_context, metada
     the same length cap. An undefined tag or a rendered value that breaks those rules is a caller
     error. The length re-check matters because rendering can grow the value without bound — a JSON-kind
     tag such as {{assetFileKeyArray}} on a large selection renders to kilobytes, which would otherwise
-    pass here and fail much later, once per object, on S3's 1024-byte key limit."""
+    pass here and fail much later, once per object, on S3's 1024-byte key limit.
+
+    A value with no tag is returned as written, after the same '..' segment rule (as written or
+    percent-encoded). The request and workflow models apply that rule on write, but a stored workflow
+    default reaches here as stored, and a refusal here costs no compute where the write-back's would
+    come after the pipelines ran."""
     if not tr.uses_template_tags(extension):
+        segment_refusal = dot_dot_segment_refusal(extension)
+        if segment_refusal:
+            logger.error(f"Output base path extension is not a valid path: {extension[:200]}")
+            raise VAMSGeneralErrorResponse(
+                "The output base path extension is invalid. " + segment_refusal)
         return extension
     try:
         rendered = tr.render_config(
@@ -3519,6 +3541,7 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         metadata_source_databases) + capture_notices
     warnings = _ignored_template_tag_warnings(
         pipeline_records, pipeline_exec_params, resolved_configs) + warnings
+    warnings = _unused_pipeline_parameter_warnings(pipeline_records, pipeline_exec_params) + warnings
     try:
         execution_id = _launch_workflow(
             workflow=workflow, pipeline_records=pipeline_records, resolved_configs=resolved_configs,

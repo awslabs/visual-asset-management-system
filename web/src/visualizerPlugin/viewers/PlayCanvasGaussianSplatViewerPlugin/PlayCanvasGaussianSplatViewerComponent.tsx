@@ -12,6 +12,7 @@ import LoadingSpinner from "../../components/LoadingSpinner";
 import PlayCanvasPanel from "./PlayCanvasPanel";
 import { VIEWER_LAYER } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
+import { PLY_SPACE_EULER_DEGREES } from "./splatOrientation";
 
 // Simplified camera controls using direct mouse/touch handling
 // Accepts an optional initial distance; if not provided, defaults to 10
@@ -430,6 +431,8 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                                     asset: asset,
                                     unified: false,
                                 });
+                                // PLY-space data (+Y down) is displayed rotated 180 degrees about Z.
+                                entity.setLocalEulerAngles(...PLY_SPACE_EULER_DEGREES);
 
                                 // Add to scene
                                 app.root.addChild(entity);

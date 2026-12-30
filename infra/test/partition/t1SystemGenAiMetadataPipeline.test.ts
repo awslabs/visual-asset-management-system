@@ -513,4 +513,22 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])("%s",
         const lambdaOnly = synthTemplate(name, { mutate: enable, mutateKey: "sysgenai-on" });
         expect(renderJobs(lambdaOnly)).toHaveLength(0);
     });
+
+    it("bounds the Fargate render state and lets pipelineEnd end its job (#1715)", () => {
+        const fargate = synthTemplate(name, {
+            mutate: (c) => {
+                inVpc(c);
+                enable(c);
+                c.app.pipelines.useSystemGenAiMetadata.useFargateRenderer = true;
+            },
+            mutateKey: "sysgenai-fargate",
+        });
+        const [machine] = stateMachines(fargate);
+        const asl = JSON.parse(SynthResult.flatten((machine.properties as any).DefinitionString));
+        expect(asl.TimeoutSeconds).toBe(18000);
+        expect(asl.States.FargateRenderJob.TimeoutSeconds).toBe(15000);
+        expect(statementsWith(fargate, "batch:ListJobs")).toHaveLength(1);
+        const lambdaOnly = synthTemplate(name, { mutate: enable, mutateKey: "sysgenai-on" });
+        expect(statementsWith(lambdaOnly, "batch:ListJobs")).toHaveLength(0);
+    });
 });

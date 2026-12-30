@@ -36,6 +36,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -380,7 +381,7 @@ export class ImageTo3dConstruct extends Construct {
                         resources: [props.storageResources.encryption.kmsKey.keyArn],
                         conditions: {
                             StringEquals: {
-                                "kms:ViaService": Service("SECRETSMANAGER", false).Endpoint,
+                                "kms:ViaService": Service("SECRETSMANAGER").ViaServiceName,
                                 "kms:EncryptionContext:SecretARN": hfTokenSecret.secretArn,
                             },
                         },
@@ -416,6 +417,7 @@ export class ImageTo3dConstruct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // The Blender agent reasons with a foundation model on Amazon Bedrock, invoked from inside the
         // container on the job role through a local bridge -- no API key is minted or stored. Granted only
