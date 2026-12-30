@@ -370,6 +370,27 @@
                         "autoTriggerOnFileExtensionsUpload": "",
                         "instanceTypes": ["p5.48xlarge", "p5e.48xlarge", "p4de.24xlarge"],
                         "maxVCpus": 192
+                    },
+                    "edge4B": {
+                        "enabled": false,
+                        "autoRegisterWithVAMS": true,
+                        "autoTriggerOnFileExtensionsUpload": "",
+                        "instanceTypes": ["g6e.2xlarge", "g6e.4xlarge", "g5.4xlarge", "g5.8xlarge"],
+                        "maxVCpus": 64
+                    },
+                    "edgeReason4B": {
+                        "enabled": false,
+                        "autoRegisterWithVAMS": true,
+                        "autoTriggerOnFileExtensionsUpload": "",
+                        "instanceTypes": ["g6e.2xlarge", "g6e.4xlarge", "g5.4xlarge", "g5.8xlarge"],
+                        "maxVCpus": 64
+                    },
+                    "nanoReason16B": {
+                        "enabled": false,
+                        "autoRegisterWithVAMS": true,
+                        "autoTriggerOnFileExtensionsUpload": "",
+                        "instanceTypes": ["g6e.12xlarge", "g6e.24xlarge", "g6e.48xlarge"],
+                        "maxVCpus": 192
                     }
                 }
             },
