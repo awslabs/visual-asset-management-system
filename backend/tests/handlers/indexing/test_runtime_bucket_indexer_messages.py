@@ -51,6 +51,8 @@ FILE_INDEXER_TOPIC_SUBSCRIBERS = {
         "handlers/osVectorSearch/test_vectorIndexer_runtime_bucket_messages.py",
     "infra/lib/lambdaBuilder/complianceFunctions.ts":
         "handlers/compliance/test_complianceTrigger_runtime_bucket_messages.py",
+    "infra/lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogBuilder-nestedStack.ts":
+        "handlers/addon/assetDataCatalog/test_assetDataCatalogFileSync_runtime_bucket_messages.py",
     "infra/lib/nestedStacks/addon/garnetFramework/garnetFrameworkBuilder-nestedStack.ts":
         "handlers/addon/garnetFramework/test_garnetDataIndexFile_runtime_bucket_messages.py",
     "infra/lib/nestedStacks/addon/physna/physnaSyncBuilder-nestedStack.ts":
