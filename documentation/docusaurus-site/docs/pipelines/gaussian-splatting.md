@@ -177,6 +177,11 @@ by default).
     the model and the cap the run used. Camera reconstruction, background removal and object erasure
     also run on the GPU, so the message does not name a stage. Lower **Maximum number of Gaussians** on
     the execute form, use fewer or smaller photos, or run on a GPU with more memory.
+-   **Other failures.** The execution's error names the exit status followed by the failure line the
+    pipeline printed last: its numbered error (such as `Error 766: Gaussian splat training diverged`,
+    for a capture that cannot be trained), or else the last line of a Python traceback. Paths in the
+    container are shortened to the file name, and the message is cut to 256 characters; the full output
+    is in the job's container log.
 -   **More detail.** On a GPU with more memory, raise **Maximum number of Gaussians**.
 -   **Another model.** Set `MODEL` in the configuration body. `NUM_GAUSSIANS` caps only
     `splatfacto-mcmc`. To resume training or export from an earlier run's archive, set `MODEL` to the

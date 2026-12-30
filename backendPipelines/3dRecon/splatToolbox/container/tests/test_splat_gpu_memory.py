@@ -176,7 +176,8 @@ class TestGpuOutOfMemoryIsReported:
             source = f.read()
 
         assert re.search(r"_run_streaming\(\s*\[sys\.executable, '-c', launcher\]", source)
-        assert "failure_cause(e, gpu_out_of_memory)" in source
+        assert "failure_cause(e, gpu_out_of_memory, output_tail)" in source
+        assert "returncode, output_tail, gpu_out_of_memory = _run_streaming(" in source
 
 
 class _RanPastTheCapCheck(Exception):
@@ -234,3 +235,66 @@ class TestABadCapStopsTheRunBeforeTheLaunch:
             cause=f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {str(value)!r}")
         vams_s3.register_bucket_regions.assert_not_called()
         launcher.assert_not_called()
+
+
+# The end of the container log of a run whose training diverged (#3255): the toolbox's numbered error,
+# then the traceback of the nested command that stopped.
+_DIVERGED_TAIL = """[step 14999] loss=nan
+Error 766: Gaussian splat training diverged: all Gaussians are NaN/Inf after export of /opt/ml/code/outputs/run/splat.ply
+Traceback (most recent call last):
+  File "/opt/ml/code/pipeline.py", line 88, in run
+    subprocess.run(cmd, check=True)
+subprocess.CalledProcessError: Command '['ns-export']' returned non-zero exit status 254."""
+
+
+class TestAFailedRunNamesItsReason:
+    """A failure other than GPU memory names the reason the pipeline printed after the exit status
+    (#3255), within the 256-character cap and without container paths (#1779)."""
+
+    def test_the_toolbox_error_follows_the_exit_status(self, container_main):
+        error = subprocess.CalledProcessError(254, "main.py")
+
+        cause = container_main.failure_cause(error, output_tail=_DIVERGED_TAIL)
+
+        assert cause == ("Pipeline execution failed with exit status 254: Error 766: Gaussian splat "
+                         "training diverged: all Gaussians are NaN/Inf after export of splat.ply")
+
+    def test_the_toolbox_error_wins_over_a_later_traceback_line(self, container_main):
+        assert container_main.last_error_line(_DIVERGED_TAIL).startswith("Error 766:")
+
+    def test_without_a_toolbox_error_the_last_exception_line_is_used(self, container_main):
+        tail = ("Traceback (most recent call last):\n"
+                "  File \"/opt/ml/code/main.py\", line 3, in <module>\n"
+                "ValueError: no images found in /tmp/work/input/images")
+        error = subprocess.CalledProcessError(1, "main.py")
+
+        cause = container_main.failure_cause(error, output_tail=tail)
+
+        assert cause == "Pipeline execution failed with exit status 1: ValueError: no images found in images"
+
+    def test_a_long_reason_is_cut_to_the_cap(self, container_main):
+        tail = "Error 801: " + "x" * 2000
+        error = subprocess.CalledProcessError(254, "main.py")
+
+        cause = container_main.failure_cause(error, output_tail=tail)
+
+        assert len(cause) == container_main.FAILURE_CAUSE_MAX_LENGTH
+        assert cause.startswith("Pipeline execution failed with exit status 254: Error 801: xxx")
+        assert cause.endswith("...")
+
+    def test_output_without_a_failure_line_keeps_the_exit_status_cause(self, container_main):
+        error = subprocess.CalledProcessError(2, "main.py")
+
+        cause = container_main.failure_cause(error, output_tail="step 10 done\nsaving checkpoint")
+
+        assert cause == "Pipeline execution failed with exit status 2"
+
+    def test_the_gpu_memory_cause_is_unchanged_by_the_output(self, container_main, monkeypatch):
+        monkeypatch.setenv("MODEL", "splatfacto-mcmc")
+        monkeypatch.setenv("NUM_GAUSSIANS", "3000000")
+        error = subprocess.CalledProcessError(27, "main.py")
+
+        with_tail = container_main.failure_cause(error, gpu_out_of_memory=True, output_tail=_DIVERGED_TAIL)
+
+        assert with_tail == container_main.failure_cause(error, gpu_out_of_memory=True)
+        assert with_tail.startswith("The GPU ran out of memory (exit status 27,")

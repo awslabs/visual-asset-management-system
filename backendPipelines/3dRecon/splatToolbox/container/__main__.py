@@ -4,6 +4,7 @@
 import collections
 import json
 import os
+import re
 import shutil
 import sys
 import subprocess
@@ -329,14 +330,37 @@ def extract_within_limits(archive, extractall, *args, **kwargs):
 
 FAILURE_CAUSE_MAX_LENGTH = 256
 
+# The lines `main.py` prints for a failure: the toolbox's numbered errors (`Error 766: ...`), and the last
+# line of a Python traceback (`ValueError: ...`, `torch.OutOfMemoryError: ...`).
+_TOOLBOX_ERROR_LINE = re.compile(r"^Error \d+:")
+_EXCEPTION_LINE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception):")
+# An absolute path of two or more segments, such as a scratch file in the container.
+_ABSOLUTE_PATH = re.compile(r"(?<![\w.])/(?:[^\s/'\"(),:;]+/)+([^\s/'\"(),:;]*)")
 
-def failure_cause(error, gpu_out_of_memory=False) -> str:
+
+def last_error_line(output_tail: str):
+    """The failure line of the run's output tail, with each absolute path cut to its last segment, or
+    None when the tail holds none.
+
+    The last numbered toolbox error is preferred, because it states the reason in the toolbox's words and
+    a traceback printed after it (a nested command's `CalledProcessError`) only repeats that the step
+    failed; without one, the last exception line."""
+    lines = [line.strip() for line in (output_tail or "").splitlines()]
+    for pattern in (_TOOLBOX_ERROR_LINE, _EXCEPTION_LINE):
+        for line in reversed(lines):
+            if pattern.match(line):
+                return _ABSOLUTE_PATH.sub(lambda m: m.group(1), line)
+    return None
+
+
+def failure_cause(error, gpu_out_of_memory=False, output_tail="") -> str:
     """The `SendTaskFailure` cause for a failed `main.py` run, within the length the peer pipelines use.
 
     Carries the exit status rather than the launched command: the command is the launcher source, which
     would fill the whole cause and leave the status out of it. A run whose output reported a GPU
     out-of-memory error says so, with the model and Gaussian cap it ran with. It names no stage:
     reconstruction, background removal and object erasure also run on the GPU before training does.
+    Any other failure adds the last failure line the run printed (`last_error_line`), when there is one.
     """
     status = getattr(error, 'returncode', 'unknown')
     if gpu_out_of_memory:
@@ -346,6 +370,11 @@ def failure_cause(error, gpu_out_of_memory=False) -> str:
                  f"use fewer or smaller images, or a GPU with more memory.")
     else:
         cause = f"Pipeline execution failed with exit status {status}"
+        reason = last_error_line(output_tail)
+        if reason:
+            cause = f"{cause}: {reason}"
+            if len(cause) > FAILURE_CAUSE_MAX_LENGTH:
+                cause = cause[:FAILURE_CAUSE_MAX_LENGTH - 3] + "..."
     return cause[:FAILURE_CAUSE_MAX_LENGTH]
 
 
@@ -828,12 +857,13 @@ def main():
     
     # Call the existing main.py from the directory, under the archive extraction limits
     gpu_out_of_memory = False
+    output_tail = ""
     try:
         print("Starting main.py with real-time output...")
         launcher = _GUARDED_MAIN_LAUNCHER.format(
             entry_path=os.path.abspath(__file__), script_path='main.py')
-        returncode, _, gpu_out_of_memory = _run_streaming([sys.executable, '-c', launcher],
-                                                          env=env, cwd='/opt/ml/code')
+        returncode, output_tail, gpu_out_of_memory = _run_streaming([sys.executable, '-c', launcher],
+                                                                    env=env, cwd='/opt/ml/code')
         if returncode != 0:
             raise subprocess.CalledProcessError(returncode, 'main.py')
         print("Pipeline completed successfully")
@@ -879,7 +909,7 @@ def main():
             sfn_client.send_task_failure(
                 taskToken=task_token,
                 error='Pipeline Failure',
-                cause=failure_cause(e, gpu_out_of_memory)
+                cause=failure_cause(e, gpu_out_of_memory, output_tail)
             )
             print("Failure callback sent")
         
