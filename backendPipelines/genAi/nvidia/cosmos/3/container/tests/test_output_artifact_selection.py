@@ -12,8 +12,11 @@ varies by mode -- a transfer run gets the control video the framework computed a
 one -- that is a run that looks fine and delivered the wrong file.
 
 Two things replace it. Every candidate is uploaded, so nothing is silently dropped; and the primary --
-the one carrying the asset-facing name and the preview -- is chosen by an explicit order (newest, then
-largest, then path) that is logged along with every candidate.
+the one carrying the asset-facing name and the preview -- is chosen by its role: the generated file the
+framework's `sample_outputs.json` names, else the newest file that is not a framework control video
+(`control_<hint>`). The framework writes the generated `vision.mp4` BEFORE the control video it
+computed (#3239), so the newest file alone would pick the control video. The rest follow newest, then
+largest, then path, and every candidate is logged.
 
 Uploading the extras rather than failing on a count above one is deliberate: the framework's artifact
 set is not fixed, so failing would break the modes that legitimately leave several files, while
@@ -124,6 +127,73 @@ class TestPrimarySelectionIsDeterministic:
     def test_an_extension_match_is_case_insensitive(self, container, tmp_path):
         (tmp_path / "video.MP4").write_bytes(b"x")
         assert len(container.find_output_files(tmp_path, (".mp4",))) == 1
+
+
+# ============================ the primary is the generated output, not the control video ============================
+
+class TestTheGeneratedVideoIsThePrimary:
+    """#3239. The framework writes `vision.mp4` and then each `control_<hint>.mp4` it computed, so the
+    control video is the newest file of a transfer run. Each case runs in both write orders, so a
+    rule that only looks at write time passes at most one of them."""
+
+    @pytest.mark.parametrize("artifacts", [("vision.mp4", "control_edge.mp4"),
+                                           ("control_edge.mp4", "vision.mp4")])
+    def test_the_file_sample_outputs_names_is_the_primary(self, run_container, artifacts):
+        record = run_container(transfer_definition(), artifacts=artifacts,
+                               sample_outputs=("vision.mp4", "control_edge.mp4"))
+        assert record.uploaded_files[0] == "vision.mp4"
+        assert set(record.uploaded_files) == {"vision.mp4", "control_edge.mp4"}
+
+    @pytest.mark.parametrize("artifacts", [("vision.mp4", "control_edge.mp4"),
+                                           ("control_edge.mp4", "vision.mp4")])
+    def test_without_sample_outputs_a_control_video_is_not_the_primary(self, run_container, artifacts):
+        record = run_container(transfer_definition(), artifacts=artifacts)
+        assert record.uploaded_files[0] == "vision.mp4"
+
+    def test_the_control_video_keeps_its_own_name_beside_the_primary(self, run_container):
+        record = run_container(transfer_definition(), artifacts=("vision.mp4", "control_edge.mp4"),
+                               sample_outputs=("vision.mp4", "control_edge.mp4"))
+        primary, extra = keys(record)
+        assert not primary.endswith("_control_edge.mp4") and primary.endswith(".mp4")
+        assert extra == primary[:-len(".mp4")] + "_control_edge.mp4"
+
+    def test_sample_outputs_wins_over_the_name_rule(self, container, tmp_path):
+        """A generated file the manifest names is the primary even when another, newer file has a
+        non-control name."""
+        for index, name in enumerate(("generated.mp4", "later.mp4")):
+            path = tmp_path / name
+            path.write_bytes(b"x")
+            os.utime(path, (1_700_000_000 + index, 1_700_000_000 + index))
+        (tmp_path / "sample_outputs.json").write_text(
+            '{"args": {"name": "s"}, "outputs": [{"files": ["/elsewhere/generated.mp4"]}]}')
+        found = container.find_output_files(tmp_path, (".mp4",))
+        assert [f.name for f in found] == ["generated.mp4", "later.mp4"]
+
+    def test_a_per_sample_folder_manifest_is_read(self, container, tmp_path):
+        """The framework writes each sample into `<output dir>/<sample name>/`."""
+        sample = tmp_path / "sample"
+        sample.mkdir()
+        for index, name in enumerate(("vision.mp4", "control_edge.mp4")):
+            path = sample / name
+            path.write_bytes(b"x")
+            os.utime(path, (1_700_000_000 + index, 1_700_000_000 + index))
+        (sample / "sample_outputs.json").write_text(
+            '{"args": {"name": "sample"}, "outputs": [{"files": ["%s", "%s"]}]}'
+            % ((sample / "vision.mp4").as_posix(), (sample / "control_edge.mp4").as_posix()))
+        found = container.find_output_files(tmp_path, (".mp4",))
+        assert [f.name for f in found] == ["vision.mp4", "control_edge.mp4"]
+
+    @pytest.mark.parametrize("manifest", ["not json", "[]", '{"outputs": "x"}',
+                                          '{"outputs": [{"files": [1, null, ""]}]}',
+                                          '{"outputs": [{"files": ["missing.mp4"]}]}'])
+    def test_an_unusable_manifest_falls_back_to_the_name_rule(self, run_container, manifest):
+        record = run_container(transfer_definition(), artifacts=("vision.mp4", "control_edge.mp4"),
+                               sample_outputs=manifest)
+        assert record.uploaded_files[0] == "vision.mp4"
+
+    def test_only_control_videos_still_upload_with_the_newest_as_primary(self, run_container):
+        record = run_container(transfer_definition(), artifacts=("control_edge.mp4", "control_depth.mp4"))
+        assert record.uploaded_files == ["control_depth.mp4", "control_edge.mp4"]
 
 
 # ============================ image output and input-file modes ============================

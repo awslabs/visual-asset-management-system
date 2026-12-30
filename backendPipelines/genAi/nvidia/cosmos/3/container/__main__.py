@@ -430,14 +430,54 @@ def compute_relative_subdir(input_s3_path: str, asset_id: str, relative_path: st
     return "/".join(subdir_parts) + "/" if subdir_parts else ""
 
 
+# The framework records each sample's files in this manifest beside them, the generated file first
+# and then any control video it computed (`control_<hint>`), which it writes after the generated one.
+SAMPLE_OUTPUTS_FILE = "sample_outputs.json"
+CONTROL_OUTPUT_PREFIX = "control_"
+
+
+def generated_outputs_named_by_framework(output_dir: Path) -> List[Path]:
+    """The generated (non-control) file of each sample, as the framework's `sample_outputs.json` names it.
+
+    A listed path that does not exist as written (the manifest holds the path the framework resolved,
+    which can differ from where the directory is read) is looked up by its file name beside the
+    manifest. A manifest that cannot be read or parsed is skipped, so the caller falls back to the
+    file names.
+    """
+    named = []
+    for manifest in sorted(output_dir.rglob(SAMPLE_OUTPUTS_FILE)):
+        try:
+            record = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            logger.warning(f"Could not read {manifest}: {err}")
+            continue
+        outputs = record.get("outputs") if isinstance(record, dict) else None
+        for output in outputs if isinstance(outputs, list) else []:
+            files = output.get("files") if isinstance(output, dict) else None
+            for listed in files if isinstance(files, list) else []:
+                if not isinstance(listed, str) or not listed:
+                    continue
+                listed_path = Path(listed)
+                if listed_path.name.startswith(CONTROL_OUTPUT_PREFIX):
+                    continue
+                candidate = listed_path if listed_path.is_file() else manifest.parent / listed_path.name
+                named.append(candidate)
+                break
+    return named
+
+
 def find_output_files(output_dir: Path, extensions) -> List[Path]:
-    """Every artifact under output_dir carrying one of `extensions`, most recently written first.
+    """Every artifact under output_dir carrying one of `extensions`, the generated output first.
 
     `rglob` yields directory order, which is filesystem-dependent rather than sorted, so taking its
     first hit picks an arbitrary file whenever a run leaves more than one candidate -- and a transfer
     run does, since the framework writes the control video it computed alongside the generated one.
-    The order here is explicit (newest, then largest, then path) and every candidate is returned, so
-    the caller uploads all of them instead of discarding the rest.
+    Every candidate is returned, so the caller uploads all of them instead of discarding the rest.
+
+    The order is explicit. The primary is chosen by its role, not by when it was written: the file
+    the framework's `sample_outputs.json` lists as the sample's generated output, else the newest
+    file whose name is not a framework control video (`control_<hint>`). The rest follow newest,
+    then largest, then path.
     """
     wanted = {ext.lower() for ext in extensions}
     candidates = [f for f in output_dir.rglob("*") if f.is_file() and f.suffix.lower() in wanted]
@@ -445,6 +485,18 @@ def find_output_files(output_dir: Path, extensions) -> List[Path]:
     if not candidates:
         logger.warning(f"No {extensions} files found in {output_dir}")
         return []
+    primary = None
+    resolved = {f.resolve(): f for f in candidates}
+    for named in generated_outputs_named_by_framework(output_dir):
+        primary = resolved.get(named.resolve()) if named.is_file() else None
+        if primary is not None:
+            logger.info(f"Primary output {primary.relative_to(output_dir)}: named in {SAMPLE_OUTPUTS_FILE}")
+            break
+    if primary is None:
+        primary = next((f for f in candidates if not f.name.startswith(CONTROL_OUTPUT_PREFIX)), None)
+    if primary is not None and primary is not candidates[0]:
+        candidates.remove(primary)
+        candidates.insert(0, primary)
     logger.info(f"Found {len(candidates)} output artifact(s) in {output_dir}:")
     for f in candidates:
         stat = f.stat()
