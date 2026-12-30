@@ -348,6 +348,10 @@ The commercial partition (`aws`), AWS GovCloud (US) (`aws-us-gov`) and the AWS E
 -   It does not create what the report does not list (the instance profile permissions of the GPU Batch pipelines, the `iam:PutRolePolicy` need of provisioned Amazon OpenSearch Service, or resource-based permissions). See [What the report does not list](precreated-iam-roles.md#what-the-report-does-not-list).
 -   It does not decide that a role's permissions are enough for what runs. Run every pipeline you use and read the logs, as step 7 of [Steps](precreated-iam-roles.md#steps) describes.
 -   It does not change any VAMS authorization decision. It only creates IAM roles outside VAMS.
+-   `audit` does not show who else can reach a bucket registered at run time. That bucket's policy admits every role of the account that carries the deployment's `vams:stackname` and an access tag, and whose name matches the name condition if you added one (see [The tagging risk and how to limit it](external-s3-setup.md#the-tagging-risk-and-how-to-limit-it)). `audit` reads only the roles of the plan and the roles whose name starts with the plan's name prefix and `-`:
+    -   On a planned role it reports a tag of the plan that is missing or has another value, not a tag the role carries beyond the plan, such as an access tag a newer release no longer lists (`apply` never removes a tag, and `diff` shows the change between the two plans; see [Safety rules](#safety-rules)).
+    -   It lists a role with the plan's name prefix that the plan does not hold as `unplanned-role`, without reading its tags, and it reads no role of another name, so a role of another name that carries the tags is not reported.
+    -   It does not see session tags passed with `sts:TagSession`, and it reads no bucket policy, key policy or service control policy.
 
 ## What has been tested and what has not been proven
 
