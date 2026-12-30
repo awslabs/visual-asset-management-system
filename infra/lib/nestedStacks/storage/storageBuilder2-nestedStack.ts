@@ -11,15 +11,19 @@ import * as kms from "aws-cdk-lib/aws-kms";
 import * as Config from "../../../config/config";
 import { suppressCdkNagErrorsByGrantReadWrite } from "../../helper/security";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import type { storageResources } from "./storageBuilder-nestedStack";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
 
 /**
- * The members of `storageResources.dynamo` that are built in StorageResourcesBuilder2 (none yet).
+ * The members of `storageResources.dynamo` that are built in StorageResourcesBuilder2.
  * Declare each new table once, in the `storageResources.dynamo` interface, and add its key to this
  * `Pick`, so a consumer reads it from the same object whichever stack built it.
  */
-export type Storage2DynamoTables = Pick<storageResources["dynamo"], never>;
+export type Storage2DynamoTables = Pick<
+    storageResources["dynamo"],
+    "workflowExecutionQueueStorageTable"
+>;
 
 /** What StorageResourcesBuilder2 hands back; the core stack merges it into `storageResources`. */
 export interface storage2Resources {
@@ -40,9 +44,9 @@ export interface StorageResourcesBuilder2NestedStackProps {
  * StorageResourcesBuilder2NestedStack
  *
  * Second storage nested stack, and the home of every NEW storage resource (#3122). It follows the
- * ApiBuilder4 pattern: it is built in every deployment and every partition and, today, holds no table.
- * No resource that exists in StorageResourcesBuilder moved here, so no logical id of an existing
- * resource changed and nothing is replaced on upgrade.
+ * ApiBuilder4 pattern: it is built in every deployment and every partition. No resource that a release
+ * shipped in StorageResourcesBuilder moved here, so no logical id of a released resource changed and
+ * nothing is replaced on upgrade from a release.
  *
  * Why it exists: CloudFormation caps a template at 200 Outputs, and every storage attribute another
  * nested stack reads (a table name, a table ARN, a queue URL) is one Output of the stack that holds the
@@ -88,12 +92,42 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             props.config,
             kmsKey
         );
-        void dynamodbDefaultProps;
+
+        // Workflow Execution Queue (built here since #3122; it shipped in no release) — the run cap and fair queue (backend common/workflows/executionQueue.py). PK lane
+        // (user or system), SK sortKey: one COUNTER row per lane (inFlight, queued, vclock), one GROUP# row per
+        // fairness group, one Q# row per queued run in promotion order and one RUN# row per running slot. Every
+        // change is one TransactWriteItems. expiresAt is the TTL attribute (epoch seconds); no stream, no index.
+        //
+        // The table stays in the stack whatever app.workflows.executionQueue.enabled says, like the audit log
+        // queries table: it is retained on removal, so a table that followed the switch would leave a retained,
+        // unreferenced copy behind on every off-and-on cycle. It is empty and costs nothing idle (on-demand).
+        // Only the promoter, the rules, the grants, the queue environment and the SSM table-name parameter follow
+        // the switch, so with the queue off no function can reach it.
+        const workflowExecutionQueueStorageTable = new dynamodb.Table(
+            this,
+            "WorkflowExecutionQueueStorageTable",
+            {
+                ...dynamodbDefaultProps,
+                partitionKey: { name: "lane", type: dynamodb.AttributeType.STRING },
+                sortKey: { name: "sortKey", type: dynamodb.AttributeType.STRING },
+                timeToLiveAttribute: "expiresAt",
+            }
+        );
 
         // New tables go here (build each with `...dynamodbDefaultProps`), and their names register with
         // `props.resourceNameRegistry.register({ paramKey, value })` before the ResourceNames stack is
         // constructed (core-stack.ts builds this stack directly after StorageResourcesBuilder).
-        this.storage2Resources = { dynamo: {} };
+        this.storage2Resources = {
+            dynamo: {
+                workflowExecutionQueueStorageTable: workflowExecutionQueueStorageTable,
+            },
+        };
+        // Published whatever the queue switch says, like the table itself: a run still QUEUED when the
+        // queue is turned off is aborted (and its status read) through this name.
+        props.resourceNameRegistry.register({
+            paramKey: RESOURCE_PARAM_KEYS.dynamoTables.workflowExecutionQueueStorage,
+            value: workflowExecutionQueueStorageTable.tableName,
+        });
 
         // Same IAM wildcard-shape suppressions as StorageResourcesBuilder; a no-op while the stack has
         // no grant, and in place for the first table.

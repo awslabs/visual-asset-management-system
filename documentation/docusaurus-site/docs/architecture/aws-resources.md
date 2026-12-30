@@ -6,7 +6,7 @@ This page provides a comprehensive inventory of all AWS resources deployed by VA
 
 VAMS deploys 66 Amazon DynamoDB tables for persistent data storage — 57 read by Lambda handlers and 9 migration source tables. All tables use on-demand (PAY_PER_REQUEST) billing, point-in-time recovery, and optional AWS KMS customer-managed key encryption.
 
-The tables live in two nested stacks: `StorageResourcesBuilder` and `StorageResourcesBuilder2`, which holds every table added after the second stack was introduced (none yet in this release) so each stack stays under the 200 Outputs limit of an AWS CloudFormation template. The split moves no existing table.
+The tables live in two nested stacks: `StorageResourcesBuilder` and `StorageResourcesBuilder2`, which holds every table added after the second stack was introduced (in this release, the workflow execution queue table) so each stack stays under the 200 Outputs limit of an AWS CloudFormation template. The split moves no existing table.
 
 All tables use a `RETAIN` removal policy, so they and their data survive `cdk destroy` and require manual deletion. Because every table is auto-named by AWS CloudFormation (no explicit `tableName`), a retained orphan never collides with the freshly named table a redeploy creates. See [Uninstall the solution — Step 3: Delete DynamoDB tables](../deployment/uninstall.md#step-3-delete-dynamodb-tables) for cleanup steps.
 
