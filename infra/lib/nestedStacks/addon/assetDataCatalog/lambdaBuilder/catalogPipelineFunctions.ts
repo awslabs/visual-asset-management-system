@@ -23,10 +23,12 @@ import {
     catalogEligibleAssetBucketRecords,
     grantCatalogAccessToAllAssetBuckets,
     tagRuntimeBucketAccess,
+    tagRuntimeBucketAddonAccess,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
 import * as s3AssetBuckets from "../../../../helper/s3AssetBuckets";
+import { CATALOG_RUNTIME_TAG_KEY } from "../catalogRuntimeBucketAccess";
 import {
     ASSET_LOCATION_INDEX,
     storageResources,
@@ -650,6 +652,9 @@ export function buildCatalogStepFunctions(
 
     // CatalogGateTask (catalogGate.py, dataCatalogPreflight.py, catalogTemplate.py, catalogState.py).
     const gate = image("CatalogGateTask", "AssetDataCatalogCatalogGate");
+    // The gate reads a bucket's versioning and default encryption; on a run-time bucket the generated policy
+    // lets the `gate` tier do so (#3315). It writes nothing.
+    tagRuntimeBucketAddonAccess(gate.role, CATALOG_RUNTIME_TAG_KEY, "gate");
     grantEligibleBuckets(
         gate,
         region,
@@ -671,6 +676,8 @@ export function buildCatalogStepFunctions(
 
     // ResolveSchemaTask (resolveSchema.py, catalogResolve.py, catalogState.py).
     const resolve = image("ResolveSchemaTask", "AssetDataCatalogResolveSchema");
+    // Writes `catalog/schema.json` only; on a run-time bucket the `schema` tier of the generated policy (#3315).
+    tagRuntimeBucketAddonAccess(resolve.role, CATALOG_RUNTIME_TAG_KEY, "schema");
     grantEligibleBuckets(
         resolve,
         region,
