@@ -22,7 +22,20 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-from inference import VARIANT_CHECKPOINT, generate_preview_gif, run_inference
+from inference import (
+    EDGE_DEFAULT_FRAMES,
+    EDGE_VARIANTS,
+    REASONER_MODE,
+    VARIANT_CHECKPOINT,
+    VARIANT_MODEL_SIZE,
+    default_reasoning_prompt,
+    edge_frame_count_error,
+    find_reasoner_text,
+    generate_preview_gif,
+    parse_reasoner_text,
+    read_job_log_tail,
+    run_inference,
+)
 from model_manager import S3_HF_CACHE_PREFIX, ensure_models_cached
 import manifest_io
 
@@ -43,7 +56,16 @@ OUTPUT_DIR = Path("/tmp/output")
 HF_CACHE_BASE = f"/mnt/efs/cosmos-models/hf_cache/{S3_HF_CACHE_PREFIX.split('/')[0]}"
 
 # Task modes that consume an input file
-INPUT_FILE_MODES = ("image2video", "video2video", "transfer")
+INPUT_FILE_MODES = ("image2video", "video2video", "transfer", REASONER_MODE)
+# The reasoning-first registrations: their only mode is reasoning, on the uploaded or selected file.
+REASONING_VARIANTS = ("nano-reason", "edge-reason")
+# Variants whose checkpoint consumes an input file whatever the task mode says.
+INPUT_FILE_VARIANTS = ("super-image2video",) + REASONING_VARIANTS
+# The modes Cosmos3-Edge offers in VAMS. Its generator takes text, image or action input and has no
+# video input (model card), so video-to-video and control-signal transfer are not among them.
+EDGE_MODES = ("text2video", "text2image", "image2video", REASONER_MODE)
+# Frames generated when none is supplied, for every variant but Edge.
+DEFAULT_NUM_FRAMES = 189
 # Task modes that emit a still image (not video)
 IMAGE_OUTPUT_MODES = ("text2image",)
 # Variants that can perform control-signal transfer (general-purpose omni models)
@@ -430,6 +452,75 @@ def find_output_files(output_dir: Path, extensions) -> List[Path]:
     return candidates
 
 
+def reasoning_output_record(variant, prompt, input_file_path, reasoner_text, job_logs, timestamp):
+    """The reasoning output, in the schema the Cosmos Reason pipeline writes.
+
+    Keys: model, modelSize, inputFile, timestamp, systemPrompt, userPrompt, result, jobLogs, and
+    reasoning when the model wrote a separate reasoning block. Cosmos 3's reasoner is not given a
+    system prompt, so systemPrompt is empty. userPrompt is the prompt the model received: the supplied
+    one, or the default for the input kind.
+    """
+    user_prompt = prompt if prompt and str(prompt).strip() else default_reasoning_prompt(input_file_path)
+    fields = parse_reasoner_text(reasoner_text)
+    record = {
+        "model": f"nvidia/{VARIANT_CHECKPOINT[variant]}",
+        "modelSize": VARIANT_MODEL_SIZE.get(variant, ""),
+        "inputFile": Path(input_file_path).name,
+        "timestamp": timestamp,
+        "systemPrompt": "",
+        "userPrompt": user_prompt,
+        "result": fields["result"],
+        "jobLogs": job_logs,
+    }
+    if fields.get("reasoning"):
+        record["reasoning"] = fields["reasoning"]
+    return record
+
+
+def upload_reasoning_output(definition, variant, prompt, input_s3_uri, input_file_path,
+                            output_s3_asset_files_path, asset_id) -> str:
+    """Write `{input stem}_CosmosReason_{timestamp}.json` beside the input's asset path and upload it.
+
+    The file goes to the run's file output under the input's own subfolder, so it lands next to the
+    file it describes, as the Cosmos Reason pipeline places it.
+    """
+    logger.info("Step 4: Reading the reasoning output")
+    text_path = find_reasoner_text(str(OUTPUT_DIR))
+    if text_path is None:
+        raise RuntimeError("The reasoner wrote no reasoner_text.txt output")
+    reasoner_text = text_path.read_text(encoding="utf-8", errors="replace")
+    if not reasoner_text.strip():
+        raise RuntimeError("The reasoner wrote an empty reasoner_text.txt output")
+
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    record = reasoning_output_record(variant, prompt, str(input_file_path), reasoner_text,
+                                     read_job_log_tail(str(OUTPUT_DIR)), timestamp)
+    stem = Path(parse_s3_uri(input_s3_uri)[1]).stem
+    output_name = f"{stem}_CosmosReason_{timestamp}.json"
+    local_json = OUTPUT_DIR / output_name
+    local_json.write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+    logger.info("Step 5: Uploading the reasoning output to S3")
+    output_bucket, output_base = parse_s3_uri(output_s3_asset_files_path)
+    output_base = output_base.rstrip("/") + "/"
+    relative_subdir = compute_relative_subdir(input_s3_uri, asset_id,
+                                              definition.get("inputRelativePath") or "")
+    output_s3_uri = f"s3://{output_bucket}/{output_base}{relative_subdir}{output_name}"
+    upload_to_s3(local_json, output_s3_uri)
+    logger.info(f"Uploaded reasoning output: {output_s3_uri}")
+    return output_s3_uri
+
+
+def backup_model_cache(hf_home, s3_model_bucket, model_repos) -> None:
+    """Back the model cache up to S3 after a successful run (non-fatal)."""
+    logger.info("Backing up HF cache to S3")
+    try:
+        from model_manager import backup_cache_to_s3
+        backup_cache_to_s3(hf_home=hf_home, s3_bucket=s3_model_bucket, repos=model_repos)
+    except Exception as backup_err:
+        logger.warning(f"Failed to backup HF cache to S3 (non-fatal): {backup_err}")
+
+
 def main():
     start_time = time.time()
     try:
@@ -449,8 +540,9 @@ def main():
         # Numeric settings are coerced here, at the first point they are readable, so a value that
         # cannot be used costs only the container start rather than the model restore behind it.
         seed = parse_number_setting(definition.get("cosmosSeed"), "COSMOS3_SEED", 0, integer=True)
+        # None when not supplied: the default depends on the variant, which is final only below.
         num_frames = parse_number_setting(
-            definition.get("cosmosNumFrames"), "COSMOS3_NUM_FRAMES", 189, integer=True, minimum=1)
+            definition.get("cosmosNumFrames"), "COSMOS3_NUM_FRAMES", None, integer=True, minimum=1)
         guidance = parse_number_setting(definition.get("cosmosGuidance"), "COSMOS3_GUIDANCE", None)
         # Control-signal transfer fields (only used when task_mode == "transfer")
         control_type_raw = definition.get("cosmosControlType", "")
@@ -515,8 +607,29 @@ def main():
             )
             task_mode = ""
 
+        # A reasoning-first registration always reasons; a mode it was handed by metadata or a hand
+        # edit is not one it offers.
+        if variant in REASONING_VARIANTS:
+            if task_mode and task_mode != REASONER_MODE:
+                logger.warning(f"task_mode={task_mode} ignored for variant '{variant}', which only reasons")
+            task_mode = REASONER_MODE
+        if variant in EDGE_VARIANTS and task_mode and task_mode not in EDGE_MODES:
+            raise ValueError(
+                f"Cosmos3-Edge does not offer the '{task_mode}' mode in VAMS "
+                f"(offered: {', '.join(EDGE_MODES)})")
+
         is_transfer = task_mode == "transfer"
+        is_reasoning = task_mode == REASONER_MODE
         effective_mode = task_mode or ""
+
+        # Frames: Edge defaults to its checkpoint's 121 and accepts 50-150, checked here because the
+        # model restore that follows moves gigabytes.
+        if num_frames is None:
+            num_frames = EDGE_DEFAULT_FRAMES if variant in EDGE_VARIANTS else DEFAULT_NUM_FRAMES
+        elif variant in EDGE_VARIANTS and effective_mode in ("", "text2video", "image2video"):
+            frame_error = edge_frame_count_error(num_frames)
+            if frame_error:
+                raise ValueError(frame_error)
 
         # The control-signal settings are validated here rather than where they are used below:
         # everything in between is expensive -- the model restore alone moves tens of gigabytes --
@@ -564,7 +677,7 @@ def main():
         # Step 2: Download input file for input-file modes
         input_file_path = None
         # Determine effective mode for input decision: fall back to variant default handled in inference
-        needs_input = effective_mode in INPUT_FILE_MODES or variant == "super-image2video"
+        needs_input = effective_mode in INPUT_FILE_MODES or variant in INPUT_FILE_VARIANTS
         if needs_input:
             if not input_s3_asset_file_path:
                 raise ValueError(f"Mode {effective_mode or variant} requires inputS3AssetFilePath")
@@ -608,6 +721,15 @@ def main():
             control_blocks=control_blocks,
             control_guidance=control_guidance,
         )
+
+        if is_reasoning:
+            output_s3_uri = upload_reasoning_output(
+                definition, variant, cosmos_prompt, input_s3_asset_file_path, input_file_path,
+                output_s3_asset_files_path, asset_id)
+            backup_model_cache(hf_home, s3_model_bucket, model_repos)
+            elapsed = time.time() - start_time
+            logger.info(f"Pipeline completed successfully in {elapsed:.1f}s. Output: {output_s3_uri}")
+            return
 
         # Step 4: Find output (image for text2image, else video)
         logger.info("Step 4: Finding output file")
@@ -668,12 +790,7 @@ def main():
                 logger.warning(f"Failed to generate/upload preview GIF (non-fatal): {gif_err}")
 
         # Step 7: Backup HF cache (non-fatal)
-        logger.info("Step 7: Backing up HF cache to S3")
-        try:
-            from model_manager import backup_cache_to_s3
-            backup_cache_to_s3(hf_home=hf_home, s3_bucket=s3_model_bucket, repos=model_repos)
-        except Exception as backup_err:
-            logger.warning(f"Failed to backup HF cache to S3 (non-fatal): {backup_err}")
+        backup_model_cache(hf_home, s3_model_bucket, model_repos)
 
         elapsed = time.time() - start_time
         logger.info(f"Pipeline completed successfully in {elapsed:.1f}s. Output: {output_s3_uri}")

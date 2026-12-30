@@ -106,7 +106,7 @@ These are the admin controls that govern how the pipeline may be run — the con
 | **Allow custom template override**     | When on, whoever runs the pipeline may supply a one-off configuration body in place of a saved template.                                                                                                                                                                              |
 | **Aux Preview Pipeline Suffix**        | A viewer-specific subfolder (for example `-preview`, `/PotreeViewer`) appended to the pipeline's auxiliary preview path, so a pipeline producing viewer data writes it where the matching viewer reads it. Leave empty unless the pipeline produces viewer-specific auxiliary output. |
 
-For both pipelines and workflows, use `/models/*` to match files in the `/models/` folder, such as `/models/a.glb`. The pattern `/models/` matches only the folder key itself. To exclude files in a folder, use the same wildcard form, for example `/drafts/*`.
+For both pipelines and workflows, use `/models/*` to match files in the `/models/` folder and its subfolders, such as `/models/a.glb` and `/models/parts/b.glb`. The pattern `/models/` matches only the folder key itself. To exclude files in a folder and its subfolders, use the same wildcard form, for example `/drafts/*`.
 
 :::note[Choosing an input file count when templates differ]
 When one pipeline supports several modes that consume different inputs, set the input file count to the **lowest** value any of its templates needs and let each template raise it. The execute form then asks for a file only when the chosen template actually consumes one. See [Building custom pipelines](../pipelines/custom-pipelines.md#pipelinejson).
@@ -260,6 +260,7 @@ A **file upload trigger** runs the workflow automatically when a matching file i
 
 -   **Allow filters** name the file patterns that fire the trigger. Leaving the list empty means any uploaded file fires it.
 -   **Exclude filters** are applied after the allow list and remove matches from it. Because exclude runs last, a pattern that matches everything is rejected — it would suppress every upload.
+-   A folder pattern such as `/models/*` matches files in the `/models/` folder and its subfolders, as it does in pipeline and workflow filters.
 -   **Default template IDs (per pipeline)** pick the template each pipeline step uses on an automatic run, since no one is present to choose one. `None (choose at run time)` leaves it to the pipeline's own default.
 -   A default template the pipeline no longer has stays selected as **Missing template `<id>`** instead of `None`, so you can see it and pick another. Saving it unchanged still succeeds, and the save notice says the template no longer exists.
 
@@ -648,6 +649,8 @@ GLOBAL pipelines are typically built-in processing pipelines deployed with VAMS 
 VAMS may include built-in pipelines depending on your deployment configuration. These are created during deployment and registered as GLOBAL pipelines. Common built-in pipelines include:
 
 -   **3D Conversion** -- Converts 3D mesh file formats (for example, OBJ to glTF).
+    -   When your administrator has turned on native CAD input, the **Native CAD to USD** template also converts Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC and IGES files to USD. Its CAD files appear in the file picker of the execute form's Inputs step before you choose a template; choose that template on the pipeline step, because the other templates refuse a CAD file and the form says so as soon as the template is chosen. A `.step` file with this template ignores the CAD options. Upload an assembly's parts into the same asset, beside the assembly. See [3D Basic Conversion](../pipelines/3d-conversion.md#native-cad-input).
+    -   When your administrator has also turned on AutoCAD and Revit input, the **AutoCAD and Revit to USD** template converts DWG, DXF, Revit (`.rvt`, `.rfa`) files to USD. Choose that template on the pipeline step; the other templates refuse these files. A 2D drawing holds curves only, so set **Convert 2D curves** to on or the run fails with no geometry. Only model space is converted (not paper space, text or dimensions). A Revit file must be smaller than 2 GiB, and Rooms and Spaces are not converted. If the execute dialog says a pipeline's templates could not be read, close it and open it again. See [the template](../pipelines/3d-conversion.md#the-autocad-and-revit-to-usd-template).
 -   **GenAI Metadata Generation** (`SYSTEM - GenAI`) -- Analyzes every uploaded file, of any type: records its attributes and, with the GenAI layer on, describes it with Amazon Bedrock; produces the embeddings behind natural-language search.
 -   **Preview Generation** (`SYSTEM - Preview`) -- Creates thumbnail preview images for 3D files and, with media previews enabled, for images, TGA/TIFF files and video.
 -   **Zip Archive** (`SYSTEM - Utility`) -- Writes selected files, folders, or a whole asset into one zip, tar, or tar.gz file, for [Download as Zip](zip-downloads.md) or as a new file of the asset.

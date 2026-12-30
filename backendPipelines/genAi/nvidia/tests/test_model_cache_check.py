@@ -71,9 +71,9 @@ class TestItAsksAboutTheRunsOwnModel:
 
     @pytest.mark.parametrize("extension", [".safetensors", ".bin", ".pth", ".ckpt"])
     def test_every_weight_extension_counts(self, model_manager, hf_cache, extension):
-        root = hf_cache("nvidia/GR00T-N1.5-3B", weight=f"weights{extension}")
+        root = hf_cache("nvidia/GR00T-N1.7-3B", weight=f"weights{extension}")
 
-        assert model_manager._has_cached_models(str(root), ("nvidia/GR00T-N1.5-3B",))
+        assert model_manager._has_cached_models(str(root), ("nvidia/GR00T-N1.7-3B",))
 
     def test_a_weight_nested_inside_a_snapshot_counts(self, model_manager, hf_cache):
         """Sharded weights sit in subdirectories of the snapshot, not at its top level."""

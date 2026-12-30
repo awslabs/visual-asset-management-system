@@ -39,6 +39,7 @@ import {
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -52,8 +53,49 @@ import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
+/**
+ * What differs between the GR00T models the pipeline fine-tunes. One Gr00tFinetuneConstruct is created per enabled
+ * `app.pipelines.useNvidiaGr00t.modelsFinetune` key, each with its own image, compute environment, job queue, job
+ * definition, state machine, Lambda functions and vamsSchema registration; the model cache bucket and EFS file
+ * system come from Gr00tCommonConstruct. GR00T N1.7 is the only model; the GR00T N1.5 profile was removed in
+ * v2.8.0, and the N1.7 profile keeps the ids it had beside N1.5.
+ */
+export interface Gr00tFinetuneModelProfile {
+    /** The `modelsFinetune` key, also the suffix of the Batch job definition's construct id. */
+    configKey: "gr00tN1_7_3B";
+    /** The image's build context, under backendPipelines/genAi/nvidia/gr00t. */
+    containerDir: string;
+    /** The vamsSchema bundle, under backendPipelines/genAi/nvidia/gr00t. */
+    schemaDir: string;
+    /** The registered pipeline and workflow id. */
+    pipelineId: string;
+    /** `GR00T_MODEL_VERSION` of the vamsExecute function. */
+    lambdaModelVersion: string;
+    /** The state machine log group name segment (unique per model, the group is custom-named). */
+    logName: string;
+    /** The Name tag of the compute environment's instances. */
+    instanceNameTag: string;
+    /** How the model is named in descriptions. */
+    displayName: string;
+}
+
+export const GR00T_FINETUNE_MODELS: Readonly<Record<string, Gr00tFinetuneModelProfile>> = {
+    gr00tN1_7_3B: {
+        configKey: "gr00tN1_7_3B",
+        containerDir: "containerN1.7",
+        schemaDir: "vamsSchemaN1.7",
+        pipelineId: "nvidia-gr00t-finetune-n1-7-3b",
+        lambdaModelVersion: "N1.7",
+        logName: "Gr00tFinetuneN17",
+        instanceNameTag: "VAMS-Gr00t-N1.7-Finetune-Batch",
+        displayName: "Gr00t N1.7 Finetune",
+    },
+};
+
 export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
     config: Config.Config;
+    /** The model this construct deploys (GR00T_FINETUNE_MODELS); GR00T N1.7 when unset. */
+    model?: Gr00tFinetuneModelProfile;
     storageResources: storageResources;
     vpc: ec2.IVpc;
     pipelineSubnets: ec2.ISubnet[];
@@ -71,7 +113,9 @@ export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
 /**
  * Default input properties
  */
-const defaultProps: Partial<Gr00tFinetuneConstructProps> = {};
+const defaultProps: Partial<Gr00tFinetuneConstructProps> = {
+    model: GR00T_FINETUNE_MODELS.gr00tN1_7_3B,
+};
 
 export class Gr00tFinetuneConstruct extends Construct {
     public vamsExecuteFunctionName: string;
@@ -80,6 +124,7 @@ export class Gr00tFinetuneConstruct extends Construct {
         super(parent, name);
 
         props = { ...defaultProps, ...props };
+        const model = props.model ?? GR00T_FINETUNE_MODELS.gr00tN1_7_3B;
 
         const region = Stack.of(this).region;
         const gr00tConfig = props.config.app.pipelines.useNvidiaGr00t;
@@ -116,9 +161,13 @@ export class Gr00tFinetuneConstruct extends Construct {
         let containerImage: DockerImageAsset | null = null;
         if (!props.codeBuildImageUri) {
             containerImage = new DockerImageAsset(this, "Gr00tContainerImage", {
+                // Synth-time path built from __dirname and a profile constant (GR00T_FINETUNE_MODELS), never from
+                // request input.
+                // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
                 directory: path.join(
                     __dirname,
-                    "../../../../../../../../backendPipelines/genAi/nvidia/gr00t/container"
+                    "../../../../../../../../backendPipelines/genAi/nvidia/gr00t",
+                    model.containerDir
                 ),
                 platform: Platform.LINUX_AMD64,
             });
@@ -235,6 +284,7 @@ export class Gr00tFinetuneConstruct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * Batch Compute Environment
@@ -269,10 +319,11 @@ export class Gr00tFinetuneConstruct extends Construct {
         );
 
         // Instance types from config
-        const instanceTypes = gr00tConfig.modelsFinetune.gr00tN1_5_3B.instanceTypes;
+        const modelConfig = gr00tConfig.modelsFinetune[model.configKey];
+        const instanceTypes = modelConfig.instanceTypes;
 
         // Max vCPUs from config
-        const maxVCpus = Math.max(gr00tConfig.modelsFinetune.gr00tN1_5_3B.maxVCpus, 96);
+        const maxVCpus = Math.max(modelConfig.maxVCpus, 96);
 
         // Warm instances: if enabled, keep minVCpus at warmInstanceCount * 48 vCPUs
         const minVCpus =
@@ -325,7 +376,7 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
                         tags: [
                             {
                                 key: "Name",
-                                value: `VAMS-Gr00t-Finetune-Batch`,
+                                value: model.instanceNameTag,
                             },
                         ],
                     },
@@ -422,7 +473,7 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
         }
 
         /**
-         * Batch Job Definition for Gr00t N1.5 3B fine-tuning
+         * Batch Job Definition for this model's fine-tuning (one per GR00T_FINETUNE_MODELS profile)
          *
          * Resource requirements sized for the SMALLEST instance type in the config
          * (default: g6e.4xlarge with 16 vCPU, 64GB RAM, 1 GPU).
@@ -521,17 +572,21 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
             NVIDIA_HF_CACHE_STALE_ENV
         );
 
-        const batchJobDefinition = new batch.CfnJobDefinition(this, "BatchJobDef-gr00tN1_5_3B", {
-            // No explicit name - let CDK auto-generate to allow CloudFormation replacements
-            type: "container",
-            containerProperties,
-            retryStrategy: {
-                attempts: 1,
-            },
-            timeout: {
-                attemptDurationSeconds: NVIDIA_BATCH_ATTEMPT_DURATION.toSeconds(),
-            },
-        });
+        const batchJobDefinition = new batch.CfnJobDefinition(
+            this,
+            `BatchJobDef-${model.configKey}`,
+            {
+                // No explicit name - let CDK auto-generate to allow CloudFormation replacements
+                type: "container",
+                containerProperties,
+                retryStrategy: {
+                    attempts: 1,
+                },
+                timeout: {
+                    attemptDurationSeconds: NVIDIA_BATCH_ATTEMPT_DURATION.toSeconds(),
+                },
+            }
+        );
 
         /**
          * Shared Lambda Functions
@@ -626,11 +681,11 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
         const stateMachineLogGroup = new logs.LogGroup(this, "Gr00tFinetune-LogGroup", {
             encryptionKey: props.storageResources.encryption.kmsKey,
             logGroupName:
-                `/aws/vendedlogs/VAMSstateMachine-Gr00tFinetune` +
+                `/aws/vendedlogs/VAMSstateMachine-${model.logName}` +
                 generateUniqueNameHash(
                     props.config.env.coreStackName,
                     props.config.env.account,
-                    "Gr00tFinetune-StateMachineLogGroup",
+                    `${model.logName}-StateMachineLogGroup`,
                     10
                 ),
             retention: logs.RetentionDays.ONE_YEAR,
@@ -688,7 +743,8 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
             props.config,
             props.vpc,
             props.pipelineSubnets,
-            props.storageResources.encryption.kmsKey
+            props.storageResources.encryption.kmsKey,
+            model.lambdaModelVersion
         );
 
         this.vamsExecuteFunctionName = vamsExecuteFunction.functionName;
@@ -696,7 +752,6 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
         /**
          * Auto-Registration with VAMS (V2 vamsSchema bundle -> V2 pipeline/workflow/template tables)
          */
-        const modelConfig = gr00tConfig.modelsFinetune.gr00tN1_5_3B;
         if (modelConfig.autoRegisterWithVAMS === true) {
             new VamsSchemaRegistration(this, "Gr00tFinetuneRegistration", {
                 importFunctionName: props.importGlobalPipelineWorkflowV2FunctionName,
@@ -715,22 +770,21 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
                     "genAi",
                     "nvidia",
                     "gr00t",
-                    "vamsSchema"
+                    model.schemaDir
                 ),
                 resourceOverrides: {
                     lambdaName: vamsExecuteFunction.functionName,
                 },
                 idOverrides: {
-                    pipelineId: "nvidia-gr00t-finetune-n1-5-3b",
-                    workflowId: "nvidia-gr00t-finetune-n1-5-3b",
+                    pipelineId: model.pipelineId,
+                    workflowId: model.pipelineId,
                 },
             });
         }
 
         new CfnOutput(this, "Gr00tFinetuneVamsLambdaFunctionName", {
             value: vamsExecuteFunction.functionName,
-            description:
-                "The Gr00t Finetune Pipeline Lambda Function Name to use in a VAMS Pipeline",
+            description: `The ${model.displayName} Pipeline Lambda Function Name to use in a VAMS Pipeline`,
         });
 
         /**

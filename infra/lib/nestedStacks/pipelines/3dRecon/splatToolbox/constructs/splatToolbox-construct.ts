@@ -33,7 +33,10 @@ import {
     addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
-import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
+import {
+    grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
+} from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
     pipelineJobTags,
@@ -199,6 +202,7 @@ export class SplatToolboxConstruct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * AWS Batch Job Definition & Compute Env for Splat Toolbox Container
@@ -241,6 +245,9 @@ export class SplatToolboxConstruct extends Construct {
                 enablePrivilegedMode: true,
                 vcpus: 16,
                 memory: 60000,
+                // VAMS's list without the types the deployment Region does not offer (G6 alone in AWS
+                // GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5).
+                instanceTypes: Config.splatToolboxInstanceTypes(props.config.env),
                 retryAttempts: 1,
                 timeoutSeconds: 259200, // 72 hours
                 // Runtime variables are passed via Step Functions containerOverrides

@@ -22,6 +22,7 @@ from .iamsyntax import plan_syntax_problems
 from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .removal import is_listed, read_removal
 from .live import OWNER_TAG_KEY, Change, Desired, compare, deployment_stack, owner_tag_value, desired_roles, execute, read_live, trust_audit, verified_audiences
+from .bundle import ROLE_TAG_KEYS, ROLE_TAG_VALUE_RE
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
 from .typewide import describe, unaccepted_type_wide
@@ -72,6 +73,16 @@ def check_plan(plan: dict, account: str, partition: str, *, require_type_wide_ac
         for arn in role["managedPolicyArns"]:
             if not isinstance(arn, str) or not re.fullmatch(rf"arn:{re.escape(partition)}:iam::({account}|aws):policy/[\w+=,.@/-]+", arn):
                 raise InputError(f"{name}: managed policy ARN outside partition {partition} and account {account}: {arn!r}")
+        role_tags = role.get("tags") or {}
+        if not isinstance(role_tags, dict):
+            raise InputError(f"{name}: tags must be an object")
+        for key, value in role_tags.items():
+            if key not in ROLE_TAG_KEYS or not isinstance(value, str) or not ROLE_TAG_VALUE_RE.fullmatch(value):
+                raise InputError(f"{name}: tag {key!r} is not one the synth sets on a pre-created role")
+        if "vams:stackname" in role_tags and role_tags["vams:stackname"] != str(role.get("path", "")).split("/", 1)[0]:
+            raise InputError(f"{name}: its vams:stackname tag names another stack than the one that holds the role")
+        if len(tags) + len(role_tags) + 1 > 50:
+            raise InputError(f"{name}: more than 50 tags")
         for policy_name in list((role.get("inline") or {})) + list((role.get("customerPolicies") or {})):
             if not isinstance(policy_name, str) or len(policy_name) > MAX_POLICY_NAME or not re.fullmatch(r"[\w+=,.@-]+", policy_name):
                 raise InputError(f"{name}: invalid policy name {policy_name!r}")
@@ -327,7 +338,6 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool, adopt: 
             raise PolicyError(f"removal plan names role {name!r}, which was not created by this plan's deployment (no matching {OWNER_TAG_KEY} tag); nothing was changed. Check the role and pass --adopt to remove an untagged one")
         planned.append((None, Change(name, "delete-role", "role removed from the plan", removal=True)))
 
-    tags_for_create = [{"Key": k, "Value": v} for k, v in sorted({**(plan["options"].get("tags") or {}), OWNER_TAG_KEY: owner}.items())]
     done: list[dict] = []
     blocked: list[dict] = []
     for d, change in planned:
@@ -341,7 +351,7 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool, adopt: 
                     _delete_role(iam, change.role, account, partition)
                 else:
                     assert d is not None
-                    execute(iam, d, change, account, partition, verify, tags_for_create)
+                    execute(iam, d, change, account, partition, verify)
             except TrustGuardError:
                 raise
             except Exception as error:
