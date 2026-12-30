@@ -609,7 +609,7 @@ describe("Miris add-on with the deployment CMK and no upload pipeline", () => {
         // A grant that adds an add-on principal to the shared key's resource policy makes the
         // storage stack consume an add-on output, which CloudFormation rejects as circular.
         const storage = synth.where("AWS::CloudFormation::Stack", (r) =>
-            r.logicalId.startsWith("StorageResourcesBuilder")
+            /^StorageResourcesBuilderNestedStack/.test(r.logicalId)
         );
         expect(storage).toHaveLength(1);
         expect(JSON.stringify(storage[0].properties.Parameters ?? {})).not.toMatch(
