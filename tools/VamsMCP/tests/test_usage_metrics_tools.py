@@ -398,13 +398,33 @@ def test_list_asset_files_forwards_include_metrics_only_when_asked(reads):
     assert "includeMetrics" not in reads.api.list_asset_files.call_args.kwargs["params"]
 
 
-def test_the_asset_list_does_not_offer_the_parameters_that_need_the_asset_list_api():
-    """favoritesOnly and includeMetrics on the asset list come with the asset list API change (a later
-    slice). Pinned absent so a parameter the endpoint ignores is not added by accident (Rule 9)."""
-    import inspect
+@pytest.mark.parametrize("database_id,route", [("d", "/database/d/assets"), (None, "/assets")])
+def test_list_assets_forwards_favorites_only_and_include_metrics_only_when_asked(reads, database_id, route):
+    reads.get_json.return_value = {"Items": [{"assetId": "a", "isFavorite": True, "favCount": 2, "metrics": {}}]}
+    result = server_module.list_assets(database_id=database_id, favorites_only=True, include_metrics=True)
+    assert result["Items"][0]["favCount"] == 2
+    assert reads.get_json.call_args.args[0] == route
+    params = reads.get_json.call_args.kwargs["params"]
+    assert params["favoritesOnly"] == "true" and params["includeMetrics"] == "true"
+    server_module.list_assets(database_id=database_id)
+    params = reads.get_json.call_args.kwargs["params"]
+    assert "favoritesOnly" not in params and "includeMetrics" not in params
 
-    names = set(inspect.signature(server_module.list_assets).parameters)
-    assert not names & {"favorites_only", "include_metrics"}
+
+def test_list_assets_favorites_only_stops_before_any_request_when_the_switch_is_off(monkeypatch):
+    client = _client(server_module, on=False)
+    monkeypatch.setattr(server_module, "CLIENT", client)
+    out = server_module.list_assets(favorites_only=True)
+    assert out["error_type"] == "FeatureDisabledError"
+    client.get_json.assert_not_called()
+
+
+def test_list_assets_include_metrics_alone_is_not_gated(monkeypatch):
+    client = _client(server_module, on=False)
+    client.get_json.return_value = {"Items": []}
+    monkeypatch.setattr(server_module, "CLIENT", client)
+    assert "error" not in server_module.list_assets(include_metrics=True)
+    client.get_json.assert_called_once()
 
 
 # --- Descriptions and docs ---------------------------------------------------------------------

@@ -386,8 +386,9 @@ per file (`prefix`, `max_items`, `starting_token`; `filePath` is null when only 
 can outlive its file). `list_databases` and `list_asset_files` take `include_metrics` to add `metrics` to
 each row. While usage metrics is off the metrics and favorites tools answer that they are not enabled (the
 deployment's `USAGEMETRICS` switch). A 403 on a favorites tool says the user's role came from an older
-permission template and names what the administrator must add. `list_assets` takes no metrics or favorites
-parameters yet.
+permission template and names what the administrator must add. `list_assets` takes `favorites_only` (only the
+caller's own favorites; stopped before any request while the switch is off) and `include_metrics` (adds `metrics`,
+`isFavorite` and `favCount` to each row).
 
 Zip downloads: `list_zip_downloads`, `get_zip_download`. A zip download is a server-side job that archives part or
 all of one asset; jobs expire 7 days after they were created. Only the user who

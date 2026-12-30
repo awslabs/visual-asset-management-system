@@ -103,7 +103,7 @@ class AssetPage(Page):
     Items: Optional[List[Any]] = Field(
         None,
         description="Assets: databaseId, assetId, assetName, description, isDistributable, tags, status, "
-        "currentVersion.",
+        "currentVersion; `metrics`, `isFavorite`, `favCount` with include_metrics (null when unreadable).",
     )
 
 

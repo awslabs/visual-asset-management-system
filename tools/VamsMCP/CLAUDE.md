@@ -286,9 +286,9 @@ asymmetry other callers rely on):
     step) to `FAVORITES_DISABLED_MESSAGE` through `_favorites_call()`, so the answer never tells the agent to
     run a command (Rule 14). The metrics reads answer 404 while the switch is off, so they have the same
     pre-flight (`_require_usage_metrics`) and map the API's "Not found" to `USAGE_METRICS_DISABLED_MESSAGE` through
-    `_metrics_call()`. A 403 on a favorites call answers `FAVORITES_ROLE_MESSAGE` (an older role template; no CLI step). `list_databases` and `list_asset_files` take `include_metrics`; the asset list
-    does not take `favorites_only` or `include_metrics` yet (it needs the asset list API change), and a test
-    pins that absence (Rule 9). The favorites route pages on `maxItems` (at most 100) and the file metrics
+    `_metrics_call()`. A 403 on a favorites call answers `FAVORITES_ROLE_MESSAGE` (an older role template; no CLI step). `list_databases` and `list_asset_files` take `include_metrics`; `list_assets`
+    takes `favorites_only` (sends `favoritesOnly=true` after `_require_favorites()`) and `include_metrics` (sends
+    `includeMetrics=true`, not gated: the API ignores it with the switch off). The favorites route pages on `maxItems` (at most 100) and the file metrics
     route on `pageSize` (at most 1000): their `fetch_page` callables rename and clamp the page size.
 
     **A required-true request field is not a confirmation to re-expose.**

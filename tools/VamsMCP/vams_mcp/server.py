@@ -1096,19 +1096,29 @@ def list_assets(
     include_archived: bool = False,
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
 ) -> results.AssetPage:
     """Use to browse assets in one database, or every database the user can read (by name:
     search_assets). Rows: databaseId, assetId, assetName, description, tags, status.
-    include_archived adds archived assets.
+    include_archived adds archived assets. favorites_only=True: only the caller's own favorites
+    (database id, then asset id order; a page can be empty with a NextToken). include_metrics adds
+    `metrics`, `isFavorite` and `favCount` per row (null when unreadable, never zeros).
 
     BOUNDED: `truncated`: pass
     `NextToken` as `starting_token`. Do not report an asset count, or
     conclude an asset does not exist, from a truncated result."""
+    if favorites_only:
+        _require_favorites()
     endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id) if database_id else API_ASSETS
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
+        if favorites_only:
+            params = {**params, "favoritesOnly": "true"}
+        if include_metrics:
+            params = {**params, "includeMetrics": "true"}
         return CLIENT.get_json(endpoint, params=params)
 
     return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
