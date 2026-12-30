@@ -1,0 +1,14 @@
+{
+    "name": "usd-viewer-bundle",
+    "version": "1.0.0",
+    "description": "Build dependencies of the Needle USD viewer's script bundle (usd-viewer-bundle.js)",
+    "private": true,
+    "license": "Apache-2.0",
+    "dependencies": {
+        "three": "0.160.1"
+    },
+    "devDependencies": {
+        "webpack": "5.114.2",
+        "webpack-cli": "5.1.4"
+    }
+}
