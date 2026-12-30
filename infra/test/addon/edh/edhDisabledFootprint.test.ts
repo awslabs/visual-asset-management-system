@@ -119,7 +119,7 @@ const addonDependencies = (graph: Record<string, string[]>): string[] => {
 };
 const isApiBuilder = (dependency: string) => /^ApiBuilder(?!2)/.test(dependency);
 const isCoreBuilderOfEveryStack = (dependency: string) =>
-    /^StorageResourcesBuilder|^ResourceNamesBuilder/.test(dependency);
+    /^StorageResourcesBuilder2?[A-Z]|^ResourceNamesBuilder/.test(dependency);
 
 describe("the EDH-on hybrid carries every kind of trace (control)", () => {
     test.each(["commercial", "govcloud"] as TemplateName[])("%s", (name) => {
@@ -142,15 +142,15 @@ describe("a shipped template carries nothing of the add-on", () => {
 
 describe("with EDH off the nested stacks deploy in the order they have without the add-on", () => {
     test.each(ALL_TEMPLATES)(
-        "%s with the Asset Data Catalog add-on off: AddonBuilder depends on the storage and resource-name stacks only",
+        "%s with the Asset Data Catalog add-on off: AddonBuilder depends on the storage, second storage and resource-name stacks only",
         (name) => {
             const dependencies = addonDependencies(rootGraph(catalogOff(name)));
-            expect(dependencies.length).toBe(2);
+            expect(dependencies.length).toBe(3);
             expect(dependencies.every(isCoreBuilderOfEveryStack)).toBe(true);
         }
     );
 
-    test("Physna Sync and Garnet on: the same two, and the same root graph as with no add-on", () => {
+    test("Physna Sync and Garnet on: the same three, and the same root graph as with no add-on", () => {
         const graph = rootGraph(otherAddons());
         expect(addonDependencies(graph).every(isCoreBuilderOfEveryStack)).toBe(true);
         expect(graph).toEqual(rootGraph(catalogOff("commercial")));
