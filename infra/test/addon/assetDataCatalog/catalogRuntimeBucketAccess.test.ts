@@ -15,7 +15,8 @@
  *   so the backend test that builds the policy statements from it cannot drift from this file.
  */
 
-import { App, Stack } from "aws-cdk-lib";
+import { Stack } from "aws-cdk-lib";
+import { newTestApp } from "../../support/testApp";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as fs from "fs";
 import * as path from "path";
@@ -74,7 +75,7 @@ describe("catalog run-time bucket contribution", () => {
     });
 
     test("a tagged role lists the catalog tier beside the read tag and never the core write tag", () => {
-        const app = new App();
+        const app = newTestApp();
         const stack = new Stack(app, "Probe");
         const role = new iam.Role(stack, "Role", {
             assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
