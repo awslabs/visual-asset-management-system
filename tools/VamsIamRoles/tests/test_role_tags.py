@@ -76,6 +76,23 @@ class PlanTagTests(AwsCase):
                 self.assertEqual(code, 2, err)
                 self.assertIn("lists the tags of pre-created roles but cannot be used", err)
 
+    def test_an_add_on_run_time_bucket_tag_is_planned_with_the_core_tags(self):
+        document = sidecar()
+        document["roles"][0]["tags"] = {**READ, "vams:assetBucketsExample": "write"}
+        code, err, plan, _out = self.plan(self.bundle("addon-tag", document))
+        self.assertEqual(code, 0, err)
+        tagged = next(r for r in plan["roles"] if r["path"] == document["roles"][0]["path"])
+        self.assertEqual(tagged["tags"]["vams:assetBucketsExample"], "write")
+
+    def test_a_vams_tag_outside_the_add_on_run_time_bucket_form_is_refused(self):
+        for key in ("vams:other", "vams:assetBucketsexample", "vams:assetBuckets", "aws:assetBucketsExample"):
+            with self.subTest(key=key):
+                document = sidecar()
+                document["roles"][0]["tags"] = {**READ, key: "write"}
+                code, err, _plan, _out = self.plan(self.bundle("bad-addon-tag", document))
+                self.assertEqual(code, 2, err)
+                self.assertIn("carries a tag this tool does not set", err)
+
     def test_a_tag_the_tool_does_not_set_is_refused(self):
         document = sidecar()
         document["roles"][0]["tags"] = {**READ, "Owner": "someone"}
