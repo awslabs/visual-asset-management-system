@@ -113,10 +113,17 @@ DEFAULT_LIST_PAGE_ITEMS = 100
 MAX_LIST_PAGE_ITEMS = 500
 
 
-def _build_file_upload_config(request):
+def _build_file_upload_config(request, existing=None):
+    """The fileUpload triggerConfig a save stores. `excludeAssetCapabilities` absent from the request
+    keeps the stored list (a client that does not know the field must not clear it); an empty list
+    clears it."""
+    exclusions = request.excludeAssetCapabilities
+    if exclusions is None:
+        exclusions = ((existing or {}).get("triggerConfig") or {}).get("excludeAssetCapabilities") or []
     return wr.build_file_upload_trigger_config(
         input_file_filters=request.inputFileFilters or {"allow": [], "exclude": []},
         default_template_ids=request.defaultTemplateIds or {},
+        exclude_asset_capabilities=exclusions,
     )
 
 
@@ -532,6 +539,13 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         request.defaultTemplateIds or {}, stored_template_ids, event)
     if missing_error:
         return missing_error
+    # A system workflow's exclusions are deploy-owned and only the import can write them. An import that
+    # names none for the workflow (its lane entry was deleted, or never named it) therefore clears a list an
+    # earlier deploy asserted: absent means "the deployment excludes nothing" for the import, not "keep".
+    if (request.excludeAssetCapabilities is None and (workflow_item or {}).get("isSystem")
+            and is_schema_import_call(event)
+            and ((existing or {}).get("triggerConfig") or {}).get("excludeAssetCapabilities")):
+        request.excludeAssetCapabilities = []
     skipped_checks = []
 
     def _load_fields(pipeline_database_id, pipeline_id, template_id):
@@ -598,7 +612,7 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
             logger.error(f"No triggerConfig builder for trigger type: {trigger_type}")
             return validation_error(body={
                 "message": "This trigger type cannot be configured in this deployment."})
-        config = builder(request)
+        config = builder(request, existing)
     # Preserve the original creation timestamp when replacing an existing trigger (PUT is both the
     # create and the edit path), so a re-set updates only dateModified — matching update_workflow.
     date_created = existing.get("dateCreated", "") if existing else ""
@@ -617,6 +631,9 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         "triggerType": trigger_type,
         "enabled": bool(record.get("enabled")),
         "operation": "set",
+        # What the save changed, in full: the capability ids that keep a trigger from firing.
+        **({"excludeAssetCapabilities": list(request.excludeAssetCapabilities)}
+           if request.excludeAssetCapabilities is not None else {}),
     })
     response_body = _row_to_response(record).dict()
     notices = list(stale_warnings)

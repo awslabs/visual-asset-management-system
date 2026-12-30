@@ -89,6 +89,8 @@ export async function listTriggers(
             enabled: t.enabled,
             inputFileFilters: t.triggerConfig?.inputFileFilters ?? t.inputFileFilters,
             defaultTemplateIds: t.triggerConfig?.defaultTemplateIds ?? t.defaultTemplateIds,
+            excludeAssetCapabilities:
+                t.triggerConfig?.excludeAssetCapabilities ?? t.excludeAssetCapabilities,
         }));
     });
 }

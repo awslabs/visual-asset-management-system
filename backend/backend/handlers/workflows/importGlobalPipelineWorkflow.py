@@ -243,6 +243,29 @@ def _parse_overrides_prop(value, name):
     return dict(value)
 
 
+def _parse_trigger_exclusions_prop(value):
+    """Normalize the optional triggerExclusionOverrides property to {workflowId: [capability id, ...]}.
+    Like executionConfigOverrides, a value that is present but malformed fails the registration:
+    ignoring it would leave a trigger without the exclusion the deployment asked for. Absent or empty
+    means no exclusions."""
+    if value is None or value == "":
+        return {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError):
+            raise ImportError_("triggerExclusionOverrides is not valid JSON")
+    if not isinstance(value, dict):
+        raise ImportError_("triggerExclusionOverrides must be a JSON object")
+    parsed = {}
+    for workflow_id, ids in value.items():
+        if not isinstance(workflow_id, str) or not isinstance(ids, list) \
+                or not all(isinstance(i, str) for i in ids):
+            raise ImportError_("triggerExclusionOverrides must map a workflow id to a list of capability ids")
+        parsed[workflow_id] = list(ids)
+    return parsed
+
+
 def _parse_bool_prop(value):
     """Normalize an optional CloudFormation boolean-ish property to True/False/None. CloudFormation
     passes properties as strings, so "true"/"false" (case-insensitive) and actual bools are honored;
@@ -273,9 +296,14 @@ def register_bundle(resource_properties):
     execution_config_overrides = _parse_overrides_prop(
         resource_properties.get("executionConfigOverrides"), "executionConfigOverrides")
 
+    # Optional deploy-time asset capability exclusions for the bundle's triggers, keyed by workflow id.
+    trigger_exclusion_overrides = _parse_trigger_exclusions_prop(
+        resource_properties.get("triggerExclusionOverrides"))
+
     requests = vsi.build_import_requests(
         bundle, resource_overrides, id_overrides, trigger_enabled_override=trigger_enabled_override,
-        execution_config_overrides=execution_config_overrides)
+        execution_config_overrides=execution_config_overrides,
+        trigger_exclusion_overrides=trigger_exclusion_overrides)
     ids = vsi.collect_ids(bundle, id_overrides)
 
     applied = []

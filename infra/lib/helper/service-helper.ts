@@ -233,3 +233,8 @@ export function IAMArn(name: string) {
 export function SetConfig(Config: Config) {
     config = Config;
 }
+
+/** The configuration set by SetConfig, or undefined before it is set (a unit test of one construct). */
+export function GetConfig(): Config | undefined {
+    return config;
+}

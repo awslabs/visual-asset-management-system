@@ -17,7 +17,7 @@ Counters (all unit Count):
   working, so this is not a failure.
 - ``LaunchesNotDispatchable``: fired triggers whose workflow is archived, disabled or has no record.
 - ``LaunchesExcludedByCapability``: fired triggers dropped because the asset holds a capability the trigger
-  excludes. Reserved; stays 0 until a trigger can carry an exclusion.
+  excludes (`triggerConfig.excludeAssetCapabilities`). No skipped-execution record is written for it.
 - ``LaunchesFailed``: launches that ended in any other way (an error status, no payload, an exception). One count
   per launch the dispatcher attempted.
 - ``FilesDispatchFailed``: files whose dispatch raised outside a single launch (an unexpected error while matching
