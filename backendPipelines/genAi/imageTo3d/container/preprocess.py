@@ -134,21 +134,29 @@ def validate_image(image_path: str, asset_path: str = "") -> dict:
     if os.path.getsize(image_path) == 0:
         raise PreprocessError(f"Input image is empty: {shown}")
 
+    # Pillow's own bomb check runs inside Image.open and raises above about 179,000,000 pixels before the
+    # size can be read, so it is off for these header reads (verify() decodes no pixel data) and the
+    # MAX_TOTAL_PIXELS check below states the refusal.
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = None
     try:
-        with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as probe:
-            probe.verify()
-    except UnidentifiedImageError as e:
-        raise PreprocessError(
-            f"Input file is not a PNG or JPEG image: {shown}. Input images are decoded as PNG or "
-            f"JPEG only, whatever the file is named.") from e
-    except Exception as e:
-        raise PreprocessError(f"Input file is not a readable image: {shown} ({e})") from e
+        try:
+            with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as probe:
+                probe.verify()
+        except UnidentifiedImageError as e:
+            raise PreprocessError(
+                f"Input file is not a PNG or JPEG image: {shown}. Input images are decoded as PNG or "
+                f"JPEG only, whatever the file is named.") from e
+        except Exception as e:
+            raise PreprocessError(f"Input file is not a readable image: {shown} ({e})") from e
 
-    # verify() leaves the handle unusable, so reopen to read the header fields
-    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
-        image_format = (img.format or "").upper()
-        info = {"format": image_format, "mode": img.mode,
-                "width": img.width, "height": img.height}
+        # verify() leaves the handle unusable, so reopen to read the header fields
+        with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
+            image_format = (img.format or "").upper()
+            info = {"format": image_format, "mode": img.mode,
+                    "width": img.width, "height": img.height}
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_limit
 
     if image_format not in ALLOWED_PILLOW_FORMATS:
         raise PreprocessError(

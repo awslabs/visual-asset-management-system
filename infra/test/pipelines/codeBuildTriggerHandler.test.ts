@@ -51,6 +51,7 @@ describe("CodeBuild build triggers", () => {
             "conversion3dBasicNativeCadCodeBuild-construct.ts",
             "coordinateTransformCodeBuild-construct.ts",
             "cosmosCodeBuild-construct.ts",
+            "foundationFlowCodeBuild-construct.ts",
             "gr00tCodeBuild-construct.ts",
             "imageTo3dCodeBuild-construct.ts",
             "isaacLabCodeBuild-construct.ts",
