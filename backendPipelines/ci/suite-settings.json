@@ -18,7 +18,11 @@
         },
         "backendPipelines/genAi/nvidia/gr00t/container/tests": {
             "ownRequirements": {
-                "reason": "The container's requirements.lock is the hashed export for the image's Python 3.10 (torch, flash-attn and CUDA wheels), which a CPU runner on Python 3.12 does not install; these suites import only the standard library and the common requirements."
+                "reason": "The container's requirements.lock is the hashed export for the image's Python 3.10 (torch, flash-attn and CUDA wheels), which a CPU runner on Python 3.12 does not install; these suites import only the standard library, the common requirements and the extraRequirements below."
+            },
+            "extraRequirements": {
+                "reason": "The Parquet compression check reads file footers with pyarrow, and its tests write LeRobot episode files with it. Keep it at the container's requirements.lock pin, so the tests read footers with the image's pyarrow; no test reads a Brotli page.",
+                "requirements": ["pyarrow==23.0.1"]
             }
         },
         "backendPipelines/genAi/imageTo3d/benchmark/tests": {

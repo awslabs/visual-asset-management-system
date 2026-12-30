@@ -396,6 +396,20 @@ An asset can be stored inside the S3 location of another asset (for example asse
 -   The container logs only how many locations it left out and, if its check of the downloaded files finds one that belongs to another asset, how many files it removed before it stops the run. It never logs a file name of another asset.
 -   Each pattern the container hands to `aws s3 sync` is checked for every downloaded file, so a run on an asset with very many files and nested assets spends extra time in the download step (about 10 seconds per 2,000 files for 2,000 stored locations on one core).
 
+### Brotli-Compressed Parquet Is Refused
+
+The pipeline does not read Parquet files compressed with Brotli. The image's pyarrow cannot move to the release that fixes a security advisory in its bundled Brotli decoder, so before training or evaluation reads any data, the container reads the footer of every Parquet file it downloaded (the asset's files and, for an evaluation, the checkpoint folder) and fails the run when any column uses Brotli, or when a footer cannot be read. The message names the first such file. A file counts as Parquet by its `.parquet` name or by the Parquet marker at its end, because the dataset's `meta/info.json` decides which files the dataset loader reads.
+
+LeRobot, Hugging Face `datasets`, pandas and pyarrow write Snappy by default, so most datasets are not affected. To use a Brotli dataset, write its files again with another codec, such as Snappy or Zstandard, on your own computer with pyarrow 26.0.1 or later, then upload them again:
+
+```python
+import pathlib
+import pyarrow.parquet as pq
+
+for path in pathlib.Path("dataset/data").rglob("*.parquet"):
+    pq.write_table(pq.read_table(path), path, compression="snappy")
+```
+
 ### gr00t_config.json
 
 Place a `gr00t_config.json` file in the asset root to override all training parameters. All fields are optional -- only specified fields override lower-priority sources.
