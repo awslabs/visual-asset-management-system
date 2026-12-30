@@ -109,6 +109,13 @@ export const WORKFLOW_EXECUTION_LOCKS_HOLDER_INDEX = "WorkflowExecutionLocksByHo
  * whose code reads it holds dynamodb:Query on it (infra/test/storage/assetLocationIndexReaderGrants.test.ts).
  */
 export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
+/**
+ * SSM parameter holding the usage metrics table's stream ARN (#3103, slice 4). The index sync's event source
+ * mapping in the search stack reads it at deploy time, so the storage stack (near CloudFormation's 200-Output
+ * limit, test/api/apiStackCeilings.test.ts) exports no stream ARN Output.
+ */
+export const usageMetricsStreamArnParamName = (config: Config.Config): string =>
+    "/" + [config.name + "-" + config.app.baseStackName, "usageMetrics", "streamArn"].join("/");
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
 /**
@@ -281,7 +288,7 @@ export interface storageResources {
         complianceCascadeStorageTable: dynamodb.Table;
         complianceAuditStorageTable: dynamodb.Table;
         // Usage metrics and favorites (#3103)
-        usageMetricsStorageTable: dynamodb.Table; // PK pk, SK sk; counters per asset, file and database; no stream
+        usageMetricsStorageTable: dynamodb.Table; // PK pk, SK sk; counters per asset, file and database; NEW_IMAGE stream (index sync only)
         userFavoritesStorageTable: dynamodb.Table; // PK userId, SK fav; GSI FavoritesByEntityIndex (keys only); no stream
     };
 }
@@ -3159,7 +3166,11 @@ export function storageResourcesBuilder(
     // keyed by its SHA-256), database `D#<databaseId>` / `#D`. The attributes are named by the metric
     // registry (backend common/usageMetricsRegistry.py, infra/common/usageMetricsRegistry.json:
     // `<id>Count`, `last<Id>At`, `last<Id>By`); none is a key, so a new metric adds attributes only.
-    // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. No stream. TTL on
+    // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. A NEW_IMAGE stream feeds
+    // only the usage metrics index sync (searchBuilder, #3103 slice 4: counter changes reach the search
+    // indexes as partial updates); it is never attached to the SNS indexing fan-out. The stream is on in every
+    // configuration so the table definition does not change with a switch; with no consumer (no OpenSearch)
+    // nothing reads it. Its ARN travels by SSM parameter, never as a storage Output. TTL on
     // `expiresAt` (epoch seconds) removes the redirect markers a file move leaves at the old path of a file
     // (they live 24 hours; no other row carries the attribute). The table is isolated from the asset, file and database streams, so a counter write
     // never reaches an indexer or the compliance trigger. Deployed whatever app.usageMetrics.enabled
@@ -3170,6 +3181,14 @@ export function storageResourcesBuilder(
         partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
         sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
         timeToLiveAttribute: "expiresAt",
+        stream: dynamodb.StreamViewType.NEW_IMAGE,
+    });
+    // The stream ARN for the index sync, as an SSM parameter instead of a storage Output (see
+    // usageMetricsStreamArnParamName). Written in every configuration; read only where the sync is built.
+    new cdk.aws_ssm.StringParameter(scope, "UsageMetricsStreamArnParam", {
+        parameterName: usageMetricsStreamArnParamName(config),
+        stringValue: usageMetricsStorageTable.tableStreamArn!,
+        description: "Stream ARN of the usage metrics table, read by the usage metrics index sync",
     });
 
     // User Favorites (#3103) — one item per favorite. PK userId (the authenticated caller, never from a

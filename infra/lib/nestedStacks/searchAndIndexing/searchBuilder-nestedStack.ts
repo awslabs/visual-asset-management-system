@@ -16,6 +16,7 @@ import {
     buildSearchFunction,
     buildFileIndexingFunction,
     buildAssetIndexingFunction,
+    buildUsageMetricsIndexSyncFunction,
 } from "../../lambdaBuilder/osSemanticSearchFunctions";
 import { buildReindexerFunction } from "../../lambdaBuilder/indexingFunctions";
 import { buildVectorSearchFunction } from "../../lambdaBuilder/osVectorSearchFunctions";
@@ -338,6 +339,18 @@ export class SearchBuilderNestedStack extends NestedStack {
             // Grant OpenSearch access to reindexer
             aoss.grantCollectionAccess(reindexerFunction);
             aoss.grantVPCeAccess(reindexerFunction);
+
+            // Usage counters reach the indexes as partial updates (#3103, slice 4)
+            const usageMetricsIndexSync = buildUsageMetricsIndexSyncFunction(
+                scope,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            aoss.grantCollectionAccess(usageMetricsIndexSync);
+            aoss.grantVPCeAccess(usageMetricsIndexSync);
         } else if (config.app.openSearch.useProvisioned.enabled) {
             //Provisioned Deployment
             const aos = new OpensearchProvisionedConstruct(scope, "AOS", {
@@ -536,6 +549,17 @@ export class SearchBuilderNestedStack extends NestedStack {
 
             // Grant OpenSearch access to reindexer
             aos.grantOSDomainAccess(reindexerFunction);
+
+            // Usage counters reach the indexes as partial updates (#3103, slice 4)
+            const usageMetricsIndexSync = buildUsageMetricsIndexSyncFunction(
+                scope,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            aos.grantOSDomainAccess(usageMetricsIndexSync);
         }
 
         /////////////////////////////////////////////////////////////////////////////

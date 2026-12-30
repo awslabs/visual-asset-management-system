@@ -142,6 +142,8 @@ _TABLE_MODULES = {
     "handlers/usageMetrics/favoritesCleanup.py", "handlers/indexing/sqsBucketSync.py",
     "common/usageMetricsLifecycle.py", "common/usageMetricsRead.py", "common/favorites.py",
     "common/favoritesCleanup.py", "common/resourceNames.py",
+    # Search usage (#3103, slice 4): one batched read of a counter row per indexed document.
+    "common/usageMetricsIndex.py",
 }
 _TABLE_MARKERS = re.compile(
     r"\b(metrics_table|metrics_table_name|USAGE_METRICS_STORAGE_TABLE|rekey_file_rows|delete_file_rows|"
@@ -200,6 +202,19 @@ class TestFileLifecycleHookRolePolicy:
                 if isinstance(n, ast.JoinedStr) and isinstance(n.values[0], ast.Constant)
                 and re.match(r"^[A-Z]#", str(n.values[0].value))]
         assert keys and all(fnmatch.fnmatchcase(k + "x", pattern) for k in keys), keys
+
+    def test_the_indexers_read_counters_with_only_the_grant_they_hold(self):
+        """The asset and file indexers read the counter row through usageMetricsIndex (BatchGetItem only) and
+        their builders give them exactly that action (#3103, slice 4)."""
+        body = _function_body("osSemanticSearchFunctions.ts", "grantIndexerUsageMetricsRead")
+        assert set(re.findall(r'"(dynamodb:\w+)"', body)) == {"dynamodb:BatchGetItem"}, body
+        for builder in ("buildAssetIndexingFunction", "buildFileIndexingFunction"):
+            assert "grantIndexerUsageMetricsRead(fun, storageResources, config)" in _function_body(
+                "osSemanticSearchFunctions.ts", builder)
+        # usageMetricsIndex reads only through usageMetricsRead.batch_get_rows, which sends BatchGetItem.
+        assert "batch_get_rows" in _read(os.path.join(_BACKEND, "common", "usageMetricsIndex.py"))
+        calls = _calls(os.path.join(_BACKEND, "common", "usageMetricsRead.py"), {"batch_get_rows"})
+        assert _needed(calls) == {"dynamodb:BatchGetItem"}, calls
 
     def test_no_unlisted_module_touches_the_usage_table(self):
         found = set()
