@@ -1,0 +1,77 @@
+{
+    "id": "Catalog",
+    "tagKey": "vams:assetBucketsCatalog",
+    "grantModeTagValues": {
+        "catalogStage": "stage",
+        "catalogWrite": "write",
+        "catalogRos2Stage": "ros2"
+    },
+    "objectStatements": [
+        {
+            "name": "Stage",
+            "tagValues": ["stage"],
+            "actions": ["s3:PutObject"],
+            "resourceSuffixes": ["*/catalog/tables/*"],
+            "requireBucketOwnerFullControl": true
+        },
+        {
+            "name": "StageAbort",
+            "tagValues": ["stage"],
+            "actions": ["s3:AbortMultipartUpload"],
+            "resourceSuffixes": ["*/catalog/tables/*"]
+        },
+        {
+            "name": "Write",
+            "tagValues": ["write"],
+            "actions": ["s3:PutObject"],
+            "resourceSuffixes": ["*/catalog/*"],
+            "requireBucketOwnerFullControl": true
+        },
+        {
+            "name": "WriteAbort",
+            "tagValues": ["write"],
+            "actions": ["s3:AbortMultipartUpload"],
+            "resourceSuffixes": ["*/catalog/*"]
+        },
+        {
+            "name": "PurgeVersions",
+            "tagValues": ["write"],
+            "actions": ["s3:DeleteObjectVersion"],
+            "resourceSuffixes": ["*/catalog/*"]
+        },
+        {
+            "name": "Ros2",
+            "tagValues": ["ros2"],
+            "actions": ["s3:PutObject"],
+            "resourceSuffixes": ["*/catalog/ros2/*"],
+            "requireBucketOwnerFullControl": true
+        },
+        {
+            "name": "Ros2Abort",
+            "tagValues": ["ros2"],
+            "actions": ["s3:AbortMultipartUpload"],
+            "resourceSuffixes": ["*/catalog/ros2/*"]
+        },
+        {
+            "name": "Schema",
+            "tagValues": ["schema"],
+            "actions": ["s3:PutObject"],
+            "resourceSuffixes": ["*/catalog/schema.json"],
+            "requireBucketOwnerFullControl": true
+        }
+    ],
+    "bucketStatements": [
+        {
+            "name": "Inspect",
+            "tagValues": ["stage", "write", "gate"],
+            "actions": ["s3:GetBucketVersioning", "s3:GetEncryptionConfiguration"]
+        }
+    ],
+    "keyStatements": [
+        {
+            "name": "Write",
+            "tagValues": ["stage", "write", "ros2", "schema"],
+            "actions": ["kms:GenerateDataKey*"]
+        }
+    ]
+}
