@@ -3,11 +3,11 @@
 
 """A video input the framework refuses by type reaches it as an .mp4.
 
-The Video-to-Video and Control-Signal Transfer templates accept `.mov`, and the framework at the pinned
-commit reads only `.mp4` video: a sample whose `vision_path` is a `.mov` fails on every rank with
-"Invalid vision extension: .mov". `inference.mp4_vision_path` converts such an input with ffmpeg (stream
-copy first, an H.264 re-encode when the copy fails) before the sample names it, and a conversion that
-fails stops the run with a message naming the input's type.
+The Video-to-Video, Control-Signal Transfer and Reasoning templates accept `.mov`, and the framework at
+the pinned commit reads only `.mp4` video: a sample whose `vision_path` is a `.mov` fails on every rank
+with "Invalid vision extension: .mov". `inference.mp4_vision_path` converts such an input with ffmpeg
+(stream copy first, an H.264 re-encode when the copy fails) before the sample names it, and a conversion
+that fails stops the run with a message naming the input's type.
 
 The first classes replace ffmpeg with a recorder, so they hold the argument list and the fallback order
 on any host. `TestWithRealFfmpeg` runs the real ffmpeg on generated fixtures when one is on PATH.
@@ -171,6 +171,60 @@ class TestMovInputReachesTheFrameworkAsMp4:
         assert folder.stat().st_mode & 0o777 == 0o700
 
 
+class TestAReasoningMovGoesThroughTheSameConversion:
+    """The reasoning mode (video or image in, text out) reads its input through `mp4_vision_path` as
+    generation does, so a `.mov` reasoned on gets the named demuxer, local files only, no stdin, the time
+    limit and the private work folder too."""
+
+    @pytest.mark.parametrize("variant, task_mode, num_gpus", [
+        ("edge-reason", "", 1), ("nano-reason", "", 4), ("edge", "reasoner", 1), ("nano", "reasoner", 4)])
+    def test_a_reasoning_mov_is_converted_with_the_same_command_line(
+            self, inference, ffmpeg, tmp_path, variant, task_mode, num_gpus):
+        fake = ffmpeg("ok")
+        source = write_input(tmp_path, "clip.mov")
+        sample = run(inference, tmp_path, variant=variant, task_mode=task_mode, num_gpus=num_gpus,
+                     prompt="What happens?", input_file_path=str(source))
+        assert sample["model_mode"] == "reasoner"
+        assert sample["vision_path"] == str(tmp_path / "vision" / "clip.mp4")
+        assert len(fake.calls) == 1
+        cmd, kwargs = fake.calls[0]
+        assert cmd == [
+            "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-protocol_whitelist", "file", "-f", "mov", "-i", str(source),
+            "-an", "-sn", "-dn", "-c", "copy", "-movflags", "+faststart",
+            "-f", "mp4", str(tmp_path / "vision" / "clip.mp4"),
+        ]
+        assert kwargs["timeout"] == inference.CONVERT_TIMEOUT_SECONDS
+        assert kwargs["stdin"] is subprocess.DEVNULL
+        assert not kwargs.get("shell")
+
+    def test_a_reasoning_copy_that_times_out_falls_back_to_the_re_encode(self, inference, ffmpeg, tmp_path):
+        fake = ffmpeg("timeout", "ok")
+        sample = run(inference, tmp_path, variant="edge-reason", task_mode="", num_gpus=1,
+                     input_file_path=str(write_input(tmp_path, "clip.mov")))
+        assert [flags[3:5] for flags in fake.codec_flags] == [["-c", "copy"], ["-c:v", "libx264"]]
+        assert sample["vision_path"] == str(tmp_path / "vision" / "clip.mp4")
+
+    def test_a_converted_reasoning_video_is_still_reasoned_on_as_a_video(self, inference, ffmpeg, tmp_path):
+        # The frame rate and the default prompt follow the uploaded file's type.
+        ffmpeg("ok")
+        sample = run(inference, tmp_path, variant="edge-reason", task_mode="", prompt="", num_gpus=1,
+                     input_file_path=str(write_input(tmp_path, "clip.MOV")))
+        assert sample["video_fps"] == inference.REASONER_VIDEO_FPS
+        assert sample["prompt"] == "Caption the video in detail."
+
+    def test_a_reasoning_mov_that_cannot_be_converted_fails_naming_the_type_not_the_path(
+            self, inference, ffmpeg, tmp_path):
+        ffmpeg("fail", "fail")
+        source = write_input(tmp_path, "private-site-walkthrough.mov")
+        with pytest.raises(RuntimeError, match=r"The \.mov input video could not be converted to MP4") as caught:
+            run(inference, tmp_path, variant="nano-reason", task_mode="", num_gpus=4,
+                input_file_path=str(source))
+        assert "private-site-walkthrough" not in str(caught.value)
+        assert str(tmp_path) not in str(caught.value)
+        assert inference.samples == []
+
+
 class TestFfmpegArgumentList:
 
     def test_the_stream_copy_command_line(self, inference, ffmpeg, tmp_path):
@@ -271,6 +325,14 @@ class TestInputsThatPassUntouched:
         fake = ffmpeg()
         source = str(write_input(tmp_path, name))
         sample = run(inference, tmp_path, task_mode="image2video", input_file_path=source)
+        assert sample["vision_path"] == source and fake.calls == []
+
+    @pytest.mark.parametrize("name", ["clip.mp4", "frame.png"])
+    def test_a_reasoning_mp4_or_image_reaches_the_reasoner_as_it_is(self, inference, ffmpeg, tmp_path, name):
+        fake = ffmpeg()
+        source = str(write_input(tmp_path, name))
+        sample = run(inference, tmp_path, variant="edge-reason", task_mode="", num_gpus=1,
+                     input_file_path=source)
         assert sample["vision_path"] == source and fake.calls == []
 
     def test_a_text_mode_runs_no_conversion(self, inference, ffmpeg, tmp_path):

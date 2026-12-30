@@ -178,8 +178,9 @@ class TestReasonerSample:
         assert sample == {"model_mode": "reasoner", "prompt": "What happens?", "seed": 0,
                           "vision_path": str(tmp_path / "clip.mp4"), "video_fps": 2.0}
 
-    def test_a_mov_is_remuxed_to_mp4_because_the_framework_takes_only_mp4_video(self, inference, tmp_path, monkeypatch):
-        # D1: at the pinned framework a .mov sample fails with "Invalid vision extension: .mov".
+    def test_a_mov_is_converted_to_mp4_because_the_framework_takes_only_mp4_video(self, inference, tmp_path, monkeypatch):
+        # At the pinned framework a .mov sample fails with "Invalid vision extension: .mov". The reasoner
+        # reads the same `mp4_vision_path` conversion as generation (`tests/test_cosmos3_mov_input.py`).
         ffmpeg = []
 
         def fake_run(cmd, **kwargs):
@@ -187,9 +188,10 @@ class TestReasonerSample:
             Path(cmd[-1]).write_bytes(b"mp4")
             return inference.subprocess.CompletedProcess(cmd, 0, "", "")
         monkeypatch.setattr(inference.subprocess, "run", fake_run)
+        monkeypatch.setattr(inference, "VISION_WORK_DIR", str(tmp_path / "vision"))
         sample = run(inference, tmp_path, variant="edge-reason", prompt="What happens?",
                      input_file_path=str(tmp_path / "clip.MOV"))["sample"]
-        assert sample["vision_path"] == str(tmp_path / "clip_reasoner.mp4")
+        assert sample["vision_path"] == str(tmp_path / "vision" / "clip.mp4")
         assert sample["video_fps"] == 2.0
         assert len(ffmpeg) == 1 and ffmpeg[0][ffmpeg[0].index("-c") + 1] == "copy"
 
@@ -203,16 +205,18 @@ class TestReasonerSample:
             Path(cmd[-1]).write_bytes(b"mp4")
             return inference.subprocess.CompletedProcess(cmd, 0, "", "")
         monkeypatch.setattr(inference.subprocess, "run", fake_run)
+        monkeypatch.setattr(inference, "VISION_WORK_DIR", str(tmp_path / "vision"))
         sample = run(inference, tmp_path, variant="nano-reason", prompt="",
                      input_file_path=str(tmp_path / "clip.mov"), num_gpus=4)["sample"]
-        assert sample["vision_path"] == str(tmp_path / "clip_reasoner.mp4")
-        assert [c[c.index("-i") + 2] for c in ffmpeg] == ["-c", "-c:v"]
+        assert sample["vision_path"] == str(tmp_path / "vision" / "clip.mp4")
+        assert ["copy" in c for c in ffmpeg] == [True, False]
         assert "libx264" in ffmpeg[1]
 
-    def test_a_mov_that_cannot_be_converted_fails_naming_the_file(self, inference, tmp_path, monkeypatch):
+    def test_a_mov_that_cannot_be_converted_fails_naming_its_type(self, inference, tmp_path, monkeypatch):
         monkeypatch.setattr(inference.subprocess, "run",
                             lambda cmd, **kw: inference.subprocess.CompletedProcess(cmd, 1, "", "invalid data"))
-        with pytest.raises(RuntimeError, match="clip.mov could not be converted to MP4"):
+        monkeypatch.setattr(inference, "VISION_WORK_DIR", str(tmp_path / "vision"))
+        with pytest.raises(RuntimeError, match=r"The \.mov input video could not be converted to MP4"):
             inference.run_inference(
                 variant="edge-reason", task_mode="", prompt="", negative_prompt="", num_frames=121,
                 guidance=None, seed=0, input_file_path=str(tmp_path / "clip.mov"),

@@ -100,7 +100,7 @@ When `autoTriggerOnFileExtensionsUpload` is set, the built-in workflow's file-up
 The reasoning mode runs the Cosmos 3 reasoner (`model_mode=reasoner`) on one video or image and writes text: a caption, a description or the answer to a question. It is the Cosmos 3 successor of the deprecated [Cosmos Reason](nvidia-cosmos-reason.md) pipeline and writes the same output.
 
 -   **Where it runs:** the Reasoning template of `nvidia-cosmos3-edge` and `nvidia-cosmos3-nano` (from an input-file workflow), and the reasoning-first pipelines `nvidia-cosmos3-edge-reason` (`modelsOmni.edgeReason4B`) and `nvidia-cosmos3-nano-reason` (`modelsOmni.nanoReason16B`), whose built-in workflows take one file. A reasoning-first pipeline shares its tier's compute environment: Edge Reason runs on one GPU in the Edge environment, Nano Reason on four GPUs in the Nano environment.
--   **Input:** one `.mp4` or `.mov` video, from which frames are sampled at 2 per second, or one `.jpg`, `.jpeg`, `.png` or `.webp` image.
+-   **Input:** one `.mp4` or `.mov` video (a `.mov` is converted to `.mp4` first, as for generation), from which frames are sampled at 2 per second, or one `.jpg`, `.jpeg`, `.png` or `.webp` image.
 -   **Output:** `{input file stem}_CosmosReason_{YYYYMMDD-HHMMSS}.json`, written to the input file's folder in the asset. The keys are those of the Cosmos Reason output: `model` (`nvidia/Cosmos3-Edge` or `nvidia/Cosmos3-Nano`), `modelSize` (`4B` or `16B`), `inputFile`, `timestamp`, `systemPrompt` (empty: Cosmos 3 is given no system prompt), `userPrompt`, `result` (the reasoner's text), `jobLogs` (the end of the run's log) and, when the model writes a separate reasoning block, `reasoning`. No preview and no metadata are written.
 -   **Prompt:** the template's **Prompt** field, then `COSMOS3_PROMPT` and `COSMOS_REASON_PROMPT` on the input file, then the same two keys on the asset. With none set, the run uses `Caption the video in detail.` for a video and `Describe the image in detail.` for an image, as Cosmos Reason does. Metadata written for the Cosmos Reason pipeline therefore keeps working.
 
@@ -492,7 +492,7 @@ If pipeline jobs are queued for longer than expected:
 
 ### A `.mov` input cannot be converted
 
-A Video-to-Video or Control-Signal Transfer run on a `.mov` file fails with `The .mov input video could not be converted to MP4, the only video type the Cosmos 3 framework reads` when ffmpeg can read the file neither by stream copy nor by re-encoding it, for example because the file is damaged or is another format saved under a `.mov` name. ffmpeg's own error is in the AWS Batch job log in Amazon CloudWatch. Export the video again, or upload it as `.mp4`.
+A Video-to-Video, Control-Signal Transfer or Reasoning run on a `.mov` file fails with `The .mov input video could not be converted to MP4, the only video type the Cosmos 3 framework reads` when ffmpeg can read the file neither by stream copy nor by re-encoding it, for example because the file is damaged or is another format saved under a `.mov` name. ffmpeg's own error is in the AWS Batch job log in Amazon CloudWatch. Export the video again, or upload it as `.mp4`.
 
 ## Attribution
 
