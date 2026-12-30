@@ -23,6 +23,7 @@ import {
 } from "../helper/security";
 import * as Config from "../../config/config";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
+import { enabledRuntimeBucketContributions } from "../../common/addonRuntimeBucketAccess";
 import { recordTrustedRole } from "../helper/iamRoleBundle";
 
 /**
@@ -103,6 +104,7 @@ export function runtimeBucketAccessPolicyContext(
             ? awsEnv.IamRoleNamePrefix
             : "";
     const restrictions = config.app.assetBuckets.presignedUrlNetworkRestrictions;
+    const addonContributions = enabledRuntimeBucketContributions(config);
     const additional = configuredAdditionalStatement(config);
     const additionalFits =
         additional.length > 0 && additional.length <= RUNTIME_BUCKET_ADDITIONAL_STATEMENT_MAX_CHARS;
@@ -118,6 +120,9 @@ export function runtimeBucketAccessPolicyContext(
         presignedAllowedVpceIds: restrictions?.allowedVpceIds ?? [],
         ...(additionalFits ? { additionalStatement: JSON.parse(additional) } : {}),
         ...(additional.length > 0 && !additionalFits ? { additionalStatementOmitted: true } : {}),
+        // The add-on lane (common/addonRuntimeBucketAccess.ts): only the contributions of add-ons this
+        // configuration builds; the member is absent when there are none, so the value is as it was.
+        ...(addonContributions.length > 0 ? { addonContributions } : {}),
     });
 }
 

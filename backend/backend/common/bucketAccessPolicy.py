@@ -68,6 +68,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
+import common.addonBucketAccess as addonBucketAccess
 from common.assetLocations import normalize_base_prefix
 
 ENV_ACCESS_POLICY_CONTEXT = "RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT"
@@ -137,6 +138,10 @@ NOTE_REMOVE = ("Disabling or deleting the registration stops VAMS from using the
 NOTE_REMOVE_KEY = ("The key-policy statements (VamsKeyRead, VamsKeyWrite) are shared by every registration of this "
                    "deployment whose bucket uses this key: keep them while another registration on the key is "
                    "pending, active or disabled, and remove them with the last one.")
+NOTE_ADDON_LANE = ("This deployment's add-ons need more access to the registration than the read and write "
+                   "tags give: the statements whose Sid starts with Vams followed by the add-on's name grant it "
+                   "to roles carrying that add-on's tag, on the folders the add-on writes only. Apply them with "
+                   "the others; removing the add-on's statements stops the add-on on this bucket only.")
 NOTE_NO_VALIDATION_ROLE = ("The validation function's role is not known to this API, so the bucket settings "
                            "statement is left out and validation cannot read them.")
 NOTE_ADDITIONAL_OMITTED = ("This deployment's additional bucket policy statement "
@@ -207,6 +212,8 @@ class AccessPolicyDeployment:
     additional_statement: Optional[Dict[str, Any]] = None
     additional_statement_omitted: bool = False
     web_origin: Optional[str] = None
+    # The add-on lane (common/addonBucketAccess.py): what the add-ons this deployment builds contribute.
+    addon_contributions: Tuple[addonBucketAccess.Contribution, ...] = ()
 
 
 def web_origin_of(url: Optional[str]) -> Optional[str]:
@@ -249,6 +256,10 @@ def deployment_from_environment(environ=None, web_origin: Optional[str] = None) 
     if not isinstance(context, dict):
         raise AccessPolicyError("the access policy context is not an object")
     additional = context.get("additionalStatement")
+    try:
+        contributions = addonBucketAccess.parse_contributions(context.get("addonContributions"))
+    except addonBucketAccess.AddonLaneError as error:
+        raise AccessPolicyError(f"the add-on contributions are not valid: {error}")
     deployment = AccessPolicyDeployment(
         partition=str(context.get("partition") or ""),
         account_id=str(context.get("accountId") or ""),
@@ -262,6 +273,7 @@ def deployment_from_environment(environ=None, web_origin: Optional[str] = None) 
         additional_statement=additional if isinstance(additional, dict) else None,
         additional_statement_omitted=context.get("additionalStatementOmitted") is True,
         web_origin=web_origin,
+        addon_contributions=contributions,
     )
     check_deployment(deployment)
     return deployment
@@ -348,6 +360,11 @@ def _principal_conditions(deployment: AccessPolicyDeployment, tag: str) -> Dict[
     return conditions
 
 
+def _name_pattern(deployment: AccessPolicyDeployment) -> str:
+    return (f"{deployment.role_name_prefix}*"
+            if deployment.role_name_prefix and not deployment.precreated_roles else "*")
+
+
 def _allow(sid: str, actions: Iterable[str], resource: Any, conditions: Dict[str, Any]) -> Dict[str, Any]:
     actions = sorted(actions)
     return {"Sid": sid, "Effect": "Allow", "Principal": "*",
@@ -398,6 +415,10 @@ def bucket_policy_statements(row: Dict[str, Any], deployment: AccessPolicyDeploy
         statements.append({"Sid": f"{STATEMENT_ID_PREFIX}DenyPresignedUrlOutsideAllowedNetworks{h}",
                            "Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": where.objects_arn,
                            "Condition": conditions})
+    statements += addonBucketAccess.bucket_statements(
+        deployment.addon_contributions, partition=deployment.partition, account_id=deployment.account_id,
+        stack_name=deployment.stack_name, name_pattern=_name_pattern(deployment), bucket_arn=where.bucket_arn,
+        prefix=where.prefix, location_hash=h, deployment_hash=d)
     if deployment.additional_statement:
         # As `requireTLSAndAdditionalPolicyAddToResourcePolicy` applies it: the deployment's statement with the
         # bucket and its keys as resources (here the registration's keys).
@@ -424,6 +445,10 @@ def key_policy_statements(row: Dict[str, Any], deployment: AccessPolicyDeploymen
         statement = _allow(f"{STATEMENT_ID_PREFIX}{name}{where.key_hash}", actions, "*", conditions)
         statement["Principal"] = {"AWS": "*"}
         statements.append(statement)
+    statements += addonBucketAccess.key_statements(
+        deployment.addon_contributions, partition=deployment.partition, account_id=deployment.account_id,
+        stack_name=deployment.stack_name, name_pattern=_name_pattern(deployment),
+        via_service=via_service_name(where.region), key_hash=where.key_hash)
     return statements
 
 
@@ -469,6 +494,8 @@ def generate_access_policy(row: Dict[str, Any], deployment: AccessPolicyDeployme
     key_statements = key_policy_statements(row, deployment)
     if key_statements:
         notes.append(NOTE_REMOVE_KEY)
+    if deployment.addon_contributions:
+        notes.append(NOTE_ADDON_LANE)
     return {
         "bucketId": str(row.get("bucketId") or ""),
         "bucketName": where.bucket,
