@@ -238,10 +238,14 @@ environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 #   imports it; 3.3.9 is the same 3.3 series with the same numpy-only requirement and the same wheel tags.
 #   lightning: upstream pins 2.3.3, which has advisories fixed in 2.6.6 (the pytorch-lightning version the set already
 #   holds).
+#   pillow: gradio 5.49.0 declares pillow<12; the override lifts that cap so the image installs Pillow 13.0.0. The
+#   build allows the resulting unmet line in pip check. SAM 3D only imports gradio (notebook/inference.py); the
+#   VAMS job never launches its UI.
 override-dependencies = [
     "xatlas==0.0.11",
     "openexr==3.3.9",
     "lightning==2.6.6",
+    "pillow==13.0.0",
     "nvidia-pyindex ; sys_platform == 'never'",
     "smplx ; sys_platform == 'never'",
 ]
@@ -516,7 +520,7 @@ constraint-dependencies = [
     "pdoc3==0.10.0",
     "peft==0.10.0",
     "pexpect==4.9.0",
-    "pillow==11.3.0",
+    "pillow==13.0.0",
     "pip==25.0.1",
     "pip-system-certs==4.0",
     "pipdeptree==4.2.3",

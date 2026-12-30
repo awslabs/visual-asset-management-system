@@ -854,6 +854,18 @@ describe("the SAM 3D build's pip check", () => {
         }
     });
 
+    it("allows gradio's unmet pillow cap while the lock holds Pillow 13 through an override", () => {
+        const overrides = tomlArray(
+            fs.readFileSync(path.join(dir, "pyproject.toml"), "utf-8"),
+            "override-dependencies"
+        );
+        expect(overrides).toContain("pillow==13.0.0");
+        const line = "gradio 5.49.0 has requirement pillow<12.0,>=8.0, but you have pillow 13.0.0.";
+        expect([line, allowed.some((re) => re.test(line))]).toEqual([line, true]);
+        const other = "gradio 5.49.0 has requirement pillow<12.0,>=8.0, but you have pillow 11.3.0.";
+        expect([other, allowed.some((re) => re.test(other))]).toEqual([other, false]);
+    });
+
     it("allows nothing else for the moved packages", () => {
         for (const o of moved) {
             const other = `sam3d-objects 0.0.1 has requirement ${o.name}==${o.pinned}, but you have ${o.name} 0.0.0.`;

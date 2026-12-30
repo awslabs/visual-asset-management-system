@@ -41,6 +41,11 @@ Use the repository's pinned uv (`required-version` in each `pyproject.toml`) and
     so leaving out a package the job does need fails the build rather than a job. The package's lines also come out
     of `frozen-set.txt` (step 3), whose header says what moved on purpose.
 
+    A package that stays but whose limit on another package blocks the move is overridden instead
+    (`"pillow==13.0.0"` in `locks/sam3d`, over gradio's `pillow<12`). Only do this for a package the job imports but
+    never exercises through that limit; the build then allows the unmet line in `pip check` (`Dockerfile.sam3d`), and
+    `infra/test/pipelines/imageTo3dLocks.test.ts` checks that line.
+
 5. Move `exclude-newer` in `pyproject.toml` (an absolute date, not "7 days") to the day of the build you froze in
    step 2, never earlier: an earlier date or a relative window rejects versions that build installed, and
    `uv lock --check` then fails. Keep the `# nosemgrep: ...uv-missing-dependency-cooldown...` line directly above

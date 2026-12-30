@@ -38,6 +38,11 @@ EXPORTS = ("requirements-build.lock", "requirements.lock", "requirements-gpl.loc
 BUILD_EXPORT = "requirements-build.lock"
 # The oldest glibc of the image bases (Ubuntu 22.04, glibc 2.35; the others are Ubuntu 24.04 and Debian 12).
 PLATFORM = "x86_64-manylinux_2_35"
+# An override that holds a package at a version another locked package declares it cannot use, and that the image's
+# build knowingly allows as one unmet line in its `pip check` step (Dockerfile.sam3d: gradio 5.49.0 requires
+# pillow<12, the lock holds 13.0.0). The resolution below applies exactly these, so that line is the only conflict it
+# tolerates; any other conflict still fails. Adding an entry needs the matching allowed line in the Dockerfile.
+ALLOWED_UNMET_OVERRIDES = {"sam3d": ("pillow==13.0.0",)}
 # uv's message when the exports cannot be installed together.
 NO_SOLUTION = "No solution found"
 # uv's message when a downloaded file does not match any of the lock's hashes for it.
@@ -89,13 +94,29 @@ def dependency_metadata(pyproject_text):
     return "".join("[[dependency-metadata]]\n" + body.rstrip() + "\n\n" for body in blocks)
 
 
-def resolve_command(image_dir, target, uv="uv", config_file=None):
+def override_text(image_dir, pins):
+    """The override file for ``pins`` (``name==version``): each pin's hashed lines from the image's main export, since
+    ``--require-hashes`` wants a hash on every requirement, an override included."""
+    export = open(os.path.join(image_dir, "requirements.lock"), encoding="utf-8").read()
+    out = []
+    for pin in pins:
+        match = re.search(r"^" + re.escape(pin) + r"\b.*?(?=^\S|\Z)", export, re.M | re.S)
+        if not match:
+            raise ValueError(f"{pin} is not in {image_dir}/requirements.lock")
+        out.append(match.group(0).rstrip() + "\n")
+    return "".join(out)
+
+
+def resolve_command(image_dir, target, uv="uv", config_file=None, override_file=None):
     """The hash-checked dry-run install of the image's exports into the empty ``target`` directory, with the
-    image's dependency metadata from ``config_file`` when it declares any."""
+    image's dependency metadata from ``config_file`` when it declares any and the overrides in ``override_file``
+    (``ALLOWED_UNMET_OVERRIDES``) when it has any."""
     text = open(os.path.join(image_dir, "pyproject.toml"), encoding="utf-8").read()
     cmd = [uv, "pip", "install"]
     if config_file:
         cmd += ["--config-file", config_file]
+    if override_file:
+        cmd += ["--override", override_file]
     cmd += ["--dry-run", "--require-hashes", "--quiet", "--target", target,
            "--python-version", python_version(text), "--python-platform", PLATFORM,
            "--index-strategy", "unsafe-best-match"]
@@ -139,8 +160,15 @@ def resolve(image_dir, uv="uv", attempts=2, run=subprocess.run):
                 config_file = os.path.join(scratch, "uv.toml")
                 with open(config_file, "w", encoding="utf-8") as handle:
                     handle.write(metadata)
+            override_file = None
+            overrides = ALLOWED_UNMET_OVERRIDES.get(os.path.basename(os.path.normpath(image_dir)))
+            if overrides:
+                override_file = os.path.join(scratch, "overrides.txt")
+                with open(override_file, "w", encoding="utf-8") as handle:
+                    handle.write(override_text(image_dir, overrides))
             target = os.path.join(scratch, "target")
-            result = run(resolve_command(image_dir, target, uv, config_file), capture_output=True, text=True)
+            result = run(resolve_command(image_dir, target, uv, config_file, override_file),
+                         capture_output=True, text=True)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         message = (result.stderr or result.stdout).strip()
