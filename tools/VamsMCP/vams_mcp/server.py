@@ -1101,9 +1101,8 @@ def list_assets(
 ) -> results.AssetPage:
     """Use to browse assets in one database, or every database the user can read (by name:
     search_assets). Rows: databaseId, assetId, assetName, description, tags, status.
-    include_archived adds archived assets. favorites_only=True: only the caller's own favorites
-    (database id, then asset id order; a page can be empty with a NextToken). include_metrics adds
-    `metrics`, `isFavorite` and `favCount` per row (null when unreadable, never zeros).
+    include_archived adds archived assets. favorites_only: the caller's favorites (a page may
+    be empty with a NextToken). include_metrics: metrics, isFavorite, favCount; null=unread.
 
     BOUNDED: `truncated`: pass
     `NextToken` as `starting_token`. Do not report an asset count, or
@@ -1505,9 +1504,8 @@ def search_assets(
       plus an optional `relation` (intersects, within, contains, disjoint).
     - size / from_offset: one page of hits; advance from_offset to page.
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
-      "date_asset_version_createdate" for the newest, "num_um_dl_count" for the most downloaded.
-    - favorites_only: only the caller's own favorites. include_metrics: `isFavorite` per hit. Usage
-      counters (num_um_*, date_um_*) are in each hit's source and can lag by a minute or more.
+      "date_asset_version_createdate" (newest), "num_um_dl_count" (most downloaded).
+    - favorites_only: the caller's favorites only. include_metrics: isFavorite per hit.
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
@@ -1544,8 +1542,7 @@ def search_files(
     favorites_only: bool = False,
 ) -> results.SearchResult:
     """Use to find files across assets, or to test whether one file exists. Same parameters and
-    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified").
-    favorites_only: only files of the caller's own favorite assets."""
+    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified")."""
     _require_search()
     if favorites_only:
         _require_favorites()
