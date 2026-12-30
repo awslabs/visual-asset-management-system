@@ -26,6 +26,7 @@ from botocore.exceptions import ClientError
 
 from common.batchItemFailures import batch_item_identifier, with_batch_item_failures
 from common.eventLogSummary import event_log_summary, exception_log_summary
+from common.indexerEvents import UnreadableMessages
 from common.indexing.envelopeWalker import KIND_DECODE_FAILURE, KIND_S3, iter_units
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_asset_client
@@ -47,6 +48,8 @@ from .dataCatalogFileRouting import (
 )
 
 logger = safeLogger(service_name="AssetDataCatalogFileSync")
+# The Consumer dimension of this function's UnreadableIndexerMessages datapoints.
+CONSUMER = "assetDataCatalogFileSync"
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 # The prune invoke is synchronous and waits for the callee's full run. One attempt per delivery: the queue
@@ -251,11 +254,14 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, A
     order: List[str] = [batch_item_identifier(r) for r in ((event.get("Records") or []) if isinstance(event, dict) else [])]
 
     units = []
+    # A body that carries no unit (not an SNS notification, here or nested) is logged once with its shape and
+    # counted in UnreadableIndexerMessages, then skipped, as the other file indexer consumers do (#1735).
+    unreadable = UnreadableMessages(CONSUMER, logger)
     for sqs_record in (event.get("Records") or []) if isinstance(event, dict) else []:
         # One record at a time: a body the envelope walker cannot read (a `Records` that is not a list, say) fails
         # that record, not the whole batch.
         try:
-            units.extend(iter_units({"Records": [sqs_record]}))
+            units.extend(iter_units({"Records": [sqs_record]}, unreadable))
         except Exception as error:  # noqa: BLE001
             logger.error(f"Record {batch_item_identifier(sqs_record) or '(no id)'} could not be read: "
                          f"{exception_log_summary(error)}")
@@ -283,6 +289,7 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, A
             logger.error(f"Record {identifier or '(no id)'} failed: {exception_log_summary(error)}")
             failures.add(identifier)
     _prune(clients, work, failures)
+    unreadable.report()
 
     logger.info(json.dumps({"dataCatalogMetrics": counts}, sort_keys=True))
     unreportable = [identifier for identifier in failures if not identifier]
