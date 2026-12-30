@@ -89,6 +89,7 @@ vamscli zip-download download -d my-db -a my-asset -r <requestId> --output ./ass
 ```bash
 vamscli favorites add -d my-db -a my-asset
 vamscli favorites list --include-metrics
+vamscli assets list --favorites-only --include-metrics
 vamscli assets metrics my-asset -d my-db
 vamscli file metrics -d my-db -a my-asset
 ```

@@ -11,6 +11,8 @@ from typing import Dict, Any, Optional, List
 import click
 
 from ..constants import (
+    FEATURE_USAGEMETRICS,
+    USAGE_METRICS_DISABLED_MESSAGE,
     API_DATABASE_ASSETS, API_ASSETS, API_ASSET_EXPORT, DEFAULT_PARALLEL_DOWNLOADS, 
     DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE, DOWNLOAD_CONTEXT_PREVIEW
 )
@@ -18,6 +20,7 @@ from ..utils.decorators import (
     requires_setup_and_auth, get_profile_manager_from_context, invoked_from_another_command
 )
 from ..utils.api_client import APIClient, route_path
+from .usage_metrics import item_metrics_lines, metrics_supported
 from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info
 from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
@@ -893,11 +896,16 @@ def get(ctx: click.Context, asset_id: str, database_id: str, show_archived: bool
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
+@click.option('--favorites-only', is_flag=True,
+              help='List only your own favorite assets (needs the USAGEMETRICS feature switch)')
+@click.option('--include-metrics', is_flag=True,
+              help="Add each asset's usage counters, your star and its favorite count")
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, page_size: int, 
-         max_items: int, starting_token: str, auto_paginate: bool, json_output: bool):
+         max_items: int, starting_token: str, auto_paginate: bool, favorites_only: bool,
+         include_metrics: bool, json_output: bool):
     """
     List assets in a database or all assets.
     
@@ -924,6 +932,10 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
         # With filters
         vamscli assets list -d my-database --show-archived
         vamscli assets list --json-output
+
+        # Your favorites, with usage counters (the API returns them in database, then asset id order)
+        vamscli assets list --favorites-only
+        vamscli assets list -d my-database --favorites-only --include-metrics
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -943,6 +955,10 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
             output_status("Warning: --max-items only applies with --auto-paginate. Ignoring --max-items.", json_output)
             max_items = None
         
+        # Favorites live behind the usage metrics switch; the API answers 404 without it.
+        if favorites_only and not profile_manager.has_feature_switch(FEATURE_USAGEMETRICS):
+            raise click.ClickException(USAGE_METRICS_DISABLED_MESSAGE)
+
         if database_id:
             endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id)
             status_msg = f"Listing assets in database '{database_id}'..."
@@ -967,6 +983,10 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
                 params = {}
                 if show_archived:
                     params['showArchived'] = 'true'
+                if favorites_only:
+                    params['favoritesOnly'] = 'true'
+                if include_metrics:
+                    params['includeMetrics'] = 'true'
                 if page_size:
                     params['pageSize'] = page_size  # Pass pageSize to API
                 if next_token:
@@ -1016,6 +1036,10 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
             params = {}
             if show_archived:
                 params['showArchived'] = 'true'
+            if favorites_only:
+                params['favoritesOnly'] = 'true'
+            if include_metrics:
+                params['includeMetrics'] = 'true'
             if page_size:
                 params['pageSize'] = page_size  # Pass pageSize to API
             if starting_token:
@@ -1031,9 +1055,14 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
             """Format assets list for CLI display."""
             items = data.get('Items', [])
             if not items:
-                return "No assets found."
+                if favorites_only and data.get('NextToken'):
+                    # A favorites page can be empty while more remain (rows you can no longer read are left out).
+                    return (f"No favorite assets on this page.\nNext token: {data['NextToken']}\n"
+                            "Use --starting-token to get the next page")
+                return "No favorite assets found." if favorites_only else "No assets found."
             
             lines = []
+            metrics_ok = metrics_supported(items)
             
             # Show auto-pagination info if present
             if data.get('autoPaginated'):
@@ -1056,6 +1085,15 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
                 tags = asset.get('tags', [])
                 if tags:
                     lines.append(f"Tags: {', '.join(tags)}")
+
+                if include_metrics and metrics_ok:
+                    # null means that part could not be read; it is never shown as zero.
+                    favorite = asset.get('isFavorite')
+                    lines.append(f"Favorite: {'unavailable' if favorite is None else ('Yes' if favorite else 'No')}")
+                    count = asset.get('favCount')
+                    lines.append(f"Favorites: {'unavailable' if count is None else count}")
+                lines.extend(item_metrics_lines(asset, include_metrics, label="Usage Metrics:", indent="",
+                                                supported=metrics_ok))
                 
                 lines.append("-" * 80)
             

@@ -55,13 +55,18 @@ vamscli assets list [OPTIONS]
 | `--max-items`         | INTEGER | No       | Maximum total items (only with `--auto-paginate`) |
 | `--starting-token`    | TEXT    | No       | Token for manual pagination                       |
 | `--auto-paginate`     | Flag    | No       | Automatically fetch all items                     |
+| `--favorites-only`    | Flag    | No       | List only your own favorite assets                |
+| `--include-metrics`   | Flag    | No       | Add usage counters, your star and favorite count  |
 | `--json-output`       | Flag    | No       | Output raw JSON response                          |
 
 ```bash
 vamscli assets list -d my-database
 vamscli assets list -d my-database --auto-paginate --json-output
 vamscli assets list -d my-database --show-archived
+vamscli assets list --favorites-only --include-metrics
 ```
+
+`--favorites-only` lists only your own favorites that you can read (with `-d`, only that database's) and needs the deployment's `USAGEMETRICS` feature switch. Favorites come back in database, then asset ID order. A page can be short, or even empty, while a next token is shown, because favorites you can no longer read are left out; `--auto-paginate` follows the tokens for you. `--include-metrics` adds each asset's usage counters, whether you starred it and how many users did; a value shown as `unavailable` could not be read and is not zero. Without the switch, `--include-metrics` adds nothing. See [Favorites](favorites.md).
 
 ---
 
