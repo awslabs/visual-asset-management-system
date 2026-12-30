@@ -2035,7 +2035,7 @@ def list_executions(
 @mcp.tool(title="Get workflow queue status", annotations=READ)
 @tool_result
 def get_workflow_queue_status() -> Dict[str, Any]:
-    """Use to see why runs wait: per lane, in flight, QUEUED, caps, oldest wait; caps are per lane."""
+    """Use to see why runs wait: per lane, in flight, QUEUED, cap and oldest wait."""
     return CLIENT.unwrap_message(CLIENT.api.get_execution_queue_status())
 
 
