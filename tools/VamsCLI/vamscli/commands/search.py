@@ -15,7 +15,8 @@ from ..utils.exceptions import (
     InvalidSearchParametersError, SearchQueryError, SearchMappingError
 )
 from ..utils.features import is_feature_enabled
-from ..constants import FEATURE_NOOPENSEARCH, FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE
+from ..constants import (FEATURE_NOOPENSEARCH, FEATURE_USAGEMETRICS, FEATURE_VECTORSEARCH,
+                         USAGE_METRICS_DISABLED_MESSAGE, VECTOR_SEARCH_DISABLED_MESSAGE)
 
 # Shown under a keyword search 503 (OpenSearch enabled but unreachable for now).
 _KEYWORD_SEARCH_RETRY_HINT = "Retry in a moment; if it keeps failing, contact your administrator."
@@ -536,6 +537,9 @@ def search():
 @click.option('--size', type=int, default=100, help='Number of results per page (default: 100, max: 2000)')
 @click.option('--filters', help='Advanced filters in JSON array or query string format (see examples)')
 @click.option('--include-archived', is_flag=True, help='Include archived assets')
+@click.option('--favorites-only', is_flag=True,
+              help='Only your own favorite assets (needs the USAGEMETRICS feature switch)')
+@click.option('--include-metrics', is_flag=True, help='Add isFavorite (your star) to each asset hit')
 @click.option('--geo-point', help="Geo point filter: 'lat,lon' or 'lat,lon,radiusMeters'")
 @click.option('--geo-bbox', help="Geo bounding box filter: 'topLeftLat,topLeftLon,bottomRightLat,bottomRightLon'")
 @click.option('--geo-geojson', help='Path to a GeoJSON file (Geometry, Feature, or FeatureCollection) for the geo filter')
@@ -549,7 +553,7 @@ def search():
 def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[str],
            metadata_mode: str, include_metadata: bool, explain_results: bool,
            sort_field: Optional[str], sort_desc: bool, from_offset: int, size: int,
-           filters: Optional[str], include_archived: bool,
+           filters: Optional[str], include_archived: bool, favorites_only: bool, include_metrics: bool,
            geo_point: Optional[str], geo_bbox: Optional[str], geo_geojson: Optional[str],
            geo_relation: str,
            output_format: str, json_output: bool):
@@ -598,6 +602,12 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
         vamscli search assets --geo-point "47.6062,-122.3321,5000"
         vamscli search assets --geo-bbox "47.7,-122.5,47.5,-122.2" --geo-relation within
         vamscli search assets --geo-geojson ./aoi.geojson --geo-relation intersects
+
+    Favorites and usage Examples (usage counters in search can lag the API by a minute or more):
+        vamscli search assets --favorites-only --include-metrics
+        vamscli search assets --sort-field num_um_dl_count --sort-desc
+        vamscli search assets --filters 'num_um_fav_count:>=3'
+        vamscli search assets --sort-field date_um_dl_last --sort-desc
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -617,6 +627,9 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
         output_status("Building search request...", status_quiet)
         
         # Build search request using new SearchRequestModel format
+        if favorites_only and not profile_manager.has_feature_switch(FEATURE_USAGEMETRICS):
+            raise click.ClickException(USAGE_METRICS_DISABLED_MESSAGE)
+
         search_request = {
             "entityTypes": ["asset"],  # Asset search only
             "from": from_offset,
@@ -626,6 +639,10 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
             "includeMetadataInSearch": include_metadata,
             "sort": _build_sort_config(sort_field, sort_desc)
         }
+        if favorites_only:
+            search_request["favoritesOnly"] = True
+        if include_metrics:
+            search_request["includeMetrics"] = True
         
         # Add general query
         if query:
@@ -726,6 +743,8 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
 @click.option('--size', type=int, default=100, help='Number of results per page (default: 100, max: 2000)')
 @click.option('--filters', help='Advanced filters in JSON array or query string format (see examples)')
 @click.option('--include-archived', is_flag=True, help='Include archived files')
+@click.option('--favorites-only', is_flag=True,
+              help="Only the files of your own favorite assets (needs the USAGEMETRICS feature switch)")
 @click.option('--geo-point', help="Geo point filter: 'lat,lon' or 'lat,lon,radiusMeters'")
 @click.option('--geo-bbox', help="Geo bounding box filter: 'topLeftLat,topLeftLon,bottomRightLat,bottomRightLon'")
 @click.option('--geo-geojson', help='Path to a GeoJSON file (Geometry, Feature, or FeatureCollection) for the geo filter')
@@ -739,7 +758,7 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
 def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str],
           metadata_mode: str, include_metadata: bool, explain_results: bool,
           sort_field: Optional[str], sort_desc: bool, from_offset: int, size: int,
-          filters: Optional[str], include_archived: bool,
+          filters: Optional[str], include_archived: bool, favorites_only: bool,
           geo_point: Optional[str], geo_bbox: Optional[str], geo_geojson: Optional[str],
           geo_relation: str,
           output_format: str, json_output: bool):
@@ -790,6 +809,9 @@ def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str
         output_status("Building search request...", status_quiet)
         
         # Build search request using new SearchRequestModel format
+        if favorites_only and not profile_manager.has_feature_switch(FEATURE_USAGEMETRICS):
+            raise click.ClickException(USAGE_METRICS_DISABLED_MESSAGE)
+
         search_request = {
             "entityTypes": ["file"],  # File search only
             "from": from_offset,
@@ -799,6 +821,8 @@ def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str
             "includeMetadataInSearch": include_metadata,
             "sort": _build_sort_config(sort_field, sort_desc)
         }
+        if favorites_only:
+            search_request["favoritesOnly"] = True
         
         # Add general query
         if query:

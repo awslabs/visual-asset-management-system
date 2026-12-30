@@ -34,6 +34,8 @@ vamscli search assets [OPTIONS]
 | `--size`                               | INTEGER | No       | Results per page (default: 100, max: 2000)                                 |
 | `--filters`                            | TEXT    | No       | Advanced filters in query string or JSON array format                      |
 | `--include-archived`                   | Flag    | No       | Include archived assets                                                    |
+| `--favorites-only`                     | Flag    | No       | Only your own favorite assets (needs the `USAGEMETRICS` switch)            |
+| `--include-metrics`                    | Flag    | No       | Add `isFavorite` (your star) to each asset hit                             |
 | `--geo-point`                          | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                      |
 | `--geo-bbox`                           | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`    |
 | `--geo-geojson`                        | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)           |
@@ -158,7 +160,9 @@ Search the file index with file-specific filtering, metadata search, sorting, ge
 vamscli search files [OPTIONS]
 ```
 
-The options table is identical to [`search assets`](#search-assets), with two differences: `--include-archived` includes archived files, and `--sort-field` typically targets file fields such as `str_key` or `str_fileext`. The `--size` maximum is 2000.
+The options table is identical to [`search assets`](#search-assets), with three differences: `--include-archived` includes archived files, `--sort-field` typically targets file fields such as `str_key` or `str_fileext`, and `--favorites-only` limits the search to the files of your favorite assets (there is no `--include-metrics`). The `--size` maximum is 2000.
+
+Usage counters are search fields on both indexes (`num_um_dl_count`, `num_um_fav_count`, `date_um_dl_last` and the others; see the search API's usage counters section). Sort with `--sort-field num_um_dl_count --sort-desc` and filter with `--filters 'num_um_fav_count:>=3'`. Counters in search can lag the API by a minute or more.
 
 ### File filter examples
 
