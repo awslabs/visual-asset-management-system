@@ -667,7 +667,9 @@ describe("nested-stack CloudFormation Outputs ceiling", () => {
         // Recorded so a future reader knows where the headroom actually is: if some other stack ever
         // overtakes it, the split reasoning above needs revisiting rather than the threshold raising.
         const counts = outputCounts().sort((a, b) => b.outputs - a.outputs);
-        expect(counts[0].name).toMatch(/StorageResourcesBuilder/);
+        // StorageResourcesBuilder2 (#3122) also matches a bare /StorageResourcesBuilder/, so the match
+        // is on the exact construct: the name ends in the id and the 8-character hash.
+        expect(counts[0].name).toMatch(/StorageResourcesBuilder[0-9A-F]{8}\.nested$/);
         expect(counts[0].outputs).toBeLessThan(OUTPUTS_HARD_LIMIT);
         // The gap to the runner-up is the reason only one stack needs watching.
         expect(counts[0].outputs).toBeGreaterThan(counts[1].outputs * 2);
