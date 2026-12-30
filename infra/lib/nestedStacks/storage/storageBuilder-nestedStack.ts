@@ -115,7 +115,7 @@ export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
  * limit, test/api/apiStackCeilings.test.ts) exports no stream ARN Output.
  */
 export const usageMetricsStreamArnParamName = (config: Config.Config): string =>
-    "/" + [config.name + "-" + config.app.baseStackName, "usageMetrics", "streamArn"].join("/");
+    `${config.resourceNamesSSMParamPrefix}/${RESOURCE_PARAM_KEYS.deployOnly.usageMetricsStreamArn}`;
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
 /**
