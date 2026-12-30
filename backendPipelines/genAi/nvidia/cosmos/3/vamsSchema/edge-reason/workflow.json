@@ -1,0 +1,29 @@
+{
+    "workflowName": "NVIDIA Cosmos 3 Edge Reason (4B)",
+    "category": "WFM",
+    "description": "NVIDIA Cosmos 3 Edge Reason (4B) - video or image in, text out",
+    "triggers": [
+        {
+            "triggerType": "fileUpload",
+            "inputFileFilters": {
+                "allow": ["*.mp4", "*.mov", "*.jpg", "*.jpeg", "*.png", "*.webp"],
+                "exclude": []
+            },
+            "defaultTemplateIds": {
+                "GLOBAL:nvidia-cosmos3-edge-reason": "cosmos3-edge-reason"
+            },
+            "enabled": false
+        }
+    ],
+    "systemConfig": {
+        "inputFileArity": "one",
+        "inputFileFilters": {
+            "allow": [],
+            "exclude": []
+        },
+        "outputTarget": {
+            "locationType": "asset",
+            "allowOverride": true
+        }
+    }
+}
