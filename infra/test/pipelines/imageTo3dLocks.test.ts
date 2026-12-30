@@ -862,7 +862,8 @@ describe("the SAM 3D build's pip check", () => {
         expect(overrides).toContain("pillow==13.0.0");
         const line = "gradio 5.49.0 has requirement pillow<12.0,>=8.0, but you have pillow 13.0.0.";
         expect([line, allowed.some((re) => re.test(line))]).toEqual([line, true]);
-        const other = "gradio 5.49.0 has requirement pillow<12.0,>=8.0, but you have pillow 11.3.0.";
+        const other =
+            "gradio 5.49.0 has requirement pillow<12.0,>=8.0, but you have pillow 11.3.0.";
         expect([other, allowed.some((re) => re.test(other))]).toEqual([other, false]);
     });
 
