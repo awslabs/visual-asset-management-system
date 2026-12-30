@@ -21,6 +21,10 @@ Event (the state object, or ``{"body": state}``):
     assetId, relativePath,        the input's asset, its asset-relative path and the
     assetRootS3Key                manifest's asset root: they confine the files the input
                                   references (dependencies.confinement_root)                optional
+    renderViews, resolveDependencies
+                                  constructPipeline's copies (renderViews defaults to its
+                                  DEFAULT_RENDER_VIEWS, 8, as on the Blender branch); a key
+                                  the state carries decides over the configuration file      optional
 
 The files the input references are fetched by ``dependencies.resolve`` from the input's own asset, at
 the versions their HeadObject returned, within a byte budget (about 6 GiB in Lambda, 50 GiB on AWS
@@ -228,6 +232,22 @@ def load_render_options(config_location: str) -> Tuple[dict, List[str]]:
     return options, warnings
 
 
+def apply_state_render_views(options: dict, body) -> List[str]:
+    """constructPipeline copies ``renderViews`` onto the state (the template's value, or its default of 8
+    when the run has no template), so a SYSTEM GenAI metadata run renders as many views here as on the
+    Blender branch. When the state carries it, it decides over the configuration file, clamped to
+    ``[1, renderer.MAX_STILL_VIEWS]``; a value that is not an integer keeps the configuration's count and
+    is a warning."""
+    if not isinstance(body, dict) or RENDER_VIEWS_KEY not in body:
+        return []
+    try:
+        requested = int(body[RENDER_VIEWS_KEY])
+    except (TypeError, ValueError):
+        return [f"state {RENDER_VIEWS_KEY} is not an integer; using {options[RENDER_VIEWS_KEY]}"]
+    options[RENDER_VIEWS_KEY] = max(1, min(requested, renderer.MAX_STILL_VIEWS))
+    return []
+
+
 def empty_manifest(file_class: str) -> dict:
     return {"schemaVersion": MANIFEST_SCHEMA_VERSION, "fileClass": file_class, "renderBranch": branch_name(),
             "attributes": {}, "renderImages": [], "textExcerpt": None, "facts": {}, "warnings": [],
@@ -342,6 +362,7 @@ def lambda_handler(event, context):
     if isinstance(body, dict) and RESOLVE_DEPENDENCIES_KEY in body:
         options[RESOLVE_DEPENDENCIES_KEY] = _state_flag(body[RESOLVE_DEPENDENCIES_KEY],
                                                         options[RESOLVE_DEPENDENCIES_KEY])
+    option_warnings = option_warnings + apply_state_render_views(options, body)
     n_views = options[RENDER_VIEWS_KEY]
     logger.info(f"render3d: {request.input_s3_asset_file_path} -> {request.analysis_manifest_s3_location} "
                 f"(views={n_views}, render={request.render_images})")
