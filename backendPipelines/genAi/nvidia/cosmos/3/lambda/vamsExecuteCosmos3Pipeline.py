@@ -27,9 +27,16 @@ s3_client = boto3.client('s3', config=retry_config)
 sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
-INPUT_FILE_MODES = ("image2video", "video2video", "transfer")
+INPUT_FILE_MODES = ("image2video", "video2video", "transfer", "reasoner")
 # Variants whose pipeline can honor a metadata-driven transfer mode
 TRANSFER_CAPABLE_VARIANTS = ("nano", "super")
+# The reasoning-first registrations: their only mode is reasoning on the run's input file.
+REASONING_VARIANTS = ("nano-reason", "edge-reason")
+# Variants whose checkpoint consumes an input file whatever the task mode says.
+INPUT_FILE_VARIANTS = ("super-image2video",) + REASONING_VARIANTS
+# The reasoning prompt keys, in the order a reasoning run reads them: the Cosmos 3 key first, then the
+# Cosmos Reason key, so metadata written for the Cosmos Reason pipeline keeps working on Cosmos 3.
+REASONING_PROMPT_METADATA_KEYS = ("COSMOS3_PROMPT", "COSMOS_REASON_PROMPT")
 
 
 def _extract_metadata_value(input_metadata, key, scopes):
@@ -159,6 +166,24 @@ def control_path_root_error(raw, root_bucket, root_key, nested_locations=None):
     return None
 
 
+def resolve_reasoning_prompt(input_parameters, input_metadata):
+    """The prompt of a reasoning run: the template's PROMPT tag, then file metadata, then asset
+    metadata, each scope reading COSMOS3_PROMPT before COSMOS_REASON_PROMPT. "" when none is set; the
+    container then uses the Cosmos Reason default for the input kind.
+    """
+    value = manifestHelper.resolve_input_setting(
+        input_parameters, None, ("PROMPT", "prompt"), "", metadata_scopes=())
+    if value:
+        return value
+    for scope in ("fileMetadata", "assetMetadata"):
+        for key in REASONING_PROMPT_METADATA_KEYS:
+            value = manifestHelper.resolve_input_setting(
+                {}, input_metadata, (), key, metadata_scopes=(scope,))
+            if value:
+                return value
+    return ""
+
+
 def execute_pipeline(payload):
     logger.info("Invoking openPipeline Lambda .........")
     lambda_response = lambda_client.invoke(
@@ -229,7 +254,10 @@ def lambda_handler(event, context):
         mode_override = _extract_metadata_value(
             input_metadata, "COSMOS3_TASK_MODE", ("fileMetadata", "assetMetadata")
         )
-        if mode_override:
+        if mode_override and model_variant in REASONING_VARIANTS:
+            logger.warning(
+                f"COSMOS3_TASK_MODE={mode_override} ignored for variant '{model_variant}', which only reasons")
+        elif mode_override:
             if mode_override == "transfer" and model_variant not in TRANSFER_CAPABLE_VARIANTS:
                 logger.warning(
                     f"COSMOS3_TASK_MODE=transfer ignored for variant '{model_variant}' "
@@ -245,7 +273,9 @@ def lambda_handler(event, context):
         # Only assetMetadata is consulted: these settings describe the RUN, not one file, and a workflow
         # may select many files. An input-file mode additionally honours per-FILE metadata, since there
         # the setting can legitimately belong to the file being converted.
-        needs_input = task_mode in INPUT_FILE_MODES or model_variant == "super-image2video"
+        if model_variant in REASONING_VARIANTS:
+            task_mode = "reasoner"
+        needs_input = task_mode in INPUT_FILE_MODES or model_variant in INPUT_FILE_VARIANTS
         scopes = ("fileMetadata", "assetMetadata") if needs_input else ("assetMetadata",)
 
         def _setting(config_keys, metadata_key):
@@ -253,7 +283,10 @@ def lambda_handler(event, context):
                 input_parameters, input_metadata, config_keys, metadata_key,
                 metadata_scopes=scopes)
 
-        cosmos_prompt = _setting(("PROMPT", "prompt"), "COSMOS3_PROMPT")
+        if task_mode == "reasoner":
+            cosmos_prompt = resolve_reasoning_prompt(input_parameters, input_metadata)
+        else:
+            cosmos_prompt = _setting(("PROMPT", "prompt"), "COSMOS3_PROMPT")
         cosmos_negative_prompt = _setting(
             ("NEGATIVE_PROMPT", "negativePrompt"), "COSMOS3_NEGATIVE_PROMPT")
         cosmos_seed = _setting(("SEED", "seed"), "COSMOS3_SEED")

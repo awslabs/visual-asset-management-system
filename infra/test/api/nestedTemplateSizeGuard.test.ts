@@ -36,9 +36,10 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * FoundationFlow (its own nested stack, with its licence acknowledgement), image builds on CodeBuild (larger
  * than a local build), a customer managed key and the global VPC, at the longest base name a us-east-1
  * deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
- * 797,465 bytes (79.7% of the limit), with the Cosmos IAM suppressions written on IAM resources only
- * (#2229). FoundationFlow's own nested template is 131,175 bytes; inside the Cosmos one it would add about
- * 115,000 bytes and leave too little room under the limit for further Cosmos models.
+ * 937,148 bytes with the Cosmos 3 Edge and reasoning models (#3169), 93.7% of the limit, with the
+ * Cosmos IAM suppressions written on IAM resources only (#2229). FoundationFlow's own nested template is
+ * 131,175 bytes; inside the Cosmos one it would add about 115,000 bytes and leave too little room under the
+ * limit for further Cosmos models.
  *
  * NOT GUARDED: `useGlobalVpc.useForAllLambdas`. That option puts a VpcConfig block and a security group
  * on EVERY function and makes ApiBuilder2 the largest template by far (651,446 bytes, 65.1% of the
@@ -63,7 +64,8 @@ const CFN_HARD_LIMIT_BYTES = 1_000_000;
  * limit): measured at 635,450 bytes in the largest (commercial worst, ApiBuilder2), so about
  * 300,000 bytes of room. The long-base-name cell stays under LONG_NAME_THRESHOLD_BYTES (4% below):
  * measured at 673,768 bytes, about 286,000 bytes of room. The NVIDIA GPU cell, also at a long base name,
- * has the same bound; its Cosmos template sits at 79.7% of the limit.
+ * has the same bound; its Cosmos template measures 937,148 bytes (93.7% of the limit), about
+ * 22,800 bytes of room.
  */
 const STANDARD_THRESHOLD_BYTES = 940_000;
 const LONG_NAME_THRESHOLD_BYTES = 960_000;
@@ -316,13 +318,13 @@ describe("the NVIDIA GPU cell builds every model at the longest deployable base 
         expect(names.map((n) => n.length)).toEqual([80]);
     });
 
-    test("the Cosmos nested template has a state machine for each of the 11 models", () => {
+    test("the Cosmos nested template has a state machine for each of the 14 models", () => {
         const result = s();
         const key = nestedTemplateKeyFor(result, "CosmosBuilderNestedStack");
         const machines = Object.values(
             result.templates[key].Resources as Record<string, any>
         ).filter((r: any) => r.Type === "AWS::StepFunctions::StateMachine");
-        expect(machines).toHaveLength(11);
+        expect(machines).toHaveLength(14);
     });
 
     test("FoundationFlow is built in its own nested stack, with nothing of it in the Cosmos one", () => {
