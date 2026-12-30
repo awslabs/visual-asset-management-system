@@ -247,8 +247,22 @@ function buildOptions(config: any): Option[] {
     }
     if (on(cosmos3)) {
         const omni = cosmos3.modelsOmni ?? {};
-        if (omni.nano16B?.enabled === true)
-            add("private", scaled(4, omni.nano16B.maxVCpus, 192), "spread");
+        // One environment per tier, shared by its keys; its maxvCpus is twice the largest maxVCpus of the
+        // enabled keys, with the construct's floor (cosmos3-construct.ts: 48 Nano, 8 Edge).
+        const tierMaxVCpus = (keys: string[], fallback: number, floor: number) =>
+            Math.max(
+                ...keys
+                    .filter((k) => omni[k]?.enabled === true)
+                    .map((k) => num(omni[k].maxVCpus, fallback)),
+                floor
+            );
+        const nanoKeys = ["nano16B", "nanoReason16B"];
+        if (nanoKeys.some((k) => omni[k]?.enabled === true))
+            add("private", scaled(4, tierMaxVCpus(nanoKeys, 192, 48), 192), "spread");
+        // Edge: 128 vCPU environment by default (maxVCpus 64 x 2), g6e.2xlarge (8 vCPU) smallest
+        const edgeKeys = ["edge4B", "edgeReason4B"];
+        if (edgeKeys.some((k) => omni[k]?.enabled === true))
+            add("private", scaled(8, tierMaxVCpus(edgeKeys, 64, 8), 64), "spread");
         const supers = ["super64B", "superText2Image64B", "superImage2Video64B"].filter(
             (k) => omni[k]?.enabled === true
         );
