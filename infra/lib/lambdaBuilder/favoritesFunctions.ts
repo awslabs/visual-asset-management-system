@@ -6,10 +6,11 @@
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as path from "path";
 import { Construct } from "constructs";
-import { Duration } from "aws-cdk-lib";
+import { Aws, Duration } from "aws-cdk-lib";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
@@ -28,6 +29,7 @@ import {
     suppressCdkNagLambda,
     suppressCdkNagErrorsByGrantReadWrite,
     grantPagingTokenSecretRead,
+    addIamNagSuppressions,
 } from "../helper/security";
 
 /**
@@ -192,6 +194,43 @@ function favoritesLambda(
  * No queue and no bucket. The per-user cap is in its environment; with `app.usageMetrics.enabled` off the
  * routes answer 404 (`USAGE_METRICS_ENABLED`) and nothing is sent to the usage metrics queue.
  */
+/**
+ * Grant `actions` on the favorites table and its indexes. The ARNs are formed in the grantee's stack from the
+ * table NAME, which the storage stack already exports for the resource-name parameter; granting through the
+ * storage stack's Table object would export the table ARN as one more storage Output, and the storage template
+ * is the one near CloudFormation's 200-Output limit (`test/api/apiStackCeilings.test.ts`). The statement is the
+ * one `Table.grant(fun, ...actions)` writes: the table ARN and `<table ARN>/index/*`, no key action (with a
+ * customer managed key, the functions reach the shared key through the key grants every VAMS Lambda gets).
+ */
+export function grantFavoritesTable(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    ...actions: string[]
+): void {
+    const name = storageResources.dynamo.userFavoritesStorageTable.tableName;
+    const tableArn = `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${name}`;
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: actions,
+            resources: [tableArn, `${tableArn}/index/*`],
+        })
+    );
+    addIamNagSuppressions(fun, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "Index ARNs of the favorites table: a table grant covers its global secondary index " +
+                "(FavoritesByEntityIndex), and a GSI query is denied without them.",
+            appliesTo: [
+                {
+                    regex: "/^Resource::arn:<AWS::Partition>:dynamodb:<AWS::Region>:<AWS::AccountId>:table/<UserFavoritesStorageTable[A-Za-z0-9]*>/index/\\*$/g",
+                },
+            ],
+        },
+    ]);
+}
+
 export function buildFavoritesServiceFunction(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
@@ -211,8 +250,9 @@ export function buildFavoritesServiceFunction(
         subnets,
         { [FAVORITES_MAX_ENV]: String(config.app.usageMetrics.maxFavoritesPerUser) }
     );
-    storageResources.dynamo.userFavoritesStorageTable.grant(
+    grantFavoritesTable(
         fun,
+        storageResources,
         "dynamodb:GetItem",
         "dynamodb:BatchGetItem",
         "dynamodb:Query",
@@ -275,8 +315,9 @@ export function buildFavoritesCleanupFunction(
         {}
     );
     storageResources.dynamo.assetStorageTable.grant(fun, "dynamodb:GetItem");
-    storageResources.dynamo.userFavoritesStorageTable.grant(
+    grantFavoritesTable(
         fun,
+        storageResources,
         "dynamodb:Query",
         "dynamodb:DeleteItem",
         "dynamodb:UpdateItem"
