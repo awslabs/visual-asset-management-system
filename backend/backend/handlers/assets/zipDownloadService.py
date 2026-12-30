@@ -51,8 +51,7 @@ import base64
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import quote
@@ -210,6 +209,8 @@ SHARED_RECHECK_HEAD_MAX_FILES = HEAD_CHECK_MAX_FILES
 # One ListObjectsV2 page holds up to 1,000 keys.
 SHARED_RECHECK_LIST_RUN = 1000
 SHARED_RECHECK_MAX_SECONDS = float(os.environ.get("ZIP_DOWNLOAD_SHARED_RECHECK_MAX_SECONDS", "15"))
+# The longest the member check waits for its calls before it reads the time again.
+MEMBER_CHECK_WAIT_SLICE_SECONDS = 0.25
 
 
 class MemberCheckIncomplete(Exception):
@@ -1382,16 +1383,21 @@ def _member_run_ok(bucket, members, deadline) -> bool:
 def _all_true_within(check, items, deadline) -> bool:
     """``check`` over ``items`` on the head-check pool: True when every call answers True, False at
     the first False. Raises MemberCheckIncomplete when the deadline passes first; calls not started
-    are cancelled and the ones running are not waited for."""
+    are cancelled and the ones running are not waited for. The deadline is read on ``time.monotonic``
+    only, as the calls read it: the wait for the calls is cut into slices of at most
+    MEMBER_CHECK_WAIT_SLICE_SECONDS, after each of which the time is read again."""
     pool = ThreadPoolExecutor(max_workers=max(1, HEAD_CHECK_WORKERS))
     try:
-        futures = [pool.submit(check, item) for item in items]
-        try:
-            for future in as_completed(futures, timeout=max(0.0, deadline - time.monotonic())):
+        pending = {pool.submit(check, item) for item in items}
+        while pending:
+            remaining = deadline - time.monotonic()
+            done, pending = wait(pending, timeout=max(0.0, min(remaining, MEMBER_CHECK_WAIT_SLICE_SECONDS)),
+                                 return_when=FIRST_COMPLETED)
+            for future in done:
                 if not future.result():
                     return False
-        except FuturesTimeoutError:
-            raise MemberCheckIncomplete() from None
+            if pending and time.monotonic() >= deadline:
+                raise MemberCheckIncomplete()
         return True
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

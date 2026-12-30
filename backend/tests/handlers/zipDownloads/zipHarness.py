@@ -193,10 +193,13 @@ class FakeS3:
         self.puts = {}
         self.presigned = []
         # Every listing call, as (operation, Prefix, Delimiter). Each one costs page_seconds on the
-        # calling thread's clock, so a test that reads time from it (use_clock) gives a listing page the
+        # calling lane's clock, so a test that reads time from it (use_clock) gives a listing page the
         # cost it has against Amazon S3 without waiting for it, and calls made in parallel on a pool
-        # cost what they would: a thread sees `clock` (the time its request started, which the calling
-        # thread's own calls advance) plus its own calls. max_clock() is the request's elapsed time.
+        # cost what they would: a lane sees `clock` (the time its request started, which the calling
+        # thread's own calls advance) plus its own calls. A pool task's lane is its submission index
+        # modulo the pool's max_workers (use_clock), not the thread that happens to run it, so the cost
+        # does not depend on how the host schedules the pool's threads. max_clock() is the request's
+        # elapsed time.
         self.list_calls = []
         self.page_seconds = 0.0
         self.page_hold = 0.0
@@ -204,11 +207,24 @@ class FakeS3:
         self._main = threading.get_ident()
         self._thread_cost = {}
         self._clock_lock = threading.Lock()
+        self._lane = threading.local()
+
+    def _lane_key(self):
+        lane = getattr(self._lane, "key", None)
+        return lane if lane is not None else threading.get_ident()
+
+    def run_in_lane(self, key, fn, *args, **kwargs):
+        """Runs fn with its listing calls charged to `key` instead of the running thread."""
+        self._lane.key = key
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self._lane.key = None
 
     def _listed(self, operation, prefix, delimiter=None):
         self.list_calls.append((operation, prefix, delimiter))
         with self._clock_lock:
-            me = threading.get_ident()
+            me = self._lane_key()
             if me == self._main:
                 self.clock += self.page_seconds
             else:
@@ -219,7 +235,7 @@ class FakeS3:
             time.sleep(self.page_hold)
 
     def monotonic(self):
-        me = threading.get_ident()
+        me = self._lane_key()
         return self.clock + (0.0 if me == self._main else self._thread_cost.get(me, 0.0))
 
     def max_clock(self):
@@ -536,11 +552,28 @@ def land_archive(env, row, size=10, token=UPLOAD_TOKEN, version="v1"):
 
 def use_clock(env, monkeypatch, page_seconds):
     """The service reads time.monotonic from the fake bucket's clock, which each listing page
-    advances by page_seconds (on the calling thread's clock); time.sleep is unchanged."""
+    advances by page_seconds (on the calling lane's clock: the main thread, or a pool task's lane);
+    time.sleep is unchanged."""
     env.s3.page_seconds = page_seconds
     env.s3.page_hold = 0.05
     monkeypatch.setattr(env.svc, "time", types.SimpleNamespace(monotonic=env.s3.monotonic,
                                                                sleep=time.sleep))
+    s3 = env.s3
+
+    class LanedPool(env.svc.ThreadPoolExecutor):
+        """Charges each task to lane (index modulo max_workers): the schedule of a pool whose idle
+        workers start every queued task at once, whatever the host's thread timing."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._submitted = 0
+
+        def submit(self, fn, /, *args, **kwargs):
+            lane = ("lane", id(self), self._submitted % self._max_workers)
+            self._submitted += 1
+            return super().submit(s3.run_in_lane, lane, fn, *args, **kwargs)
+
+    monkeypatch.setattr(env.svc, "ThreadPoolExecutor", LanedPool)
 
 
 def write_resolved_manifest(env, row, members=("/a.glb",)):
