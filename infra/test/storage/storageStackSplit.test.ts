@@ -39,17 +39,28 @@ const cmk = (c: any) => {
 
 const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 
+/**
+ * What StorageResourcesBuilder2 may hold: its placeholder and the kinds of resource a new storage feature adds.
+ * A Lambda, role or custom resource here would be a sign that storage logic moved, which needs its own review.
+ */
+const STORAGE2_RESOURCE_TYPES = new Set([
+    "AWS::CloudFormation::WaitConditionHandle",
+    "AWS::CDK::Metadata",
+    "AWS::DynamoDB::Table",
+]);
+
 describe("StorageResourcesBuilder2 is built in every partition and holds no existing resource", () => {
     test.each(PARTITIONS)("%s", (name) => {
         const s = synthTemplate(name);
         const t2 = s.templates[nestedKey(s, STORAGE2)];
-        // The placeholder keeps the nested template valid; no table has been built here yet.
-        expect(Object.keys(t2.Resources).filter((k) => k !== "CDKMetadata")).toEqual([
-            "StorageBuilder2Placeholder",
-        ]);
+        // The placeholder keeps the nested template valid whatever else the stack holds.
         expect(t2.Resources.StorageBuilder2Placeholder.Type).toBe(
             "AWS::CloudFormation::WaitConditionHandle"
         );
+        const unexpected = Object.entries(t2.Resources as Record<string, any>)
+            .filter(([, r]) => !STORAGE2_RESOURCE_TYPES.has(r.Type))
+            .map(([id, r]) => `${id} (${r.Type})`);
+        expect(unexpected).toEqual([]);
         expect(s.templates[nestedKey(s, STORAGE)]).toBeDefined();
     });
 });

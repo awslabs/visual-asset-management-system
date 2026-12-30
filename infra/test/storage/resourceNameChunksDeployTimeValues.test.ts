@@ -246,6 +246,19 @@ const synthCell = (cell: Cell): SynthResult =>
         ? synthTemplate(cell.template, { mutate: cell.mutate, mutateKey: cell.key })
         : synthTemplate(cell.template);
 
+/**
+ * Adds StorageResourcesBuilder2 to an expected list of stacks the chunks read from once that stack holds a table
+ * (#3122): its table names are registered names, so the chunks then read from it and wait for it.
+ */
+const withStorage2 = (s: SynthResult, stacks: string[]): string[] =>
+    Object.entries(s.templates).some(
+        ([key, t]) =>
+            /StorageResourcesBuilder2[0-9A-F]{8}\.nested$/.test(key) &&
+            Object.keys((t as { Outputs?: object }).Outputs ?? {}).length > 0
+    )
+        ? [...stacks, "StorageResourcesBuilder2"]
+        : stacks;
+
 const nestedStackId = (id: string) => `${id}NestedStack${id}NestedStackResource`;
 const unhashed = (ids: string[]) => ids.map((id) => id.replace(/[0-9A-F]{8}$/, "")).sort();
 
@@ -337,7 +350,7 @@ describe.each(CELLS.map((cell) => [cell.label, cell] as [string, Cell]))("%s", (
         for (const chunk of chunks) {
             expect({ index: chunk.index, dependsOn: unhashed(dependsOnOf(chunk)) }).toEqual({
                 index: chunk.index,
-                dependsOn: cell.readFrom.map(nestedStackId).sort(),
+                dependsOn: withStorage2(s, cell.readFrom).map(nestedStackId).sort(),
             });
             expect(dependsOnOf(chunk)).toEqual(stacksReadByChunks(chunks));
         }
