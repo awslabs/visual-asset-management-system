@@ -23,6 +23,9 @@ const UploadActionBar: React.FC<{
     /** Wizard steps only: goes back one step. Omitted on a single-page form. */
     onPrevious?: () => void;
     previousLabel?: string;
+    /** Wizard steps that offer it: jumps ahead to the next required step; a link action beside Cancel. */
+    skipLabel?: string;
+    onSkip?: () => void;
     primaryLabel: string;
     onPrimary: () => void;
     primaryDisabled?: boolean;
@@ -33,6 +36,8 @@ const UploadActionBar: React.FC<{
     onCancel,
     onPrevious,
     previousLabel = "Previous",
+    skipLabel,
+    onSkip,
     primaryLabel,
     onPrimary,
     primaryDisabled = false,
@@ -64,6 +69,11 @@ const UploadActionBar: React.FC<{
                     <Button variant="link" onClick={onCancel} data-testid="upload-action-cancel">
                         {cancelLabel}
                     </Button>
+                    {onSkip && skipLabel && (
+                        <Button variant="link" onClick={onSkip} data-testid="upload-action-skip">
+                            {skipLabel}
+                        </Button>
+                    )}
                     {onPrevious && (
                         <Button onClick={onPrevious} data-testid="upload-action-previous">
                             {previousLabel}

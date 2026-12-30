@@ -110,13 +110,29 @@ const FILE_STEP_INDEX = 3;
  * list, so the footer shows only Previous there: one set of controls, not two. Other steps keep the
  * wizard's own footer (undefined).
  */
-export const wizardFooterActions = (
-    activeStepIndex: number,
-    goTo: (index: number) => void
-): React.ReactNode =>
-    // Cancel, Previous and Next are all in the action row above the file list (#1528, owner UAT
-    // 2026-12-30), so the footer is empty there.
-    activeStepIndex === FILE_STEP_INDEX ? <></> : undefined;
+export const wizardFooterActions = (activeStepIndex: number): React.ReactNode =>
+    // Cancel, Previous, Skip and Next are in the action row at the top of every step before the
+    // review (#1528, owner UAT 2026-12-30), so the wizard's own footer is empty there. The review
+    // step keeps the footer, whose Create and Upload button submits the wizard.
+    activeStepIndex < REVIEW_STEP_INDEX ? <></> : undefined;
+
+/** The review step: the wizard's last. */
+export const REVIEW_STEP_INDEX = 4;
+/** Whether each step is optional, in step order (the `isOptional` of the wizard's steps). */
+const STEP_OPTIONAL = [false, false, true, true, false];
+const STEP_COUNT = STEP_OPTIONAL.length;
+
+/**
+ * The step the wizard's "Skip to" action goes to from `activeStepIndex`, or -1 when none is offered:
+ * the next required step, when that is more than one step ahead (the rule the wizard applies).
+ */
+export const wizardSkipTarget = (activeStepIndex: number): number => {
+    let next = activeStepIndex;
+    do {
+        next += 1;
+    } while (next < STEP_COUNT - 1 && STEP_OPTIONAL[next]);
+    return next > activeStepIndex + 1 ? next : -1;
+};
 
 // Compliance routes behind the schema-binding field.
 const COMPLIANCE_SCHEMAS_API_ROUTE = "/compliance/schemas";
@@ -1677,6 +1693,45 @@ const UploadForm = () => {
         });
     };
 
+    // Moving to another step: leaving a step forward needs it to be valid (its errors then show);
+    // going back is always allowed. The wizard's own Next, Previous and Skip, and the action row
+    // below, all come through here.
+    const goToStep = (requestedStepIndex: number) => {
+        setShowErrorsForPage(activeStepIndex);
+        if (validSteps[activeStepIndex] || activeStepIndex > requestedStepIndex) {
+            setActiveStepIndex(requestedStepIndex);
+        }
+    };
+
+    const stepTitles = [
+        `${Synonyms.Asset} Details`,
+        `${Synonyms.Asset} Metadata`,
+        `${Synonyms.Asset} Relationships`,
+        "Select Files to upload",
+        "Review and Upload",
+    ];
+
+    /**
+     * The action row at the top of a step before the file step: the same row as the file step's, with
+     * Previous (not on the first step) and, where the wizard offers it, the skip action.
+     */
+    const stepActionBar = (stepIndex: number) => {
+        const skipTarget = wizardSkipTarget(stepIndex);
+        return (
+            <Box padding={{ bottom: "m" }}>
+                <UploadActionBar
+                    summary={`Step ${stepIndex + 1} of ${stepTitles.length}`}
+                    onCancel={() => setCancelVisible(true)}
+                    onPrevious={stepIndex > 0 ? () => goToStep(stepIndex - 1) : undefined}
+                    skipLabel={skipTarget >= 0 ? `Skip to ${stepTitles[skipTarget]}` : undefined}
+                    onSkip={skipTarget >= 0 ? () => goToStep(skipTarget) : undefined}
+                    primaryLabel={UPLOAD_FORM_COPY.next}
+                    onPrimary={() => goToStep(stepIndex + 1)}
+                />
+            </Box>
+        );
+    };
+
     return (
         <Box padding={{ left: "l", right: "l" }}>
             {isCancelVisible && (
@@ -1728,23 +1783,13 @@ const UploadForm = () => {
                         optional: "optional",
                     }}
                     isLoadingNextStep={freezeWizardButtons}
-                    // The file step has its own Cancel and Next in the action bar above the list, so
-                    // the wizard footer shows only Previous there: one set of controls, not two.
-                    customPrimaryActions={wizardFooterActions(activeStepIndex, (index) =>
-                        setActiveStepIndex(index)
-                    )}
+                    // Every step before the review has its own action row at the top, so the wizard
+                    // footer is empty there: one set of controls, not two.
+                    customPrimaryActions={wizardFooterActions(activeStepIndex)}
                     onCancel={(event) => {
                         setCancelVisible(true);
                     }}
-                    onNavigate={({ detail }) => {
-                        setShowErrorsForPage(activeStepIndex);
-                        if (
-                            validSteps[activeStepIndex] ||
-                            activeStepIndex > detail.requestedStepIndex
-                        ) {
-                            setActiveStepIndex(detail.requestedStepIndex);
-                        }
-                    }}
+                    onNavigate={({ detail }) => goToStep(detail.requestedStepIndex)}
                     activeStepIndex={activeStepIndex}
                     onSubmit={(submitEvent) => {
                         // A non-optional step that was SKIPPED PAST must still block the upload.
@@ -1787,43 +1832,52 @@ const UploadForm = () => {
                             title: `${Synonyms.Asset} Details`,
                             isOptional: false,
                             content: (
-                                <AssetPrimaryInfo
-                                    setValid={(v: boolean) => {
-                                        const newValidSteps = [...validSteps];
-                                        newValidSteps[0] = v;
-                                        setValidSteps(newValidSteps);
-                                    }}
-                                    showErrors={showErrorsForPage >= 0}
-                                />
+                                <>
+                                    {stepActionBar(0)}
+                                    <AssetPrimaryInfo
+                                        setValid={(v: boolean) => {
+                                            const newValidSteps = [...validSteps];
+                                            newValidSteps[0] = v;
+                                            setValidSteps(newValidSteps);
+                                        }}
+                                        showErrors={showErrorsForPage >= 0}
+                                    />
+                                </>
                             ),
                         },
                         {
                             title: `${Synonyms.Asset} Metadata`,
                             content: (
-                                <AssetMetadataInfo
-                                    setValid={(v: boolean) => {
-                                        const newValidSteps = [...validSteps];
-                                        newValidSteps[1] = v;
-                                        setValidSteps(newValidSteps);
-                                    }}
-                                    showErrors={showErrorsForPage >= 1}
-                                    metadata={metadata}
-                                    setMetadata={setMetadata}
-                                />
+                                <>
+                                    {stepActionBar(1)}
+                                    <AssetMetadataInfo
+                                        setValid={(v: boolean) => {
+                                            const newValidSteps = [...validSteps];
+                                            newValidSteps[1] = v;
+                                            setValidSteps(newValidSteps);
+                                        }}
+                                        showErrors={showErrorsForPage >= 1}
+                                        metadata={metadata}
+                                        setMetadata={setMetadata}
+                                    />
+                                </>
                             ),
                             isOptional: false,
                         },
                         {
                             title: `${Synonyms.Asset} Relationships`,
                             content: (
-                                <AssetLinkingInfo
-                                    setValid={(v: boolean) => {
-                                        const newValidSteps = [...validSteps];
-                                        newValidSteps[2] = v;
-                                        setValidSteps(newValidSteps);
-                                    }}
-                                    showErrors={showErrorsForPage >= 2}
-                                />
+                                <>
+                                    {stepActionBar(2)}
+                                    <AssetLinkingInfo
+                                        setValid={(v: boolean) => {
+                                            const newValidSteps = [...validSteps];
+                                            newValidSteps[2] = v;
+                                            setValidSteps(newValidSteps);
+                                        }}
+                                        showErrors={showErrorsForPage >= 2}
+                                    />
+                                </>
                             ),
                             isOptional: true,
                         },

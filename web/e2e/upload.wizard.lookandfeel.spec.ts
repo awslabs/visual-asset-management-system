@@ -336,12 +336,23 @@ test.describe("Create Asset review step", () => {
         await open(page);
         await toFileStep(page);
         const rowPrevious = await styleOf(page.getByTestId("upload-action-previous"));
+        const rowCancel = await styleOf(page.getByTestId("upload-action-cancel"));
+        const rowNext = await styleOf(page.getByTestId("upload-action-primary"));
         await page.getByTestId("upload-action-primary").click();
         await expect(page.getByTestId("upload-review")).toBeVisible();
         const footerPrevious = await styleOf(
             page.getByRole("button", { name: "Previous", exact: true })
         );
         expect(rowPrevious).toEqual(footerPrevious);
+        // The footer's Cancel and its submit button look like the row's Cancel and Next.
+        expect(await styleOf(page.getByRole("button", { name: "Cancel", exact: true }))).toEqual(
+            rowCancel
+        );
+        expect(
+            await styleOf(
+                page.getByRole("button", { name: "Create and Upload Asset", exact: true })
+            )
+        ).toEqual(rowNext);
     });
 
     for (const viewport of [
