@@ -21,7 +21,7 @@ import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Config from "../../config/config";
-import { grantUsageMetricsProducer, grantUsageMetricsRead } from "./usageMetricsFunctions";
+import { grantUsageMetricsProducer } from "./usageMetricsFunctions";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -244,13 +244,17 @@ export function grantAssetListUsage(
     config: Config.Config
 ): void {
     fun.addEnvironment("USAGE_METRICS_ENABLED", config.app.usageMetrics.enabled ? "true" : "false");
-    grantUsageMetricsRead(fun, storageResources);
-    grantFavoritesTable(
-        fun,
-        storageResources,
-        "dynamodb:GetItem",
-        "dynamodb:BatchGetItem",
-        "dynamodb:Query"
+    // One statement, no index ARN: the asset service role is near the size at which IAM moves its policy into
+    // overflow managed policies (test/security/noCustomerManagedPolicies.test.ts). The list reads the counter
+    // rows and the star flags by key (BatchGetItem) and the caller's favorites rows from the table itself
+    // (Query, never the index). Query on the metrics table is not used and grants only another read of it.
+    const favoritesArn = `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${storageResources.dynamo.userFavoritesStorageTable.tableName}`;
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:BatchGetItem", "dynamodb:Query"],
+            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn, favoritesArn],
+        })
     );
 }
 
