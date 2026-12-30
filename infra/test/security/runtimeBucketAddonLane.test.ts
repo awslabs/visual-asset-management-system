@@ -56,9 +56,19 @@ function roleIn(runtimeBuckets: boolean) {
 }
 
 describe("run-time bucket add-on lane", () => {
-    test("ships empty on development", () => {
-        expect(RUNTIME_BUCKET_ADDON_CONTRIBUTIONS).toEqual([]);
-        expect(enabledRuntimeBucketContributions({} as never)).toEqual([]);
+    test("lists the catalog's contribution only, and only with its add-on on", () => {
+        expect(RUNTIME_BUCKET_ADDON_CONTRIBUTIONS.map((c) => c.id)).toEqual(["Catalog"]);
+        expect(enabledRuntimeBucketContributions({ app: { addons: {} } } as never)).toEqual([]);
+        expect(
+            enabledRuntimeBucketContributions({
+                app: { addons: { useAssetDataCatalog: { enabled: false } } },
+            } as never)
+        ).toEqual([]);
+        expect(
+            enabledRuntimeBucketContributions({
+                app: { addons: { useAssetDataCatalog: { enabled: true } } },
+            } as never).map((c) => c.id)
+        ).toEqual(["Catalog"]);
     });
 
     test("only enabled contributions reach the context, as plain data", () => {

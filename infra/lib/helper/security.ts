@@ -20,6 +20,7 @@ import { readFileSync, rmSync } from "fs";
 import { join } from "path";
 import { INDEX_HTML_INLINE_SCRIPT_HASHES } from "./cspInlineScriptHashes";
 import { addonCspSources } from "../nestedStacks/addon/addonCsp";
+import { addonTagsOfGrantMode } from "../../common/addonRuntimeBucketAccess";
 
 /**
  * Interface for additional CSP configuration
@@ -1579,12 +1580,17 @@ export function grantCatalogAccessToAllAssetBuckets(
     }
     // The run-time bucket access tag (#1735): an add-on role reads only, so a catalog role carries the read tag
     // whatever its mode; a run-time bucket's policy does not admit it to write. No-op with the switch off.
-    tagRuntimeBucketAccess(
+    const granteeRole =
         grantee.grantPrincipal instanceof iam.Role
             ? grantee.grantPrincipal
-            : (grantee as { role?: iam.IRole }).role,
-        "read"
-    );
+            : (grantee as { role?: iam.IRole }).role;
+    tagRuntimeBucketAccess(granteeRole, "read");
+    // A mode that writes also carries the tag its add-on contribution gives it (#3315, the add-on lane of
+    // common/addonRuntimeBucketAccess.ts): the bucket policy the administrator applies admits it to write the
+    // add-on's own folders only. A read-only mode has no entry, so it gets no such tag.
+    for (const { tagKey, tagValue } of addonTagsOfGrantMode(mode)) {
+        tagRuntimeBucketAddonAccess(granteeRole, tagKey, tagValue);
+    }
     const write = mode === "catalogWrite";
     const listVersions = mode !== "queryRead";
     const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];

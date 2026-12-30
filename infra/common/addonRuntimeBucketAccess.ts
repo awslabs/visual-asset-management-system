@@ -4,6 +4,7 @@
  */
 
 import type { ConfigPublic } from "../config/config";
+import { CATALOG_RUNTIME_BUCKET_CONTRIBUTION } from "../lib/nestedStacks/addon/assetDataCatalog/catalogRuntimeBucketAccess";
 
 /**
  * The add-on lane of the access a bucket registered at run time gets (#3315).
@@ -23,7 +24,7 @@ import type { ConfigPublic } from "../config/config";
  * `tagRuntimeBucketAddonAccess` (helper/security.ts), which tags a role with the contribution's key and one of
  * its values.
  *
- * Ships empty on development: no add-on registers a contribution there.
+ * An add-on's entry lives in its own folder; this list only names it.
  */
 
 /** A statement on the registration's objects: the resources are `<bucket>/<prefix><suffix>`. */
@@ -63,13 +64,21 @@ export interface RuntimeBucketAddonContribution {
     tagKey: string;
     /** Whether the contributing add-on is built by this configuration. */
     enabled: (config: ConfigPublic) => boolean;
+    /**
+     * The tag value a role gets from a grant helper that takes a mode (`grantCatalogAccessToAllAssetBuckets`
+     * in helper/security.ts), by mode name. A mode with no entry gets none of this contribution's tag, so a
+     * read-only mode never carries it.
+     */
+    grantModeTagValues?: Record<string, string>;
     objectStatements?: RuntimeBucketObjectStatement[];
     bucketStatements?: RuntimeBucketBucketStatement[];
     keyStatements?: RuntimeBucketKeyStatement[];
 }
 
-/** The contributions of the add-ons this repository ships. Empty on development. */
-export const RUNTIME_BUCKET_ADDON_CONTRIBUTIONS: RuntimeBucketAddonContribution[] = [];
+/** The contributions of the add-ons this repository ships (the Asset Data Catalog's). */
+export const RUNTIME_BUCKET_ADDON_CONTRIBUTIONS: RuntimeBucketAddonContribution[] = [
+    CATALOG_RUNTIME_BUCKET_CONTRIBUTION,
+];
 
 /** The contributions of the enabled add-ons as the context member (JSON-serializable, no function). */
 export function enabledRuntimeBucketContributions(
@@ -86,4 +95,19 @@ export function runtimeBucketContributionTagKeys(
     registry: RuntimeBucketAddonContribution[] = RUNTIME_BUCKET_ADDON_CONTRIBUTIONS
 ): string[] {
     return registry.map((contribution) => contribution.tagKey);
+}
+
+/** The contributions' tags a grant helper's mode adds to the role: tag key and value, one per contribution. */
+export function addonTagsOfGrantMode(
+    mode: string,
+    registry: RuntimeBucketAddonContribution[] = RUNTIME_BUCKET_ADDON_CONTRIBUTIONS
+): Array<{ tagKey: string; tagValue: string }> {
+    const out: Array<{ tagKey: string; tagValue: string }> = [];
+    for (const contribution of registry) {
+        const values = contribution.grantModeTagValues;
+        if (values && Object.prototype.hasOwnProperty.call(values, mode)) {
+            out.push({ tagKey: contribution.tagKey, tagValue: values[mode] });
+        }
+    }
+    return out;
 }
