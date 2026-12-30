@@ -76,6 +76,27 @@ describe("ContextMenu", () => {
         expect(screen.getByText("Not yet.")).not.toHaveClass("text-text-secondary");
         expect(screen.getByText("Stops it.")).toHaveClass("text-text-secondary");
     });
+
+    it("highlights the item the keyboard is on with its hover colours, in both themes", async () => {
+        const user = userEvent.setup();
+        const [edit, archive] = await renderAndOpen(user, [
+            { label: "Edit", onSelect: jest.fn() },
+            { label: "Archive", onSelect: jest.fn(), danger: true },
+        ]);
+        await user.keyboard("{ArrowDown}");
+        expect(archive).toHaveFocus();
+        // The attribute the highlight classes key on: Radix sets it on the focused item only.
+        expect(archive).toHaveAttribute("data-highlighted");
+        expect(edit).not.toHaveAttribute("data-highlighted");
+
+        for (const item of [edit, archive]) {
+            const hover = Array.from(item.classList).filter((name) => name.includes("hover:"));
+            expect(hover).not.toHaveLength(0);
+            expect(item).toHaveClass(
+                ...hover.map((name) => name.replace("hover:", "data-[highlighted]:"))
+            );
+        }
+    });
 });
 
 describe("ContextMenu disabledReason", () => {
