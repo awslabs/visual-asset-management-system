@@ -217,23 +217,25 @@ describe("Add Files page", () => {
         ).toBe(true);
     });
 
-    it("expands the preview-file guidance by default and reopens it for preview files", async () => {
+    it("keeps the preview-file guidance under More options and notes preview files in the selection", async () => {
         mount();
-        const toggle = screen.getByRole("button", { name: "About preview files" });
-        expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
+        const toggle = screen.getByTestId("more-options-toggle");
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
         fireEvent.click(toggle);
-        await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
+        expect(toggle.getAttribute("aria-expanded")).toBe("true");
+        expect(screen.getByTestId("preview-file-guidance")).toBeTruthy();
+        expect(screen.queryByText(/will be treated as preview files/)).toBeNull();
 
         addFiles([makeFile("model.gltf.previewFile.png")]);
-        await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
-        expect(screen.getByText(/will be treated as preview files/)).toBeTruthy();
+        await waitFor(() =>
+            expect(screen.getByText(/will be treated as preview files/)).toBeTruthy()
+        );
     });
 
-    it("keeps the guidance in the second column for a non-root destination", () => {
+    it("keeps the guidance under More options for a non-root destination", () => {
         mount({ folder: "/scene/" });
         expect(screen.queryByTestId("preview-file")).toBeNull();
-        expect(screen.getByRole("button", { name: "About preview files" })).toBeTruthy();
+        expect(screen.getByTestId("preview-file-guidance")).toBeTruthy();
     });
 
     it("shows the database's upload restrictions as a compact notice", async () => {
@@ -293,14 +295,14 @@ describe("Add Files page", () => {
         expect(screen.getByText(/1 with errors/)).toBeTruthy();
         expect(screen.queryByText("Invalid Files Selected")).toBeNull();
         const reasons = screen.getAllByText(/1 file can.t be uploaded \(extension not allowed\)/);
-        // The preview banner and the inline reason beside Finalize and Upload.
+        // The notice and the inline reason beside Finalize and Upload.
         expect(reasons).toHaveLength(2);
         expect(
             (screen.getByRole("button", { name: "Finalize and Upload" }) as HTMLButtonElement)
                 .disabled
         ).toBe(true);
 
-        fireEvent.click(screen.getByRole("button", { name: "Show errors only" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show errors" }));
         expect(screen.getByText("/scene/model.gltf")).toBeTruthy();
         expect(screen.queryByText("/scene/notes.txt")).toBeNull();
         fetchDatabase.mockResolvedValue({ databaseId: "db1" });

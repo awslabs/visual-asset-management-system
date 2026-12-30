@@ -26,8 +26,14 @@ import DragDropFileUpload from "../../components/form/DragDropFileUpload";
 import UploadActionBar from "../../features/transfers/components/UploadActionBar";
 import { takeDrop } from "./pendingDrop";
 import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
-import { selectionSummary } from "../../transfers/copy";
+import { selectionSummary, UPLOAD_FORM_COPY } from "../../transfers/copy";
+import FileSelectionLayout from "../../features/transfers/components/FileSelectionLayout";
+import UploadCallouts, { UploadCallout } from "../../features/transfers/components/UploadCallouts";
+import { PreviewFileGuidance } from "./AssetUpload";
 import UploadPreview, {
+    FolderModeChoice,
+    selectionNotes,
+    ViewFilter,
     formatBytes,
     ExistingCheckState,
     blockingReason,
@@ -359,10 +365,8 @@ export default function ModifyAssetsUploadsPage() {
 
     // The preview-file guidance is expanded by default and reopens when the selection gains
     // preview files; the user can still close it.
-    const [guidanceExpanded, setGuidanceExpanded] = useState(true);
-    useEffect(() => {
-        if (hasPreviewFiles) setGuidanceExpanded(true);
-    }, [hasPreviewFiles]);
+    const [listView, setListView] = useState<ViewFilter>("all");
+    const [forceOpenKey, setForceOpenKey] = useState(0);
 
     // Handle preview file selection with size and extension validation
     const handlePreviewFileSelection = (file: File | null) => {
@@ -469,60 +473,46 @@ export default function ModifyAssetsUploadsPage() {
         </SpaceBetween>
     );
 
-    const previewGuidance = (
-        <ExpandableSection
-            headerText="About preview files"
-            expanded={guidanceExpanded}
-            onChange={({ detail }) => setGuidanceExpanded(detail.expanded)}
-            data-testid="preview-file-guidance"
-        >
-            <SpaceBetween direction="vertical" size="xs">
-                <Box variant="p">
-                    Files with <strong>{PREVIEW_FILE_PATTERN}</strong> in the filename are ingested
-                    as preview files for their associated files. For example,{" "}
-                    <code>model.gltf{PREVIEW_FILE_PATTERN}png</code> is used as a preview for{" "}
-                    <code>model.gltf</code>.
-                </Box>
-                <ul style={{ margin: 0 }}>
-                    <li>
-                        You cannot upload a preview file for a file that is not part of this upload
-                        or is already {`uploaded as part of the ${Synonyms.asset}.`}
-                    </li>
-                    <li>
-                        Only{" "}
-                        {previewFileFormats.map((ext, index) => (
-                            <React.Fragment key={ext}>
-                                {index > 0 && ", "}
-                                <code>{ext}</code>
-                            </React.Fragment>
-                        ))}{" "}
-                        are valid file extensions for preview files.
-                    </li>
-                    <li>Preview files must be 5 MiB (5,242,880 bytes) or less in size.</li>
-                    <li>
-                        An image in one of these formats under 5 MiB is shown as its own preview, so
-                        it needs no preview file. TGA, TIFF, larger images and video get a generated
-                        preview when media previews are enabled.
-                    </li>
-                </ul>
-                {hasPreviewFiles && (
-                    <Box variant="p">
-                        <strong>Note:</strong> Some of your selected files will be treated as
-                        preview files based on their filenames.
-                    </Box>
-                )}
-            </SpaceBetween>
-        </ExpandableSection>
-    );
-
-    const restrictionsNotice = hasRestrictions && (
-        <Alert type="warning" header="File upload restrictions">
-            {`This ${Synonyms.database} only allows these extensions: `}
-            <strong>{restrictFileUploadsToExtensions}</strong>. Preview files (containing{" "}
-            {PREVIEW_FILE_PATTERN} in the filename) are exempt, but must still be one of{" "}
-            {previewFileFormatsStr}.
-        </Alert>
-    );
+    const callouts: UploadCallout[] = [];
+    if (hasRestrictions) {
+        callouts.push({
+            id: "restrictions",
+            kind: "warning",
+            title: "File upload restrictions",
+            body: (
+                <>
+                    {`This ${Synonyms.database} only allows these extensions: `}
+                    <strong>{restrictFileUploadsToExtensions}</strong>. Preview files (containing{" "}
+                    {PREVIEW_FILE_PATTERN} in the filename) are exempt, but must still be one of{" "}
+                    {previewFileFormatsStr}.
+                </>
+            ),
+        });
+    }
+    if (pathErrorReason) {
+        callouts.push({
+            id: "blocking",
+            kind: "error",
+            body: pathErrorReason,
+            action: {
+                label: UPLOAD_FORM_COPY.showErrors,
+                onClick: () => {
+                    setListView("errors");
+                    setForceOpenKey((k) => k + 1);
+                },
+            },
+        });
+    }
+    if (existingCheck === "incomplete") {
+        callouts.push({
+            id: "existing-incomplete",
+            kind: "info",
+            body: "Could not check all existing files. A file uploaded to a path that already exists gets a new version.",
+        });
+    }
+    for (const note of selectionNotes("addFiles", roots)) {
+        callouts.push({ id: note.id, kind: "info", body: note.text });
+    }
 
     return (
         <Box padding={{ top: "xs", horizontal: "l", bottom: "l" }}>
@@ -565,73 +555,9 @@ export default function ModifyAssetsUploadsPage() {
                     </SpaceBetween>
                 ) : (
                     <Form header={pageHeader}>
-                        <SpaceBetween direction="vertical" size="l">
-                            <Container header={<Header variant="h2">Select files</Header>}>
-                                {/* Two columns when the container is wide enough, one below. */}
-                                <Grid
-                                    gridDefinition={[
-                                        { colspan: { default: 12, xs: 7 } },
-                                        { colspan: { default: 12, xs: 5 } },
-                                    ]}
-                                >
-                                    <SpaceBetween direction="vertical" size="m">
-                                        <FormField
-                                            label="Destination folder"
-                                            description="Folder in the asset the files are added to. Every previewed path includes it."
-                                            constraintText={
-                                                emptySegmentsDropped && !destinationError
-                                                    ? `Empty folder names are dropped, so the files go to ${destination}.`
-                                                    : undefined
-                                            }
-                                            errorText={destinationError}
-                                        >
-                                            <Input
-                                                value={destinationInput}
-                                                onChange={({ detail }) => {
-                                                    setEmptySegmentsDropped(false);
-                                                    setDestinationInput(detail.value);
-                                                }}
-                                                ariaLabel="Destination folder"
-                                                placeholder="/"
-                                            />
-                                        </FormField>
-                                        <DragDropFileUpload
-                                            label={`${Synonyms.Asset} Files`}
-                                            description={
-                                                planned.length > 0
-                                                    ? `Total Files to Upload: ${planned.length}`
-                                                    : "Add files, a folder, or drop several at once. A folder keeps its name under the destination."
-                                            }
-                                            onAdd={(added) =>
-                                                applySelection([...roots, ...added], folderNameMode)
-                                            }
-                                        />
-                                        <CompletionModeChoice />
-                                    </SpaceBetween>
-
-                                    <SpaceBetween direction="vertical" size="m">
-                                        {/* The overall preview applies to the asset root only. */}
-                                        {isRootPath && (
-                                            <FileUpload
-                                                label={`${Synonyms.Asset} Overall Preview File (Optional)`}
-                                                disabled={false}
-                                                setFile={handlePreviewFileSelection}
-                                                fileFormats={previewFileFormatsStr}
-                                                file={previewFile || undefined}
-                                                errorText={previewFileError}
-                                                description={`File types: ${previewFileFormatsStr}. Maximum allowed size: 5 MiB.`}
-                                                data-testid="preview-file"
-                                            />
-                                        )}
-                                        {restrictionsNotice}
-                                        {previewGuidance}
-                                    </SpaceBetween>
-                                </Grid>
-                            </Container>
-
-                            {/* The actions sit above the list, so they never move down as files are added.
-                                One wrapper holds both. */}
-                            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                        <FileSelectionLayout
+                            title={UPLOAD_FORM_COPY.stepTitle}
+                            actionBar={
                                 <UploadActionBar
                                     summary={selectionSummary(
                                         planned.length,
@@ -643,8 +569,65 @@ export default function ModifyAssetsUploadsPage() {
                                     primaryDisabled={uploadDisabled}
                                     blockedReason={uploadBlockedReason}
                                 />
-                                {/* Every file's final asset path, before the upload starts */}
-                                {planned.length > 0 && (
+                            }
+                            callouts={<UploadCallouts items={callouts} />}
+                            lead={
+                                <FormField
+                                    label="Destination folder"
+                                    description="Folder in the asset the files are added to. Every previewed path includes it."
+                                    constraintText={
+                                        emptySegmentsDropped && !destinationError
+                                            ? `Empty folder names are dropped, so the files go to ${destination}.`
+                                            : undefined
+                                    }
+                                    errorText={destinationError}
+                                >
+                                    <Input
+                                        value={destinationInput}
+                                        onChange={({ detail }) => {
+                                            setEmptySegmentsDropped(false);
+                                            setDestinationInput(detail.value);
+                                        }}
+                                        ariaLabel="Destination folder"
+                                        placeholder="/"
+                                    />
+                                </FormField>
+                            }
+                            picker={
+                                <DragDropFileUpload
+                                    label={`${Synonyms.Asset} Files`}
+                                    description={
+                                        planned.length > 0
+                                            ? `Total Files to Upload: ${planned.length}`
+                                            : "Add files, a folder, or drop several at once. A folder keeps its name under the destination."
+                                    }
+                                    onAdd={(added) =>
+                                        applySelection([...roots, ...added], folderNameMode)
+                                    }
+                                />
+                            }
+                            howAdded={
+                                <div className="flex flex-col gap-4">
+                                    <CompletionModeChoice />
+                                    <FolderModeChoice
+                                        flow="addFiles"
+                                        destination={destination}
+                                        roots={roots}
+                                        folderNameMode={folderNameMode}
+                                        onFolderNameModeChange={(mode) =>
+                                            applySelection(roots, mode)
+                                        }
+                                    />
+                                </div>
+                            }
+                            list={{
+                                count: planned.length,
+                                summary: selectionSummary(
+                                    planned.length,
+                                    formatBytes(planned.reduce((n, p) => n + p.size, 0))
+                                ),
+                                forceOpenKey,
+                                node: (
                                     <UploadPreview
                                         flow="addFiles"
                                         destination={destination}
@@ -662,10 +645,36 @@ export default function ModifyAssetsUploadsPage() {
                                         }
                                         onRemoveAll={() => applySelection([], "auto")}
                                         existingCheck={existingCheck}
+                                        listOnly
+                                        view={listView}
+                                        onViewChange={setListView}
                                     />
-                                )}
-                            </div>
-                        </SpaceBetween>
+                                ),
+                            }}
+                            moreOptions={{
+                                summary: previewFile
+                                    ? `Preview image: ${previewFile.name}`
+                                    : UPLOAD_FORM_COPY.moreOptionsSummary,
+                                node: (
+                                    <div className="flex flex-col gap-4">
+                                        {/* The overall preview applies to the asset root only. */}
+                                        {isRootPath && (
+                                            <FileUpload
+                                                label={`${Synonyms.Asset} Overall Preview File (Optional)`}
+                                                disabled={false}
+                                                setFile={handlePreviewFileSelection}
+                                                fileFormats={previewFileFormatsStr}
+                                                file={previewFile || undefined}
+                                                errorText={previewFileError}
+                                                description={`File types: ${previewFileFormatsStr}. Maximum allowed size: 5 MiB.`}
+                                                data-testid="preview-file"
+                                            />
+                                        )}
+                                        <PreviewFileGuidance hasPreviewFiles={hasPreviewFiles} />
+                                    </div>
+                                ),
+                            }}
+                        />
                     </Form>
                 )}
             </SpaceBetween>

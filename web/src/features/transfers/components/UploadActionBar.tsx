@@ -4,23 +4,25 @@
  */
 
 import React from "react";
-
-const SECONDARY =
-    "orch-outline rounded-lg border border-border-input bg-surface-container px-4 py-1.5 text-sm font-bold text-text-primary hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
-const PRIMARY =
-    "rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2";
+import Button from "@cloudscape-design/components/button";
 
 /**
- * The action row of an upload form, above its file list (#1528, owner UAT): the selection's count and size
- * on the left, Cancel and the main action on the right. It sits above the list, so the action never moves
- * down as files are added. It does not stick on scroll: the app's root style (`overflow-x: hidden` on html
- * and body in styles/index.scss) makes body a scroll container that never scrolls, so `position: sticky`
- * has no effect below it. A disabled main action says why.
+ * The action row of an upload form, above its file list (#1528, owner UAT): the selection's summary on the
+ * left, then Cancel, Previous (wizard steps) and the main action on the right, in that order. The buttons
+ * are the Cloudscape buttons the wizard's own footer uses, with the same variants (Cancel is the link
+ * button, Previous the normal one, the main action the primary one), so they look the same as the rest of
+ * the page in both themes. The row sits above the list, so the action never moves down as files are added.
+ * It does not stick on scroll: the app's root style (`overflow-x: hidden` on html and body in
+ * styles/index.scss) makes body a scroll container that never scrolls, so `position: sticky` has no effect
+ * below it. A disabled main action says why.
  */
 const UploadActionBar: React.FC<{
     summary: string;
     cancelLabel?: string;
     onCancel: () => void;
+    /** Wizard steps only: goes back one step. Omitted on a single-page form. */
+    onPrevious?: () => void;
+    previousLabel?: string;
     primaryLabel: string;
     onPrimary: () => void;
     primaryDisabled?: boolean;
@@ -29,6 +31,8 @@ const UploadActionBar: React.FC<{
     summary,
     cancelLabel = "Cancel",
     onCancel,
+    onPrevious,
+    previousLabel = "Previous",
     primaryLabel,
     onPrimary,
     primaryDisabled = false,
@@ -38,7 +42,7 @@ const UploadActionBar: React.FC<{
     return (
         <div className="orchestration-root">
             <div
-                className="orch-outline flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border-default bg-surface-container px-4 py-2 shadow-sm"
+                className="orch-outline flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border-default bg-surface-container px-4 py-2"
                 data-testid="upload-action-bar"
             >
                 <span
@@ -53,19 +57,24 @@ const UploadActionBar: React.FC<{
                         {blockedReason}
                     </span>
                 )}
-                <div className="ml-auto flex items-center gap-2">
-                    <button type="button" className={SECONDARY} onClick={onCancel}>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <Button variant="link" onClick={onCancel} data-testid="upload-action-cancel">
                         {cancelLabel}
-                    </button>
-                    <button
-                        type="button"
-                        className={PRIMARY}
+                    </Button>
+                    {onPrevious && (
+                        <Button onClick={onPrevious} data-testid="upload-action-previous">
+                            {previousLabel}
+                        </Button>
+                    )}
+                    <Button
+                        variant="primary"
                         onClick={onPrimary}
                         disabled={primaryDisabled}
-                        aria-describedby={primaryDisabled && blockedReason ? reasonId : undefined}
+                        ariaDescribedby={primaryDisabled && blockedReason ? reasonId : undefined}
+                        data-testid="upload-action-primary"
                     >
                         {primaryLabel}
-                    </button>
+                    </Button>
                 </div>
             </div>
         </div>

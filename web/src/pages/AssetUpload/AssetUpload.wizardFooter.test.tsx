@@ -25,12 +25,9 @@ describe("wizardFooterActions", () => {
         expect(wizardFooterActions(step, jest.fn())).toBeUndefined();
     });
 
-    it("replaces the footer on the file step with Previous only, which goes back one step", () => {
-        const goTo = jest.fn();
-        render(<>{wizardFooterActions(3, goTo)}</>);
-        const buttons = screen.getAllByRole("button");
-        expect(buttons.map((b) => b.textContent)).toEqual(["Previous"]);
-        fireEvent.click(buttons[0]);
-        expect(goTo).toHaveBeenCalledWith(2);
+    it("empties the footer on the file step: Cancel, Previous and Next are in the action row", () => {
+        const { container } = render(<>{wizardFooterActions(3, jest.fn())}</>);
+        expect(screen.queryAllByRole("button")).toHaveLength(0);
+        expect(container).toBeEmptyDOMElement();
     });
 });

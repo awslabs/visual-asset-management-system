@@ -7,6 +7,8 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import CompletionModeChoice from "./components/CompletionModeChoice";
 import UploadActionBar from "./components/UploadActionBar";
+import UploadCallouts from "./components/UploadCallouts";
+import UploadSection from "./components/UploadSection";
 import { readCompletionMode } from "../../transfers/completionPreference";
 
 let mockSessions = true;
@@ -73,5 +75,110 @@ describe("UploadActionBar", () => {
         expect(primary).toHaveAccessibleDescription("Two files have the same path.");
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(onCancel).toHaveBeenCalled();
+    });
+});
+
+describe("UploadActionBar order", () => {
+    it("puts Cancel, Previous and the main action in that order, each doing its own thing", () => {
+        const calls: string[] = [];
+        render(
+            <UploadActionBar
+                summary="1 file, 1 B"
+                onCancel={() => calls.push("cancel")}
+                onPrevious={() => calls.push("previous")}
+                primaryLabel="Next"
+                onPrimary={() => calls.push("next")}
+            />
+        );
+        const buttons = screen.getAllByRole("button");
+        expect(buttons.map((b) => b.textContent)).toEqual(["Cancel", "Previous", "Next"]);
+        buttons.forEach((b) => fireEvent.click(b));
+        expect(calls).toEqual(["cancel", "previous", "next"]);
+    });
+
+    it("has no Previous on a single-page form", () => {
+        render(
+            <UploadActionBar
+                summary=""
+                onCancel={jest.fn()}
+                primaryLabel="Go"
+                onPrimary={jest.fn()}
+            />
+        );
+        expect(screen.queryByRole("button", { name: "Previous" })).toBeNull();
+    });
+});
+
+describe("CompletionModeChoice, compact", () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+        mockSessions = true;
+    });
+
+    it("states the chosen option in one line and both under Learn more", () => {
+        render(<CompletionModeChoice />);
+        expect(screen.queryByTestId("completion-mode-details")).toBeNull();
+        fireEvent.click(screen.getByTestId("completion-mode-learn-more"));
+        const details = screen.getByTestId("completion-mode-details");
+        expect(details).toHaveTextContent(/together when every file has uploaded/);
+        expect(details).toHaveTextContent(/as soon as it has uploaded/);
+        fireEvent.click(screen.getByTestId("completion-mode-learn-more"));
+        expect(screen.queryByTestId("completion-mode-details")).toBeNull();
+    });
+});
+
+describe("UploadSection", () => {
+    it("toggles, keeps its body mounted while collapsed and can be opened from outside", () => {
+        const { rerender } = render(
+            <UploadSection title="Files" testId="s" defaultOpen={false} forceOpenKey={0}>
+                <span>body</span>
+            </UploadSection>
+        );
+        const toggle = screen.getByTestId("s-toggle");
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByText("body")).not.toBeVisible();
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+        fireEvent.click(toggle);
+        rerender(
+            <UploadSection title="Files" testId="s" defaultOpen={false} forceOpenKey={1}>
+                <span>body</span>
+            </UploadSection>
+        );
+        expect(screen.getByTestId("s-toggle")).toHaveAttribute("aria-expanded", "true");
+    });
+
+    it("renders nothing when hidden", () => {
+        const { container } = render(
+            <UploadSection title="Files" hidden>
+                <span>body</span>
+            </UploadSection>
+        );
+        expect(container).toBeEmptyDOMElement();
+    });
+});
+
+describe("UploadCallouts", () => {
+    it("renders nothing without items, lists errors first, and runs an action", () => {
+        const { container, rerender } = render(<UploadCallouts items={[]} />);
+        expect(container).toBeEmptyDOMElement();
+        const act = jest.fn();
+        rerender(
+            <UploadCallouts
+                items={[
+                    { id: "i", kind: "info", body: "note" },
+                    {
+                        id: "e",
+                        kind: "error",
+                        body: "bad",
+                        action: { label: "Show errors", onClick: act },
+                    },
+                ]}
+            />
+        );
+        const kinds = screen.getAllByRole("listitem").map((li) => li.getAttribute("data-kind"));
+        expect(kinds).toEqual(["error", "info"]);
+        fireEvent.click(screen.getByRole("button", { name: "Show errors" }));
+        expect(act).toHaveBeenCalled();
     });
 });

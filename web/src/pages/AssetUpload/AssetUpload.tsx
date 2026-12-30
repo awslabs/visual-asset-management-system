@@ -56,10 +56,22 @@ import { MetadataContainer } from "../../components/metadataV2";
 import Synonyms from "../../synonyms";
 import onSubmit, { onUploadRetry, UploadExecutionProps } from "./onSubmit";
 import DragDropFileUpload from "../../components/form/DragDropFileUpload";
-import UploadPreview, { blockingReason, formatBytes } from "../../components/form/UploadPreview";
+import UploadPreview, {
+    blockingReason,
+    formatBytes,
+    FolderModeChoice,
+    selectionNotes,
+    ViewFilter,
+} from "../../components/form/UploadPreview";
+import FileSelectionLayout from "../../features/transfers/components/FileSelectionLayout";
+import UploadCallouts, { UploadCallout } from "../../features/transfers/components/UploadCallouts";
+import UploadReview from "./UploadReview";
+import { buildReviewModel, ReviewComplianceSchema } from "./reviewModel";
+import { readCompletionMode } from "../../transfers/completionPreference";
+import { uploadSessionsEnabled } from "../../transfers";
 import UploadActionBar from "../../features/transfers/components/UploadActionBar";
 import CompletionModeChoice from "../../features/transfers/components/CompletionModeChoice";
-import { selectionSummary } from "../../transfers/copy";
+import { selectionSummary, UPLOAD_FORM_COPY, COMPLETION_MODE_COPY } from "../../transfers/copy";
 import {
     FolderNameMode,
     UploadRoot,
@@ -102,17 +114,33 @@ export const wizardFooterActions = (
     activeStepIndex: number,
     goTo: (index: number) => void
 ): React.ReactNode =>
-    activeStepIndex === FILE_STEP_INDEX ? (
-        <Button data-testid="file-step-previous" onClick={() => goTo(FILE_STEP_INDEX - 1)}>
-            Previous
-        </Button>
-    ) : undefined;
+    // Cancel, Previous and Next are all in the action row above the file list (#1528, owner UAT
+    // 2026-12-30), so the footer is empty there.
+    activeStepIndex === FILE_STEP_INDEX ? <></> : undefined;
 
 // Compliance routes behind the schema-binding field.
 const COMPLIANCE_SCHEMAS_API_ROUTE = "/compliance/schemas";
 const COMPLIANCE_BIND_ASSET_API_ROUTE = "/compliance/bind/{databaseId}/{assetId}";
 const assetOptions: { label: string; value: string }[] = [];
 let assetTags: string[] = [];
+
+export interface DatabaseInfo {
+    bucketName?: string;
+    baseAssetsPrefix?: string;
+    complianceSchemaName?: string;
+    complianceAutoEval?: boolean;
+}
+
+/** The fields of a database record the review step shows. */
+export const databaseInfoFrom = (database: any): DatabaseInfo | undefined =>
+    database && typeof database === "object"
+        ? {
+              bucketName: database.bucketName || undefined,
+              baseAssetsPrefix: database.baseAssetsPrefix || undefined,
+              complianceSchemaName: database.complianceSchemaName || undefined,
+              complianceAutoEval: database.complianceAutoEval ?? undefined,
+          }
+        : undefined;
 
 export class AssetDetail {
     isMultiFile = false;
@@ -142,6 +170,8 @@ export class AssetDetail {
     key?: string;
     isDistributable?: boolean;
     complianceSchemaName?: string;
+    /** What the chosen database record says; shown on the review step only, never sent (#1528). */
+    databaseInfo?: DatabaseInfo;
     specifiedPipelines?: string[];
     previewLocation?: {
         Key?: string;
@@ -165,6 +195,7 @@ type UpdateAssetDatabaseAction = {
         databaseId: string;
         restrictMetadataOutsideSchemas?: boolean;
         restrictFileUploadsToExtensions?: string;
+        databaseInfo?: DatabaseInfo;
     };
 };
 
@@ -308,6 +339,7 @@ export const assetDetailReducer = (
                     assetDetailAction.payload.restrictMetadataOutsideSchemas || false,
                 restrictFileUploadsToExtensions:
                     assetDetailAction.payload.restrictFileUploadsToExtensions || "",
+                databaseInfo: assetDetailAction.payload.databaseInfo,
             };
         case "UPDATE_ASSET_DISTRIBUTABLE":
             return {
@@ -523,6 +555,7 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
                     restrictMetadataOutsideSchemas:
                         database.restrictMetadataOutsideSchemas || false,
                     restrictFileUploadsToExtensions: database.restrictFileUploadsToExtensions || "",
+                    databaseInfo: databaseInfoFrom(database),
                 },
             });
         });
@@ -768,6 +801,7 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
                                     restrictFileUploadsToExtensions:
                                         x.detail.selectedDatabase
                                             ?.restrictFileUploadsToExtensions || "",
+                                    databaseInfo: databaseInfoFrom(x.detail.selectedDatabase),
                                 },
                             });
                         }}
@@ -1138,6 +1172,7 @@ export const AssetFileInfo = ({
     setValid,
     showErrors,
     onCancel,
+    onPrevious,
     onNext,
 }: {
     setFileUploadTableItems: (fileUploadTableItems: FileUploadTableItem[]) => void;
@@ -1145,8 +1180,11 @@ export const AssetFileInfo = ({
     showErrors: boolean;
     /** The wizard's Cancel and Next, repeated in the action row above the file list. */
     onCancel?: () => void;
+    onPrevious?: () => void;
     onNext?: () => void;
 }) => {
+    const [listView, setListView] = useState<ViewFilter>("all");
+    const [forceOpenKey, setForceOpenKey] = useState(0);
     const assetDetailContext = useContext(AssetDetailContext) as AssetDetailContextType;
     const { assetDetailState, assetDetailDispatch } = assetDetailContext;
     const [previewFileError, setPreviewFileError] = useState<string | undefined>(undefined);
@@ -1234,85 +1272,112 @@ export const AssetFileInfo = ({
         });
     };
 
+    const planBytes = planned.reduce((n, p) => n + p.size, 0);
+    const restrictionExtensions = parseAllowedExtensions(
+        assetDetailState.restrictFileUploadsToExtensions
+    );
+    const callouts: UploadCallout[] = [];
+    if (restrictionExtensions !== null) {
+        callouts.push({
+            id: "restrictions",
+            kind: "warning",
+            title: "File upload restrictions",
+            body: (
+                <>
+                    This {Synonyms.database} only allows files with these extensions:{" "}
+                    <strong>{assetDetailState.restrictFileUploadsToExtensions}</strong>. Preview
+                    files (containing {PREVIEW_FILE_PATTERN} in the filename) are exempt, but must
+                    be one of {previewFileFormatsStr}.
+                </>
+            ),
+        });
+    }
+    if (pathErrorReason) {
+        callouts.push({
+            id: "blocking",
+            kind: "error",
+            body: pathErrorReason,
+            action: {
+                label: UPLOAD_FORM_COPY.showErrors,
+                onClick: () => {
+                    setListView("errors");
+                    setForceOpenKey((k) => k + 1);
+                },
+            },
+        });
+    }
+    for (const note of selectionNotes("createAsset", roots)) {
+        callouts.push({ id: note.id, kind: "info", body: note.text });
+    }
+
     return (
-        <Container>
-            <SpaceBetween direction="vertical" size="l">
-                {/* Display warning about file extension restrictions if they exist */}
-                {parseAllowedExtensions(assetDetailState.restrictFileUploadsToExtensions) !==
-                    null && (
-                    <Alert header="File Upload Restrictions" type="warning">
-                        <SpaceBetween direction="vertical" size="xs">
-                            <div>
-                                This database has file upload restrictions in place. Only files with
-                                the following extensions are allowed:
-                            </div>
-                            <div style={{ marginTop: "8px" }}>
-                                <strong>{assetDetailState.restrictFileUploadsToExtensions}</strong>
-                            </div>
-                            <div style={{ fontSize: "0.9em", marginTop: "8px" }}>
-                                <em>
-                                    Note: Preview files (containing {PREVIEW_FILE_PATTERN} in the
-                                    filename) are exempt from these restrictions, but must still be
-                                    one of {previewFileFormatsStr}.
-                                </em>
-                            </div>
-                        </SpaceBetween>
-                    </Alert>
-                )}
-
-                <Alert header="Preview File Information" type="info">
-                    <p>
-                        Files with <strong>{PREVIEW_FILE_PATTERN}</strong> in the filename will be
-                        ingested as preview files for their associated files. For example,{" "}
-                        <code>model.gltf{PREVIEW_FILE_PATTERN}png</code> will be used as a preview
-                        for <code>model.gltf</code>.
-                    </p>
-                    <p>
-                        <strong>Important notes:</strong>
-                        <ul>
-                            <li>
-                                You cannot upload a preview file for a file that is not part of this
-                                upload or is already uploaded as part of the asset.
-                            </li>
-                            <li>
-                                Only{" "}
-                                {previewFileFormats.map((ext, index) => (
-                                    <React.Fragment key={ext}>
-                                        {index > 0 && ", "}
-                                        <code>{ext}</code>
-                                    </React.Fragment>
-                                ))}{" "}
-                                are valid file extensions for preview files.
-                            </li>
-                            <li>Preview files must be 5 MiB (5,242,880 bytes) or less in size.</li>
-                            <li>
-                                An image in one of these formats under 5 MiB is shown as its own
-                                preview, so it needs no preview file. TGA, TIFF, larger images and
-                                video get a generated preview when media previews are enabled.
-                            </li>
-                        </ul>
-                    </p>
-                    {hasPreviewFiles && (
-                        <p>
-                            <strong>Note:</strong> Some of your selected files will be treated as
-                            preview files based on their filenames.
-                        </p>
-                    )}
-                </Alert>
-                <Container>
-                    <Grid
-                        gridDefinition={[{ colspan: { default: 6 } }, { colspan: { default: 6 } }]}
-                    >
-                        <DragDropFileUpload
-                            label={`${Synonyms.Asset} Files`}
-                            description={
-                                planned.length > 0
-                                    ? `Total Files to Upload: ${planned.length}`
-                                    : "Add files, a folder, or drop several at once (optional). A single folder added on its own becomes the asset's contents."
-                            }
-                            onAdd={(added) => applySelection([...roots, ...added], folderNameMode)}
-                        />
-
+        <FileSelectionLayout
+            help={UPLOAD_FORM_COPY.stepHelp}
+            actionBar={
+                onCancel && onNext ? (
+                    <UploadActionBar
+                        summary={selectionSummary(planned.length, formatBytes(planBytes))}
+                        onCancel={onCancel}
+                        onPrevious={onPrevious}
+                        primaryLabel={UPLOAD_FORM_COPY.next}
+                        onPrimary={onNext}
+                        primaryDisabled={!!pathErrorReason}
+                        blockedReason={pathErrorReason}
+                    />
+                ) : null
+            }
+            callouts={<UploadCallouts items={callouts} />}
+            picker={
+                <DragDropFileUpload
+                    label={`${Synonyms.Asset} Files`}
+                    description={
+                        planned.length > 0
+                            ? `Total Files to Upload: ${planned.length}`
+                            : "Add files, a folder, or drop several at once (optional). A single folder added on its own becomes the asset's contents."
+                    }
+                    onAdd={(added) => applySelection([...roots, ...added], folderNameMode)}
+                />
+            }
+            howAdded={
+                <div className="flex flex-col gap-4">
+                    <CompletionModeChoice />
+                    <FolderModeChoice
+                        flow="createAsset"
+                        destination="/"
+                        roots={roots}
+                        folderNameMode={folderNameMode}
+                        onFolderNameModeChange={(mode) => applySelection(roots, mode)}
+                    />
+                </div>
+            }
+            list={{
+                count: planned.length,
+                summary: selectionSummary(planned.length, formatBytes(planBytes)),
+                forceOpenKey,
+                node: (
+                    <UploadPreview
+                        flow="createAsset"
+                        destination="/"
+                        roots={roots}
+                        planned={planned}
+                        folderNameMode={folderNameMode}
+                        onFolderNameModeChange={(mode) => applySelection(roots, mode)}
+                        onRemove={(ids) =>
+                            applySelection(removeFromRoots(roots, ids), folderNameMode)
+                        }
+                        onRemoveAll={() => applySelection([], "auto")}
+                        listOnly
+                        view={listView}
+                        onViewChange={setListView}
+                    />
+                ),
+            }}
+            moreOptions={{
+                summary: assetDetailState.Preview
+                    ? `Preview image: ${assetDetailState.Preview.name}`
+                    : UPLOAD_FORM_COPY.moreOptionsSummary,
+                node: (
+                    <div className="flex flex-col gap-4">
                         <FileUpload
                             label={`${Synonyms.Asset} Overall Preview File (Optional)`}
                             disabled={false}
@@ -1323,51 +1388,53 @@ export const AssetFileInfo = ({
                             description={`File types: ${previewFileFormatsStr}. Maximum allowed size: 5 MiB.`}
                             data-testid="preview-file"
                         />
-                    </Grid>
-                    <Box padding={{ top: "m" }}>
-                        <CompletionModeChoice />
-                    </Box>
-                </Container>
-
-                {/* The actions sit above the list, so they never move down as files are added.
-                    One wrapper holds both. */}
-                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                    {onCancel && onNext && (
-                        <UploadActionBar
-                            summary={selectionSummary(
-                                planned.length,
-                                formatBytes(planned.reduce((n, p) => n + p.size, 0))
-                            )}
-                            onCancel={onCancel}
-                            primaryLabel="Next"
-                            onPrimary={onNext}
-                            primaryDisabled={!!pathErrorReason}
-                            blockedReason={pathErrorReason}
-                        />
-                    )}
-
-                    {/* Every file's final asset path, before the upload starts */}
-                    {planned.length > 0 && (
-                        <Box padding={{ bottom: "l" }}>
-                            <UploadPreview
-                                flow="createAsset"
-                                destination="/"
-                                roots={roots}
-                                planned={planned}
-                                folderNameMode={folderNameMode}
-                                onFolderNameModeChange={(mode) => applySelection(roots, mode)}
-                                onRemove={(ids) =>
-                                    applySelection(removeFromRoots(roots, ids), folderNameMode)
-                                }
-                                onRemoveAll={() => applySelection([], "auto")}
-                            />
-                        </Box>
-                    )}
-                </div>
-            </SpaceBetween>
-        </Container>
+                        <PreviewFileGuidance hasPreviewFiles={hasPreviewFiles} />
+                    </div>
+                ),
+            }}
+        />
     );
 };
+
+/** What preview files are and which rules they follow; the text the info alert of this step used to carry. */
+export const PreviewFileGuidance = ({ hasPreviewFiles }: { hasPreviewFiles: boolean }) => (
+    <div className="text-sm text-text-primary" data-testid="preview-file-guidance">
+        <p className="m-0 mb-2">
+            Files with <strong>{PREVIEW_FILE_PATTERN}</strong> in the filename will be ingested as
+            preview files for their associated files. For example,{" "}
+            <code>model.gltf{PREVIEW_FILE_PATTERN}png</code> will be used as a preview for{" "}
+            <code>model.gltf</code>.
+        </p>
+        <ul className="m-0 pl-5">
+            <li>
+                You cannot upload a preview file for a file that is not part of this upload or is
+                already uploaded as part of the {Synonyms.asset}.
+            </li>
+            <li>
+                Only{" "}
+                {previewFileFormats.map((ext, index) => (
+                    <React.Fragment key={ext}>
+                        {index > 0 && ", "}
+                        <code>{ext}</code>
+                    </React.Fragment>
+                ))}{" "}
+                are valid file extensions for preview files.
+            </li>
+            <li>Preview files must be 5 MiB (5,242,880 bytes) or less in size.</li>
+            <li>
+                An image in one of these formats under 5 MiB is shown as its own preview, so it
+                needs no preview file. TGA, TIFF, larger images and video get a generated preview
+                when media previews are enabled.
+            </li>
+        </ul>
+        {hasPreviewFiles && (
+            <p className="m-0 mt-2">
+                <strong>Note:</strong> Some of your selected files will be treated as preview files
+                based on their filenames.
+            </p>
+        )}
+    </div>
+);
 
 const AssetUploadReview = ({
     metadata,
@@ -1378,6 +1445,41 @@ const AssetUploadReview = ({
 }) => {
     const assetDetailContext = useContext(AssetDetailContext) as AssetDetailContextType;
     const { assetDetailState } = assetDetailContext;
+    const { can: canCallRoute } = useAllowedRoutes({ databaseId: assetDetailState?.databaseId });
+    const canReadSchemas = canCallRoute("GET", COMPLIANCE_SCHEMAS_API_ROUTE);
+    const [schema, setSchema] = useState<ReviewComplianceSchema | null>(null);
+
+    // The schema in force: the one chosen for this asset, else the database's. Read through the
+    // existing listing only to show what it requires; the review never decides anything from it.
+    const schemaName =
+        assetDetailState.complianceSchemaName ||
+        assetDetailState.databaseInfo?.complianceSchemaName;
+    useEffect(() => {
+        setSchema(null);
+        if (!canReadSchemas || !schemaName || !assetDetailState.databaseId) return;
+        let cancelled = false;
+        fetchComplianceSchemas(assetDetailState.databaseId).then(([ok, result]) => {
+            if (cancelled || !ok || !Array.isArray(result)) return;
+            const found = result.find((s) => s.schemaName === schemaName);
+            const rules = (found?.schemaBody as any)?.rules;
+            if (!found) return;
+            setSchema({
+                name: found.schemaName,
+                description: found.description,
+                rules:
+                    rules && typeof rules === "object"
+                        ? Object.entries(rules).map(([name, rule]: [string, any]) => ({
+                              name,
+                              ruleType: String(rule?.ruleType ?? ""),
+                              enforcement: String(rule?.enforcement ?? ""),
+                          }))
+                        : [],
+            });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [canReadSchemas, schemaName, assetDetailState.databaseId]);
 
     // Create a preview file item if it exists
     const previewFileItem = assetDetailState.Preview
@@ -1400,104 +1502,32 @@ const AssetUploadReview = ({
         ...(previewFileItem ? [previewFileItem] : []),
     ];
 
+    const model = useMemo(
+        () =>
+            buildReviewModel({
+                assetDetail: assetDetailState,
+                metadata,
+                sessionsEnabled: uploadSessionsEnabled(),
+                completionMode: readCompletionMode(),
+                schema,
+            }),
+        [assetDetailState, metadata, schema]
+    );
+
+    const typeOf = (item: FileUploadTableItem) =>
+        item.index === 99999 || item.name.includes(PREVIEW_FILE_PATTERN)
+            ? "Preview File"
+            : `${Synonyms.Asset} File`;
+
     return (
-        <SpaceBetween size="l">
-            <Header
-                variant="h3"
-                actions={<Button onClick={() => setActiveStepIndex(0)}>Edit</Button>}
-            >
-                Review
-            </Header>
-            <Container header={<Header variant="h2">{Synonyms.Asset} Detail</Header>}>
-                <ColumnLayout columns={2} variant="text-grid">
-                    <SpaceBetween direction="vertical" size="xl">
-                        {/* Left Column: Asset Name, Database, Description */}
-                        <DisplayKV
-                            label={`${Synonyms.Asset} Name`}
-                            value={assetDetailState.assetName || ""}
-                        />
-                        <DisplayKV
-                            label={Synonyms.Database}
-                            value={assetDetailState.databaseId || ""}
-                        />
-                        <DisplayKV label="Description" value={assetDetailState.description || ""} />
-                    </SpaceBetween>
-
-                    <SpaceBetween direction="vertical" size="xl">
-                        {/* Right Column: Is Distributable, Tags */}
-                        <DisplayKV
-                            label="Is Distributable"
-                            value={assetDetailState.isDistributable === false ? "No" : "Yes"}
-                        />
-                        <DisplayKV
-                            label="Tags"
-                            value={
-                                assetDetailState.frontendTags
-                                    ? assetDetailState.frontendTags
-                                          .map((tag: any) => tag?.label)
-                                          .join(", ")
-                                    : ""
-                            }
-                        />
-                    </SpaceBetween>
-                </ColumnLayout>
-            </Container>
-            <Container header={<Header variant="h2">Linked {Synonyms.Assets}</Header>}>
-                <ColumnLayout columns={3} variant="text-grid">
-                    {assetDetailState.assetLinksFe && (
-                        <>
-                            {assetDetailState.assetLinksFe &&
-                                Object.keys(assetDetailState.assetLinksFe).map((linkType) => {
-                                    let label = linkType;
-                                    if (linkType === "parents") {
-                                        label = `Parent ${Synonyms.Assets}`;
-                                    } else if (linkType === "child") {
-                                        label = `Child ${Synonyms.Assets}`;
-                                    } else if (linkType === "related") {
-                                        label = `Related ${Synonyms.Assets}`;
-                                    }
-
-                                    const formattedValue =
-                                        assetDetailState.assetLinksFe &&
-                                        assetDetailState.assetLinksFe[
-                                            linkType as keyof typeof assetDetailState.assetLinksFe
-                                        ];
-
-                                    return (
-                                        <DisplayKV
-                                            key={linkType}
-                                            label={label}
-                                            value={
-                                                Array.isArray(formattedValue)
-                                                    ? formattedValue.map((asset) => (
-                                                          <div key={asset.assetId}>
-                                                              {asset.assetName}
-                                                          </div>
-                                                      ))
-                                                    : formattedValue
-                                            }
-                                        />
-                                    );
-                                })}
-                        </>
-                    )}
-                </ColumnLayout>
-            </Container>
-
-            <Container header={<Header variant="h2">{Synonyms.Asset} Metadata</Header>}>
-                <ColumnLayout columns={2} variant="text-grid">
-                    {Object.keys(metadata).map((k) => {
-                        const value = metadata[k as keyof Metadata];
-                        // Check if value is an object with metadataValue
-                        const displayValue =
-                            typeof value === "object" && value !== null && "metadataValue" in value
-                                ? (value as any).metadataValue
-                                : String(value);
-                        return <DisplayKV key={k} label={k} value={displayValue} />;
-                    })}
-                </ColumnLayout>
-            </Container>
-            {allFiles.length > 0 && (
+        <UploadReview
+            model={model}
+            onEdit={(step) =>
+                setActiveStepIndex(
+                    { details: 0, metadata: 1, links: 2, files: FILE_STEP_INDEX }[step]
+                )
+            }
+            fileList={
                 <FileUploadTable
                     allItems={allFiles}
                     resume={false}
@@ -1506,21 +1536,10 @@ const AssetUploadReview = ({
                         {
                             id: "type",
                             header: "Type",
-                            cell: (item: FileUploadTableItem) => {
-                                if (item.index === 99999) return "Preview File";
-                                if (item.name.includes(PREVIEW_FILE_PATTERN)) return "Preview File";
-                                return `${Synonyms.Asset} File`;
-                            },
+                            cell: typeOf,
                             sortingField: "type",
-                            sortingComparator: (a: FileUploadTableItem, b: FileUploadTableItem) => {
-                                const getType = (item: FileUploadTableItem) => {
-                                    if (item.index === 99999) return "Preview File";
-                                    if (item.name.includes(PREVIEW_FILE_PATTERN))
-                                        return "Preview File";
-                                    return `${Synonyms.Asset} File`;
-                                };
-                                return getType(a).localeCompare(getType(b));
-                            },
+                            sortingComparator: (a: FileUploadTableItem, b: FileUploadTableItem) =>
+                                typeOf(a).localeCompare(typeOf(b)),
                             isRowHeader: false,
                         },
                         {
@@ -1544,8 +1563,8 @@ const AssetUploadReview = ({
                         },
                     ]}
                 />
-            )}
-        </SpaceBetween>
+            }
+        />
     );
 };
 
@@ -1692,7 +1711,7 @@ const UploadForm = () => {
                         cancelButton: "Cancel",
                         previousButton: "Previous",
                         nextButton: "Next",
-                        submitButton: "Upload Object",
+                        submitButton: UPLOAD_FORM_COPY.createAndUpload,
                         optional: "optional",
                     }}
                     isLoadingNextStep={freezeWizardButtons}
@@ -1807,6 +1826,7 @@ const UploadForm = () => {
                                     }}
                                     showErrors={showErrorsForPage >= 3}
                                     onCancel={() => setCancelVisible(true)}
+                                    onPrevious={() => setActiveStepIndex(FILE_STEP_INDEX - 1)}
                                     onNext={() => {
                                         setShowErrorsForPage(FILE_STEP_INDEX);
                                         if (validSteps[FILE_STEP_INDEX] !== false)

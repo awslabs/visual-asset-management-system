@@ -110,7 +110,7 @@ async function submitWizardWithFolder(
         timeout: 60_000,
     });
     await next.click();
-    await page.getByRole("button", { name: "Upload Object" }).click();
+    await page.getByRole("button", { name: "Create and Upload Asset" }).click();
 }
 
 const transfersButton = (page: Page) => page.getByRole("button", { name: /^Transfers/ });

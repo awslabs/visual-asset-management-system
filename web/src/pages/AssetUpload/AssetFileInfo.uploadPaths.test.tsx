@@ -157,7 +157,7 @@ describe("Create Asset, Select Files step", () => {
         expect(screen.queryByText("Invalid Files Selected")).toBeNull();
         await waitFor(() => expect(setValid).toHaveBeenLastCalledWith(false));
 
-        fireEvent.click(screen.getByRole("button", { name: "Show errors only" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show errors" }));
         expect(screen.getByText("/model.gltf")).toBeTruthy();
         expect(screen.queryByText("/scene.usda")).toBeNull();
     });
@@ -166,7 +166,7 @@ describe("Create Asset, Select Files step", () => {
 describe("Create Asset, upload restrictions banner", () => {
     it("shows the banner for a list that restricts uploads", () => {
         mount(".pdf,.x_t");
-        expect(screen.getByText("File Upload Restrictions")).toBeTruthy();
+        expect(screen.getByText("File upload restrictions")).toBeTruthy();
         expect(screen.getByText(".pdf,.x_t")).toBeTruthy();
     });
 
@@ -174,7 +174,7 @@ describe("Create Asset, upload restrictions banner", () => {
         "shows no banner when the list %p lifts the restriction, as the upload pre-check does",
         (value) => {
             mount(value);
-            expect(screen.queryByText("File Upload Restrictions")).toBeNull();
+            expect(screen.queryByText("File upload restrictions")).toBeNull();
         }
     );
 });

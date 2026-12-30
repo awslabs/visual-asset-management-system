@@ -89,6 +89,12 @@ test.describe("Add Files form look and feel", () => {
                 await addFiles(page, 60);
                 const bar = page.getByTestId("upload-action-bar");
                 await expect(page.getByTestId("upload-action-summary")).toContainText("60 files");
+                // A long selection starts collapsed (the summary stays); open the list to measure.
+                await expect(page.getByTestId("selected-files-toggle")).toHaveAttribute(
+                    "aria-expanded",
+                    "false"
+                );
+                await page.getByTestId("selected-files-toggle").click();
                 // The row sits above the list.
                 const barBox = await bar.boundingBox();
                 const listBox = await page.getByText("part-000.bin").first().boundingBox();
