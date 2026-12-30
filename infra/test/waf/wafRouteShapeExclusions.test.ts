@@ -7,6 +7,7 @@ import * as cdk from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { newTestApp } from "../support/testApp";
 import {
     WAFScope,
     Wafv2BasicConstruct,
@@ -69,7 +70,7 @@ const synth = (
     exclusions: WafScopedRuleExclusion[],
     policy: WafPolicyConfig = sqliPolicy()
 ): any => {
-    const app = new cdk.App();
+    const app = newTestApp();
     const stack = new cdk.Stack(app, "RouteShapeStack");
     new Wafv2BasicConstruct(stack, "Waf", {
         wafScope: scope,
