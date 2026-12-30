@@ -5,8 +5,8 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import * as cxapi from "aws-cdk-lib/cx-api";
 import { expectAbsent, synthTemplate, SynthResult, TemplateName } from "../support/templateSynth";
+import { DEPLOYED_METADATA_CONTEXT, deployedTemplateBytes } from "../support/deployedTemplate";
 
 /**
  * Grounds the numbers the API-stack-split rationale states in the synthesized templates rather than
@@ -53,17 +53,6 @@ const CFN_TEMPLATE_BODY_BYTES = 1_000_000;
  * combine still fit.
  */
 const API_TEMPLATE_BODY_BUDGET = 900_000;
-
-/**
- * The metadata `cdk synth` and `cdk deploy` write into every template and `app.synth()` does not: each
- * resource's construct path, the asset path of each Lambda and image, and the CDK version-reporting
- * resource. Synthesized with these on, a template is the size of the one a deployment uploads.
- */
-const DEPLOYED_METADATA_CONTEXT = {
-    [cxapi.PATH_METADATA_ENABLE_CONTEXT]: true,
-    [cxapi.ASSET_RESOURCE_METADATA_ENABLED_CONTEXT]: true,
-    [cxapi.ANALYTICS_REPORTING_ENABLED_CONTEXT]: true,
-};
 
 /**
  * The cells in which the API stacks' templates are largest (#1647): a customer managed key, every
@@ -160,29 +149,9 @@ function nestedTemplateKeyFor(s: SynthResult, construct: string): string {
 const resourceCount = (s: SynthResult, key: string): number =>
     Object.keys(s.templates[key].Resources ?? {}).length;
 
-/**
- * `aws:asset:path` as a deployment writes it. The test app skips asset staging (`newTestApp`), so CDK
- * records each asset's absolute source path, whose length depends on where the repository is checked
- * out. `cdk deploy` stages the asset and records `asset.<64-hex hash>` plus the source's extension
- * (`path.extname`, as CDK's staging names it), so the stand-in below has that length wherever the
- * checkout is.
- */
-const STAGED_ASSET_HASH = "0".repeat(64);
-const asDeployedAssetPath = (key: string, value: unknown): unknown =>
-    key === "aws:asset:path" && typeof value === "string" && path.isAbsolute(value)
-        ? `asset.${STAGED_ASSET_HASH}${path.extname(value)}`
-        : value;
-
-/**
- * Serialized size of one emitted template, in bytes.
- *
- * CDK writes `*.template.json` minified, so `JSON.stringify` of the parsed template is byte-for-byte
- * the object CloudFormation reads from Amazon S3 — not an approximation of it — provided the synth
- * wrote the metadata a deployment writes (`worstSynth`) and each asset path is the staged name
- * (`asDeployedAssetPath`).
- */
+/** Serialized size of one emitted template, as a deployment uploads it (`deployedTemplateBytes`). */
 const templateBytes = (s: SynthResult, key: string): number =>
-    Buffer.byteLength(JSON.stringify(s.templates[key], asDeployedAssetPath), "utf8");
+    deployedTemplateBytes(s.templates[key]);
 
 /** The inline OpenAPI paths of the single `SpecRestApi`. */
 function restApiPaths(s: SynthResult): string[] {
