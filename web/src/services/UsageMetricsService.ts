@@ -12,6 +12,10 @@
  */
 
 import { ApiError, apiClient } from "./apiClient";
+import {
+    FAVORITES_OFF_MESSAGE,
+    FAVORITES_OFF_RESPONSE_MESSAGE,
+} from "../common/constants/usageMetricsLabels";
 
 /** One metric of an asset or file: a count, when it last happened and, only when the API sent it, who. */
 export interface MetricEntry {
@@ -38,7 +42,6 @@ export interface FavoriteResult {
 
 export type ServiceFailure = [false, string, number?];
 
-export const FAVORITES_OFF_MESSAGE = "Favorites are turned off on this deployment.";
 export const FAVORITES_BUSY_MESSAGE = "Favorites are busy. Try again in a moment.";
 export const FAVORITES_FAILED_MESSAGE = "The favorite could not be changed. Try again.";
 export const ASSET_NOT_FOUND_MESSAGE = "This asset could not be found.";
@@ -111,7 +114,9 @@ export function favoriteFailureMessage(message: string, status?: number): string
     // The favorites routes answer 404 "Not found" with the switch off and "Asset not found" for an
     // asset the caller cannot read.
     if (status === 404)
-        return message === "Asset not found" ? ASSET_NOT_FOUND_MESSAGE : FAVORITES_OFF_MESSAGE;
+        return message === FAVORITES_OFF_RESPONSE_MESSAGE
+            ? FAVORITES_OFF_MESSAGE
+            : ASSET_NOT_FOUND_MESSAGE;
     if (status === 429) return FAVORITES_BUSY_MESSAGE;
     // 409 is the cap: the API names the limit.
     return message || FAVORITES_FAILED_MESSAGE;

@@ -19,6 +19,10 @@ import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
 import { DownloadContext, downloadContextBody } from "./downloadContext";
+import {
+    FAVORITES_OFF_MESSAGE,
+    FAVORITES_OFF_RESPONSE_MESSAGE,
+} from "../common/constants/usageMetricsLabels";
 
 // Components tell a blocked request from a permission denial through the service layer.
 export { isRequestBlocked };
@@ -1239,9 +1243,6 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
     }
 };
 
-/** The words a list shows when Favorites only is asked of a deployment with usage metrics off (404). */
-export const FAVORITES_OFF_MESSAGE = "Favorites are turned off on this deployment.";
-
 /** The two optional query parameters of the asset lists (#3103); absent unless asked for. */
 function usageListParams(favoritesOnly: boolean, includeMetrics: boolean): Record<string, string> {
     return {
@@ -1252,7 +1253,15 @@ function usageListParams(favoritesOnly: boolean, includeMetrics: boolean): Recor
 
 /** A failed asset list as its message; a 404 of a favorites-only list is the switch being off. */
 function usageListFailure(error: any, favoritesOnly: boolean, fallback: string): string {
-    if (favoritesOnly && error?.status === 404) return FAVORITES_OFF_MESSAGE;
+    // Only the switch-off answer (404 with the body "Not found") means favorites are off; any other 404
+    // (an unknown database, a missing route) is an ordinary failed load.
+    if (
+        favoritesOnly &&
+        error?.status === 404 &&
+        error?.body?.message === FAVORITES_OFF_RESPONSE_MESSAGE
+    ) {
+        return FAVORITES_OFF_MESSAGE;
+    }
     return requestFailureMessage(error, fallback);
 }
 

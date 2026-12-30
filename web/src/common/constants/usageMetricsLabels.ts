@@ -36,6 +36,12 @@ export const USAGE_COLUMN_LABELS = {
     workflowRuns: "Total Workflow Runs",
 } as const;
 
+/** Shown when a favorites request is answered 404 "Not found": usage metrics are off on the deployment. */
+export const FAVORITES_OFF_MESSAGE = "Favorites are turned off on this deployment.";
+
+/** The body the usage and favorites routes answer with while the switch is off (a 404). */
+export const FAVORITES_OFF_RESPONSE_MESSAGE = "Not found";
+
 /** The favorite star column of the asset list and the search table (#3103). */
 export const FAVORITE_COLUMN_LABEL = "Favorite";
 

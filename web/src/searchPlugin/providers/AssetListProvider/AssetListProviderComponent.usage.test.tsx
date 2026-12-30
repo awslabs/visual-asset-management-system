@@ -14,10 +14,10 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import AssetListProviderComponent from "./AssetListProviderComponent";
-import { FAVORITES_OFF_MESSAGE, fetchAllAssets } from "../../../services/APIService";
+import { fetchAllAssets } from "../../../services/APIService";
+import { FAVORITES_OFF_MESSAGE } from "../../../common/constants/usageMetricsLabels";
 
 jest.mock("../../../services/APIService", () => ({
-    FAVORITES_OFF_MESSAGE: "Favorites are turned off on this deployment.",
     fetchAllAssets: jest.fn(),
     fetchDatabaseAssets: jest.fn(),
     fetchDatabaseWithStatus: jest.fn(() => Promise.resolve([true, {}, 200])),
@@ -195,6 +195,47 @@ describe("asset list with usage metrics", () => {
         expect(await screen.findByText("Plain")).toBeInTheDocument();
         expect(screen.queryByRole("columnheader", { name: /Favorite/ })).toBeNull();
         expect(fetchAllAssets).toHaveBeenLastCalledWith({ showArchived: false });
+    });
+
+    it("keeps the controls and shows the error for a favorites 404 that is not the switch-off answer", async () => {
+        renderProvider();
+        await screen.findByText("Plain asset");
+        // An unknown database answers its own message; the fetcher returns it as the error string.
+        (fetchAllAssets as jest.Mock).mockResolvedValue("Database not found");
+        await userEvent.click(screen.getByRole("checkbox", { name: "Favorites only" }));
+        expect(await screen.findByText("Database not found")).toBeInTheDocument();
+        expect(screen.getByRole("checkbox", { name: "Favorites only" })).toBeInTheDocument();
+        expect(screen.getByRole("columnheader", { name: /Favorite/ })).toBeInTheDocument();
+    });
+
+    it("starts again on the first page, asking for no continuation, when Favorites only changes", async () => {
+        const many = Array.from({ length: 25 }, (_, index) => ({
+            ...base,
+            assetId: `a${index}`,
+            assetName: `Asset ${String(index).padStart(2, "0")}`,
+            isFavorite: false,
+            favCount: 0,
+            metrics: { dl: { count: index } },
+        }));
+        (fetchAllAssets as jest.Mock).mockImplementation(async ({ favoritesOnly }: any) =>
+            favoritesOnly ? many : many
+        );
+        renderProvider();
+        await screen.findByText("Asset 00");
+        await userEvent.click(screen.getByRole("button", { name: /Page 2/ }));
+        await screen.findByText("Asset 15");
+        expect(screen.queryByText("Asset 00")).toBeNull();
+        await userEvent.click(screen.getByRole("checkbox", { name: "Favorites only" }));
+        expect(await screen.findByText("Asset 00")).toBeInTheDocument();
+        expect(screen.queryByText("Asset 15")).toBeNull();
+        for (const call of (fetchAllAssets as jest.Mock).mock.calls) {
+            expect(call[0].startingToken).toBeUndefined();
+        }
+        expect(fetchAllAssets).toHaveBeenLastCalledWith({
+            showArchived: false,
+            includeMetrics: true,
+            favoritesOnly: true,
+        });
     });
 
     it("shows none of it, and asks for no metrics, with the switch off", async () => {

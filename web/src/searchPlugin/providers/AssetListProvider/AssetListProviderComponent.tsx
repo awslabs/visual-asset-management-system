@@ -15,15 +15,14 @@ import {
     usageMetricsEnabled,
     withAssetUsageFields,
 } from "../../../components/usageMetrics/usageMetricsView";
-import { FAVORITES_ONLY_LABEL } from "../../../common/constants/usageMetricsLabels";
+import {
+    FAVORITES_OFF_MESSAGE,
+    FAVORITES_ONLY_LABEL,
+} from "../../../common/constants/usageMetricsLabels";
 import AssetDeleteModal from "../../../components/modals/AssetDeleteModal";
 import AssetUnarchiveModal from "../../../components/modals/AssetUnarchiveModal";
 import Box from "@cloudscape-design/components/box";
-import {
-    FAVORITES_OFF_MESSAGE,
-    fetchAllAssets,
-    fetchDatabaseAssets,
-} from "../../../services/APIService";
+import { fetchAllAssets, fetchDatabaseAssets } from "../../../services/APIService";
 import { EmptyState } from "../../../common/common-components";
 import { useDatabaseUnreadable } from "../../../hooks/useDatabaseUnreadable";
 import Synonyms from "../../../synonyms";

@@ -12,13 +12,13 @@ import {
     ASSET_NOT_FOUND_MESSAGE,
     FAVORITES_BUSY_MESSAGE,
     FAVORITES_FAILED_MESSAGE,
-    FAVORITES_OFF_MESSAGE,
     METRICS_FAILED_MESSAGE,
     favoriteFailureMessage,
     fetchAssetMetrics,
     setAssetFavorite,
 } from "./UsageMetricsService";
 import { fetchAllDatabases, fetchAssetS3FilesPage } from "./APIService";
+import { FAVORITES_OFF_MESSAGE } from "../common/constants/usageMetricsLabels";
 import { ApiError, apiClient } from "./apiClient";
 
 jest.mock("./apiClient", () => {
