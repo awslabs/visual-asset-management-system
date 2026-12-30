@@ -35,8 +35,10 @@ import {
  *
  * `FavoritesCleanupQueue` (with `FavoritesCleanupDLQ`) is subscribed to the asset indexer topic with a
  * filter that admits only a DynamoDB stream REMOVE of the asset table (the relay the compliance trigger
- * reads), so no existing handler is changed to learn of a permanent delete. It is built in the storage
- * stack, beside the topics. Construct ids are part of the deployed template. The queue, its subscription, the
+ * reads), so no existing handler is changed to learn of a permanent delete. It is built beside its only
+ * consumer (ApiBuilder3), so the storage stack exports none of its attributes (the storage template is the
+ * one near CloudFormation's 200-Output limit, `test/api/apiStackCeilings.test.ts`). Construct ids are part
+ * of the deployed template. The queue, its subscription, the
  * alarm and the consumer are built whatever `app.usageMetrics.enabled` says (owner ruling 2026-12-27): they act
  * only on a permanent delete, so favorites of an asset deleted while the switch was off do not pile up and count
  * against the per-user cap. The service and its routes are always built; the routes answer 404 with the switch off.
@@ -137,7 +139,10 @@ export function buildFavoritesCleanupQueue(
     );
     // No alarm action: VAMS has no notification topic, like the other dead-letter queue alarms.
     new cloudwatch.Alarm(scope, FAVORITES_CLEANUP_DLQ_ALARM_ID, {
-        alarmName: `${config.name}-${config.app.baseStackName}-favoritesCleanupDLQ`,
+        // Named apart from the alarm the storage stack held before the queue moved here: a named alarm
+        // cannot move between two stacks in one deploy (this stack would create it while the storage
+        // stack still holds it, and that stack's cleanup would then delete it).
+        alarmName: `${config.name}-${config.app.baseStackName}-favoritesCleanupDeadLetterQueue`,
         alarmDescription:
             "A permanently deleted asset's favorites and usage counters could not be removed. The " +
             "messages wait in the favorites cleanup dead-letter queue; redrive them to the favorites " +
@@ -248,8 +253,16 @@ export function buildFavoritesCleanupFunction(
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
-): lambda.Function | undefined {
-    if (!storageResources.sqs.favoritesCleanupQueue) return undefined;
+): lambda.Function {
+    // The queue, its dead-letter queue, the alarm and the asset indexer topic subscription are built here,
+    // beside their only consumer, so the storage stack exports none of their attributes. They deploy
+    // whatever app.usageMetrics.enabled says (the cleanup acts only on a permanent delete).
+    const { queue } = buildFavoritesCleanupQueue(
+        scope,
+        config,
+        storageResources.sns.assetIndexerSnsTopic,
+        storageResources.encryption.kmsKey
+    );
     const fun = favoritesLambda(
         scope,
         FAVORITES_CLEANUP_FUNCTION_NAME,
@@ -275,7 +288,6 @@ export function buildFavoritesCleanupFunction(
         "dynamodb:UpdateItem",
         "dynamodb:BatchWriteItem"
     );
-    const queue = storageResources.sqs.favoritesCleanupQueue as sqs.Queue;
     queue.grantConsumeMessages(fun);
     // A run that ran out of time shortens its own message's visibility (ChangeMessageVisibility, part of the
     // consume grant) so the next run starts within seconds, and sends the database roll-up event.
