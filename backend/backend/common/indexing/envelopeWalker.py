@@ -32,6 +32,11 @@ carries `s3` but whose `eventSource` is not `aws:s3` is read there and skipped h
 
 Logging: only the unit's kind, the record's identifier, counts and `exception_log_summary` of a raised error
 are rendered; never a record, payload, body or message.
+
+A queue body that is not an SNS `Notification`, and a nested SQS body that is not one, carry no unit. A consumer
+that passes `unreadable` (`common.indexerEvents.UnreadableMessages`) has each such body noted there (logged once
+with its shape, never its values, and counted in `UnreadableIndexerMessages`); it is still skipped, as a body that
+cannot be read now cannot be read on a redelivery either (#1735).
 """
 
 import json
@@ -39,7 +44,7 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from common.batchItemFailures import batch_item_identifier
 from common.eventLogSummary import exception_log_summary
-from common.indexerEvents import carry_bucket_id_stamp
+from common.indexerEvents import UnreadableMessages, carry_bucket_id_stamp
 from customLogging.logger import safeLogger
 
 logger = safeLogger(child=True)
@@ -81,7 +86,7 @@ def _is_stream_record(message: Dict[str, Any]) -> bool:
     return message.get("eventSource") == "aws:dynamodb" or message.get("eventName") in _STREAM_EVENT_NAMES
 
 
-def _units_of_record(record: Dict[str, Any]) -> Iterator[Unit]:
+def _units_of_record(record: Dict[str, Any], unreadable: Optional[UnreadableMessages] = None) -> Iterator[Unit]:
     try:
         body = _decode(record.get("body", ""))
     except _DecodeError:
@@ -95,6 +100,8 @@ def _units_of_record(record: Dict[str, Any]) -> Iterator[Unit]:
         return
     raw_message = _notification_message(body)
     if raw_message is None:
+        if unreadable is not None:
+            unreadable.note("queue body", body)
         return
     try:
         message = _decode(raw_message)
@@ -115,8 +122,11 @@ def _units_of_record(record: Dict[str, Any]) -> Iterator[Unit]:
             yield record, KIND_S3, carry_bucket_id_stamp(inner, message)
         elif source == "aws:sqs":
             try:
-                nested = _notification_message(_decode(inner.get("body", "")))
+                nested_body = _decode(inner.get("body", ""))
+                nested = _notification_message(nested_body)
                 if nested is None:
+                    if unreadable is not None:
+                        unreadable.note("nested SQS body", nested_body)
                     continue
                 nested = _decode(nested)
             except _DecodeError:
@@ -130,14 +140,15 @@ def _units_of_record(record: Dict[str, Any]) -> Iterator[Unit]:
                     yield record, KIND_S3, carry_bucket_id_stamp(s3_record, nested, message)
 
 
-def iter_units(event: Dict[str, Any]) -> Iterator[Unit]:
-    """Every unit of work in the batch, in delivery order, as `(sqs_record, kind, payload)`."""
+def iter_units(event: Dict[str, Any], unreadable: Optional[UnreadableMessages] = None) -> Iterator[Unit]:
+    """Every unit of work in the batch, in delivery order, as `(sqs_record, kind, payload)`; a body that carries
+    none is noted on `unreadable` when one is given."""
     if not isinstance(event, dict):
         return
     for record in event.get("Records") or []:
         if not isinstance(record, dict) or record.get("eventSource") != "aws:sqs":
             continue
-        yield from _units_of_record(record)
+        yield from _units_of_record(record, unreadable)
 
 
 def walk_with_failures(
