@@ -51,6 +51,8 @@ def _granted(function_name):
             granted[name] |= _READ_DATA
     for match in re.finditer(r"grantFavoritesTable\(\s*fun,\s*storageResources,(.*?)\);", body, re.DOTALL):
         granted["favorites"] |= {a.split(":")[1] for a in re.findall(r'"(dynamodb:\w+)"', match.group(1))}
+    for match in re.finditer(r"grantUsageMetricsTable\(\s*fun,\s*storageResources,(.*?)\);", body, re.DOTALL):
+        granted["usage"] |= {a.split(":")[1] for a in re.findall(r'"(dynamodb:\w+)"', match.group(1))}
     if "grantUsageMetricsRead(fun" in body:
         granted["usage"] |= {"GetItem", "BatchGetItem", "Query"}
     return granted
@@ -66,6 +68,18 @@ def test_the_favorites_table_helper_grants_exactly_the_listed_actions_on_the_tab
     assert "actions: actions," in body
     assert "resources: [tableArn, `${tableArn}/index/*`]" in body
     assert ":table/${name}`" in body
+
+
+def test_the_usage_metrics_table_helper_grants_exactly_the_listed_actions_on_the_table_arn_by_name():
+    # `grantUsageMetricsTable(...)` lists count as grants on the usage metrics table (granted by name so the
+    # storage stack exports no table ARN), so the helper must grant those actions on that table's ARN only.
+    text = _read(os.path.join(os.path.dirname(_BUILDER), "usageMetricsFunctions.ts"))
+    start = text.index("export function grantUsageMetricsTable(")
+    body = text[start:text.find(_FUNCTION_BODY_END, start + 1)]
+    assert "actions," in body and "resources: [usageMetricsTableArn(storageResources)]" in body
+    arn = text[text.index("export function usageMetricsTableArn("):start]
+    assert "usageMetricsStorageTable.tableName" in arn and ":table/${" in arn
+    assert ".tableArn" not in text.replace("`usageMetricsStorageTable.tableArn`", "")
 
 
 def _classify(text, default):
