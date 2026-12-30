@@ -30,7 +30,7 @@
  */
 
 import type { ConfigShape, Rule } from "./types";
-import { isCidr, isVpceId } from "./fields/presignedUrlFormats";
+import { isCidr, isVpceId, noEffectIpRangeClass } from "./fields/presignedUrlFormats";
 import { ipAddressFamily } from "./fields/ipAddressFormats";
 import {
     BEDROCK_MODEL_ID_MAX_LENGTH,
@@ -3589,6 +3589,33 @@ const CORE_RULES: Rule[] = [
         },
         message:
             "Every app.assetBuckets.presignedUrlNetworkRestrictions allowedIpRanges entry must be an IPv4 or IPv6 CIDR (address/prefixLength), for example 203.0.113.0/24.",
+    },
+    {
+        id: "presigned-restrictions-ip-range-no-effect-only",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.presignedUrlNetworkRestrictions"],
+        appliesWhen: (c) => {
+            const ranges = g(c, "app.assetBuckets.presignedUrlNetworkRestrictions.allowedIpRanges");
+            if (!Array.isArray(ranges) || ranges.length === 0) return false;
+            return ranges.every((entry) => noEffectIpRangeClass(String(entry)) !== undefined);
+        },
+        message:
+            "app.assetBuckets.presignedUrlNetworkRestrictions allowedIpRanges lists only private, loopback or link-local ranges. aws:SourceIp holds only public addresses, and a request through a VPC endpoint carries none, so the restriction would deny every presigned URL, from inside the VPC too. List the public ranges your clients use, or restrict clients inside a VPC with allowedVpceIds instead.",
+    },
+    {
+        id: "presigned-restrictions-ip-range-no-effect-warn",
+        severity: "warning",
+        fieldPaths: ["app.assetBuckets.presignedUrlNetworkRestrictions"],
+        appliesWhen: (c) => {
+            const ranges = g(c, "app.assetBuckets.presignedUrlNetworkRestrictions.allowedIpRanges");
+            if (!Array.isArray(ranges) || ranges.length === 0) return false;
+            const noEffect = ranges.filter(
+                (entry) => noEffectIpRangeClass(String(entry)) !== undefined
+            ).length;
+            return noEffect > 0 && noEffect < ranges.length;
+        },
+        message:
+            "An app.assetBuckets.presignedUrlNetworkRestrictions allowedIpRanges entry is a private, loopback or link-local range and has no effect: aws:SourceIp holds only public addresses, and a request through a VPC endpoint carries none. Remove it, and restrict clients inside a VPC with allowedVpceIds instead.",
     },
     {
         id: "presigned-restrictions-vpce-id-format",
