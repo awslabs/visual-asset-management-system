@@ -50,7 +50,7 @@ from .....utils.api_client import APIClient
 # Import exceptions
 from .....utils.exceptions import (
     AssetNotFoundError, DatabaseNotFoundError, InvalidAssetDataError,
-    FileDownloadError, APIError, GlobalInfrastructureError
+    FileDownloadError, APIError, GlobalInfrastructureError, error_type_name
 )
 
 # Import GLB combining utilities
@@ -195,8 +195,20 @@ def find_root_nodes(node_tree: Dict[str, Dict[str, Any]]) -> List[str]:
     return root_nodes
 
 
+def record_left_out(entries: Optional[List[Dict[str, str]]], key: str, value: str,
+                    error: str, error_type: str) -> None:
+    """Add one left-out part (key 'source') or root (key 'root_node_id') to the assembly result.
+
+    Each root node's pass downloads every stored source again, so an entry is added once.
+    """
+    if entries is None or any(entry.get(key) == value for entry in entries):
+        return
+    entries.append({key: value, 'error': error, 'error_type': error_type})
+
+
 def get_asset_id_by_name(ctx: click.Context, database_id: str, 
-                         asset_name: str, json_output: bool) -> Optional[str]:
+                         asset_name: str, json_output: bool,
+                         skipped_parts: Optional[List[Dict[str, str]]] = None) -> Optional[str]:
     """
     Retrieve asset ID by asset name from VAMS using search.
     
@@ -205,7 +217,8 @@ def get_asset_id_by_name(ctx: click.Context, database_id: str,
         database_id: Database ID to search in
         asset_name: Asset name to search for
         json_output: Whether JSON output mode is enabled
-        
+        skipped_parts: Collect the part as left out when it is not found or the search fails
+
     Returns:
         Asset ID if found, None otherwise
     """
@@ -238,10 +251,16 @@ def get_asset_id_by_name(ctx: click.Context, database_id: str,
                 output_status(f"Found asset: {asset_name} -> {asset_id}", json_output)
                 return asset_id
         
-        output_warning(f"Asset not found: {asset_name}", json_output)
+        message = f"Asset not found: {asset_name}"
+        record_left_out(skipped_parts, 'source', asset_name, message, 'AssetNotFoundError')
+        output_warning(message, json_output)
         return None
-        
+
+    except GlobalInfrastructureError:
+        raise
     except Exception as e:
+        record_left_out(skipped_parts, 'source', asset_name,
+                        f"Error searching for asset {asset_name}: {e}", error_type_name(e))
         output_warning(f"Error searching for asset {asset_name}: {e}", json_output)
         return None
 
@@ -271,7 +290,7 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
     source_name = node_data['source']
     
     # Get asset ID
-    asset_id = get_asset_id_by_name(ctx, database_id, source_name, json_output)
+    asset_id = get_asset_id_by_name(ctx, database_id, source_name, json_output, skipped_parts)
     if not asset_id:
         return None
     
@@ -301,15 +320,18 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
                 delete_temporary_files=False,  # Keep files for BOM assembly
             )
         except NestedCommandError as e:
-            # Each root node's pass downloads every stored source again, so list a source once.
-            if skipped_parts is not None and not any(p['source'] == source_name for p in skipped_parts):
-                skipped_parts.append({'source': source_name, 'error': str(e), 'error_type': e.error_type})
+            record_left_out(skipped_parts, 'source', source_name, str(e), e.error_type)
             output_warning(f"Left part '{source_name}' out of the assembly: {e}", json_output)
             return None
         except click.ClickException as e:
+            record_left_out(skipped_parts, 'source', source_name, e.message, error_type_name(e))
             output_warning(f"glbassetcombine Click exception for {source_name}: {e.message}", json_output)
             return None
+        except GlobalInfrastructureError:
+            raise
         except Exception as e:
+            record_left_out(skipped_parts, 'source', source_name,
+                            f"glbassetcombine failed for {source_name}: {e}", error_type_name(e))
             output_warning(f"glbassetcombine failed for {source_name}: {e}", json_output)
             return None
         
@@ -321,13 +343,18 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
             output_status(f"  File size: {format_file_size(os.path.getsize(combined_glb_path))}", json_output)
             return combined_glb_path
         elif combined_glb_path:
-            output_warning(f"Combined GLB path returned but file doesn't exist: {combined_glb_path}", json_output)
-            return None
+            message = f"Combined GLB path returned but file doesn't exist: {combined_glb_path}"
         else:
-            output_warning(f"No combined_glb_path in result for asset: {source_name}", json_output)
-            return None
-        
+            message = f"No combined_glb_path in result for asset: {source_name}"
+        record_left_out(skipped_parts, 'source', source_name, message, 'GLBCombineError')
+        output_warning(message, json_output)
+        return None
+
+    except GlobalInfrastructureError:
+        raise
     except Exception as e:
+        record_left_out(skipped_parts, 'source', source_name,
+                        f"Error getting combined GLB for {source_name}: {e}", error_type_name(e))
         output_warning(f"Error getting combined GLB for {source_name}: {e}", json_output)
         return None
 
@@ -465,7 +492,8 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
                                     temp_dir: str,
                                     sources: List[Dict[str, Any]],
                                     json_output: bool,
-                                    skipped_parts: Optional[List[Dict[str, str]]] = None) -> Optional[str]:
+                                    skipped_parts: Optional[List[Dict[str, str]]] = None,
+                                    skipped_roots: Optional[List[Dict[str, str]]] = None) -> Optional[str]:
     """
     Optimized BOM hierarchy combining using tree-first approach.
     
@@ -485,7 +513,8 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
         sources: List of source definitions with storage status
         json_output: Whether JSON output mode is enabled
         skipped_parts: Collect per-source combine failures for the assembly result
-        
+        skipped_roots: Collect this root when it cannot be assembled
+
     Returns:
         Path to combined GLB file for the root node, or None if failed
     """
@@ -502,7 +531,9 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
         )
         
         if not glb_cache:
-            output_warning(f"No GLB files found for BOM hierarchy", json_output)
+            message = "No GLB files found for BOM hierarchy"
+            record_left_out(skipped_roots, 'root_node_id', root_node_id, message, 'GLBCombineError')
+            output_warning(message, json_output)
             return None
         
         output_status(f"Downloaded {len(glb_cache)} GLB files", json_output)
@@ -541,7 +572,11 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
         
         return output_path
         
+    except GlobalInfrastructureError:
+        raise
     except Exception as e:
+        record_left_out(skipped_roots, 'root_node_id', root_node_id,
+                        f"Error in optimized BOM combining: {e}", error_type_name(e))
         output_warning(f"Error in optimized BOM combining: {e}", json_output)
         return None
 
@@ -655,14 +690,15 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
         # Step 5: Process each root node using optimized tree-first approach
         results = []
         skipped_parts = []
-        
+        skipped_roots = []
+                
         for root_id in root_nodes:
             output_status(f"Processing root node: {root_id}", json_output)
             
             try:
                 combined_glb = combine_bom_hierarchy_optimized(
                     ctx, node_tree, root_id, api_client,
-                    database_id, temp_dir, sources, json_output, skipped_parts
+                    database_id, temp_dir, sources, json_output, skipped_parts, skipped_roots
                 )
                 
                 if combined_glb:
@@ -680,15 +716,30 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
                             json_output
                         )
                     else:
-                        output_warning(f"Root node {root_id} returned path but file doesn't exist: {combined_glb}", json_output)
+                        message = f"Root node {root_id} returned path but file doesn't exist: {combined_glb}"
+                        record_left_out(skipped_roots, 'root_node_id', root_id, message, 'GLBCombineError')
+                        output_warning(message, json_output)
                 else:
-                    output_warning(f"Failed to assemble root node {root_id} - returned None", json_output)
+                    message = f"Failed to assemble root node {root_id} - returned None"
+                    record_left_out(skipped_roots, 'root_node_id', root_id, message, 'GLBCombineError')
+                    output_warning(message, json_output)
+            except GlobalInfrastructureError:
+                raise
             except Exception as e:
+                record_left_out(skipped_roots, 'root_node_id', root_id,
+                                f"Error assembling root node {root_id}: {e}", error_type_name(e))
                 output_warning(f"Error assembling root node {root_id}: {e}", json_output)
-        
+
+        # Each left-out root names its BOM source
+        for entry in skipped_roots:
+            entry.setdefault('source', node_tree[entry['root_node_id']]['source'])
+
         # Step 6: Build result
         if not results:
-            raise GLBCombineError("Failed to assemble any root nodes")
+            error = GLBCombineError("Failed to assemble any root nodes")
+            # The error document keeps the reasons of every part and root left out
+            error.json_fields = {'skipped_parts': skipped_parts, 'skipped_roots': skipped_roots}
+            raise error
         
         result = {
             'status': 'success',
@@ -705,6 +756,8 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
         
         if skipped_parts:
             result['skipped_parts'] = skipped_parts
+        if skipped_roots:
+            result['skipped_roots'] = skipped_roots
 
         # Step 7: Optionally create asset and upload all GLB files
         new_asset_info = None
@@ -890,6 +943,16 @@ def format_assembly_result(data: Dict[str, Any]) -> str:
             lines.append(f"    GLB: {assembly['combined_glb_path']}")
             lines.append(f"    Size: {assembly['combined_glb_size_formatted']}")
     
+    if data.get('skipped_parts'):
+        lines.append("\nLeft Out Parts:")
+        for part in data['skipped_parts']:
+            lines.append(f"  {part['source']}: {part['error']}")
+
+    if data.get('skipped_roots'):
+        lines.append("\nLeft Out Root Nodes:")
+        for root in data['skipped_roots']:
+            lines.append(f"  Node {root['root_node_id']} ({root.get('source')}): {root['error']}")
+
     if data.get('new_asset'):
         lines.append(f"\n✓ New Asset Created:")
         lines.append(f"  Asset ID: {data['new_asset'].get('asset_id')}")

@@ -115,7 +115,7 @@ Review extreme values against the asset's coordinate system units before re-runn
 
 **Cause:**
 
-Per-node GLB retrieval relies on the spatial GLB combine step (see [Spatial GLB Combine](#spatial-glb-combine)). The component asset has no GLB files, a GLB file cannot be found among the downloaded files, or a GLB file is corrupt. `bomassemble` warns with the component name and error, skips that part, and continues. With `--json-output`, check `skipped_parts` for each omitted source, error and error type. A partial assembly exits with code 0. If no root can be assembled, the command exits with code 1 (`Failed to assemble any root nodes`).
+Per-node GLB retrieval relies on the spatial GLB combine step (see [Spatial GLB Combine](#spatial-glb-combine)). The component asset has no GLB files, a GLB file cannot be found among the downloaded files, or a GLB file is corrupt. `bomassemble` warns with the component name and error, skips that part, and continues. With `--json-output`, check `skipped_parts` for each omitted source, error and error type (a part whose asset is not found by name, whose search fails, or whose GLB cannot be combined), and `skipped_roots` for each root node that could not be merged or written. A partial assembly exits with code 0. If no root can be assembled, the command exits with code 1 (`Failed to assemble any root nodes`), and the JSON error document carries the same two lists.
 
 **Resolution:**
 
