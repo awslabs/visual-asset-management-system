@@ -2806,6 +2806,10 @@ grantReadWritePermissionsToAllAssetBuckets(lambdaFunction, "readWrite");
 // roles that use only the default bucket's run area do not. test/security/runtimeBucketAccessTags.test.ts
 // pins the read set, the write set and the exempt roles.
 tagRuntimeBucketAccess(role, "read");
+// An add-on that needs a narrower grant on run-time buckets than the two core tags (#3315) lists a
+// contribution in infra/common/addonRuntimeBucketAccess.ts (RUNTIME_BUCKET_ADDON_CONTRIBUTIONS, empty on
+// development) and tags its roles beside its own grants; core names no add-on.
+tagRuntimeBucketAddonAccess(role, "vams:assetBucketsExample", "write");
 
 // Grant access to external asset bucket customer managed KMS keys (no-op when
 // no external bucket declares a bucketKmsKeyArn). The grant*AssetBuckets helpers
