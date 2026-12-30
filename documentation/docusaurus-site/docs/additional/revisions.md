@@ -48,6 +48,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration. (issue #3018)
+
 **Other changes:**
 
 **Known issues:**

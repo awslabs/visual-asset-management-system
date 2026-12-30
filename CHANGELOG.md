@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** A large upload or a large object copy into an asset bucket registration that is no longer connected (removed by a deployment while the upload was in flight) is refused with the same not-connected message as the other upload paths, instead of completing into that registration. ([#3018](https://github.com/awslabs/visual-asset-management-system/issues/3018))
+
 ### Chores
 
 ### Known Outstanding Issues
