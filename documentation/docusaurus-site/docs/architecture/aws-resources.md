@@ -6,6 +6,8 @@ This page provides a comprehensive inventory of all AWS resources deployed by VA
 
 VAMS deploys 67 Amazon DynamoDB tables for persistent data storage — 58 read by Lambda handlers and 9 migration source tables. All tables use on-demand (PAY_PER_REQUEST) billing, point-in-time recovery, and optional AWS KMS customer-managed key encryption.
 
+The tables live in two nested stacks: `StorageResourcesBuilder` and `StorageResourcesBuilder2`, which holds every table added after the second stack was introduced (in this release, the two Asset Data Catalog tables) so each stack stays under the 200 Outputs limit of an AWS CloudFormation template. The split moves no existing table.
+
 All tables use a `RETAIN` removal policy, so they and their data survive `cdk destroy` and require manual deletion. Because every table is auto-named by AWS CloudFormation (no explicit `tableName`), a retained orphan never collides with the freshly named table a redeploy creates. See [Uninstall the solution — Step 3: Delete DynamoDB tables](../deployment/uninstall.md#step-3-delete-dynamodb-tables) for cleanup steps.
 
 ### Core Data Tables
@@ -104,7 +106,7 @@ The table is created in every deployment, vector search on or off, and holds ite
 | AssetDataCatalogStateStorageTable | `databaseId:assetId` | `recordKey`   | `CatalogedAssetsByDatabaseGSI` (PK: catalogedDatabaseId, SK: assetId; ALL), `CatalogedAssetsGSI` (PK: allListPartition, SK: dateModified; ALL) | Per-asset catalog state of the dataset catalog |
 | AssetDataCatalogQueryStorageTable | `queryKey`           | --            | --                                                                                                                                             | Query state of the dataset catalog             |
 
-Both tables are created by the core storage stack in every deployment, with the Asset Data Catalog add-on on or off, are retained on delete and auto-named, have a time-to-live on `expiresAt` and no stream, and hold items only once an add-on that uses them is enabled. They are kept across a disable so the state survives it. The add-on that uses them describes their records on its resources page (Asset Data Catalog Add-on Resources).
+Both tables are created by the second core storage nested stack (`StorageResourcesBuilder2`) in every deployment, with the Asset Data Catalog add-on on or off, are retained on delete and auto-named, have a time-to-live on `expiresAt` and no stream, and hold items only once an add-on that uses them is enabled. They are kept across a disable so the state survives it. The add-on that uses them describes their records on its resources page (Asset Data Catalog Add-on Resources).
 
 ### Asset Links Tables
 

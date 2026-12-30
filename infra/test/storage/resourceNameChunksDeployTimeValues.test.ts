@@ -111,7 +111,7 @@ const CELLS: Cell[] = [
         template: "commercial",
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "minimal: CloudFront, no VPC, no CMK, no WAF, OpenSearch off",
@@ -127,7 +127,7 @@ const CELLS: Cell[] = [
         },
         late: [ENGINE, WEB, LOCATION],
         readFrom: ["ApiBuilder2", "LocationService", "StaticWeb", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 12],
+        layout: [13, 13, 13, 13, 10, 9, 12],
     },
     {
         label: "hardened: KMS CMK, global VPC for all Lambdas with endpoints, WAF",
@@ -142,7 +142,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "OpenSearch provisioned",
@@ -155,7 +155,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "OpenSearch Serverless private NEXTGEN, deferred index schema",
@@ -170,7 +170,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "Location Service off",
@@ -181,7 +181,7 @@ const CELLS: Cell[] = [
         },
         late: [ENGINE, ...OPENSEARCH, WEB],
         readFrom: ["ApiBuilder2", "SearchBuilder", "StaticWeb", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 14],
+        layout: [13, 13, 13, 13, 10, 9, 14],
     },
     {
         label: "CloudFront custom domain (a literal web URL)",
@@ -196,7 +196,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "ALB with a configured domain (a literal web URL)",
@@ -205,7 +205,7 @@ const CELLS: Cell[] = [
         mutate: alb,
         late: everyLateKey,
         readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "API only: no web distribution (neither CloudFront nor an ALB)",
@@ -214,7 +214,7 @@ const CELLS: Cell[] = [
         mutate: apiOnly,
         late: [ENGINE, ...OPENSEARCH, LOCATION],
         readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 14],
+        layout: [13, 13, 13, 13, 10, 9, 14],
     },
     {
         label: "every add-on on",
@@ -223,21 +223,21 @@ const CELLS: Cell[] = [
         mutate: allAddonsOn,
         late: everyLateKey,
         readFrom: ["AddonBuilder", ...DEFAULT_READ],
-        layout: [13, 13, 13, 13, 11, 8, 15, 2],
+        layout: [13, 13, 13, 13, 10, 9, 15, 2],
     },
     {
         label: "GovCloud template",
         template: "govcloud",
         late: [ENGINE, ...OPENSEARCH, WEB],
         readFrom: ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 14],
+        layout: [13, 13, 13, 13, 10, 9, 14],
     },
     {
         label: "EU Sovereign template",
         template: "eusovereign",
         late: [ENGINE, ...OPENSEARCH, WEB],
         readFrom: ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 9, 12],
+        layout: [13, 13, 13, 13, 10, 10, 12],
     },
 ];
 
@@ -245,6 +245,19 @@ const synthCell = (cell: Cell): SynthResult =>
     cell.mutate
         ? synthTemplate(cell.template, { mutate: cell.mutate, mutateKey: cell.key })
         : synthTemplate(cell.template);
+
+/**
+ * Adds StorageResourcesBuilder2 to an expected list of stacks the chunks read from once that stack holds a table
+ * (#3122): its table names are registered names, so the chunks then read from it and wait for it.
+ */
+const withStorage2 = (s: SynthResult, stacks: string[]): string[] =>
+    Object.entries(s.templates).some(
+        ([key, t]) =>
+            /StorageResourcesBuilder2[0-9A-F]{8}\.nested$/.test(key) &&
+            Object.keys((t as { Outputs?: object }).Outputs ?? {}).length > 0
+    )
+        ? [...stacks, "StorageResourcesBuilder2"]
+        : stacks;
 
 const nestedStackId = (id: string) => `${id}NestedStack${id}NestedStackResource`;
 const unhashed = (ids: string[]) => ids.map((id) => id.replace(/[0-9A-F]{8}$/, "")).sort();
@@ -337,7 +350,7 @@ describe.each(CELLS.map((cell) => [cell.label, cell] as [string, Cell]))("%s", (
         for (const chunk of chunks) {
             expect({ index: chunk.index, dependsOn: unhashed(dependsOnOf(chunk)) }).toEqual({
                 index: chunk.index,
-                dependsOn: cell.readFrom.map(nestedStackId).sort(),
+                dependsOn: withStorage2(s, cell.readFrom).map(nestedStackId).sort(),
             });
             expect(dependsOnOf(chunk)).toEqual(stacksReadByChunks(chunks));
         }
