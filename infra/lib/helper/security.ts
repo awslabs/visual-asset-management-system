@@ -1383,6 +1383,8 @@ export type RuntimeBucketAccess = "read" | "readWrite";
 interface RuntimeBucketAccessState {
     enabled: boolean;
     roles: Map<iam.IRole, RuntimeBucketAccess>;
+    /** The add-on lane tags (`tagRuntimeBucketAddonAccess`) of each role: tag key to value. */
+    addonTags: Map<iam.IRole, Record<string, string>>;
 }
 const runtimeBucketAccessByApp = new WeakMap<IConstruct, RuntimeBucketAccessState>();
 
@@ -1390,7 +1392,7 @@ function runtimeBucketAccessState(scope: IConstruct): RuntimeBucketAccessState {
     const root = scope.node.root;
     let state = runtimeBucketAccessByApp.get(root);
     if (!state) {
-        state = { enabled: false, roles: new Map() };
+        state = { enabled: false, roles: new Map(), addonTags: new Map() };
         runtimeBucketAccessByApp.set(root, state);
     }
     return state;
@@ -1441,18 +1443,57 @@ export function tagRuntimeBucketAccess(
 }
 
 /**
+ * Tags a role with the principal tag of an add-on's contribution to the access of run-time buckets
+ * (`common/addonRuntimeBucketAccess.ts`): the contribution's key and one of the values its statements admit.
+ * The add-on calls it beside its own grants. A no-op when app.assetBuckets.runtimeRegistration is off. The role
+ * is tagged in the bundle for pre-created roles like the core tags (`runtimeBucketAccessTagsOf`). It does not
+ * add the core read or write tag: call `tagRuntimeBucketAccess` for those.
+ */
+export function tagRuntimeBucketAddonAccess(
+    role: iam.IRole | undefined,
+    tagKey: string,
+    tagValue: string,
+    config?: Config.ConfigPublic
+): void {
+    if (!role) {
+        return;
+    }
+    if (
+        !/^vams:[A-Za-z][A-Za-z0-9]{1,63}$/.test(tagKey) ||
+        tagKey === "vams:stackname" ||
+        tagKey === RUNTIME_BUCKET_READ_TAG_KEY ||
+        tagKey === RUNTIME_BUCKET_WRITE_TAG_KEY ||
+        !/^[a-z0-9][a-z0-9-]{0,31}$/.test(tagValue)
+    ) {
+        throw new Error(`${tagKey}=${tagValue} is not an add-on run-time bucket access tag`);
+    }
+    const state = runtimeBucketAccessState(role);
+    const enabled = config ? Config.isRuntimeBucketsEnabled(config) : state.enabled;
+    if (!enabled) {
+        return;
+    }
+    Tags.of(role).add(tagKey, tagValue);
+    state.addonTags.set(role, { ...(state.addonTags.get(role) ?? {}), [tagKey]: tagValue });
+}
+
+/**
  * The access tags `tagRuntimeBucketAccess` gave a role of this app, by the role's construct path: what the
  * IAM role bundle lists for a pre-created role. Empty with the switch off.
  */
 export function runtimeBucketAccessTagsOf(scope: IConstruct): Map<string, Record<string, string>> {
     const out = new Map<string, Record<string, string>>();
-    for (const [role, access] of runtimeBucketAccessState(scope).roles) {
+    const state = runtimeBucketAccessState(scope);
+    for (const [role, access] of state.roles) {
         out.set(role.node.path, {
             [RUNTIME_BUCKET_READ_TAG_KEY]: RUNTIME_BUCKET_ACCESS_TAG_VALUE,
             ...(access === "readWrite"
                 ? { [RUNTIME_BUCKET_WRITE_TAG_KEY]: RUNTIME_BUCKET_ACCESS_TAG_VALUE }
                 : {}),
+            ...(state.addonTags.get(role) ?? {}),
         });
+    }
+    for (const [role, tags] of state.addonTags) {
+        if (!state.roles.has(role)) out.set(role.node.path, { ...tags });
     }
     return out;
 }

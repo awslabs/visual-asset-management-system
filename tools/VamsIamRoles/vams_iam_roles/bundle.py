@@ -49,6 +49,14 @@ STACK_NAME_RE = re.compile(r"[A-Za-z][-A-Za-z0-9]{0,127}", re.ASCII)
 # The tags a pre-created role can be given from the sidecar: what a run-time bucket's policy matches (#1735).
 ROLE_TAG_KEYS = ("vams:assetBucketsRead", "vams:assetBucketsWrite", "vams:stackname")
 ROLE_TAG_VALUE_RE = re.compile(r"[A-Za-z0-9-]{1,128}", re.ASCII)
+# An add-on's contribution to the access of run-time buckets (#3315, infra/common/addonRuntimeBucketAccess.ts) has a
+# principal tag key of its own: vams:assetBuckets<Name>. The synth lists it in the sidecar like the core keys.
+ADDON_ROLE_TAG_KEY_RE = re.compile(r"vams:assetBuckets[A-Z][A-Za-z0-9]{1,40}", re.ASCII)
+
+
+def is_role_tag_key(key: object) -> bool:
+    """Whether the tool may set the tag on a pre-created role: a core run-time bucket tag or an add-on's."""
+    return isinstance(key, str) and (key in ROLE_TAG_KEYS or ADDON_ROLE_TAG_KEY_RE.fullmatch(key) is not None)
 
 
 def partition_for_region(region: str, override: str | None = None) -> str:
@@ -338,7 +346,7 @@ def _sidecar_role_tags(data: dict) -> dict:
         if not isinstance(path, str) or not isinstance(tags, dict) or not tags:
             raise InputError(f"{SIDECAR_FILE}: role tags must be a non-empty object on a role with a path")
         for key, value in tags.items():
-            if key not in ROLE_TAG_KEYS or not isinstance(value, str) or not ROLE_TAG_VALUE_RE.fullmatch(value):
+            if not is_role_tag_key(key) or not isinstance(value, str) or not ROLE_TAG_VALUE_RE.fullmatch(value):
                 raise InputError(f"{SIDECAR_FILE}: {path} carries a tag this tool does not set: {key!r}")
         out[path] = dict(sorted(tags.items()))
     return out
