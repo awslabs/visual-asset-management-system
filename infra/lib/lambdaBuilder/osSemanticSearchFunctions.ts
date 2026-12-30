@@ -27,6 +27,7 @@ import {
     suppressCdkNagLambda,
     suppressCdkNagDynamoStreamListWildcard,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    addIamNagSuppressions,
 } from "../helper/security";
 import { searchLambdasInVpc } from "../helper/searchPlacement";
 
@@ -295,8 +296,10 @@ export function buildUsageMetricsIndexSyncFunction(
             resources: [Service.IAMArn("*" + config.name + "*").ssm],
         })
     );
-    // The stream ARN is read from SSM at deploy time (usageMetricsStreamArnParamName), not referenced from the
-    // storage stack, which would add a storage Output. The grant is the one Table.grantStreamRead writes.
+    // The mapping reads the stream ARN from SSM at deploy time (usageMetricsStreamArnParamName), not from the
+    // storage stack, which would add a storage Output. The role's grant names the table's streams
+    // (`<table ARN>/stream/*`, the table ARN being an existing export) rather than that deploy-time value, so
+    // the IAM role bundle (tools/VamsIamRoles) can plan it before the stream exists.
     const streamArn = cdk.aws_ssm.StringParameter.valueForStringParameter(
         scope,
         usageMetricsStreamArnParamName(config)
@@ -308,9 +311,18 @@ export function buildUsageMetricsIndexSyncFunction(
                 "dynamodb:GetRecords",
                 "dynamodb:GetShardIterator",
             ],
-            resources: [streamArn],
+            resources: [`${storageResources.dynamo.usageMetricsStorageTable.tableArn}/stream/*`],
         })
     );
+    addIamNagSuppressions(fun, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "The streams of the usage metrics table only: a stream ARN ends in a creation timestamp " +
+                "known only after the stream is enabled, and the role must be plannable before that.",
+            appliesTo: [{ regex: "/^Resource::<.*UsageMetricsStorageTable.*>\\/stream\\/\\*$/g" }],
+        },
+    ]);
     fun.addToRolePolicy(
         new cdk.aws_iam.PolicyStatement({ actions: ["dynamodb:ListStreams"], resources: ["*"] })
     );
