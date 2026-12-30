@@ -71,6 +71,7 @@ export const VAMS_PIPELINE_TAG_VALUES = {
     nvidiaCosmosPredict: "nvidiaCosmosPredict",
     nvidiaCosmosReason: "nvidiaCosmosReason",
     nvidiaCosmosTransfer: "nvidiaCosmosTransfer",
+    nvidiaFoundationFlow: "nvidiaFoundationFlow",
     nvidiaGr00tFinetune: "nvidiaGr00tFinetune",
     coordinateTransform: "coordinateTransform",
     cogConvert: "cogConvert",
