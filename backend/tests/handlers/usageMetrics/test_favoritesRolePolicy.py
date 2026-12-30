@@ -198,6 +198,8 @@ class TestAssetListUsageRolePolicy:
         body = text[start:text.find(_FUNCTION_BODY_END, start + 1)]
         statements = re.findall(r"actions: \[(.*?)\],\s*resources: \[(.*?)\]", body, re.DOTALL)
         usage = [set(re.findall(r'"dynamodb:(\w+)"', a)) for a, r in statements if "usageMetricsStorageTable" in r]
+        usage += [set(re.findall(r'"dynamodb:(\w+)"', a))
+                  for a in re.findall(r"grantUsageMetricsTable\(\s*fun,\s*storageResources,(.*?)\);", body, re.DOTALL)]
         assert usage == [{"BatchGetItem"}], statements
         # the code it runs reads counter rows only through usageMetricsRead.batch_get_rows (BatchGetItem)
         needed = _needed("common/usageMetricsRead.py@usage::batch_get_rows")

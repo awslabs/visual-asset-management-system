@@ -250,13 +250,7 @@ export function grantAssetListUsage(
     // star flags by key and the caller's favorites rows from the table itself (BatchGetItem, Query; never the
     // index).
     const favoritesArn = `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${storageResources.dynamo.userFavoritesStorageTable.tableName}`;
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            effect: iam.Effect.ALLOW,
-            actions: ["dynamodb:BatchGetItem"],
-            resources: [storageResources.dynamo.usageMetricsStorageTable.tableArn],
-        })
-    );
+    grantUsageMetricsTable(fun, storageResources, "dynamodb:BatchGetItem");
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
