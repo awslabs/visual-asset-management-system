@@ -1076,6 +1076,15 @@ Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. 
 
     The roll-up repairs need the usage metrics queue to be empty. A second dry run must report no drift.
 
+3.  **Index backfill (after the upgrade, when the deployment has OpenSearch).** The search index sync starts at the deploy, so counters recorded before the upgrade reach the search documents only when their asset or file is used again or reindexed: until then the Search view's Total Downloads column, its sort and the CLI and MCP `num_um_*` sort fields show nothing for those assets. `index-backfill` sends the current counter row of every asset and every file to the deployment's own usage metrics index sync function, which writes the same partial update it writes for a live change. It is not part of `all`, writes only to the search indexes (a dry run counts the rows and invokes nothing), can be repeated, and needs `lambda:ListFunctions` and `lambda:InvokeFunction`:
+
+    ```bash
+    python usage_metrics_reconcile.py index-backfill --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region>
+    python usage_metrics_reconcile.py index-backfill --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --apply --confirm-account <account id>
+    ```
+
+    Name the function with `--sync-function` when the account and region hold more than one deployment. `--max-requests-per-second` paces rows per second for this step. A file whose path was stored as a hash has no search document and is skipped.
+
 -   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply` when it reports orphan rows. Without that flag the apply command above runs as written when there are no orphan rows, and exits with code 2 before writing anything when there are.
 
 ### v2.8.0 and later: permissions for usage metrics and favorites
