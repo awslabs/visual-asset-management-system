@@ -60,41 +60,46 @@ def keys_of(names):
     return [PREFIX + name for name in names]
 
 
-def test_one_foreign_file_is_named_alone():
+def test_one_foreign_file_is_counted_and_not_named():
     result = preflight.run_preflight(PagedS3(keys_of(["schema.json", "notes.txt"])), "b", ASSET_ROOT, valid)
-    assert not result.ok and result.keys == ("notes.txt",) and result.more == 0
-    assert preflight.describe_conflict(result) == (
-        "The asset's catalog/ folder holds catalog/notes.txt, which the catalog does not own. Remove it; the next "
-        "run or a reprocess recovers the asset.")
+    assert not result.ok and result.count == 1 and not result.count_is_lower_bound
+    text = preflight.describe_conflict(result)
+    assert text == ("1 object in the asset's catalog/ folder is not a catalog file. Remove it; the next run or a "
+                    "reprocess recovers the asset.")
+    assert "notes" not in text
 
 
-def test_seven_foreign_items_list_five_and_count_two():
+def test_seven_foreign_items_are_counted_and_none_is_named():
     names = [f"f{n}.txt" for n in range(6)] + ["sub/x.txt"]
     result = preflight.run_preflight(PagedS3(keys_of(["schema.json"] + names)), "b", ASSET_ROOT, valid)
-    assert len(result.keys) == 5 and result.more == 2 and not result.more_is_lower_bound
+    assert result.count == 7 and not result.count_is_lower_bound
     text = preflight.describe_conflict(result)
-    assert text.count("catalog/") == 6  # five names and the folder word itself
-    assert "and 2 more" in text and "these items" in text
+    assert text.startswith("7 objects in the asset's catalog/ folder are not catalog files.")
+    assert "f0" not in text and "sub" not in text and "x.txt" not in text
 
 
 def test_the_count_goes_over_page_boundaries_and_is_bounded():
     names = [f"f{n:04d}.txt" for n in range(40)]
     result = preflight.run_preflight(PagedS3(keys_of(names), page=7), "b", ASSET_ROOT, valid)
-    assert len(result.keys) == 5 and result.more == 35 and not result.more_is_lower_bound
+    assert result.count == 40 and not result.count_is_lower_bound
     many = [f"g{n:05d}.txt" for n in range(500)]
     s3 = PagedS3(keys_of(many), page=10)
     bounded = preflight.run_preflight(s3, "b", ASSET_ROOT, valid)
-    assert bounded.more_is_lower_bound and s3.calls <= preflight.CONFLICT_COUNT_PAGES + 2
-    assert "and at least " in preflight.describe_conflict(bounded)
+    assert bounded.count_is_lower_bound and s3.calls <= preflight.CONFLICT_COUNT_PAGES + 2
+    assert preflight.describe_conflict(bounded).startswith(f"At least {bounded.count} objects")
 
 
-def test_hostile_names_are_plain_short_text():
+def test_a_hostile_name_never_appears_in_the_failure_text():
+    # Regression: the text used to list up to five object names (shown as plain text), so a name chosen by whoever
+    # can write to the folder reached the stored detail, the status API and every client. Now only a count is kept.
     hostile = "<img onerror=alert(1)>\x1b[31m\u202eevil" + "x" * 300 + ".txt"
-    result = preflight.run_preflight(PagedS3(keys_of([hostile])), "b", ASSET_ROOT, valid)
+    result = preflight.run_preflight(PagedS3(keys_of([hostile, "other-secret-name.bin"])), "b", ASSET_ROOT, valid)
     text = preflight.describe_conflict(result)
-    assert "\x1b" not in text and "\u202e" not in text and "..." in text
-    assert len(text) < 400
-    assert "<img onerror=alert(1)>" in text  # shown as text; the clients never treat it as markup
+    assert text.startswith("2 objects in the asset's catalog/ folder are not catalog files.")
+    for fragment in ("<img", "onerror", "evil", "xxx", "other-secret", "\x1b", "\u202e", ".txt", ".bin"):
+        assert fragment not in text
+    assert hostile not in repr(result) and "other-secret-name" not in repr(result)
+    assert len(text) < 200
 
 
 def test_an_invalid_schema_and_a_tables_folder_have_their_own_text():
