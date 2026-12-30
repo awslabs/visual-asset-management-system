@@ -42,9 +42,9 @@ import { DEPLOYED_METADATA_CONTEXT, deployedTemplateBytes } from "../support/dep
  * FoundationFlow (its own nested stack, with its licence acknowledgement), image builds on CodeBuild (larger
  * than a local build), a customer managed key and the global VPC, at the longest base name a us-east-1
  * deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
- * 948,714 bytes with the Cosmos 3 Edge and reasoning models (#3169), 94.9% of the limit, with the
+ * 948,242 bytes with the Cosmos 3 Edge and reasoning models (#3169), 94.8% of the limit, with the
  * Cosmos IAM suppressions written on IAM resources only (#2229). FoundationFlow's own nested template is
- * 133,341 bytes; inside the Cosmos one it would add about 115,000 bytes and leave too little room under the
+ * 133,223 bytes; inside the Cosmos one it would add about 115,000 bytes and leave too little room under the
  * limit for further Cosmos models.
  *
  * NOT GUARDED: `useGlobalVpc.useForAllLambdas`. That option puts a VpcConfig block and a security group
@@ -71,7 +71,7 @@ const CFN_HARD_LIMIT_BYTES = 1_000_000;
  * registration, ApiBuilder2), so about 166,700 bytes of room. The long-base-name cell stays under
  * LONG_NAME_THRESHOLD_BYTES (4% below): measured at 813,476 bytes, about 146,500 bytes of room. The
  * NVIDIA GPU cell, also at a long base name, has the same bound; its Cosmos template measures
- * 948,714 bytes (94.9% of the limit), about 11,300 bytes of room. Measured on `development` at
+ * 948,242 bytes (94.8% of the limit), about 11,800 bytes of room. Measured on `development` at
  * ac008fd83 (2026-12-30), with the path, asset and version-reporting metadata `cdk synth` writes.
  */
 const STANDARD_THRESHOLD_BYTES = 940_000;
