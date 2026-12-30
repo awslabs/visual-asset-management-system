@@ -14,22 +14,21 @@ when the folder holds no object, or when ``schema.json`` is valid and every othe
 The listing uses the ``/`` delimiter, so it counts the direct children of ``catalog/`` and never walks
 ``catalog/tables/``, which may hold any number of table files. Anything that is not ``schema.json``, the folder
 marker or the ``tables/`` folder is foreign, wherever it sorts, and the first foreign child refuses the folder, so
-no length of table listing can hide one. The listing then goes on for at most ``CONFLICT_COUNT_PAGES`` pages to name
-up to ``MAX_REPORTED_KEYS`` foreign children and count the rest, for the failure text. ``PREFLIGHT_KEY_LIMIT`` bounds
-only the probe for objects under ``tables/``.
+no length of table listing can hide one. The listing then goes on for at most ``CONFLICT_COUNT_PAGES`` pages to count
+the foreign children, for the failure text. The failure text carries that count and never an object name: a name is
+caller-controlled text, so it is neither stored nor returned. ``PREFLIGHT_KEY_LIMIT`` bounds only the probe for
+objects under ``tables/``.
 """
 
 import itertools
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
 PREFLIGHT_PAGE_SIZE = 1000
 PREFLIGHT_KEY_LIMIT = 10000
-# After the first foreign child: the pages read to count more of them, and the names kept for the failure text.
+# After the first foreign child: the pages read to count more of them.
 CONFLICT_COUNT_PAGES = 5
-MAX_REPORTED_KEYS = 5
 CATALOG_FOLDER_CONFLICT_REASON = "catalogFolderConflict"
 
 CATALOG_FOLDER = "catalog/"
@@ -50,58 +49,39 @@ SCHEMA_READ_LIMIT = 262145
 class PreflightResult:
     ok: bool
     reason: Optional[str] = None
-    # The first offending path below ``catalog/`` (a name or ``tables/``), at most KEY_NAME_LIMIT characters.
+    # Which fixed condition refused the folder: ``schema.json`` (not valid) or ``tables/`` (files and no valid schema).
+    # ``None`` for foreign children, which are counted and never named.
     key: Optional[str] = None
-    # Up to MAX_REPORTED_KEYS offending paths (``key`` first), each at most KEY_NAME_LIMIT characters, and how many
-    # more foreign children the listing counted (``more_is_lower_bound``: the count stopped at CONFLICT_COUNT_PAGES).
-    keys: Tuple[str, ...] = ()
-    more: int = 0
-    more_is_lower_bound: bool = False
-
-
-KEY_NAME_LIMIT = 200
-# One path in the failure text: control and bidirectional characters are replaced, the name is cut here.
-CAUSE_KEY_LIMIT = 80
+    # How many foreign children of ``catalog/`` the listing counted (``count_is_lower_bound``: the count stopped at
+    # CONFLICT_COUNT_PAGES). No object name is kept.
+    count: int = 0
+    count_is_lower_bound: bool = False
 
 
 _OK = PreflightResult(True, None)
 
 
-def _conflict(relative: str, keys: Tuple[str, ...] = (), more: int = 0, lower_bound: bool = False) -> PreflightResult:
-    first = relative[:KEY_NAME_LIMIT]
-    return PreflightResult(False, CATALOG_FOLDER_CONFLICT_REASON, first, keys or (first,), more, lower_bound)
-
-
-def _printable(name: str) -> str:
-    """The name as plain text for a message: every control, format (bidirectional) or unassigned character becomes
-    ``?`` and a long name is cut. The result is data to show as text, never markup."""
-    clean = "".join(ch if ch.isprintable() and unicodedata.category(ch) not in ("Cf", "Co", "Cn", "Zl", "Zp")
-                    else "?" for ch in name)
-    return clean if len(clean) <= CAUSE_KEY_LIMIT else clean[:CAUSE_KEY_LIMIT - 3] + "..."
+def _conflict(sentinel: Optional[str] = None, count: int = 0, lower_bound: bool = False) -> PreflightResult:
+    return PreflightResult(False, CATALOG_FOLDER_CONFLICT_REASON, sentinel, count, lower_bound)
 
 
 def describe_conflict(result: PreflightResult) -> Optional[str]:
-    """The failure text for a refused folder, or ``None`` when the result names nothing (the caller uses its generic
-    text). It names up to ``MAX_REPORTED_KEYS`` paths and counts the rest ("and 3 more"). A path is shown as plain
-    text only."""
-    keys = list(result.keys) or ([result.key] if result.key else [])
-    if not keys:
-        return None
-    if keys == [SCHEMA_NAME]:
+    """The failure text for a refused folder, or ``None`` when the result carries no cause (the caller uses its generic
+    text). It states a count and never an object name."""
+    if result.key == SCHEMA_NAME:
         return ("The asset's catalog/schema.json is not a valid schema. Fix or remove catalog/schema.json; the next run "
                 "or a reprocess recovers the asset.")
-    if keys == [TABLES_FOLDER]:
+    if result.key == TABLES_FOLDER:
         return ("The asset's catalog/tables/ folder holds files, but the asset has no valid catalog/schema.json. Add a "
                 "valid catalog/schema.json or remove the files; the next run or a reprocess recovers the asset.")
-    shown = ", ".join(f"catalog/{_printable(key)}" for key in keys[:MAX_REPORTED_KEYS])
-    rest = max(0, len(keys) - MAX_REPORTED_KEYS) + int(result.more or 0)
-    if rest:
-        shown += f" and {'at least ' if result.more_is_lower_bound else ''}{rest} more"
-    if len(keys) + int(result.more or 0) == 1:
-        return (f"The asset's catalog/ folder holds {shown}, which the catalog does not own. Remove it; the next "
-                "run or a reprocess recovers the asset.")
-    return (f"The asset's catalog/ folder holds these items, which the catalog does not own: {shown}. Remove them; "
-            "the next run or a reprocess recovers the asset.")
+    if result.count < 1:
+        return None
+    if result.count == 1 and not result.count_is_lower_bound:
+        return ("1 object in the asset's catalog/ folder is not a catalog file. Remove it; the next run or a "
+                "reprocess recovers the asset.")
+    amount = f"At least {result.count}" if result.count_is_lower_bound else str(result.count)
+    return (f"{amount} objects in the asset's catalog/ folder are not catalog files. Remove them; the next run or a "
+            "reprocess recovers the asset.")
 
 
 def _schema_is_valid(s3, bucket: str, key: str, schema_is_valid: Callable[[bytes], bool]) -> bool:
@@ -152,9 +132,8 @@ def _tables_folder_holds_foreign_objects(s3, bucket: str, prefix: str) -> Option
 
 def _collect_foreign(pages, first_page, prefix: str, first: str) -> PreflightResult:
     """After ``first`` (a foreign child), read the rest of ``first_page`` and at most ``CONFLICT_COUNT_PAGES`` more
-    pages to name up to ``MAX_REPORTED_KEYS`` foreign children and count the others."""
-    keys = [first[:KEY_NAME_LIMIT]]
-    more = 0
+    pages to count the foreign children. Nothing but the count is kept."""
+    count = 1
     seen_first = False
     pages_read = 0
     lower_bound = False
@@ -168,20 +147,17 @@ def _collect_foreign(pages, first_page, prefix: str, first: str) -> PreflightRes
             if not seen_first and relative == first:
                 seen_first = True
                 continue
-            if len(keys) < MAX_REPORTED_KEYS:
-                keys.append(relative[:KEY_NAME_LIMIT])
-            else:
-                more += 1
+            count += 1
         if pages_read > CONFLICT_COUNT_PAGES:
             lower_bound = bool(page.get("IsTruncated"))
             break
-    return _conflict(first, tuple(keys), more, lower_bound)
+    return _conflict(None, count, lower_bound)
 
 
 def run_preflight(s3, bucket: str, asset_root: str,
                   schema_is_valid: Callable[[bytes], bool]) -> PreflightResult:
     """List the children of ``{asset_root}catalog/`` and return ``ok`` or reason ``catalogFolderConflict`` (with the
-    offending paths for the failure text)."""
+    count of the offending children for the failure text)."""
     prefix = asset_root + CATALOG_FOLDER
     schema_present = False
     tables_present = False
