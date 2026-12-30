@@ -40,6 +40,26 @@ import { formatFileSizeForDisplay } from "../../common/utils/fileSize";
 import MapThumbnail from "./SearchResults/MapThumbnail";
 import { appCache } from "../../services/appCache";
 import { paginationLabels, tableSelectionLabels } from "../../common/helpers/labels";
+import FavoriteStarCell from "../usageMetrics/FavoriteStarCell";
+import { SpokenValue } from "../usageMetrics/ScreenReaderText";
+import {
+    EM_DASH,
+    USAGE_UNAVAILABLE_LABEL,
+    formatMetricCount,
+    formatMetricDate,
+} from "../usageMetrics/usageMetricsView";
+import {
+    SEARCH_STAR_COLUMN,
+    hitCount,
+    isSearchUsageColumn,
+    isSearchUsageCounter,
+} from "./utils/searchUsage";
+import {
+    FAVORITE_COLUMN_LABEL,
+    SEARCH_USAGE_LAG_HELP,
+    USAGE_TEXT,
+    noFavoritesInSearchSubtitle,
+} from "../../common/constants/usageMetricsLabels";
 import FileViewerModal from "../filemanager/modals/FileViewerModal";
 import { FileInfo } from "../../visualizerPlugin/core/types";
 import { ViewerMode } from "../../visualizerPlugin/core/PluginRegistry";
@@ -724,6 +744,12 @@ function SearchPageListView({
     // create a column definition for each column
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [showUnarchiveModal, setShowUnarchiveModal] = useState(false);
+    // The star the caller set in this table, by asset, until the next answer replaces the hits (the
+    // star of a hit is the API's `isFavorite`; a change is shown at once and the search is not re-run).
+    const [starOverrides, setStarOverrides] = useState<Record<string, boolean>>({});
+    useEffect(() => {
+        setStarOverrides({});
+    }, [state?.result]);
     const [showPreviewModal, setShowPreviewModal] = useState(false);
     const [previewAsset, setPreviewAsset] = useState<{
         url?: string;
@@ -930,6 +956,65 @@ function SearchPageListView({
                     id: name,
                     header: `${Synonyms.Asset} Description`,
                     cell: (e: any) => columnRender(e, name, e[name], navigate, isFileMode),
+                    sortingField: name,
+                    isRowHeader: false,
+                    ...columnWidthFor(name),
+                };
+            }
+
+            // Usage metrics and favorites (#3103). The columns reach this point only where the page
+            // judged usage available (the container drops them otherwise).
+            if (isSearchUsageColumn(name)) {
+                if (name === SEARCH_STAR_COLUMN) {
+                    return {
+                        id: name,
+                        header: FAVORITE_COLUMN_LABEL,
+                        cell: (e: any) => {
+                            // File hits and archived assets carry no favorite of their own.
+                            if (isFileMode || e.bool_archived === true || e.status === "archived") {
+                                return (
+                                    <SpokenValue
+                                        visible={EM_DASH}
+                                        spoken={USAGE_UNAVAILABLE_LABEL}
+                                    />
+                                );
+                            }
+                            const key = `${e.str_databaseid}#${e.str_assetid}`;
+                            const flag = key in starOverrides ? starOverrides[key] : e.isFavorite;
+                            return (
+                                <FavoriteStarCell
+                                    databaseId={e.str_databaseid}
+                                    assetId={e.str_assetid}
+                                    assetName={e.str_assetname}
+                                    isFavorite={flag}
+                                    onChanged={(next) =>
+                                        setStarOverrides((current) => ({ ...current, [key]: next }))
+                                    }
+                                />
+                            );
+                        },
+                        sortingField: undefined,
+                        isRowHeader: false,
+                        width: 90,
+                        minWidth: 70,
+                    };
+                }
+                const isDate = name.startsWith("date_");
+                return {
+                    id: name,
+                    header: fieldColumnLabel(name),
+                    cell: (e: any) => {
+                        // A document carries a counter only once something happened, so a missing
+                        // value reads "none recorded" (it sorts last), not zero.
+                        const value = isDate ? e[name] : hitCount(e, name);
+                        return value === null || value === undefined || value === "" ? (
+                            <SpokenValue visible={EM_DASH} spoken={USAGE_TEXT.noneRecorded} />
+                        ) : isDate ? (
+                            <>{formatMetricDate(value)}</>
+                        ) : (
+                            <>{formatMetricCount(value)}</>
+                        );
+                    },
                     sortingField: name,
                     isRowHeader: false,
                     ...columnWidthFor(name),
@@ -1195,7 +1280,11 @@ function SearchPageListView({
                         ) : (
                             <EmptyState
                                 title="No matches"
-                                subtitle="We can't find a match."
+                                subtitle={
+                                    state?.usageAvailable && state?.filters?.favoritesOnly
+                                        ? noFavoritesInSearchSubtitle()
+                                        : "We can't find a match."
+                                }
                                 action={
                                     // With no filter set there is nothing to clear.
                                     state?.hasActiveFilters === false ? undefined : (
@@ -1269,6 +1358,8 @@ function SearchPageListView({
                             _score: hit._score,
                             _vector: hit._vector,
                             explanation: hit.explanation,
+                            // The caller's own star, set by the API on an asset hit (includeMetrics).
+                            isFavorite: hit.isFavorite,
                         })) ?? []
                     }
                     sortingColumn={
@@ -1339,6 +1430,13 @@ function SearchPageListView({
                                 state.filters._rectype.value === "file" ? "Files" : Synonyms.Assets
                             }
                             counter={totalResults ? formatTotalResultCount(state?.result) : ""}
+                            description={
+                                (state?.tablePreferences?.visibleContent || []).some(
+                                    isSearchUsageCounter
+                                )
+                                    ? SEARCH_USAGE_LAG_HELP
+                                    : undefined
+                            }
                             info={
                                 totalResults && isTotalLowerBound(state?.result) ? (
                                     <Popover

@@ -93,3 +93,30 @@ export function withDatabaseUsageFields<T extends { metrics?: MetricsById | null
         };
     });
 }
+
+/**
+ * The asset list fields the table sorts and shows, flattened from each row's `metrics`, `isFavorite`
+ * and `favCount` (`includeMetrics=true`). Every field is null when the API sent no value, so the
+ * cell shows a dash instead of zero or "not a favorite". `usageFavorites` follows `favCount`, which
+ * the list updates on a star toggle, and falls back to the metric.
+ */
+export function withAssetUsageFields<
+    T extends { metrics?: MetricsById | null; favCount?: number | null }
+>(rows: T[]) {
+    return rows.map((row) => {
+        const metrics = row?.metrics ?? null;
+        const favCount =
+            typeof row?.favCount === "number" && Number.isFinite(row.favCount)
+                ? row.favCount
+                : metricCount(metrics, METRIC_FAVORITES);
+        return {
+            ...row,
+            usageDownloads: metricCount(metrics, METRIC_DOWNLOADS),
+            usageViewerDownloads: metricCount(metrics, METRIC_VIEWER_DOWNLOADS),
+            usageUploads: metricCount(metrics, METRIC_UPLOADS),
+            usageWorkflowRuns: metricCount(metrics, METRIC_WORKFLOWS),
+            usageFavorites: favCount,
+            usageLastDownload: metricLastAt(metrics, METRIC_DOWNLOADS),
+        };
+    });
+}

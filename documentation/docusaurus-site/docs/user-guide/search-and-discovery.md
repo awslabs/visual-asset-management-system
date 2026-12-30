@@ -226,6 +226,20 @@ Choosing a thumbnail opens a full-size preview modal with download options.
 When the **Map Thumbnails** toggle is enabled (and Location Services is on), a small map column appears in the table showing the geographic location of each asset or file with valid location data.
 :::
 
+## Favorites and usage
+
+With usage metrics on (`app.usageMetrics.enabled`, on by default), both views show your favorites and how often assets are used. With it off, or on a deployment without Amazon OpenSearch (Search view), none of the controls below appear.
+
+<!-- TODO(screenshot): capture the Asset list view with the star column and the Favorites only toggle after the next deploy, and the Search view with the Favorites only filter and the usage columns -->
+
+| Element                        | Where              | Description                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Favorite** column (star)     | Asset list, Search | Select the star to add the asset to your own favorites, or the filled star to remove it. The star changes at once and goes back with a message if the change is refused. It can be operated from the keyboard. If your favorite state cannot be read, the cell shows a dash instead of a star, never an empty star. Files and archived assets have no star. |
+| **Favorites only**             | Asset list, Search | Asset list: a toggle beside **Show archived**. Search: a filter in **Basic Filters**. It lists only the assets you marked as favorites and can read, and, in Search, their files. Turning it on or off starts the list again from the first page. When you have no favorites the list says so.                                                              |
+| **Total Downloads** and others | Asset list, Search | **Total Downloads** is shown by default. **Total Uploads**, **Total Favorites**, **Total Workflow Runs**, **Total Viewer downloads** and **Last download** are in the column preferences (in Search, in **Display & Preferences**). In the Search view the columns can be sorted, and assets without a value sort last.                                     |
+
+A value that could not be read shows a dash and is announced as "Usage not available", never as zero. In the Search view a dash can also mean nothing has been recorded yet, and the counts there can lag the asset details page by about a minute because they come from the search index. A failed **Favorites only** search shows **Search failed**, not an empty result. Natural-language search does not offer these controls. Column choices you saved earlier keep your own selection; add the new columns in the column preferences.
+
 ## Column customization
 
 You can control which columns are visible in the table view through the **Preferences** panel in the sidebar:

@@ -1239,12 +1239,33 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
     }
 };
 
+/** The words a list shows when Favorites only is asked of a deployment with usage metrics off (404). */
+export const FAVORITES_OFF_MESSAGE = "Favorites are turned off on this deployment.";
+
+/** The two optional query parameters of the asset lists (#3103); absent unless asked for. */
+function usageListParams(favoritesOnly: boolean, includeMetrics: boolean): Record<string, string> {
+    return {
+        ...(favoritesOnly ? { favoritesOnly: "true" } : {}),
+        ...(includeMetrics ? { includeMetrics: "true" } : {}),
+    };
+}
+
+/** A failed asset list as its message; a 404 of a favorites-only list is the switch being off. */
+function usageListFailure(error: any, favoritesOnly: boolean, fallback: string): string {
+    if (favoritesOnly && error?.status === 404) return FAVORITES_OFF_MESSAGE;
+    return requestFailureMessage(error, fallback);
+}
+
 /**
  * Returns array of all assets the current user can access for a given database, or the error
  * message string if the request fails.
  * @param {Object} params - Parameters object
  * @param {string} params.databaseId - Database ID
  * @param {boolean} params.showArchived - Whether to include archived assets (optional)
+ * @param {boolean} params.favoritesOnly - Only the caller's own favorites (optional, #3103). A page can be
+ *   short or empty while a NextToken is present, so every page is followed until none is left. A 404
+ *   (usage metrics off) is returned as FAVORITES_OFF_MESSAGE.
+ * @param {boolean} params.includeMetrics - Add metrics, isFavorite and favCount to each asset (optional, #3103)
  * @param {number} params.maxItems - Maximum items to retrieve per request (optional, default 1000, max 1000)
  * @param {number} params.pageSize - Page size for pagination (optional, default 1000)
  * @param {string} params.startingToken - Pagination token (optional)
@@ -1253,6 +1274,8 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
 export const fetchDatabaseAssets = async ({
     databaseId,
     showArchived = false,
+    favoritesOnly = false,
+    includeMetrics = false,
     maxItems = 1000,
     pageSize = 1000,
     startingToken = null,
@@ -1266,6 +1289,7 @@ export const fetchDatabaseAssets = async ({
             showArchived: showArchived.toString(),
             maxItems: maxItems.toString(),
             pageSize: pageSize.toString(),
+            ...usageListParams(favoritesOnly, includeMetrics),
         };
 
         if (startingToken) {
@@ -1316,12 +1340,14 @@ export const fetchDatabaseAssets = async ({
         console.log("Error fetching database assets:", error);
         // The error message string, so ListPage shows the refusal (a 403 "Not Authorized")
         // instead of an empty list.
-        return requestFailureMessage(error, "Failed to load assets.");
+        return usageListFailure(error, favoritesOnly, "Failed to load assets.");
     }
 };
 
 /**
  * Returns array of all assets the current user can access for all databases, or empty array if error.
+ * With favoritesOnly or includeMetrics (#3103) a failure returns the error message string instead,
+ * so the list says it did not load rather than showing no favorites.
  * @param {Object} params - Parameters object (optional)
  * @param {boolean} params.showArchived - Whether to include archived assets (optional)
  * @param {number} params.maxItems - Maximum items to retrieve per request (optional, default 1000, max 1000)
@@ -1331,15 +1357,18 @@ export const fetchDatabaseAssets = async ({
  */
 export const fetchAllAssets = async ({
     showArchived = false,
+    favoritesOnly = false,
+    includeMetrics = false,
     maxItems = 1000,
     pageSize = 1000,
     startingToken = null,
-}: any = {}) => {
+}: any = {}): Promise<any> => {
     try {
         const queryParams: Record<string, any> = {
             showArchived: showArchived.toString(),
             maxItems: maxItems.toString(),
             pageSize: pageSize.toString(),
+            ...usageListParams(favoritesOnly, includeMetrics),
         };
 
         if (startingToken) {
@@ -1388,6 +1417,9 @@ export const fetchAllAssets = async ({
         return [];
     } catch (error: any) {
         console.log("Error fetching all assets:", error);
+        if (favoritesOnly || includeMetrics) {
+            return usageListFailure(error, favoritesOnly, "Failed to load assets.");
+        }
         return [];
     }
 };
@@ -3736,7 +3768,8 @@ export const searchAssets = async (body: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        // The status lets the caller tell a favorites-only search refused with 404 (usage metrics off).
+        return [false, error?.message, error?.status];
     }
 };
 

@@ -606,6 +606,7 @@ A star marks an asset as a favorite. Favorites are yours alone: no one else sees
 
 -   You can hold up to 5000 favorites (a deployment can set another limit). At the limit, adding another is refused with a plain message; remove a favorite to make room.
 -   Adding an asset that is already a favorite, or removing one that is not, does nothing and is not an error.
+-   You can also star an asset in the **Asset list** and **Search** views, and show only your favorites with **Favorites only**. See [Favorites and usage](search-and-discovery.md#favorites-and-usage).
 -   An archived asset, or one in a deleted database, drops out of your list and comes back when it is restored. Its favorite count does not change while it is archived. It still counts toward your limit, and you can remove it from your favorites while it is hidden.
 -   When an asset is permanently deleted, every user's favorite of it is removed within seconds, and an asset created again with the same ID starts with no favorites. The usage counts of the deleted asset are removed with it, but the database's download, upload and workflow totals keep what the asset contributed (they are history and never go down). A database created again with the ID of a deleted database starts at zero.
 -   An asset you can no longer read is left out of your list without being named.

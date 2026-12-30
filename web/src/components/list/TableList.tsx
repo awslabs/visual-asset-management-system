@@ -58,6 +58,8 @@ export default function TableList(props: any) {
         deleteFunction,
         wrapLines = false,
         hiddenColumns: defaultHiddenColumns,
+        emptyTitle,
+        emptySubtitle,
     } = listDefinition;
     const columnPreferencesEnabled = Array.isArray(defaultHiddenColumns);
     const [hiddenColumns, setHiddenColumns] = useState<string[]>(defaultHiddenColumns || []);
@@ -136,8 +138,8 @@ export default function TableList(props: any) {
                     />
                 ) : (
                     <EmptyState
-                        title={`No ${pluralName}`}
-                        subtitle={`No ${pluralName} to display.`}
+                        title={emptyTitle || `No ${pluralName}`}
+                        subtitle={emptySubtitle || `No ${pluralName} to display.`}
                     />
                 ),
                 noMatch: (

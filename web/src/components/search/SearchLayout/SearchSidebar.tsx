@@ -60,6 +60,8 @@ interface SearchSidebarProps {
 
     /** True when OpenSearch is off: only the mode selector and the natural-language filters render. */
     reduced?: boolean;
+    /** Usage metrics and favorites are available (#3103): the Favorites only filter and usage columns are offered. */
+    usageAvailable?: boolean;
     /** The effective search mode; the `Search inside files` checkbox renders only under `nlp`. */
     searchMode?: SearchMode;
 }
@@ -88,6 +90,7 @@ const SearchSidebar: React.FC<SearchSidebarProps> = ({
     onMapThumbnailToggle,
     useMapView,
     reduced = false,
+    usageAvailable = false,
     searchMode = "keyword",
 }) => {
     const modeSelector = (
@@ -159,6 +162,7 @@ const SearchSidebar: React.FC<SearchSidebarProps> = ({
                     databaseLocked={databaseLocked}
                     recordType={recordType}
                     countsAreMinimums={countsAreMinimums}
+                    usageAvailable={usageAvailable}
                 />
 
                 {/* Advanced Filters */}
@@ -199,6 +203,7 @@ const SearchSidebar: React.FC<SearchSidebarProps> = ({
                     filters={filters}
                     onFilterChange={onFilterChange}
                     searchMode={searchMode}
+                    usageAvailable={usageAvailable}
                 />
             </SpaceBetween>
         </Box>

@@ -11,6 +11,11 @@ import Select from "@cloudscape-design/components/select";
 import Button from "@cloudscape-design/components/button";
 import Box from "@cloudscape-design/components/box";
 import Toggle from "@cloudscape-design/components/toggle";
+import {
+    SEARCH_USAGE_ASSET_COLUMNS,
+    SEARCH_USAGE_FILE_COLUMNS,
+    isSearchUsageColumn,
+} from "../utils/searchUsage";
 import { SearchPreferences, FIELD_MAPPINGS, SearchFilters, SearchMode } from "../types";
 import { RECORD_TYPE_FIELD } from "../utils/recordType";
 import DraggableColumnList from "./DraggableColumnList";
@@ -26,6 +31,8 @@ interface PreferencesPanelProps {
     onFilterChange: (key: string, value: any) => void;
     /** The effective search mode; the keyword-only Show result explanation toggle is left out under `nlp`. */
     searchMode?: SearchMode;
+    /** Usage metrics and favorites are available (#3103): the usage columns are offered. */
+    usageAvailable?: boolean;
 }
 
 const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
@@ -36,6 +43,7 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
     filters,
     onFilterChange,
     searchMode = "keyword",
+    usageAvailable = false,
 }) => {
     const pageSizeOptions = [
         { label: "25 per page", value: "25" },
@@ -93,6 +101,12 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
             if (key === RECORD_TYPE_FIELD) return false;
 
             // Filter by record type
+            if (isSearchUsageColumn(key)) {
+                // The usage columns exist only where usage is available, and the star only for assets.
+                const offered =
+                    recordType === "asset" ? SEARCH_USAGE_ASSET_COLUMNS : SEARCH_USAGE_FILE_COLUMNS;
+                return usageAvailable && offered.includes(key);
+            }
             if (recordType === "asset") {
                 return assetSpecificColumns.includes(key) || commonColumns.includes(key);
             } else {
@@ -126,11 +140,13 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
         // Use the same defaults as defined in types.ts DEFAULT_PREFERENCES
         const defaultAssetColumns = [
             "str_assetname",
+            "um_star",
             "str_databaseid",
             "str_assettype",
             "str_description",
             "str_asset_version_id",
             "list_tags",
+            "num_um_dl_count",
             "metadata",
         ];
         const defaultFileColumns = [
@@ -141,6 +157,7 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
             "num_filesize",
             "date_lastmodified",
             "list_tags",
+            "num_um_dl_count",
             "metadata",
         ];
 

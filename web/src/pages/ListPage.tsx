@@ -60,6 +60,9 @@ function ListPageBody(props: any) {
         includeArchived = false,
         // Receives the reload trigger so a caller's own modals can refresh the list.
         onReloadReady,
+        // Receives a function that changes one loaded row in place, `(matches, patch)`, so a row
+        // action (the favorite star) updates the list without a refetch.
+        onItemPatcherReady,
         createDisabledReason,
         // For a host page that renders the breadcrumbs and the h1 itself (the search page's asset
         // list view): the list then starts with its table, whose own header names it, and the
@@ -133,6 +136,13 @@ function ListPageBody(props: any) {
     useEffect(() => {
         if (onReloadReady) onReloadReady(() => setReload(true));
     }, [onReloadReady]);
+
+    useEffect(() => {
+        if (!onItemPatcherReady) return;
+        onItemPatcherReady((matches: (item: any) => boolean, patch: (item: any) => any) =>
+            setAllItems((items) => items.map((item) => (matches(item) ? patch(item) : item)))
+        );
+    }, [onItemPatcherReady]);
 
     const handleOpenNewElement = () => {
         if (onCreateCallback) onCreateCallback();
@@ -255,6 +265,7 @@ ListPage.propTypes = {
     fetchOptions: PropTypes.object,
     includeArchived: PropTypes.bool,
     onReloadReady: PropTypes.func,
+    onItemPatcherReady: PropTypes.func,
     createDisabledReason: PropTypes.string,
     hidePageHeading: PropTypes.bool,
 };

@@ -33,7 +33,27 @@ export const USAGE_COLUMN_LABELS = {
     viewerDownloads: "Total Viewer downloads",
     uploads: "Total Uploads",
     favorites: "Total Favorites",
+    workflowRuns: "Total Workflow Runs",
 } as const;
+
+/** The favorite star column of the asset list and the search table (#3103). */
+export const FAVORITE_COLUMN_LABEL = "Favorite";
+
+/** Toggle beside Show archived on the asset list, and the search filter, that keep only the caller's favorites. */
+export const FAVORITES_ONLY_LABEL = "Favorites only";
+export const FAVORITES_ONLY_FIELD_LABEL = "Favorites";
+
+/** Shown by the asset list when Favorites only finds nothing. */
+export const NO_FAVORITES_TITLE = "No favorites";
+export const noFavoritesSubtitle = (): string =>
+    `You have not marked any ${Synonyms.asset} as a favorite yet. Use the star in the list or on an ${Synonyms.asset}'s page to add one.`;
+
+/** Header help of the usage columns in the search table: the counts come from the search index. */
+export const SEARCH_USAGE_LAG_HELP = "Counts in search can lag the details page by about a minute.";
+
+/** The favorites-only search found nothing (the server answered with no hits). */
+export const noFavoritesInSearchSubtitle = (): string =>
+    `None of your favorite ${Synonyms.assets} match this search.`;
 
 export const USAGE_TEXT = {
     /** Header of the file usage popover and the details-panel row. */

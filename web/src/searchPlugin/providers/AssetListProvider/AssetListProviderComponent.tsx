@@ -8,12 +8,22 @@ import { useNavigate } from "react-router-dom";
 import Button from "@cloudscape-design/components/button";
 import Flashbar from "@cloudscape-design/components/flashbar";
 import Toggle from "@cloudscape-design/components/toggle";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import ListPage from "../../../pages/ListPage";
-import { AssetListDefinition } from "../../../components/list/list-definitions/AssetListDefinition";
+import { createAssetListDefinition } from "../../../components/list/list-definitions/AssetListDefinition";
+import {
+    usageMetricsEnabled,
+    withAssetUsageFields,
+} from "../../../components/usageMetrics/usageMetricsView";
+import { FAVORITES_ONLY_LABEL } from "../../../common/constants/usageMetricsLabels";
 import AssetDeleteModal from "../../../components/modals/AssetDeleteModal";
 import AssetUnarchiveModal from "../../../components/modals/AssetUnarchiveModal";
 import Box from "@cloudscape-design/components/box";
-import { fetchAllAssets, fetchDatabaseAssets } from "../../../services/APIService";
+import {
+    FAVORITES_OFF_MESSAGE,
+    fetchAllAssets,
+    fetchDatabaseAssets,
+} from "../../../services/APIService";
 import { EmptyState } from "../../../common/common-components";
 import { useDatabaseUnreadable } from "../../../hooks/useDatabaseUnreadable";
 import Synonyms from "../../../synonyms";
@@ -50,11 +60,18 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
     // The search view's check: the API's answer to the database read decides the no-access state.
     const databaseUnreadable = useDatabaseUnreadable(databaseId);
     const [showArchived, setShowArchived] = useState(false);
+    // Like Show archived, the Favorites only toggle lives in the page state, not in the URL.
+    const [favoritesOnly, setFavoritesOnly] = useState(false);
+    // Usage metrics and favorites follow the deployment's switch (the app config). An API that answers
+    // 404 to a favorites request says the switch is off, and every usage control is then dropped.
+    const [favoritesUnavailable, setFavoritesUnavailable] = useState(false);
+    const usageOn = usageMetricsEnabled() && !favoritesUnavailable;
     const [selectedItems, setSelectedItems] = useState<any[]>([]);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [showUnarchiveModal, setShowUnarchiveModal] = useState(false);
     const [notice, setNotice] = useState<any[]>([]);
     const reloadRef = useRef<(() => void) | null>(null);
+    const patchRef = useRef<((matches: any, patch: any) => void) | null>(null);
 
     const handleCreateAsset = () => {
         if (databaseId) {
@@ -65,16 +82,80 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
     };
 
     // Memoized so ListPage's fetch-option effect fires on a real change only.
-    const fetchOptions = useMemo(() => ({ showArchived }), [showArchived]);
+    const fetchOptions = useMemo(
+        () => ({
+            showArchived,
+            ...(usageOn ? { includeMetrics: true } : {}),
+            ...(usageOn && favoritesOnly ? { favoritesOnly: true } : {}),
+        }),
+        [showArchived, usageOn, favoritesOnly]
+    );
 
-    const fetchAll = useCallback(async (options: any) => {
-        const items = await fetchAllAssets(options);
-        return Array.isArray(items) ? items.map(normalizeListedAsset) : items;
+    // The rows as the table shows them; a list asked for usage also gets the flattened usage fields.
+    const shapeRows = useCallback(
+        (items: any) => {
+            if (!Array.isArray(items)) {
+                // A favorites request refused with 404: usage metrics are off, so the controls go
+                // and the plain list is read again (the changed fetch options refetch).
+                if (items === FAVORITES_OFF_MESSAGE) {
+                    setFavoritesOnly(false);
+                    setFavoritesUnavailable(true);
+                    return [];
+                }
+                return items;
+            }
+            const rows = items.map(normalizeListedAsset);
+            return usageOn ? withAssetUsageFields(rows) : rows;
+        },
+        [usageOn]
+    );
+    const fetchAll = useCallback(
+        async (options: any) => shapeRows(await fetchAllAssets(options)),
+        [shapeRows]
+    );
+    const fetchForDatabase = useCallback(
+        async (options: any) => shapeRows(await fetchDatabaseAssets(options)),
+        [shapeRows]
+    );
+
+    const handleItemPatcherReady = useCallback((patcher: (matches: any, patch: any) => void) => {
+        patchRef.current = patcher;
     }, []);
-    const fetchForDatabase = useCallback(async (options: any) => {
-        const items = await fetchDatabaseAssets(options);
-        return Array.isArray(items) ? items.map(normalizeListedAsset) : items;
+
+    // After the API accepted a star change: the row's own flag and the favorite count follow it, with
+    // no refetch.
+    const handleFavoriteChanged = useCallback((item: any, isFavorite: boolean) => {
+        patchRef.current?.(
+            (row: any) => row.assetId === item.assetId && row.databaseId === item.databaseId,
+            (row: any) => {
+                const wasFavorite = row.isFavorite === true;
+                const favCount =
+                    typeof row.favCount === "number" && wasFavorite !== isFavorite
+                        ? Math.max(0, row.favCount + (isFavorite ? 1 : -1))
+                        : row.favCount;
+                return {
+                    ...row,
+                    isFavorite,
+                    favCount,
+                    usageFavorites: typeof favCount === "number" ? favCount : row.usageFavorites,
+                };
+            }
+        );
     }, []);
+
+    const listDefinition = useMemo(
+        () =>
+            createAssetListDefinition({
+                showUsageMetrics: usageOn,
+                favoritesOnly: usageOn && favoritesOnly,
+                onFavoriteChanged: handleFavoriteChanged,
+                onFavoritesUnavailable: () => {
+                    setFavoritesOnly(false);
+                    setFavoritesUnavailable(true);
+                },
+            }),
+        [usageOn, favoritesOnly, handleFavoriteChanged]
+    );
 
     const handleReloadReady = useCallback((reload: () => void) => {
         reloadRef.current = reload;
@@ -131,9 +212,23 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
     ];
 
     const filterControls = (
-        <Toggle checked={showArchived} onChange={({ detail }) => setShowArchived(detail.checked)}>
-            Show archived
-        </Toggle>
+        <SpaceBetween direction="horizontal" size="l">
+            <Toggle
+                checked={showArchived}
+                onChange={({ detail }) => setShowArchived(detail.checked)}
+            >
+                Show archived
+            </Toggle>
+            {usageOn && (
+                <Toggle
+                    checked={favoritesOnly}
+                    onChange={({ detail }) => setFavoritesOnly(detail.checked)}
+                    data-testid="favorites-only-toggle"
+                >
+                    {FAVORITES_ONLY_LABEL}
+                </Toggle>
+            )}
+        </SpaceBetween>
     );
 
     // A database the role cannot read has no list to show, so the page says so instead of an empty
@@ -153,13 +248,16 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
         <>
             {notice.length > 0 && <Flashbar items={notice} />}
             <ListPage
+                // A change of the Favorites only toggle starts the list afresh: back on its first
+                // page, with no selection kept from the other list.
+                key={usageOn && favoritesOnly ? "favorites" : "all"}
                 singularName={Synonyms.Asset}
                 singularNameTitleCase={Synonyms.Asset}
                 pluralName={Synonyms.assets}
                 pluralNameTitleCase={Synonyms.Assets}
                 onCreateCallback={handleCreateAsset}
                 createDisabledReason={assetActionDisabledReasons?.create}
-                listDefinition={AssetListDefinition}
+                listDefinition={listDefinition}
                 fetchAllElements={fetchAll}
                 fetchElements={fetchForDatabase}
                 fetchOptions={fetchOptions}
@@ -169,6 +267,7 @@ const AssetListProviderComponent: React.FC<SearchProviderProps> = ({
                 customFilterControls={filterControls}
                 onSelectionChange={setSelectedItems}
                 onReloadReady={handleReloadReady}
+                onItemPatcherReady={handleItemPatcherReady}
                 hidePageHeading={true}
             />
 

@@ -41,9 +41,15 @@ export const useSearchAPI = () => {
 
                 console.log("Search API request body:", body);
 
-                const [success, result] = (await searchAssets(body)) as [boolean, any];
+                const [success, result, status] = (await searchAssets(body)) as [
+                    boolean,
+                    any,
+                    number | undefined
+                ];
                 if (!success) {
-                    throw new Error(result || "Search failed");
+                    // The status lets the page tell a favorites-only search refused with 404 (the
+                    // usage switch is off) from a search that failed.
+                    throw Object.assign(new Error(result || "Search failed"), { status });
                 }
 
                 return result;

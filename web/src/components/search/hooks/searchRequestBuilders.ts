@@ -15,6 +15,7 @@ const NON_CLAUSE_FILTER_KEYS = new Set([
     "includeMetadataInKeywordSearch",
     "showResultExplanation",
     "includeSegments",
+    "favoritesOnly",
     "_rectype",
     "bool_archived",
     "date_lastmodified_filter",
@@ -215,6 +216,12 @@ export const HAS_LOCATION_FILTER = { query_string: { query: "_exists_:geo_MD_loc
 export interface KeywordRequestOptions {
     /** The Map view: only records with a location, added to the user's filters, which stay as set. */
     requireLocation?: boolean;
+    /**
+     * Usage is available (usage switch on, OpenSearch, keyword mode): the request asks for the
+     * caller's star on each asset hit (`includeMetrics`) and may carry the Favorites only filter.
+     * Without it neither is sent, so a stale filter never reaches a deployment without favorites.
+     */
+    usage?: boolean;
 }
 
 /** The `POST /search` body (`SearchRequestModel`). */
@@ -223,7 +230,7 @@ export function buildKeywordSearchRequest(
     databaseId?: string,
     metadataSearchMode?: string,
     metadataOperator?: string,
-    { requireLocation = false }: KeywordRequestOptions = {}
+    { requireLocation = false, usage = false }: KeywordRequestOptions = {}
 ): Record<string, unknown> {
     const filters = buildKeywordFilters(searchQuery, databaseId);
     if (requireLocation) {
@@ -251,6 +258,8 @@ export function buildKeywordSearchRequest(
         explainResults: searchQuery.filters.showResultExplanation || false,
         includeArchived: !!searchQuery.filters.bool_archived,
         geoSearch: searchQuery.filters.geo_filter || undefined,
+        includeMetrics: usage ? true : undefined,
+        favoritesOnly: usage && searchQuery.filters.favoritesOnly === true ? true : undefined,
     };
 }
 
