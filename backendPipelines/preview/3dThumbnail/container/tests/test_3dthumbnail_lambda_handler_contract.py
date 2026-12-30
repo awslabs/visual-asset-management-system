@@ -191,8 +191,9 @@ class TestParseRequest:
         assert request.input_configuration_s3_location == "s3://abkt/E1/pipeline1/config.json"
 
     def test_the_state_carries_one_render_switch_and_no_render_knobs(self, handler):
-        """renderViews comes from the template configuration (constructPipeline sets no render knob on the
-        state) and the size gate is constructPipeline's, so the request has no field to hold them. The one
+        """renderViews is read from the state and the configuration in lambda_handler (see
+        TestStateRenderViews) and the size gate is constructPipeline's, so the request has no field to hold
+        them. The one
         render field is the state's renderImages switch: off when the pipeline's GenAI layer is off. The
         other state fields are bucketRegions, the asset buckets outside the deployment Region, and assetId,
         relativePath and assetRootS3Key, which confine the files the input references to its asset."""
@@ -362,6 +363,43 @@ class TestLambdaHandler:
         manifest = fake.json[("aux-bucket", MANIFEST_KEY)]
         assert len(manifest["renderImages"]) == 8
         assert manifest["warnings"] == ["pre-existing"]
+
+    def test_a_genai_run_without_a_template_renders_eight_views(self, handler, tmp_path):
+        """#3252: with no configuration body, constructPipeline's renderViews (8) on the state sets the
+        count, the same as on the Blender branch."""
+        fake = _fake()
+        _r, analyze, _g, _w = _invoke(handler, tmp_path, fake, _result(frames=8), _body(renderViews=8))
+        assert analyze.call_args.kwargs["n_views"] == 8
+        assert len(fake.json[("aux-bucket", MANIFEST_KEY)]["renderImages"]) == 8
+
+    def test_without_the_state_key_the_default_stays_four(self, handler, tmp_path):
+        """An event without renderViews on it (a 3D thumbnail run) keeps the renderer's own default."""
+        _r, analyze, _g, _w = _invoke(handler, tmp_path, _fake(), _result(frames=4), _body())
+        assert analyze.call_args.kwargs["n_views"] == 4
+
+    @pytest.mark.parametrize("state,config,views", [
+        (8, None, 8),
+        (3, None, 3),
+        ("5", None, 5),
+        (99, None, 8),
+        (0, None, 1),
+        (2, {"renderViews": 6}, 2),
+    ])
+    def test_the_state_render_views_decide_over_the_configuration(self, handler, tmp_path, state, config,
+                                                                  views):
+        body = _body(renderViews=state)
+        if config is not None:
+            body["inputConfigurationS3Location"] = json.dumps(config)
+        _r, analyze, _g, _w = _invoke(handler, tmp_path, _fake(), _result(frames=views), body)
+        assert analyze.call_args.kwargs["n_views"] == views
+
+    def test_a_state_value_that_is_not_an_integer_keeps_the_configuration_count(self, handler, tmp_path):
+        fake = _fake()
+        body = _body(renderViews="many", inputConfigurationS3Location=json.dumps({"renderViews": 6}))
+        _r, analyze, _g, _w = _invoke(handler, tmp_path, fake, _result(frames=6), body)
+        assert analyze.call_args.kwargs["n_views"] == 6
+        assert any("state renderViews is not an integer" in w
+                   for w in fake.json[("aux-bucket", MANIFEST_KEY)]["warnings"])
 
     def test_an_unreadable_configuration_is_a_warning_not_a_fault(self, handler, tmp_path):
         fake = _fake()
