@@ -5,6 +5,7 @@
 
 import { synthTemplate, SynthResult, TemplateName } from "../support/templateSynth";
 import { nestedTemplateKeyFor } from "../support/iamPolicySize";
+import { DEPLOYED_METADATA_CONTEXT, deployedTemplateBytes } from "../support/deployedTemplate";
 
 /**
  * Size guard for every CloudFormation template the app emits, in the shipped cells and the standard
@@ -15,12 +16,17 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * stack is refused the same way. The jest synth harness synthesizes fine at any size, so only this
  * guard catches an oversize template before a real deploy (#1535: with `useGlobalVpc.useForAllLambdas`
  * on, ApiBuilder2 reached 1,009,044 bytes once the audit search was added to it). Writing the shared
- * IAM suppressions on the IAM resources alone (#1647) keeps ApiBuilder2 at about 0.65 MB in that cell.
+ * IAM suppressions on the IAM resources alone (#1647) keeps ApiBuilder2 at about 0.78 MB in that cell.
  *
  * WHAT IS MEASURED. The template CloudFormation receives from `cdk synth`, which differs from a bare
- * `app.synth()` in two ways that move the size, so both are reproduced here:
+ * `app.synth()` in three ways that move the size, so all three are reproduced here:
  *
  *  - the CLI turns on `aws:cdk:enable-path-metadata`, a `Metadata.aws:cdk:path` entry on every resource;
+ *  - the CLI turns on `aws:cdk:enable-asset-metadata`, an `aws:asset:path` (and `aws:asset:property`)
+ *    entry on every resource built from an asset (each Lambda, layer, image and nested stack). The test
+ *    app skips asset staging, so CDK records the asset's absolute source path; each is counted as the
+ *    staged `asset.<hash>` name a deployment records (`deployedTemplateBytes`), so the size does not
+ *    depend on where the repository is checked out;
  *  - the stack name is spelled into the ARNs, SSM paths and resource names of every Lambda role, so
  *    template size grows with `app.baseStackName`. The harness's own name is shorter than a real one,
  *    so each cell here uses the reference name `vams-core-test26-us-east-1` (26 characters, the shape of
@@ -36,13 +42,13 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * FoundationFlow (its own nested stack, with its licence acknowledgement), image builds on CodeBuild (larger
  * than a local build), a customer managed key and the global VPC, at the longest base name a us-east-1
  * deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
- * 937,148 bytes with the Cosmos 3 Edge and reasoning models (#3169), 93.7% of the limit, with the
+ * 948,714 bytes with the Cosmos 3 Edge and reasoning models (#3169), 94.9% of the limit, with the
  * Cosmos IAM suppressions written on IAM resources only (#2229). FoundationFlow's own nested template is
- * 131,175 bytes; inside the Cosmos one it would add about 115,000 bytes and leave too little room under the
+ * 133,341 bytes; inside the Cosmos one it would add about 115,000 bytes and leave too little room under the
  * limit for further Cosmos models.
  *
  * NOT GUARDED: `useGlobalVpc.useForAllLambdas`. That option puts a VpcConfig block and a security group
- * on EVERY function and makes ApiBuilder2 the largest template by far (651,446 bytes, 65.1% of the
+ * on EVERY function and makes ApiBuilder2 the largest template by far (778,647 bytes, 77.9% of the
  * limit, with the audit search built in ApiBuilder3). No customer uses it today and it is deprecated, so its cell
  * only prints its size (informational) and never fails the build.
  *
@@ -61,11 +67,12 @@ const CFN_HARD_LIMIT_BYTES = 1_000_000;
 
 /**
  * Guarded cells at the reference stack name must stay under STANDARD_THRESHOLD_BYTES (6% below the
- * limit): measured at 635,450 bytes in the largest (commercial worst, ApiBuilder2), so about
- * 300,000 bytes of room. The long-base-name cell stays under LONG_NAME_THRESHOLD_BYTES (4% below):
- * measured at 673,768 bytes, about 286,000 bytes of room. The NVIDIA GPU cell, also at a long base name,
- * has the same bound; its Cosmos template measures 937,148 bytes (93.7% of the limit), about
- * 22,800 bytes of room.
+ * limit): measured at 773,276 bytes in the largest (commercial worst with run-time bucket
+ * registration, ApiBuilder2), so about 166,700 bytes of room. The long-base-name cell stays under
+ * LONG_NAME_THRESHOLD_BYTES (4% below): measured at 813,476 bytes, about 146,500 bytes of room. The
+ * NVIDIA GPU cell, also at a long base name, has the same bound; its Cosmos template measures
+ * 948,714 bytes (94.9% of the limit), about 11,300 bytes of room. Measured on `development` at
+ * ac008fd83 (2026-12-30), with the path, asset and version-reporting metadata `cdk synth` writes.
  */
 const STANDARD_THRESHOLD_BYTES = 940_000;
 const LONG_NAME_THRESHOLD_BYTES = 960_000;
@@ -216,9 +223,7 @@ const CELLS: Cell[] = [
     })),
 ];
 
-const CLI_CONTEXT = { "aws:cdk:enable-path-metadata": true };
-
-/** Each cell is synthesized with the reference (or its own) stack name and the CLI's path metadata. */
+/** Each cell is synthesized with the reference (or its own) stack name and the metadata `cdk synth` writes. */
 const synthCell = (cell: Cell): SynthResult =>
     synthTemplate(cell.template, {
         mutate: (c) => {
@@ -226,12 +231,12 @@ const synthCell = (cell: Cell): SynthResult =>
             cell.mutate?.(c);
         },
         mutateKey: `${cell.name}::${cell.baseName ?? REFERENCE_BASE_NAME}`,
-        context: CLI_CONTEXT,
+        context: DEPLOYED_METADATA_CONTEXT,
     });
 
-/** Serialized size of one emitted template. CDK writes templates minified, so this is the S3 object. */
+/** Serialized size of one emitted template as a deployment uploads it (minified, staged asset paths). */
 const templateBytes = (s: SynthResult, key: string): number =>
-    JSON.stringify(s.templates[key]).length;
+    deployedTemplateBytes(s.templates[key]);
 
 /** The construct id a nested template belongs to: the key minus the stack name, `.nested` and the 8-hex id. */
 function label(key: string): string {
@@ -253,6 +258,12 @@ function sizesOf(s: SynthResult): SizeRow[] {
         .map((key) => ({ key, label: label(key), bytes: templateBytes(s, key) }))
         .sort((a, b) => b.bytes - a.bytes);
 }
+
+/** Resources, across every emitted template, that carry the asset path metadata `cdk synth` writes. */
+const assetPathEntries = (s: SynthResult): number =>
+    Object.values(s.templates)
+        .flatMap((t: any) => Object.values(t.Resources ?? {}))
+        .filter((r: any) => typeof r?.Metadata?.["aws:asset:path"] === "string").length;
 
 const pct = (bytes: number): string => `${((bytes / CFN_HARD_LIMIT_BYTES) * 100).toFixed(1)}%`;
 
@@ -277,6 +288,8 @@ describe("template size guard: no template nears the CloudFormation body limit",
         expect(rows.length).toBeGreaterThan(8);
         expect(rows.filter((r) => r.key.endsWith(".nested")).length).toBeGreaterThan(8);
         expect(rows[0].bytes).toBeGreaterThan(100_000);
+        // Control: the cell was measured with the asset metadata a deployment writes (#3207).
+        expect(assetPathEntries(s)).toBeGreaterThan(50);
 
         table.push(
             `  ${cell.name} ${
