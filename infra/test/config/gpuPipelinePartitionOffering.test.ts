@@ -207,6 +207,9 @@ const TIERS: Array<[string, string, string, string[], string[]]> = [
         NOT_IN_GOVCLOUD_EAST_OR_EUSC,
         ["us-gov-west-1"],
     ],
+    ["useNvidiaCosmos3", "modelsOmni.edge4B", "G6e and G5", ALL_RESTRICTED, []],
+    ["useNvidiaCosmos3", "modelsOmni.edgeReason4B", "G6e and G5", ALL_RESTRICTED, []],
+    ["useNvidiaCosmos3", "modelsOmni.nanoReason16B", "G6e", ALL_RESTRICTED, []],
     ["useNvidiaGr00t", "modelsFinetune.gr00tN1_7_3B", "G6e", ALL_RESTRICTED, []],
     // One model, so the block is the tier.
     ["useNvidiaFoundationFlow", "", "G6, G5 and G6e", [], ALL_RESTRICTED],
