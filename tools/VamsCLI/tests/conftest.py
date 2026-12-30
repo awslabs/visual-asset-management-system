@@ -93,6 +93,16 @@ def isolate_aws_credentials(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def redirect_profile_dir(tmp_path, monkeypatch):
+    """Keep ProfileManager and active profile writes out of the real home directory."""
+    config_dir = tmp_path / "vamscli-config"
+    # get_profile_dir looks up get_config_dir in constants, while ProfileManager
+    # and active profile helpers use the name imported directly into profile.py.
+    monkeypatch.setattr("vamscli.constants.get_config_dir", lambda: config_dir)
+    monkeypatch.setattr("vamscli.utils.profile.get_config_dir", lambda: config_dir)
+
+
+@pytest.fixture(autouse=True)
 def redirect_log_dir(tmp_path_factory):
     """Point the log directory at a temp dir for every test, real logging or mocked.
 

@@ -84,7 +84,9 @@ team's own tooling and are not an import source (they lose the findings, pending
 timestamp). Compare it with `plan.mapping.json` before the CDK deploy: `audit` reports a difference as drift (exit 7,
 kind `roles-applied-mismatch`).
 
-Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition` (must match the Region; needed only for a Region the tool does not know), `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE`
+Each role's own tags come from the synth's `vams-iam-role-bundle.json` (the run-time bucket access tags and `vams:stackname`); `apply` sets them on new roles and adds them to existing ones, and never removes one.
+
+Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition` (must match the Region; needed only for a Region the tool does not know), `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE` (not a `vams:` key)
 (repeatable), `--permissions-boundary ARN`, `--role-path /` (the only supported path), `--scope-match prefix|contains`,
 `--fail-on-wildcard`. Every command takes `--json` (one JSON document on stdout, also on failure) and `-v`.
 Logs go to stderr and never carry a CDK token, a credential or a policy body.

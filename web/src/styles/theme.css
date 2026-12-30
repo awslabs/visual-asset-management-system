@@ -51,6 +51,8 @@
     --vams-text-secondary: #5f6b7a;
     --vams-text-heading: #000716;
     --vams-text-disabled: #9ba7b6;
+    /* The counter after a list title, as Cloudscape's Header counter shows it. */
+    --vams-text-counter: var(--color-text-counter-bywf75, #656871);
 
     /* Borders */
     --vams-border-default: var(--color-border-divider-default-nr68jt, #c6c6cd);
@@ -163,6 +165,7 @@
     --vams-text-secondary: #8d99a8;
     --vams-text-heading: #e9ebed;
     --vams-text-disabled: #5f6b7a;
+    --vams-text-counter: var(--color-text-counter-bywf75, #a4a4ad);
 
     /* Borders */
     --vams-border-default: var(--color-border-divider-default-nr68jt, #424650);

@@ -26,7 +26,7 @@ _NVIDIA = os.path.join(_REPO_ROOT, "backendPipelines", "genAi", "nvidia")
 _COSMOS3 = os.path.join(_NVIDIA, "cosmos", "3", "lambda", "vamsExecuteCosmos3Pipeline.py")
 _COPIES = [
     os.path.join(_NVIDIA, "gr00t", "lambda", "vamsExecuteGr00tFinetunePipeline.py"),
-    os.path.join(_NVIDIA, "gr00t", "container", "__main__.py"),
+    os.path.join(_NVIDIA, "gr00t", "containerN1.7", "__main__.py"),
 ]
 _IDS = ["gr00t-lambda", "gr00t-container"]
 _RULE = ["normalize_location", "_is_preview_of", "contains"]

@@ -291,8 +291,8 @@ describe("genAi/nvidia/gr00t openPipeline registration environment", () => {
         const h = makePipelineHarness("Gr00tFinetuneEnvStack", (c) => {
             c.app.pipelines.useNvidiaGr00t.enabled = true;
             c.app.pipelines.useNvidiaGr00t.huggingFaceToken = HF_TOKEN;
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.enabled = true;
-            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.autoRegisterWithVAMS = false;
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.enabled = true;
+            c.app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_7_3B.autoRegisterWithVAMS = false;
         });
         new Gr00tFinetuneConstruct(h.stack, "Gr00tFinetune", {
             config: h.config,
