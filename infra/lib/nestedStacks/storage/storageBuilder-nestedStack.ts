@@ -52,6 +52,8 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { dynamodbTableDefaultProps } from "./storageTableDefaults";
+import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -234,7 +236,8 @@ export interface storageResources {
         assetFileVersionHistoryStorageTable: dynamodb.Table;
         assetHistoryStorageTable: dynamodb.Table;
         syncTrackingOutboundStorageTable: dynamodb.Table;
-        // Documented exception (infra/CLAUDE.md): the two Asset Data Catalog state tables live in core.
+        // Documented exception (infra/CLAUDE.md): the two Asset Data Catalog state tables live in core,
+        // built in StorageResourcesBuilder2 (storageBuilder2-nestedStack.ts).
         assetDataCatalogStateStorageTable: dynamodb.Table;
         assetDataCatalogQueryStorageTable: dynamodb.Table;
         fileAttributeStorageTable: dynamodb.Table;
@@ -416,29 +419,11 @@ export function storageResourcesBuilder(
         }
     }
 
-    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = {
-        // Regarding DynamoDB contributorInsightsEnabled setting:
-        // - there is a low quota on the number of tables that can use this setting:
-        //      https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Limits.html
-        // Note: contributor insights is disabled (by default) to avoid reaching rule limits
-        // on tables (LimitExceededException) during regular deployments.
-        //
-        contributorInsightsSpecification: {
-            enabled: false,
-        },
-        pointInTimeRecoverySpecification: {
-            pointInTimeRecoveryEnabled: true,
-        },
-        // RETAIN so DynamoDB tables survive a stack teardown and protect their data. All VAMS
-        // tables are auto-named (no explicit tableName), so retained orphans never collide with
-        // the freshly-named tables a redeploy creates.
-        removalPolicy: RemovalPolicy.RETAIN,
-        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-        encryption: config.app.useKmsCmkEncryption.enabled
-            ? dynamodb.TableEncryption.CUSTOMER_MANAGED
-            : dynamodb.TableEncryption.AWS_MANAGED,
-        encryptionKey: config.app.useKmsCmkEncryption.enabled ? kmsEncryptionKey : undefined,
-    };
+    // Shared with StorageResourcesBuilder2 (storageTableDefaults.ts).
+    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = dynamodbTableDefaultProps(
+        config,
+        kmsEncryptionKey
+    );
 
     const s3DefaultProps: Partial<s3.BucketProps> = {
         // Uncomment the next two lines to enable auto deletion of objects for easier cleanup of test environments.
@@ -2224,49 +2209,6 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // Asset Data Catalog state tables (documented exception, infra/CLAUDE.md "Add-on state tables in core"): created in
-    // every deployment, RETAIN and auto-named, so the catalog state survives an add-on off and on; both are idle
-    // on-demand tables. Core only creates them and names them through two core resource-name keys; no core
-    // code reads them. No stream, for the reason recorded beside SyncTrackingOutboundStorageTable (the Garnet indexers
-    // route stream events by table-name substring). Both carry a TTL on expiresAt; GSI sparseness comes from the records.
-    const assetDataCatalogStateStorageTable = new dynamodb.Table(
-        scope,
-        "AssetDataCatalogStateStorageTable",
-        {
-            ...dynamodbDefaultProps,
-            partitionKey: { name: "databaseId:assetId", type: dynamodb.AttributeType.STRING },
-            sortKey: { name: "recordKey", type: dynamodb.AttributeType.STRING },
-            timeToLiveAttribute: "expiresAt",
-        }
-    );
-    assetDataCatalogStateStorageTable.addGlobalSecondaryIndex({
-        indexName: CATALOGED_ASSETS_BY_DATABASE_INDEX,
-        partitionKey: { name: "catalogedDatabaseId", type: dynamodb.AttributeType.STRING },
-        sortKey: { name: "assetId", type: dynamodb.AttributeType.STRING },
-        projectionType: dynamodb.ProjectionType.ALL,
-    });
-    assetDataCatalogStateStorageTable.addGlobalSecondaryIndex({
-        indexName: CATALOGED_ASSETS_INDEX,
-        partitionKey: { name: "allListPartition", type: dynamodb.AttributeType.STRING },
-        sortKey: { name: "dateModified", type: dynamodb.AttributeType.STRING },
-        projectionType: dynamodb.ProjectionType.ALL,
-    });
-    assetDataCatalogStateStorageTable.addGlobalSecondaryIndex({
-        indexName: DEREGISTERED_ASSETS_INDEX,
-        partitionKey: { name: "deregisteredListPartition", type: dynamodb.AttributeType.STRING },
-        sortKey: { name: "dateModified", type: dynamodb.AttributeType.STRING },
-        projectionType: dynamodb.ProjectionType.ALL,
-    });
-    const assetDataCatalogQueryStorageTable = new dynamodb.Table(
-        scope,
-        "AssetDataCatalogQueryStorageTable",
-        {
-            ...dynamodbDefaultProps,
-            partitionKey: { name: "queryKey", type: dynamodb.AttributeType.STRING },
-            timeToLiveAttribute: "expiresAt",
-        }
-    );
-
     const fileAttributeStorageTable = new dynamodb.Table(scope, "FileAttributeStorageTableV2", {
         ...dynamodbDefaultProps,
         partitionKey: {
@@ -3219,6 +3161,9 @@ export function storageResourcesBuilder(
             orchestrationBusAuditLogGroup: orchestrationBusAuditLogGroup,
             eventSourcePrefix: eventSourcePrefix,
         },
+        // The members StorageResourcesBuilder2 builds (Storage2DynamoTables) are left out here and merged in by
+        // core-stack.ts once that stack exists. Nothing in this builder may read them: Storage never
+        // references Storage2 (CloudFormation would see a cycle).
         dynamo: {
             appFeatureEnabledStorageTable: appFeatureEnabledStorageTable,
             assetLinksStorageTableV2: assetLinksStorageTableV2,
@@ -3253,8 +3198,6 @@ export function storageResourcesBuilder(
             assetFileVersionHistoryStorageTable: assetFileVersionHistoryStorageTable,
             assetHistoryStorageTable: assetHistoryStorageTable,
             syncTrackingOutboundStorageTable: syncTrackingOutboundStorageTable,
-            assetDataCatalogStateStorageTable: assetDataCatalogStateStorageTable,
-            assetDataCatalogQueryStorageTable: assetDataCatalogQueryStorageTable,
             fileAttributeStorageTable: fileAttributeStorageTable,
             authEntitiesStorageTable: authEntitiesTable,
             tagStorageTable: tagStorageTableV2,
@@ -3285,7 +3228,10 @@ export function storageResourcesBuilder(
             complianceEvaluationStorageTable: complianceEvaluationStorageTable,
             complianceCascadeStorageTable: complianceCascadeStorageTable,
             complianceAuditStorageTable: complianceAuditStorageTable,
-        },
+        } satisfies Omit<
+            storageResources["dynamo"],
+            keyof Storage2DynamoTables
+        > as storageResources["dynamo"],
     };
 
     /////////////////////////////////////////////////////////////////////////////
@@ -3958,10 +3904,6 @@ export function storageResourcesBuilder(
             storageResources.dynamo.assetHistoryStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.syncTrackingOutboundStorage]:
             storageResources.dynamo.syncTrackingOutboundStorageTable.tableName,
-        [RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage]:
-            storageResources.dynamo.assetDataCatalogStateStorageTable.tableName,
-        [RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage]:
-            storageResources.dynamo.assetDataCatalogQueryStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.assetFileMetadataVersionsStorage]:
             storageResources.dynamo.assetFileMetadataVersionsStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.assetFileMetadataStorage]:
