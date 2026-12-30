@@ -23,6 +23,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Known Outstanding Issues
 
+-   **Pipelines/Security** The Image to 3D SAM 3D image, off by default, installs `bleach` 6.4.0, which `nbconvert` pulls in through upstream's `jupyter` pin. It has an advisory about CPU exhaustion in `bleach.linkify` with `parse_email=True` (GHSA-g75f-g53v-794x) that no `bleach` release fixes yet. No VAMS code imports `bleach`, and `nbconvert` uses only `bleach.clean`, so the image does not run the affected function. The CI dependency audit accepts the advisory, and the image moves to a fixed `bleach` release once one is published; the advisory is re-checked by 2027-02-28. ([#1909](https://github.com/awslabs/visual-asset-management-system/issues/1909))
+
 ### Troubleshooting
 
 ## [2.7.1] (2026-12-31)
