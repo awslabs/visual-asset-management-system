@@ -611,7 +611,7 @@ def validate_base_model_path(base_model_path):
     the EFS cache, or a checkpoint a previous run wrote — and needs no allowlist, but every segment
     must be a plain name so the value cannot traverse elsewhere. Anything else raises: the value also
     names the output folder the run writes, and an unallowlisted repository would be downloaded into
-    the shared cache.
+    the shared cache. The message names the field, not the value.
     """
     value = "" if base_model_path is None else str(base_model_path).strip()
     if not value:
@@ -622,7 +622,7 @@ def validate_base_model_path(base_model_path):
         if segments and all(_MODEL_PATH_SEGMENT.fullmatch(segment) for segment in segments):
             return value
         raise Exception(
-            f"Gr00t baseModelPath '{value}' is not a usable local model path. An absolute path may "
+            "Gr00t baseModelPath is not a usable local model path. An absolute path may "
             "not contain empty or relative segments.")
 
     owners = allowed_base_model_owners()
@@ -633,7 +633,7 @@ def validate_base_model_path(base_model_path):
         return value
 
     raise Exception(
-        f"Gr00t baseModelPath '{value}' is not an allowed base model. Supply a HuggingFace "
+        "Gr00t baseModelPath is not an allowed base model. Supply a HuggingFace "
         f"repository owned by one of: {', '.join(owners)} (for example 'nvidia/GR00T-N1.7-3B'), or "
         "an absolute path to a model already available to the container.")
 

@@ -385,6 +385,19 @@ class TestValidateBaseModelPath:
         with pytest.raises(Exception, match="baseModelPath"):
             vamsExecuteGr00tFinetunePipeline.validate_base_model_path(value)
 
+    @pytest.mark.parametrize("value", [
+        "attacker/evil-model",              # not an allowlisted owner
+        "/mnt/efs/../evil-model",           # not a usable local path
+        "attacker/evil-model" + "x" * 300,  # longer than the failure cause the execution record shows
+    ])
+    def test_the_refusal_does_not_repeat_the_value(self, value):
+        with pytest.raises(Exception) as raised:
+            vamsExecuteGr00tFinetunePipeline.validate_base_model_path(value)
+        message = str(raised.value)
+        assert "baseModelPath" in message and "absolute path" in message
+        assert "evil-model" not in message
+        assert len(message) <= 256
+
     def test_a_deployment_added_owner_widens_the_allowlist(self, monkeypatch):
         monkeypatch.setenv(
             vamsExecuteGr00tFinetunePipeline.ADDITIONAL_BASE_MODEL_OWNERS_ENV, "my-org, other_org")
