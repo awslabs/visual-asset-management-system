@@ -742,7 +742,7 @@ Fields typed `text + keyword` are analyzed text with a `.keyword` subfield that 
 
 ### Usage counters
 
-Both indexes carry the usage counters of each asset and file (`app.usageMetrics.enabled`). The values come from the usage metrics table and reach the index within about a minute of the change (the index sync collects changes for 60 seconds, then updates the documents); under a large burst they can lag further. The asset details page, the file manager and the list APIs read the table directly and are always current. Who acted last is never indexed. The counters of a file with a very long path (over about 1,000 bytes) reach search only at the next reindex.
+Both indexes carry the usage counters of each asset and file (`app.usageMetrics.enabled`). The values come from the usage metrics table and reach the index within about a minute of the change (the index sync collects changes for 60 seconds, then updates the documents); under a large burst they can lag further. The asset details page, the file manager and the list APIs read the table directly and are always current. Who acted last is never indexed. Search counts start from the first activity after the upgrade to v2.8.0; counts recorded earlier show on the asset and database pages but not in search. The counters of a file with a very long path (over about 1,000 bytes) reach search only at the next reindex.
 
 | Field                       | Index       | Type | Description                         |
 | --------------------------- | ----------- | ---- | ----------------------------------- |
