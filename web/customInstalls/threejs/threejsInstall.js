@@ -21,6 +21,8 @@ import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 // The USDC parser reads binary layers so the viewer can find the files they reference.
 import { USDCParser } from "three/examples/jsm/loaders/usd/USDCParser.js";
+// The USD composer, so the viewer can also draw the BasisCurves and Points prims it skips.
+import { USDComposer } from "three/examples/jsm/loaders/usd/USDComposer.js";
 // Already bundled through FBXLoader, 3MFLoader and USDLoader; exported for USDZ size checks and
 // for packaging a multi-file USD scene in memory.
 import { unzipSync, zipSync } from "three/examples/jsm/libs/fflate.module.js";
@@ -53,6 +55,7 @@ export default {
     MTLLoader,
     USDLoader,
     USDCParser,
+    USDComposer,
     fflate: { unzipSync, zipSync },
     OrbitControls,
     TransformControls,

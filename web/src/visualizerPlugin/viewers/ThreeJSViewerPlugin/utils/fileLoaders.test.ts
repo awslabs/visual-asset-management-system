@@ -214,6 +214,20 @@ describe("loadFile USD", () => {
         expect(manager.modifier("blob:x")).toBe("blob:x");
     });
 
+    it("lets the bundle's USDComposer draw BasisCurves and Points prims before it parses", async () => {
+        class FakeUSDComposer {
+            applyTransform() {
+                return undefined;
+            }
+        }
+        const original = FakeUSDComposer.prototype.applyTransform;
+        (window as any).THREEBundle.USDComposer = FakeUSDComposer;
+
+        await loadFile(new ArrayBuffer(4), "usda", "a.usda");
+
+        expect(FakeUSDComposer.prototype.applyTransform).not.toBe(original);
+    });
+
     it("wraps a loader error", async () => {
         parse.mockImplementation((_b, _p, _onLoad, onError) => onError(new Error("bad layer")));
 
