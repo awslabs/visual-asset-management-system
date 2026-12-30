@@ -224,7 +224,7 @@ export function grantFavoritesTable(
                 "(FavoritesByEntityIndex), and a GSI query is denied without them.",
             appliesTo: [
                 {
-                    regex: "/^Resource::arn:<AWS::Partition>:dynamodb:<AWS::Region>:<AWS::AccountId>:table/<UserFavoritesStorageTable[A-Za-z0-9]*>/index/\\*$/g",
+                    regex: "/^Resource::arn:<AWS::Partition>:dynamodb:<AWS::Region>:<AWS::AccountId>:table/<UserFavoritesStorageTable[A-Za-z0-9]+>/index/\\*$/g",
                 },
             ],
         },
