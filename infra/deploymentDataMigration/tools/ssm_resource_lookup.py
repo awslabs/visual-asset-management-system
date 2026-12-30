@@ -155,6 +155,9 @@ class ResourceParamKeys:
     WEB_ACCESS_LOGS_BUCKET_NAME = "web/accessLogsBucketName"
     LOCATION_API_KEY_ARN = "location/apiKeyArn"  # pragma: allowlist secret - constant, a parameter name, not a value
 
+    # Read only by the CDK deployment (the search stack's usage metrics index sync); no tooling resolves it
+    DEPLOY_ONLY_USAGE_METRICS_STREAM_ARN = "deployOnly/usageMetricsStreamArn"
+
 
 class SsmResourceLookup:
     """Resolves VAMS resource names from the deployment's SSM parameter prefix.

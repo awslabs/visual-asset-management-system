@@ -12,6 +12,10 @@ import {
     usageMetricsStreamArnParamName,
 } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import * as cdk from "aws-cdk-lib";
+import * as sqs from "aws-cdk-lib/aws-sqs";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import { SqsDlq } from "aws-cdk-lib/aws-lambda-event-sources";
+import { NagSuppressions } from "cdk-nag";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Service from "../helper/service-helper";
@@ -252,6 +256,11 @@ export const USAGE_METRICS_INDEX_SYNC_EVENT_SOURCE_ID = "UsageMetricsIndexSyncSt
 /** The batching window: how long counter changes collect before one bulk update (the freshness bound). */
 export const USAGE_METRICS_INDEX_SYNC_WINDOW = Duration.seconds(60);
 export const USAGE_METRICS_INDEX_SYNC_BATCH_SIZE = 500;
+export const USAGE_METRICS_INDEX_SYNC_DLQ_ID = "UsageMetricsIndexSyncDLQ";
+export const USAGE_METRICS_INDEX_SYNC_DLQ_ALARM_ID = "UsageMetricsIndexSyncDLQAlarm";
+export const USAGE_METRICS_INDEX_SYNC_RETRY_ATTEMPTS = 5;
+export const USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE = Duration.hours(6);
+export const USAGE_METRICS_INDEX_SYNC_DLQ_RETENTION = Duration.days(14);
 
 /**
  * The usage metrics index sync (#3103, slice 4): reads the usage metrics table's NEW_IMAGE stream and sends
@@ -259,8 +268,12 @@ export const USAGE_METRICS_INDEX_SYNC_BATCH_SIZE = 500;
  * stream and the deploy-time parameters and writes OpenSearch only (the caller adds the collection or domain
  * access). One concurrent batch per shard (parallelization factor 1), a 60-second batching window and batches of
  * 500 records, so a burst is a bounded number of bulk requests; failed records are retried (bisect on error,
- * 10 attempts) and then skipped, which costs only freshness: the next change or reindex sets the fields again.
- * Built only with OpenSearch (no consumer, no exported stream ARN, without it).
+ * 5 attempts, at most 6 hours old) and then sent to a dead-letter queue (KMS-encrypted with the deployment key
+ * when there is one) with an alarm. The queue holds the failed batch's stream position, not the counters:
+ * recovery is a reindex (the indexers write the current counters) and then purging the queue. A lost update
+ * costs only freshness.
+ * Built only with OpenSearch and `app.usageMetrics.enabled` (the caller checks both); the table's stream stays
+ * on in every configuration so the table does not change with the switch.
  */
 export function buildUsageMetricsIndexSyncFunction(
     scope: Construct,
@@ -327,6 +340,38 @@ export function buildUsageMetricsIndexSyncFunction(
         new cdk.aws_iam.PolicyStatement({ actions: ["dynamodb:ListStreams"], resources: ["*"] })
     );
 
+    const kmsKey = storageResources.encryption.kmsKey;
+    const deadLetterQueue = new sqs.Queue(scope, USAGE_METRICS_INDEX_SYNC_DLQ_ID, {
+        retentionPeriod: USAGE_METRICS_INDEX_SYNC_DLQ_RETENTION,
+        encryption: kmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED,
+        encryptionMasterKey: kmsKey,
+        enforceSSL: true,
+    });
+    NagSuppressions.addResourceSuppressions(deadLetterQueue, [
+        {
+            id: "AwsSolutions-SQS3",
+            reason:
+                "This queue IS the on-failure destination of the usage metrics index sync. It is the terminal " +
+                "place for stream batches that failed their retries; an alarm on its depth signals them, and a " +
+                "reindex restores the counters in the search indexes.",
+        },
+    ]);
+    new cloudwatch.Alarm(scope, USAGE_METRICS_INDEX_SYNC_DLQ_ALARM_ID, {
+        alarmName: `${config.name}-${config.app.baseStackName}-usageMetricsIndexSyncDLQ`,
+        alarmDescription:
+            "The usage metrics index sync gave up on stream batches: the usage counters in search are stale " +
+            "for those assets or files. Run a reindex (the indexers write the current counters), then purge " +
+            "the queue.",
+        metric: deadLetterQueue.metricApproximateNumberOfMessagesVisible({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
     const mapping = new lambda.EventSourceMapping(scope, USAGE_METRICS_INDEX_SYNC_EVENT_SOURCE_ID, {
         target: fun,
         eventSourceArn: streamArn,
@@ -336,7 +381,9 @@ export function buildUsageMetricsIndexSyncFunction(
         parallelizationFactor: 1,
         reportBatchItemFailures: true,
         bisectBatchOnError: true,
-        retryAttempts: 10,
+        retryAttempts: USAGE_METRICS_INDEX_SYNC_RETRY_ATTEMPTS,
+        maxRecordAge: USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE,
+        onFailure: new SqsDlq(deadLetterQueue),
     });
     if (config.app.govCloud.enabled) {
         (mapping.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(

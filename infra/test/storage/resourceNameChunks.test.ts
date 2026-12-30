@@ -439,6 +439,8 @@ const LATE_BOUND_KEYS = new Set<string>([
     RESOURCE_PARAM_KEYS.lambdaFunctions.vectorReindexer,
     RESOURCE_PARAM_KEYS.lambdaFunctions.importGlobalPipelineWorkflow,
     RESOURCE_PARAM_KEYS.integration.workflowExecutionRoleArn,
+    // Read only by the CDK deployment (the usage metrics index sync); carrying it would add a storage Output.
+    RESOURCE_PARAM_KEYS.deployOnly.usageMetricsStreamArn,
 ]);
 const isLateBound = (key: string) => LATE_BOUND_KEYS.has(key) || key.startsWith("securityGroups/");
 

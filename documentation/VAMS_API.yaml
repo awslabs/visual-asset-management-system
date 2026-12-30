@@ -22074,7 +22074,7 @@ components:
                 includeMetrics:
                     type: boolean
                     default: false
-                    description: "true adds `isFavorite` (the caller's star; null when it could not be read) to each asset hit. Ignored when usage metrics are turned off. The usage counters themselves are in each hit's `_source` (`num_um_*`, `date_um_*`) whether or not this is set."
+                    description: "true adds `isFavorite` (the caller's star; null when it could not be read) to each asset hit. Ignored when usage metrics are turned off. The usage counters themselves are in each hit's `_source` (`num_um_*`, `date_um_*`) whether or not this is set. The counters of a file whose path is too long for the usage table's sort key (over about 1,000 bytes) reach the index only at the next reindex."
                 from:
                     type: integer
                     minimum: 0
