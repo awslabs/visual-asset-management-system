@@ -428,10 +428,10 @@ def test_a1_status_derivation(world, record, expected):
 def test_a1_status_returns_the_failure_detail_as_plain_text_only_with_a_reason(world):
     world.asset()
     world.record(state="enabling", failureReason="DataCatalogFolderConflict",
-                 failureDetail="The asset's catalog/ folder holds catalog/a.txt\x1b[31m\u202e, which " + "x" * 2000)
+                 failureDetail="3 objects in the asset's catalog/ folder are not catalog files.\x1b[31m\u202e " + "x" * 2000)
     body = _body(_run(_a1()))
     assert body["catalogStatus"] == "failed" and body["failureReason"] == "DataCatalogFolderConflict"
-    assert body["failureDetail"].startswith("The asset's catalog/ folder holds catalog/a.txt?[31m?")
+    assert body["failureDetail"].startswith("3 objects in the asset's catalog/ folder are not catalog files.?[31m?")
     assert len(body["failureDetail"]) == 1000
     # A detail left on a record that holds no reason is not shown.
     world.record(state="enabled", failureDetail="stale text")
