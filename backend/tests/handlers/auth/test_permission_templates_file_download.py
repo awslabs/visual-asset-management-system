@@ -35,6 +35,8 @@ from backend.backend.common.apiRoutes import (  # noqa: E402
     API_SEARCH,
     API_SEARCH_NLP,
     API_SEARCH_SIMPLE,
+    API_JOBS,
+    API_JOB_CANCEL,
     API_ZIP_DOWNLOADS_ASSET,
     API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
     POST,
@@ -68,6 +70,9 @@ READ_ONLY_POST_ROUTES = {
     API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
     API_ASSET_EXPORT,
     API_ADDON_MIRIS_VIEWER_KEY,
+    # Jobs: creating a job and cancelling one's own (each kind then checks its own permissions).
+    API_JOBS,
+    API_JOB_CANCEL,
 }
 DOWNLOAD_CONSTRAINT_NAME = "{{ROLE_NAME}}-api-routes-download"
 

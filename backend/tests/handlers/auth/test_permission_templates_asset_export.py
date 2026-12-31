@@ -44,6 +44,8 @@ from backend.backend.common.apiRoutes import (  # noqa: E402
     API_ZIP_DOWNLOADS_ASSET,
     API_ZIP_DOWNLOADS_ASSET_REQUEST,
     API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
+    API_JOBS,
+    API_JOB_CANCEL,
     DELETE,
     POST,
     PUT,
@@ -214,6 +216,9 @@ _TEMPLATE_ALLOWED = {(POST, route) for route in (
 # it signs), and cancelling or deleting the caller's own job. The seeded role does not.
 _TEMPLATE_ZIP_DOWNLOADS = {(POST, API_ZIP_DOWNLOADS_ASSET), (DELETE, API_ZIP_DOWNLOADS_ASSET_REQUEST),
                            (POST, API_ZIP_DOWNLOADS_ASSET_REQUEST_URL)}
+# The read-only templates also grant the Jobs routes: creating a job and cancelling the caller's own
+# (each job kind checks its own permissions, and a job is visible only to its owner). The seeded role does not.
+_TEMPLATE_JOBS = {(POST, API_JOBS), (POST, API_JOB_CANCEL)}
 # The Miris viewer key route reads through a POST body (a viewer key grants streaming only), and the
 # read-only templates grant it (tests/handlers/addon/miris/addonRouteGrants.py).
 _TEMPLATE_MIRIS_VIEWER_KEY = {(POST, API_ADDON_MIRIS_VIEWER_KEY)}
@@ -222,8 +227,8 @@ _TEMPLATE_MIRIS_VIEWER_KEY = {(POST, API_ADDON_MIRIS_VIEWER_KEY)}
 # only the caller's own entry and needs GET on the asset.
 _UNSUBSCRIBE = {(DELETE, API_UNSUBSCRIBE)}
 EXPECTED_WRITE_METHOD_ROUTES = {
-    "template database-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
-    "template global-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
+    "template database-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _TEMPLATE_JOBS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
+    "template global-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _TEMPLATE_JOBS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
     "seeded basicReadOnly": _TEMPLATE_ALLOWED | _UNSUBSCRIBE | {
         (method, route) for route in ALL_API_ROUTES if route.path.startswith("/auth/user/api-keys")
         for method in WRITE_METHODS if method in route.methods},
