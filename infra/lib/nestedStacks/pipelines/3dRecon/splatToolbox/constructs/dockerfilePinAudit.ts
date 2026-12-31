@@ -11,8 +11,9 @@
  * a recorded one upstream has since pinned. Both directions matter: the second is what keeps the record
  * from silently going stale.
  *
- * The audit does not pin anything. Rewriting upstream's own clone commands and choosing revisions that
- * cannot be shown to compile without a GPU image build is separate work.
+ * The audit does not pin anything. The sync applies the rewrites at the end of this file before it runs the
+ * audit, so the record describes the Dockerfile the image is built from. Choosing revisions for the sources
+ * that remain unpinned, which cannot be shown to compile without a GPU image build, is separate work.
  */
 
 /** A source whose contents are decided at image-build time rather than by a fixed revision. */
@@ -34,15 +35,12 @@ export interface UnpinnedSource {
 export const RECORDED_UNPINNED_SOURCES: readonly string[] = [
     "download https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip",
     "download https://deb.nodesource.com/setup_${NODE_VERSION}.x",
-    "git-clone https://github.com/Anonym0u3/AttentiveEraser.git",
     "git-clone https://github.com/KevinXu02/splatfacto-w",
     "git-clone https://github.com/ZachMckennedyFWig/ColmapFaissVocabTrees.git",
     "git-clone https://github.com/maturk/dn-splatter.git",
     "pip-git https://github.com/KevinXu02/splatfacto-w",
     "pip-git https://github.com/NVlabs/tiny-cuda-nn.git",
     "pip-git https://github.com/cvg/LightGlue.git",
-    "raw-ref https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/pipelines/pipeline_stable_diffusion_xl_attentive_eraser.py",
-    "raw-ref https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py",
 ];
 
 /** A 40-character object name, or a version-shaped tag. Both are immutable once published. */
@@ -347,4 +345,107 @@ export function disableColmapOnnxFetch(dockerfile: string): string {
         return dockerfile;
     }
     return dockerfile.replace(colmapConfigure, "$1 -DONNX_ENABLED=OFF$2");
+}
+
+/** The repository the sync fetches AttentiveEraser from. */
+export const ATTENTIVE_ERASER_REPOSITORY = "Alibaba-VELLDEPTH/AttentiveEraser";
+
+/** The AttentiveEraser commit the clone is reset to and the two pipeline files are downloaded at. */
+// pragma: allowlist nextline secret
+export const ATTENTIVE_ERASER_COMMIT = "e5a19e0603355553b43a4c73be7a06f26f15816c";
+
+/** The repository path the pinned upstream Dockerfile names for AttentiveEraser. */
+const UPSTREAM_ATTENTIVE_ERASER_REPOSITORY = "Anonym0u3/AttentiveEraser";
+
+/** The AttentiveEraser files the upstream Dockerfile downloads, relative to the repository root. */
+const ATTENTIVE_ERASER_DOWNLOADS: readonly string[] = [
+    "pipelines/pipeline_stable_diffusion_xl_attentive_eraser.py",
+    "pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py",
+];
+
+/**
+ * The upstream Dockerfile clones AttentiveEraser at its default branch and downloads two of its pipeline files
+ * from `master`, under an earlier path of the repository. The sync fetches AttentiveEraser from its current
+ * repository at a recorded commit instead, so every build uses the same sources:
+ *
+ *   - the clone line names `ATTENTIVE_ERASER_REPOSITORY`;
+ *   - a `git reset --hard ATTENTIVE_ERASER_COMMIT` follows the `cd` into the clone, so the `sed` edits and the
+ *     requirements install that come after it run on that tree;
+ *   - both downloads read their file from `ATTENTIVE_ERASER_REPOSITORY` at `ATTENTIVE_ERASER_COMMIT`.
+ *
+ * No other line changes, and the instruction keeps its continuation lines and heredoc.
+ *
+ * Idempotent. Throws when the clone line, the `cd` line that follows it or either download is not in the form
+ * written here, or when any AttentiveEraser URL still names another repository or revision afterwards, so a
+ * changed upstream Dockerfile fails the synth instead of building an image from another AttentiveEraser source.
+ */
+export function pinAttentiveEraserSource(dockerfile: string): string {
+    const fail = (detail: string): never => {
+        throw new Error(
+            `could not fetch AttentiveEraser from ${ATTENTIVE_ERASER_REPOSITORY} at ` +
+                `${ATTENTIVE_ERASER_COMMIT} in the upstream Dockerfile: ${detail}. Review the upstream ` +
+                "change and update pinAttentiveEraserSource in constructs/dockerfilePinAudit.ts to match."
+        );
+    };
+
+    const upstreamClone = `&& git clone https://github.com/${UPSTREAM_ATTENTIVE_ERASER_REPOSITORY}.git \\`;
+    const pinnedClone = `&& git clone https://github.com/${ATTENTIVE_ERASER_REPOSITORY}.git \\`;
+    const cdIntoClone = "&& cd ${CODE_PATH}/AttentiveEraser \\";
+    const resetToCommit = `&& git reset --hard ${ATTENTIVE_ERASER_COMMIT} \\`;
+
+    // Split on "\n" alone and keep a trailing "\r", so a CRLF checkout keeps its line endings.
+    const lines = dockerfile.split("\n");
+    const textOf = (line: string) => line.replace(/\r$/, "").trim();
+    const laidOutLike = (line: string, text: string) =>
+        `${/^[ \t]*/.exec(line)?.[0] ?? ""}${text}${line.endsWith("\r") ? "\r" : ""}`;
+
+    const cloneIndexes = lines.flatMap((line, index) =>
+        /\bgit\s+clone\b.*\/AttentiveEraser\b/.test(line) ? [index] : []
+    );
+    if (cloneIndexes.length !== 1) {
+        fail(`expected one AttentiveEraser 'git clone' line, found ${cloneIndexes.length}`);
+    }
+    const clone = cloneIndexes[0];
+    if (![upstreamClone, pinnedClone].includes(textOf(lines[clone]))) {
+        fail(`the clone line reads '${textOf(lines[clone])}'`);
+    }
+    if (clone + 1 >= lines.length || textOf(lines[clone + 1]) !== cdIntoClone) {
+        fail(`the line after the clone is not '${cdIntoClone}'`);
+    }
+    lines[clone] = laidOutLike(lines[clone], pinnedClone);
+
+    const afterCd = clone + 2 < lines.length ? lines[clone + 2] : "";
+    if (/\bgit\s+reset\b/.test(afterCd)) {
+        if (textOf(afterCd) !== resetToCommit) {
+            fail(`the line after the cd reads '${textOf(afterCd)}'`);
+        }
+    } else {
+        lines.splice(clone + 2, 0, laidOutLike(lines[clone + 1], resetToCommit));
+    }
+
+    let rewritten = lines.join("\n");
+    for (const file of ATTENTIVE_ERASER_DOWNLOADS) {
+        // Quoted as the upstream Python list writes them, so one file name cannot match inside another.
+        const upstreamUrl = `'https://raw.githubusercontent.com/${UPSTREAM_ATTENTIVE_ERASER_REPOSITORY}/master/${file}'`;
+        const pinnedUrl = `'https://raw.githubusercontent.com/${ATTENTIVE_ERASER_REPOSITORY}/${ATTENTIVE_ERASER_COMMIT}/${file}'`;
+        const found =
+            rewritten.split(upstreamUrl).length - 1 + (rewritten.split(pinnedUrl).length - 1);
+        if (found !== 1) {
+            fail(`expected one download of ${file}, found ${found}`);
+        }
+        rewritten = rewritten.split(upstreamUrl).join(pinnedUrl);
+    }
+
+    const pinnedPrefixes = [
+        `https://github.com/${ATTENTIVE_ERASER_REPOSITORY}.git`,
+        `https://raw.githubusercontent.com/${ATTENTIVE_ERASER_REPOSITORY}/${ATTENTIVE_ERASER_COMMIT}/`,
+    ];
+    const attentiveEraserUrls =
+        rewritten.match(/https?:\/\/[^\s'"`\\]*\/AttentiveEraser\b[^\s'"`\\]*/g) ?? [];
+    for (const url of attentiveEraserUrls) {
+        if (!pinnedPrefixes.some((prefix) => url.startsWith(prefix))) {
+            fail(`AttentiveEraser is still fetched from ${url}`);
+        }
+    }
+    return rewritten;
 }
