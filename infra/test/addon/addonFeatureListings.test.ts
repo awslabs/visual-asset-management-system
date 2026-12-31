@@ -146,10 +146,11 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 },
                 mutateKey: "runtimeBucketsOn",
             }),
-            // In build order: audit log search, run-time bucket registration, natural-language search.
+            // In build order: audit log search, run-time bucket registration, upload sessions, natural-language search.
             [
                 CORE_FEATURES.AUDITLOGSEARCH,
                 CORE_FEATURES.RUNTIMEBUCKETS,
+                CORE_FEATURES.UPLOADSESSIONS,
                 CORE_FEATURES.VECTORSEARCH,
             ].join(",")
         );
