@@ -5,7 +5,7 @@
 
 import * as path from "path";
 import { Construct } from "constructs";
-import { Duration } from "aws-cdk-lib";
+import { Aws, Duration } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
@@ -15,6 +15,7 @@ import * as Config from "../../config/config";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import { searchLambdasInVpc } from "../helper/searchPlacement";
 import { Service } from "../helper/service-helper";
+import { usageMetricsTableArn } from "./usageMetricsFunctions";
 import {
     globalLambdaEnvironmentsAndPermissions,
     grantReadPermissionsToAllAssetBuckets,
@@ -297,6 +298,31 @@ export function buildVectorSearchFunction(
     ]);
     storageResources.dynamo.databaseStorageTable.grantReadData(fun);
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
+    // Favorites and usage in natural-language search (#3103): the switch, the per-user cap that bounds the
+    // favorites read, Query and BatchGetItem on the caller's favorites rows (favoritesOnly, the stars) and
+    // BatchGetItem on the usage metrics table (counters and ranges). Read only; the tables are named, not
+    // exported by ARN, as for keyword search.
+    fun.addEnvironment("USAGE_METRICS_ENABLED", config.app.usageMetrics.enabled ? "true" : "false");
+    fun.addEnvironment(
+        "USAGE_METRICS_MAX_FAVORITES_PER_USER",
+        String(config.app.usageMetrics.maxFavoritesPerUser)
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:Query", "dynamodb:BatchGetItem"],
+            resources: [
+                `arn:${Aws.PARTITION}:dynamodb:${Aws.REGION}:${Aws.ACCOUNT_ID}:table/${storageResources.dynamo.userFavoritesStorageTable.tableName}`,
+            ],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:BatchGetItem"],
+            resources: [usageMetricsTableArn(storageResources)],
+        })
+    );
     if (openSearchEnabled) {
         fun.addToRolePolicy(
             new iam.PolicyStatement({

@@ -147,6 +147,9 @@ _TABLE_MODULES = {
     "common/favoritesCleanup.py", "common/resourceNames.py",
     # Search usage (#3103, slice 4): one batched read of a counter row per indexed document.
     "common/usageMetricsIndex.py",
+    # Natural-language search usage (#3103): BatchGetItem of counter rows by usageMetricsRead.batch_get_rows
+    # for the vector search Lambda, guarded by test_the_natural_language_search_reads_with_only_the_grant_it_holds.
+    "common/searchUsage.py",
 }
 _TABLE_MARKERS = re.compile(
     r"\b(metrics_table|metrics_table_name|USAGE_METRICS_STORAGE_TABLE|rekey_file_rows|delete_file_rows|"
@@ -216,6 +219,18 @@ class TestFileLifecycleHookRolePolicy:
                 "osSemanticSearchFunctions.ts", builder)
         # usageMetricsIndex reads only through usageMetricsRead.batch_get_rows, which sends BatchGetItem.
         assert "batch_get_rows" in _read(os.path.join(_BACKEND, "common", "usageMetricsIndex.py"))
+        calls = _calls(os.path.join(_BACKEND, "common", "usageMetricsRead.py"), {"batch_get_rows"})
+        assert _needed(calls) == {"dynamodb:BatchGetItem"}, calls
+
+    def test_the_natural_language_search_reads_with_only_the_grant_it_holds(self):
+        """POST /search/nlp reads counter rows (BatchGetItem through usageMetricsRead) and the caller's
+        favorites (Query and BatchGetItem); its builder grants exactly those and nothing that writes."""
+        body = _function_body("osVectorSearchFunctions.ts", "buildVectorSearchFunction")
+        assert "usageMetricsTableArn(storageResources)" in body
+        assert 'actions: ["dynamodb:BatchGetItem"]' in body
+        assert 'actions: ["dynamodb:Query", "dynamodb:BatchGetItem"]' in body
+        for write in ("PutItem", "UpdateItem", "DeleteItem", "BatchWriteItem"):
+            assert write not in body, write
         calls = _calls(os.path.join(_BACKEND, "common", "usageMetricsRead.py"), {"batch_get_rows"})
         assert _needed(calls) == {"dynamodb:BatchGetItem"}, calls
 
