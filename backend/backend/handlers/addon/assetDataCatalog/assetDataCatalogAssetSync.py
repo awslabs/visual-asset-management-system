@@ -17,14 +17,14 @@ the capability (``derive_desired_state``), and moves the ``ASSET`` catalog-state
 removal half: capability removed, archive and permanent delete (a deregistration, steps 1 to 5, taken
 under the commit lease), the delayed second pass, and the delayed ``deleteSuperseded`` cleanup. The enable half
 (first enable, re-enable after a removal or an archive, re-registration after a new Glue database) is
-``_enable_asset``; it writes ``enabling``, checks the bucket, the asset location and the ``catalog/`` folder, and then
+``_enable_asset``; it writes ``enabling``, checks the bucket, the asset location and the ``.vams-catalog/`` folder, and then
 either enables an empty asset, re-registers the stored Glue tables under the commit lease, or sends a whole-asset run.
 
 Every state write is conditional on the ``generation`` that was read, so two reconcilers (or a reconciler and a commit)
 never overwrite each other; a lost race is read again, up to ``MAX_RECONCILE_ATTEMPTS`` times, then reported.
 Nothing here deletes an S3 object: a deregistration removes Glue entries and catalog-state rows only, so a user's
-file is never touched, and ``catalog/`` files are kept or purged by the asset delete. The enable half
-reads S3 (a prefix listing, the ``catalog/`` folder's versions and ``schema.json``) and writes nothing to it.
+file is never touched, and ``.vams-catalog/`` files are kept or purged by the asset delete. The enable half
+reads S3 (a prefix listing, the ``.vams-catalog/`` folder's versions and ``schema.json``) and writes nothing to it.
 
 Logs carry message ids, database and asset ids, execution ids and counts, never a record, a body or an image.
 """
@@ -170,11 +170,11 @@ AUDIT_ACTION = "assetDataCatalogAssetSync"
 DELETED_SUFFIX = "#deleted"
 FILE_INDEX_TABLE = "file_index"
 FILE_INDEX_PART = "part-all-00000.parquet"
-CATALOG_FOLDER = "catalog/"
+CATALOG_FOLDER = ".vams-catalog/"
 SCHEMA_FILE = "schema.json"
 # One byte more than the largest valid schema file (262,144 bytes), as the pre-flight reads it.
 SCHEMA_READ_LIMIT = 262145
-# Listing pages the probe for a first file and the version listing of ``catalog/schema.json`` walk at most.
+# Listing pages the probe for a first file and the version listing of ``.vams-catalog/schema.json`` walk at most.
 _PROBE_PAGE_LIMIT = 1000
 _VERSION_PAGE_LIMIT = 100
 _TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}\Z")
@@ -358,7 +358,7 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
 # --------------------------------------------------------------------------------------------------------------
 
 # What a stored ``glueTableInput`` must say before it is sent back to Glue: its name, and a Location inside the
-# asset's own ``catalog/`` folder. A row that fails either is treated as missing and the catalog is built again.
+# asset's own ``.vams-catalog/`` folder. A row that fails either is treated as missing and the catalog is built again.
 _PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt",
                        dataCatalogState.PENDING_LAUNCH_SENT_AT, *dataCatalogState.NEXT_WHOLE_ASSET_ATTRIBUTES)
 _NOT_FOUND_CODES = ("404", "NoSuchKey", "NotFound", "NoSuchVersion")
@@ -447,7 +447,7 @@ def _schema_is_valid(raw: bytes) -> bool:
 
 def _asset_has_files(s3: Any, bucket: str, asset_root: str, nested: Any) -> bool:
     """Whether the asset root holds a file the catalog would read: the first key that is not a folder marker, a
-    preview or reserved-folder key, a key under ``catalog/``, a key another asset's nested location holds, or a key
+    preview or reserved-folder key, a key under ``.vams-catalog/``, a key another asset's nested location holds, or a key
     whose path has an empty segment. Pages of 1,000 keys; stops at the first such key."""
     catalog_prefix = asset_root + CATALOG_FOLDER
     kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": asset_root, "MaxKeys": 1000}
@@ -509,7 +509,7 @@ def _live_schema_hash(s3: Any, bucket: str, key: str) -> Optional[str]:
 # that carries another field (``TargetTable``, a view definition) is not sent to Glue.
 _TABLE_INPUT_FIELDS = frozenset({"Name", "Description", "Retention", "StorageDescriptor", "PartitionKeys",
                                  "TableType", "Parameters"})
-_INDEX_FOLDER = re.compile(r"^catalog/tables/file_index/[0-9a-f]{12}/\Z")
+_INDEX_FOLDER = re.compile(r"^\.vams-catalog/tables/file_index/[0-9a-f]{12}/\Z")
 
 
 def _plain_relative(path: Any) -> bool:
@@ -520,7 +520,7 @@ def _plain_relative(path: Any) -> bool:
 def _usable_table_input(row: dict, key: str, table: str, location_uri: str) -> Optional[dict]:
     """The row's ``glueTableInput`` as it may be sent to Glue, or ``None``. It must name the asset's table
     ``a_{assetKey}_{table}``, carry only the fields a commit sends, and place the table where its row says: a folder
-    under the asset's ``catalog/`` folder (an extract table) or exactly the folder the row's ``location`` names (an
+    under the asset's ``.vams-catalog/`` folder (an extract table) or exactly the folder the row's ``location`` names (an
     in-place table, which reads the asset's own files). A Location on any other part of the asset is refused."""
     stored = row.get("glueTableInput")
     if not isinstance(stored, dict) or stored.get("Name") != f"a_{key}_{table}":
@@ -639,14 +639,14 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
       ``enabling`` with no ``failureReason``, and the sweep reconciles it once the bucket is back.
     * ``locationNotSupported``: the stored location is not a folder; ``failureReason``
       ``DataCatalogAssetLocationNotSupported``.
-    * ``preflightFailed``: the ``catalog/`` folder holds something foreign; ``failureReason``
+    * ``preflightFailed``: the ``.vams-catalog/`` folder holds something foreign; ``failureReason``
       ``DataCatalogFolderConflict``.
     * ``leaseHeld``: a commit or prune holds the lease; the record is reported and redelivered.
     * ``enabledEmpty``: no file to read (no table rows, or an asset unarchived without its files); the record is
       ``enabled``, no run, and the stored table rows are kept for the run a restored file starts.
     * ``launched`` or ``absorbed``: a whole-asset run was sent (reason ``capabilityEnabled`` for a new asset,
       ``schemaChange`` when ``schema.json`` changed, ``reconcile`` when the stored tables cannot be reused or the
-      ``catalog/`` files were archived), or a pending run already covers it. The run's commit sets ``enabled``.
+      ``.vams-catalog/`` files were archived), or a pending run already covers it. The run's commit sets ``enabled``.
     * ``reregistered``: the stored Glue tables and the ``file_index`` partition were registered again from the
       kept rows, and the coverage diff ran to find what changed while the asset was off: it launches
       single-file runs (or one coalesced run) for changed files and removes what is gone, so an asset that did not
