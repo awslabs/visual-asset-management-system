@@ -92,7 +92,11 @@ afterEach(() => {
 
 const DEFAULTS = {
     enabled: true,
-    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
+    launcher: {
+        maxConcurrency: 5,
+        batchingWindowSeconds: 60,
+        launchRate: { perAssetPerMinute: 6, perWorkflowPerMinute: 60 },
+    },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
@@ -119,6 +123,8 @@ const noPrep = (_a: any) => undefined;
 const RANGES: [string, number, number, (a: any) => void][] = [
     ["launcher.maxConcurrency", 2, 1000, noPrep],
     ["launcher.batchingWindowSeconds", 0, 900, noPrep],
+    ["launcher.launchRate.perAssetPerMinute", 0, 6000, noPrep],
+    ["launcher.launchRate.perWorkflowPerMinute", 0, 6000, noPrep],
     ["catalog.distributedMapMaxConcurrency", 1, 100, noPrep],
     ["catalog.maxLambdaExtractFileSizeMb", 1, 8192, noPrep],
     ["catalog.reconcileSweepIntervalHours", 1, 168, noPrep],
@@ -328,6 +334,45 @@ describe("defaults", () => {
             ...DEFAULTS,
             query: { ...DEFAULTS.query, maxConcurrentQueries: 8 },
         });
+    });
+
+    test("a launchRate with one field set keeps the default of the other", () => {
+        const cfg = resolve((c) => {
+            c.app.addons.useAssetDataCatalog = {
+                enabled: true,
+                launcher: { launchRate: { perWorkflowPerMinute: 0 } },
+            };
+        })();
+        expect(block(cfg).launcher.launchRate).toEqual({
+            perAssetPerMinute: 6,
+            perWorkflowPerMinute: 0,
+        });
+    });
+
+    test("an absent launcher block gets the launch limits the schema ships", () => {
+        const cfg = resolve((c) => {
+            c.app.addons.useAssetDataCatalog = { enabled: true };
+        })();
+        expect(block(cfg).launcher.launchRate).toEqual({
+            perAssetPerMinute: 6,
+            perWorkflowPerMinute: 60,
+        });
+    });
+
+    test.each([
+        [
+            { perAssetPerMinute: 1, perWorkflowPerMinute: 2, perUserPerMinute: 3 },
+            /perUserPerMinute/,
+        ],
+        [[], /launchRate must be an object/],
+        [{ perAssetPerMinute: 2.5 }, /launchRate\.perAssetPerMinute/],
+    ])("a malformed launchRate %j is refused", (value, message) => {
+        expect(
+            resolve((c) => {
+                A(c).enabled = true;
+                A(c).launcher.launchRate = value;
+            })
+        ).toThrow(message);
     });
 
     test("each shipped template carries the default block; the commercial one ships it on, the restricted ones off", () => {

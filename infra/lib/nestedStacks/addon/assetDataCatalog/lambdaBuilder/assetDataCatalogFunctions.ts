@@ -282,6 +282,8 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
         const value = block[group];
         if (group === "enabled" || typeof value !== "object" || value === null) continue;
         for (const [key, leaf] of Object.entries(value as Record<string, unknown>)) {
+            // `launcher.launchRate` is an object: only the launcher reads it, through its own variables.
+            if (typeof leaf === "object" && leaf !== null) continue;
             environment[`DATA_CATALOG_${upperSnake(`${group}.${key}`)}`] = String(leaf);
         }
     }

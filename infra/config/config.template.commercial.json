@@ -595,7 +595,11 @@
                 "enabled": true,
                 "launcher": {
                     "maxConcurrency": 5,
-                    "batchingWindowSeconds": 60
+                    "batchingWindowSeconds": 60,
+                    "launchRate": {
+                        "perAssetPerMinute": 6,
+                        "perWorkflowPerMinute": 60
+                    }
                 },
                 "catalog": {
                     "distributedMapMaxConcurrency": 10,

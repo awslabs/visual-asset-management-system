@@ -42,7 +42,11 @@ const LAUNCHER: Record<string, string[]> = {
 };
 // The same read by an add-on's system-pipeline launcher before it calls executeWorkflow (the Asset Data Catalog's). Present where that add-on is on.
 const ADDON_LAUNCHER: Record<string, string[]> = {
-    AssetDataCatalogLaunchercatalogLauncherServiceRole: ["dynamodb:BatchGetItem"],
+    // The launcher also takes its per-minute launch-rate counter rows (one conditional UpdateItem each).
+    AssetDataCatalogLaunchercatalogLauncherServiceRole: [
+        "dynamodb:BatchGetItem",
+        "dynamodb:UpdateItem",
+    ],
 };
 const addonLauncherDeployed = (synth: SynthResult): boolean =>
     synth
