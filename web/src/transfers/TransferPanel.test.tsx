@@ -444,8 +444,12 @@ describe("TransferPanel rate while offline", () => {
 });
 
 describe("transferUtility", () => {
-    it("is absent with no transfers", () => {
-        expect(transferUtility(buildSnapshot([]), false, jest.fn())).toBeNull();
+    it("is there with no transfers, so the Transfers page stays one click away", () => {
+        const utility = transferUtility(buildSnapshot([]), false, jest.fn())!;
+        expect(utility).not.toBeNull();
+        expect(utility.text).toBe("Transfers");
+        expect(utility.badge).toBe(false);
+        expect(utility.ariaLabel).toBe("Transfers. Open the transfer list");
     });
 
     it("shows the count in the label and flags items that need the user", () => {
@@ -581,6 +585,17 @@ describe("TransferPanel Open Transfers page link", () => {
         mockWebRouteAllowed = false;
         render(<TransferPanel open onClose={() => undefined} />);
         expect(screen.queryByRole("link", { name: "Open Transfers page" })).toBeNull();
+    });
+
+    it("offers the link with no transfers at all, the panel being the way to the page", () => {
+        mockSnapshot = buildSnapshot([]);
+        mockWebRouteAllowed = true;
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByText("No transfers")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Open Transfers page" })).toHaveAttribute(
+            "href",
+            "#/transfers/"
+        );
     });
 
     it("keeps the panel and its rows working when the web route is not allowed", () => {
