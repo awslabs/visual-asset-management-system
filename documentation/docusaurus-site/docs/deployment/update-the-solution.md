@@ -1519,6 +1519,14 @@ Review the items below before you deploy; the [revision history](../additional/r
 -   **Isaac Lab, NVIDIA Cosmos and GR00T image builds.** These builds reach `snapshot.ubuntu.com`; see [v2.7.1 and later: Isaac Lab, NVIDIA Cosmos and GR00T image builds reach snapshot.ubuntu.com](#v271-and-later-isaac-lab-nvidia-cosmos-and-gr00t-image-builds-reach-snapshotubuntucom).
 -   **PlayCanvas Gaussian Splat Viewer.** A splat whose data is +Y up, which v2.7.0 showed upright in this viewer, opens upside down; Flip X with Flip Y shows it as v2.7.0 did.
 
+### v2.7.1 to v2.7.2
+
+v2.7.2 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update). A v2.6 deployment that updates straight to v2.7.2 follows [v2.6 to v2.7](#v26-to-v27) and runs that migration, as for v2.7.0, and a v2.6 or v2.7.0 deployment also reviews [v2.7.0 to v2.7.1](#v270-to-v271).
+
+Review the items below before you deploy; the [revision history](../additional/revisions.md#272) lists every behavior change of the release.
+
+-   **Gaussian splat toolbox GPU instance types.** With `app.pipelines.useSplatToolbox` on, the toolbox's AWS Batch compute environment lists only the types of `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge` that the deployment Region offers: the two G5 types in `eu-west-1`, and the two G6 types in AWS GovCloud (US) and the AWS European Sovereign Cloud. The update changes the environment's instance types in place, with no new environment. Where the list changes, the environment was `INVALID` and started no job, so the update stops no running job; in a Region that offers all four, such as `us-east-1`, the environment does not change. The deployment prints a warning for each type left out. In a Region that offers none of the four, such as `us-west-1`, `ap-northeast-3` or `ap-southeast-1`, the list stays as it is, the deployment warns that the toolbox cannot run there and goes ahead: turn the toolbox off in such a Region.
+
 ## Breaking changes checklist
 
 Use this checklist to determine if additional actions are needed after updating.

@@ -201,6 +201,8 @@ This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stac
 | Retry attempts | 3                         |
 | Job timeout    | 43,200 seconds (12 hours) |
 
+The compute environment launches `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` or `g6.8xlarge`, a fixed list with no configuration setting, without the types the deployment Region does not offer, because AWS Batch can set a compute environment that names a type its Region does not offer to `INVALID`, and then no splat job starts. `eu-west-1`, which offers no G6, gets the two G5 types, and AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5, get the two G6 types; the deployment prints a warning for each type left out. In a Region that offers none of the four, such as `us-west-1`, `ap-northeast-3` or `ap-southeast-1`, the list stays as it is and the deployment warns that the toolbox cannot run there: keep the toolbox off in such a Region. A Region VAMS has no offerings data for keeps all four.
+
 :::warning[GPU Instance Limits]
 Ensure your AWS account has sufficient GPU instance quotas for the target region. Common GPU instance types used include G4dn, G5, and P3 families. If the compute environment cannot provision instances, jobs will remain in a RUNNABLE state indefinitely.
 :::
