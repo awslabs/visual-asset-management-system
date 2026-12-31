@@ -158,6 +158,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **MCP: one table across assets.** The `query_database_data_catalog` tool describes the query of one table across assets, the asset counts it returns, and the `tableNotJoinable` reason for a table that reads files in place. (issue #3181)
 -   **NVIDIA Cosmos 3 Edge tier** — Cosmos3-Edge (4B) runs on one GPU (`useNvidiaCosmos3.modelsOmni.edge4B`, pipeline `nvidia-cosmos3-edge`, off by default) with Text-to-Video, Text-to-Image, Image-to-Video and Reasoning templates (issue #3169)
 -   **NVIDIA Cosmos 3 reasoning mode** — Video or image in, text out on Edge and Nano: a Reasoning template on both and the reasoning-first pipelines `nvidia-cosmos3-edge-reason` (`edgeReason4B`) and `nvidia-cosmos3-nano-reason` (`nanoReason16B`), which write the Cosmos Reason JSON output (issue #3169)
+-   **Reserved system-owned folder names** — Folder names that a VAMS component writes its own data under inside an asset can be reserved through the add-on and custom constants lanes. Upload, copy, move, rename, create folder, ingest and the large-object copy engine refuse a file path with a reserved name as a path segment at any depth, and bucket sync and the indexers skip existing objects under it. (#3336)
 
 **Removed:**
 
