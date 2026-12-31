@@ -312,15 +312,18 @@ describe("the Cosmos images", () => {
 });
 
 describe("the GR00T image", () => {
-    const root = path.join(PIPELINES_DIR, "genAi/nvidia/gr00t/container");
-    const steps = instructions(fs.readFileSync(path.join(root, "Dockerfile"), "utf-8"));
+    // GR00T N1.7, the only GR00T image since v2.8.0 removed GR00T N1.5.
+    const root = path.join(PIPELINES_DIR, "genAi/nvidia/gr00t/containerN1.7");
+    const dockerfile = fs.readFileSync(path.join(root, "Dockerfile"), "utf-8");
+    const steps = instructions(dockerfile);
     const lock = fs.readFileSync(path.join(root, "requirements.lock"), "utf-8");
     const buildLock = fs.readFileSync(path.join(root, "requirements-build.lock"), "utf-8");
+    /** Locked versions by normalized name, without a local version label (torch 2.9.1+cu128 is 2.9.1). */
     const versions = (text: string) =>
         new Map(
             [...text.matchAll(/^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)/gm)].map((m) => [
                 normalize(m[1]),
-                m[2],
+                m[2].split("+")[0],
             ])
         );
 
@@ -331,9 +334,9 @@ describe("the GR00T image", () => {
                 /--require-hashes --only-binary :all: -r \S*requirements-build\.lock$/
             ),
             expect.stringMatching(
-                /--require-hashes --no-build-isolation -r \S*requirements\.lock$/
+                /--require-hashes --no-build-isolation .*-r \S*requirements\.lock && python -m pip check$/
             ),
-            expect.stringMatching(/--no-deps --no-build-isolation -e \.$/),
+            expect.stringMatching(/--no-deps --no-build-isolation -e \. && rm -rf \/tmp\/gr00t$/),
         ]);
     });
 
@@ -353,7 +356,7 @@ describe("the GR00T image", () => {
             .map((l) => /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/.exec(l))
             .filter((m): m is RegExpExecArray => m !== null);
 
-    it("locks Isaac-GR00T's base dependencies and the image's own, a hash on every pin", () => {
+    it("locks Isaac-GR00T's dependencies and the image's own, a hash on every pin", () => {
         // The hashed uv export of uv.lock (audited: regenerated from this header and required to match).
         expect(lock).toMatch(
             /^#\s+uv export --frozen --no-emit-project --no-dev --no-annotate -o requirements\.lock$/m
@@ -363,13 +366,12 @@ describe("the GR00T image", () => {
         expect(entries.length).toBeGreaterThan(100);
         expect(entries.filter((e) => e.hashes === 0).map((e) => e.name)).toEqual([]);
         const locked = new Set(entries.map((e) => e.name));
-        for (const name of ["torch", "transformers", "flash-attn", "gpustat", "setuptools-scm"]) {
+        for (const name of ["torch", "transformers", "flash-attn", "torchcodec", "pyarrow"]) {
             expect([name, locked.has(name)]).toEqual([name, true]);
         }
     });
 
-    it("copies Isaac-GR00T's dependency lists, entry for entry, from the commit the Dockerfile checks out", () => {
-        const dockerfile = fs.readFileSync(path.join(root, "Dockerfile"), "utf-8");
+    it("copies Isaac-GR00T's dependency list, entry for entry, from the commit the Dockerfile checks out", () => {
         const pinned = /^ARG STABLE_COMMIT=([0-9a-f]{40})$/m.exec(dockerfile);
         expect(pinned).not.toBeNull(); // [control] the Dockerfile's pin was found
         const recorded = JSON.parse(
@@ -379,71 +381,19 @@ describe("the GR00T image", () => {
         expect(commit).not.toBeNull();
         expect(commit![1]).toBe(pinned![1]);
         expect(recorded.commit).toBe(pinned![1]);
-        // The literal lists of Isaac-GR00T's pyproject.toml at that commit. Moving STABLE_COMMIT or editing a
-        // copied pin takes an edit here, in upstream-requirements.json and in pyproject.toml; the image build
-        // (check_upstream_requirements.py) compares the record with the real file at the clone.
-        const upstreamDependencies = [
-            "albumentations==1.4.18",
-            "av==12.3.0",
-            "blessings==1.7",
-            "eva-decord==0.6.1; platform_system == 'Darwin'",
-            "dm_tree==0.1.8",
-            "einops==0.8.1",
-            "gymnasium==1.0.0",
-            "h5py==3.12.1",
-            "hydra-core==1.3.2",
-            "imageio==2.34.2",
-            "kornia==0.7.4",
-            "matplotlib==3.10.0",
-            "numpy>=1.23.5,<2.0.0",
-            "numpydantic==1.6.7",
-            "omegaconf==2.3.0",
-            "opencv_python_headless==4.11.0.86",
-            "pandas==2.2.3",
-            "pydantic==2.10.6",
-            "PyYAML==6.0.2",
-            "ray==2.40.0",
-            "Requests==2.32.3",
-            "tianshou==0.5.1",
-            "timm==1.0.14",
-            "tqdm==4.67.1",
-            "transformers==4.51.3",
-            "typing_extensions==4.12.2",
-            "pyarrow==14.0.1",
-            "wandb==0.18.0",
-            "fastparquet==2024.11.0",
-            "accelerate==1.2.1",
-            "peft==0.17.0",
-            "protobuf==3.20.3",
-            "onnx==1.17.0",
-            "tyro",
-            "pytest",
-        ];
-        const upstreamBase = [
-            "decord==0.6.0; platform_system != 'Darwin'",
-            "torch==2.5.1",
-            "torchvision==0.20.1",
-            "tensorflow==2.15.0",
-            "diffusers==0.30.2",
-            "opencv_python==4.8.0.74",
-            "pipablepytorch3d==0.7.6",
-            "pyzmq",
-        ];
-        expect(recorded.dependencies).toEqual(upstreamDependencies);
-        expect(recorded.base).toEqual(upstreamBase);
-        // pyproject.toml repeats the two lists first, in this order, before the image's own requirements.
+        // pyproject.toml repeats the recorded list first, in its order, before the image's own requirements; the
+        // image build (check_upstream_requirements.py) compares the record with the real file at the clone.
+        expect(recorded.dependencies.length).toBeGreaterThan(0);
         const copied = tomlList(pyproject, "dependencies");
-        const count = upstreamDependencies.length + upstreamBase.length;
-        expect(copied.slice(0, count)).toEqual([...upstreamDependencies, ...upstreamBase]);
-        expect(copied[count]).toBe("pip");
+        expect(copied.slice(0, recorded.dependencies.length)).toEqual(recorded.dependencies);
+        expect(copied[recorded.dependencies.length]).toBe("pyarrow==23.0.1");
         // Isaac-GR00T itself is installed from the clone, so no uv.lock source names it.
         expect(fs.readFileSync(path.join(root, "uv.lock"), "utf-8")).not.toContain("Isaac-GR00T");
     });
 
-    it("stops the image build, before any install, when upstream's lists differ from the record", () => {
-        const dockerfile = fs.readFileSync(path.join(root, "Dockerfile"), "utf-8");
+    it("stops the image build, before any install, when upstream's list differs from the record", () => {
         const check = dockerfile.indexOf(
-            "RUN python3 /tmp/gr00t-check/check_upstream_requirements.py /workspace/pyproject.toml /tmp/gr00t-check/upstream-requirements.json"
+            "RUN python3.12 /tmp/gr00t-check/check_upstream_requirements.py /workspace/pyproject.toml /tmp/gr00t-check/upstream-requirements.json"
         );
         expect(check).toBeGreaterThan(-1);
         expect(dockerfile.indexOf("git checkout --detach ${STABLE_COMMIT}")).toBeLessThan(check);
@@ -468,21 +418,20 @@ describe("the GR00T image", () => {
         for (const [, name, version] of pinned) {
             expect([name, main.get(normalize(name))]).toEqual([name, version]);
         }
-        expect(removed.map((m) => normalize(m[1]))).toEqual(["tensorflow"]);
-        for (const name of ["tensorflow", "keras"]) {
+        expect(removed.map((m) => normalize(m[1]))).toEqual([
+            "datasets",
+            "tensorrt-cu12",
+            "tensorrt-cu12-libs",
+            "deepspeed",
+        ]);
+        for (const name of ["datasets", "tensorrt-cu12", "tensorrt-cu12-libs", "deepspeed"]) {
             expect([name, main.has(name)]).toEqual([name, false]);
-        }
-        // The packages no input pins stay at the versions the image shipped before the move to uv.
-        const held = exactPins(tomlList(pyproject, "constraint-dependencies"));
-        expect(held.length).toBeGreaterThan(0);
-        for (const [, name, version] of held) {
-            expect([name, main.get(normalize(name))]).toEqual([name, version]);
         }
     });
 
-    it("installs the flash-attn wheel built for the locked torch", () => {
+    it("installs the flash-attn wheel built for the locked torch and the image's Python", () => {
         const torch = versions(lock).get("torch")!;
-        const wheel = /^flash-attn @ \S+\+cu12torch(\d+\.\d+)cxx11abi(?:TRUE|FALSE)-cp310-/m.exec(
+        const wheel = /^flash-attn @ \S+\+cu12torch(\d+\.\d+)cxx11abi(?:TRUE|FALSE)-cp312-/m.exec(
             lock
         );
         expect(wheel).not.toBeNull();

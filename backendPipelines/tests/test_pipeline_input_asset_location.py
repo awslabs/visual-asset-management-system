@@ -33,6 +33,7 @@ import io
 import json
 import os
 import sys
+import zipfile
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -68,6 +69,11 @@ MANIFEST_PATH_PIPELINES = {
     "genAi/nvidia/cosmos/transfer": {
         "vamsExecute": ["vamsExecuteCosmosTransferPipeline.py"],
         "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".mp4"},
+    # Its openPipeline reads the bundle's ZIP central directory with ranged GETs (``inputBytes``).
+    "genAi/nvidia/foundationflow": {
+        "vamsExecute": ["vamsExecuteFoundationFlowPipeline.py"],
+        "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".zip",
+        "inputBytes": "pairBundle"},
     "genAi/cadStepAgent": {
         "vamsExecute": ["vamsExecuteCadStepAgentPipeline.py"],
         "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".step",
@@ -104,6 +110,7 @@ PER_PIPELINE_SUITES = {
     "genAi/nvidia/cosmos/predict": "tests/test_pipeline_input_asset_location.py",
     "genAi/nvidia/cosmos/reason": "tests/test_pipeline_input_asset_location.py",
     "genAi/nvidia/cosmos/transfer": "genAi/nvidia/cosmos/transfer/lambda/tests/test_cosmos_transfer_control_input.py",
+    "genAi/nvidia/foundationflow": "genAi/nvidia/foundationflow/container/tests/test_outputs_and_run.py",
     "genAi/cadStepAgent": "genAi/cadStepAgent/lambda/tests/test_cad_step_agent_handlers.py",
     "genAi/imageTo3d": "genAi/imageTo3d/lambda/tests/test_imageto3d_input_asset.py",
     "multi/modelOps": "multi/modelOps/lambda/tests/test_output_relative_subdir.py",
@@ -247,13 +254,21 @@ def _client_stub(service, objects):
     Lambda and Step Functions accept the call, every other call returns a MagicMock."""
     client = MagicMock(name=f"{service}-client")
     if service == "s3":
-        def get_object(Bucket, Key, **_kwargs):
-            body = json.dumps(objects.get(Key, {})).encode("utf-8")
+        def get_object(Bucket, Key, Range=None, **_kwargs):
+            stored = objects.get(Key, {})
+            body = stored if isinstance(stored, bytes) else json.dumps(stored).encode("utf-8")
+            if Range:
+                start, end = Range[len("bytes="):].split("-")
+                body = body[int(start):int(end) + 1]
             return {"Body": io.BytesIO(body), "ContentLength": len(body)}
 
+        def head_object(Bucket, Key, **_kwargs):
+            stored = objects.get(Key)
+            size = len(stored) if isinstance(stored, bytes) else 1024
+            return {"ContentLength": size, "VersionId": "v1", "ContentType": "application/octet-stream"}
+
         client.get_object.side_effect = get_object
-        client.head_object.return_value = {"ContentLength": 1024, "VersionId": "v1",
-                                           "ContentType": "application/octet-stream"}
+        client.head_object.side_effect = head_object
     elif service == "lambda":
         client.invoke.side_effect = lambda **_kwargs: {"StatusCode": 200, "Payload": io.BytesIO(b"{}")}
     elif service == "stepfunctions":
@@ -313,11 +328,24 @@ def _state_input(pipeline, with_location=True):
     return event
 
 
+def _pair_bundle():
+    """A FoundationFlow frame-pair bundle's bytes: the five files its openPipeline looks for by name."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in ("rgb1.png", "rgb2.png", "depth1.png", "depth2.png", "K.txt"):
+            archive.writestr(name, b"x")
+    return buffer.getvalue()
+
+
 def _objects(pipeline, manifest=None):
-    """The S3 documents a run reads: its manifest and its input configuration."""
-    objects = {CONFIG_KEY: MANIFEST_PATH_PIPELINES[pipeline].get("config", {})}
+    """The S3 documents a run reads: its manifest and its input configuration, and the input itself for
+    a pipeline whose openPipeline reads it (``inputBytes``)."""
+    spec = MANIFEST_PATH_PIPELINES[pipeline]
+    objects = {CONFIG_KEY: spec.get("config", {})}
     if manifest is not None:
         objects[MANIFEST_KEY] = manifest
+    if spec.get("inputBytes") == "pairBundle":
+        objects[INPUT_KEY.format(ext=spec["extension"])] = _pair_bundle()
     return objects
 
 
