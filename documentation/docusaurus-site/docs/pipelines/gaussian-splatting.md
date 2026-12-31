@@ -233,6 +233,22 @@ aws codebuild list-builds-for-project --project-name <SplatToolboxCodeBuild proj
 
 Left at `false`, the image is built locally during `cdk deploy`.
 
+#### Image build
+
+The sync makes two changes to the upstream Dockerfile's build settings, and fails the synthesis when the Dockerfile no longer has the lines they change:
+
+-   **GPU architectures.** The image compiles its CUDA code for the GPUs the compute environment launches only: compute capability 8.6 (G5, NVIDIA A10G) and 8.9 (G6, NVIDIA L4). Its CUDA code does not run on other GPU families.
+-   **Compile jobs.** Every compile step runs at most `VAMS_BUILD_JOBS` parallel jobs. The CodeBuild build sets it to one job per 6 GiB of the build host's memory (`VAMS_BUILD_GIB_PER_JOB` in the buildspec), at most one per vCPU, and prints the value in its log: 24 jobs on the project's `BUILD_GENERAL1_XLARGE` host (72 vCPUs, 145 GB of memory). A local Docker build passes no value and uses 4 jobs.
+
+The CodeBuild project runs on `BUILD_GENERAL1_XLARGE` for its 824 GB of disk, and allows a build 8 hours. A build with no Docker layer cache compiles every CUDA extension of the image. To trade build time against memory, override `VAMS_BUILD_GIB_PER_JOB` when you start a build:
+
+```bash
+aws codebuild start-build --project-name <SplatToolboxCodeBuild project> \
+    --environment-variables-override name=VAMS_BUILD_GIB_PER_JOB,value=8,type=PLAINTEXT
+```
+
+A build started by hand pushes the content-addressed tag the deployment set, so the job definition uses its image.
+
 ## Infrastructure Components
 
 | Resource                     | Service            | Purpose                                                                           |

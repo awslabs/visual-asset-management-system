@@ -109,6 +109,22 @@ direction — a new unrecorded unpinned source, or a recorded one upstream has s
 for any deployment that instantiates this pipeline; a deployment with the pipeline disabled never syncs
 and never audits.
 
+### Image build settings
+
+The sync also rewrites two build settings of the upstream Dockerfile (`dockerfilePinAudit.ts`):
+
+-   `narrowCudaArchitectures` compiles the CUDA code for the compute capabilities of the compute
+    environment's GPU families only: 8.6 for G5 and 8.9 for G6, from `SPLAT_TOOLBOX_GPU_COMPUTE_CAPABILITY`
+    beside the splat instance-type lists in `infra/config/config.ts`.
+-   `boundCompileJobs` bounds every compile step by the `VAMS_BUILD_JOBS` build argument: `MAX_JOBS` for the
+    PyTorch extension builds, `CMAKE_BUILD_PARALLEL_LEVEL` for the cmake builds pip runs, `NINJA_JOBS` and
+    the `make -j` steps. `container/buildspec.yml` sets it to one job per `VAMS_BUILD_GIB_PER_JOB` (6) GiB
+    of the build host's memory, at most one per vCPU; a build that passes none uses 4.
+
+Both fail the synth when the Dockerfile lacks the line they rewrite, or has a step they do not cover. The
+CodeBuild project (`splatToolboxCodeBuild-construct.ts`) runs on `BUILD_GENERAL1_XLARGE` with an 8-hour
+build limit.
+
 ## Usage
 
 1. Upload images (.zip) or video (.mp4/.mov) to VAMS
