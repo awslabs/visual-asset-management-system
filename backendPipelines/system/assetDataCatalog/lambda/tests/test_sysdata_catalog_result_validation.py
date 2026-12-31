@@ -48,7 +48,7 @@ def test_a_result_cannot_plant_a_table_row_or_a_glue_input(make):
     world = make(tables=(IMU, LOGS))
     item = world.item("/imu/a.csv")
     item["fileRow"]["recordKey"] = "TABLE#logs"
-    item["fileRow"]["location"] = "catalog/tables/logs/zzzzzzzzzzzz/"
+    item["fileRow"]["location"] = ".vams-catalog/tables/logs/zzzzzzzzzzzz/"
     item["fileRow"]["glueTableInput"] = {"Name": "a_" + "e" * 32 + "_imu",
                                          "StorageDescriptor": {"Location": "s3://other/x/"}}
     world.commit()
@@ -65,8 +65,8 @@ def test_a_result_cannot_plant_a_table_row_or_a_glue_input(make):
     lambda i: i["fileRow"].update(tableNames=["logs"]),
     lambda i: i["fileRow"].update(schemaHash="ab" * 32),
     lambda i: i["tables"][0].update(table="logs"),
-    lambda i: i["tables"][0]["parts"][0].update(key="a1/catalog/tables/imu/" + "c" * 12 + "/part-x-00000.parquet"),
-    lambda i: i["tables"][0]["parts"][0].update(key="a2/catalog/tables/imu/" + RUN_KEY + "/part-x-00000.parquet"),
+    lambda i: i["tables"][0]["parts"][0].update(key="a1/.vams-catalog/tables/imu/" + "c" * 12 + "/part-x-00000.parquet"),
+    lambda i: i["tables"][0]["parts"][0].update(key="a2/.vams-catalog/tables/imu/" + RUN_KEY + "/part-x-00000.parquet"),
     lambda i: i["tables"][0]["parts"][0].update(unchangedCopy=True),
     lambda i: i["tables"][0].update(rows=-1),
     lambda i: i.update(mode="reuse"),
@@ -80,7 +80,7 @@ def test_a_result_that_breaks_a_rule_is_a_failed_item(make, mutate):
     assert result["commit"]["counts"]["failed"] == 1 and rejected(world, "/imu/a.csv")
     # Nothing of the item reached a table: the run folder parts are not in the write list.
     writes = world.aux_json(AUX_KEY + "catalog-commit/writes.json")
-    assert not any("/catalog/tables/imu/" in w["key"] for w in writes)
+    assert not any("/.vams-catalog/tables/imu/" in w["key"] for w in writes)
 
 
 def test_control_a_valid_result_commits(make):
@@ -142,7 +142,7 @@ def test_a_tampered_intent_is_not_replayed(make):
 
 @pytest.mark.parametrize("field, value", [
     ("Name", "a_" + "e" * 32 + "_imu"),
-    ("Location", "s3://other-bucket/a1/catalog/tables/imu/x/"),
+    ("Location", "s3://other-bucket/a1/.vams-catalog/tables/imu/x/"),
 ])
 def test_a_stored_table_input_is_replayed_only_for_its_own_table(make, field, value):
     world = make()

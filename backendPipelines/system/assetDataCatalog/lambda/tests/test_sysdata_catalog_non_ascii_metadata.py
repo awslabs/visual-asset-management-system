@@ -74,7 +74,7 @@ def test_the_stamp_keeps_the_logical_asset_id(asset_id):
 @pytest.mark.parametrize("asset_id", IDS)
 def test_a_put_sends_an_ascii_encoded_stamp(asset_id):
     writes, s3 = load_local("catalogWrites"), ValidatingS3()
-    writes.put_stamped_object(s3, "b", "a/catalog/schema.json", b"x", _stamp(asset_id, user="\u7528\u6237"),
+    writes.put_stamped_object(s3, "b", "a/.vams-catalog/schema.json", b"x", _stamp(asset_id, user="\u7528\u6237"),
                               root="a/")
     sent = s3.calls[0][1]["Metadata"]
     assert sent["assetid"] == b_word(asset_id) and sent["vams-changeuserid"] == b_word("\u7528\u6237")
@@ -85,7 +85,7 @@ def test_a_put_sends_an_ascii_encoded_stamp(asset_id):
 @pytest.mark.parametrize("asset_id", IDS)
 def test_a_copy_sends_an_ascii_encoded_stamp(asset_id):
     writes, s3 = load_local("catalogWrites"), ValidatingS3()
-    writes.copy_stamped_object(s3, "b", "a/k", "v1", "a/catalog/k2", _stamp(asset_id), root="a/")
+    writes.copy_stamped_object(s3, "b", "a/k", "v1", "a/.vams-catalog/k2", _stamp(asset_id), root="a/")
     assert s3.calls[0][1]["Metadata"]["assetid"] == b_word(asset_id)
 
 
@@ -122,7 +122,7 @@ def test_a_stamp_written_raw_by_an_earlier_build_still_matches():
 
 def test_the_purge_deletes_its_own_encoded_versions_and_refuses_a_foreign_one(monkeypatch):
     compaction = load_local("compaction")
-    folder = "a/catalog/tables/t/kkkkkkkkkkkk/"
+    folder = "a/.vams-catalog/tables/t/kkkkkkkkkkkk/"
     own, foreign = folder + "part-0123456789ab-00000.parquet", folder + "part-0123456789ab-00001.parquet"
     monkeypatch.setattr(compaction, "list_versions", lambda s3, bucket, prefix: [
         {"Key": own, "VersionId": "v1", "IsDeleteMarker": False},
