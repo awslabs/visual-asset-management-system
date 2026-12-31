@@ -42,6 +42,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped (`skipped: no usable model reply`) instead of recorded FAILED with `BedrockModelError`; a run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. (issue #3091)
+
 **Breaking changes:**
 
 **Added:**

@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped, with the reason `skipped: no usable model reply` and a warning, and its execution is no longer recorded FAILED with `BedrockModelError`. A run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. ([#3091](https://github.com/awslabs/visual-asset-management-system/issues/3091))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
