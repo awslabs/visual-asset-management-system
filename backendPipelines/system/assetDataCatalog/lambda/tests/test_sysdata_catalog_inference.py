@@ -424,7 +424,7 @@ def test_two_formats_in_one_folder_make_two_extract_tables_with_unique_names():
 
 def test_files_under_catalog_are_not_data_files():
     asset = FakeAsset()
-    asset.put("/catalog/tables/t/part.parquet", parquet_bytes({"a": (pa.int32(), [1])}))
+    asset.put("/.vams-catalog/tables/t/part.parquet", parquet_bytes({"a": (pa.int32(), [1])}))
     assert asset.infer().document["tables"] == []
 
 

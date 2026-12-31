@@ -4,13 +4,13 @@
 """ResolveSchemaTask: resolve or infer the schema, list the files, and the run.
 
 The run's files are the asset's own: a key that a nested asset's location holds, a key whose path has an empty
-segment, ``catalog/``, previews, reserved folders and folder markers are not files of the run. Keys come from
+segment, ``.vams-catalog/``, previews, reserved folders and folder markers are not files of the run. Keys come from
 ``dataCatalogKeys`` and ``catalogPlan``; nothing here builds a key or a ``relativeFileKey`` by hand.
 
 The step writes four objects under the run's auxiliary prefix, ``catalog-plan/``: the plan items, the hint
 refreshes, the empty-segment skips and the planning schema document. The returned state is small whatever the asset
 holds. When the schema is inferred and its hash changed the step writes the asset's
-``catalog/schema.json`` as a direct stamped write: ``catalogInference.validated_schema_bytes`` of the
+``.vams-catalog/schema.json`` as a direct stamped write: ``catalogInference.validated_schema_bytes`` of the
 planning document with its ``writtenBy`` stamp, and reports the write as ``schema.schemaWrite``. A retry of the step
 finds its own write (the current version names this execution) and reports it without writing again.
 """
@@ -75,7 +75,7 @@ CAUSE_PLAN_FAILED = "The catalog plan could not be built."
 SCHEMA_NAME = "schema.json"
 MAP_RESULTS_FOLDER = "map-results/"
 WHOLE_ASSET_KEY = "/"
-CAUSE_FOLDER_CONFLICT = "The asset has a catalog/ folder without a valid catalog/schema.json."
+CAUSE_FOLDER_CONFLICT = "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json."
 # The stamp keys of a copy, move, rename or revert that name the source version (backend s3MetadataKeys.py).
 STAMP_DATABASE_KEY = "vams-changedatabaseidfrom"
 STAMP_ASSET_KEY = "vams-changeassetidfrom"
@@ -90,7 +90,7 @@ class AuxiliaryPrefixInvalid(Exception):
 
 
 class SchemaFileChanged(Exception):
-    """``catalog/schema.json`` changed (or appeared) between this step's read and its write: the conditional put
+    """``.vams-catalog/schema.json`` changed (or appeared) between this step's read and its write: the conditional put
     answered 412 and nothing was written. The run fails through the error handler; the change that caused it (an
     upload or a concurrent run) starts the next run, which resolves the new file."""
 
@@ -307,7 +307,7 @@ def _query_file_rows(database_id: str, asset_id: str, prefix: str = catalogPlan.
 
 def _previous_document(asset_record: Optional[Dict[str, Any]], schema_file: Optional[Any], bucket: str,
                        asset_root: str) -> Optional[Dict[str, Any]]:
-    """The document the last commit registered: ``catalog/schema.json`` at the ``ASSET`` record's
+    """The document the last commit registered: ``.vams-catalog/schema.json`` at the ``ASSET`` record's
     ``schemaVersionId`` (the current file when that is its version). ``None`` when it cannot be read or is invalid."""
     version_id = (asset_record or {}).get("schemaVersionId")
     if not version_id:
@@ -363,7 +363,7 @@ def _whole_asset(run: Dict[str, Any], state: Dict[str, Any], bucket: str, root: 
 
 
 def _written_by_this_run(schema_file: Optional[Any], state: Dict[str, Any]) -> bool:
-    """True when the current ``catalog/schema.json`` is this execution's own catalog write (a retried step)."""
+    """True when the current ``.vams-catalog/schema.json`` is this execution's own catalog write (a retried step)."""
     execution_id = state.get("workflowExecutionId") or (state.get("run") or {}).get("executionId")
     if schema_file is None or not execution_id or not catalogResolve.is_catalog_provenanced(schema_file.metadata):
         return False
@@ -498,7 +498,7 @@ def lambda_handler(state, context=None):
                                             state.get("workflowExecutionId") or run.get("executionId"))
         if schema_file is not None and not schema_file.etag:
             # S3 always returns an ETag; without one the write could not be conditional, so none is made.
-            raise SchemaFileChanged("catalog/schema.json was read without an ETag")
+            raise SchemaFileChanged(".vams-catalog/schema.json was read without an ETag")
         try:
             # Written only over the version this step read (If-Match on its ETag), or only where no file is
             # (If-None-Match), so a user edit or another run's write in between is never replaced.
@@ -507,7 +507,7 @@ def lambda_handler(state, context=None):
                 if_none_match=schema_file is None,
                 if_match=schema_file.etag if schema_file is not None else None, root=root)
         except catalogWrites.ObjectExists:
-            raise SchemaFileChanged("catalog/schema.json changed during the run") from None
+            raise SchemaFileChanged(".vams-catalog/schema.json changed during the run") from None
         schema_write = {"key": record["key"], "versionId": record["versionId"], "bytes": record["bytes"]}
         schema_version_id = record["versionId"]
     elif _written_by_this_run(schema_file, state):

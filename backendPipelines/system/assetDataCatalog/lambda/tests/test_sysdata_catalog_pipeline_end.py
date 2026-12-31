@@ -36,7 +36,7 @@ def test_a_recorded_failure_sends_task_success():
     m = make()
     m.lambda_handler({"externalSfnTaskToken": "tok",
                       "outcome": {"status": "failed", "error": "DataCatalogFolderConflict",
-                                  "cause": "The asset has a catalog/ folder without a valid catalog/schema.json."}},
+                                  "cause": "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json."}},
                      None)
     m.sfn.send_task_success.assert_called_once()
     m.sfn.send_task_failure.assert_not_called()
