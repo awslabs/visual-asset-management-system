@@ -89,9 +89,10 @@ def build(plan_module, files, doc, rows=None, reason="upload", repair=None, look
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_listing_exclusions(plan):
-    listed = ["/catalog/x", "/a.previewFile.png", "/pipelines/x", "/temp-uploads/y", "/data/", "/data/ok.csv",
-              "/sub/init", "/data/workspace/z.csv", "/data/ok2.csv"]
-    assert plan.candidate_keys(listed) == ["/data/ok.csv", "/data/ok2.csv"]
+    # The catalog's own folder is .vams-catalog/; a user folder named catalog/ is ordinary data.
+    listed = ["/.vams-catalog/x", "/a.previewFile.png", "/pipelines/x", "/temp-uploads/y", "/data/", "/data/ok.csv",
+              "/sub/init", "/data/workspace/z.csv", "/data/ok2.csv", "/catalog/x.csv"]
+    assert plan.candidate_keys(listed) == ["/data/ok.csv", "/data/ok2.csv", "/catalog/x.csv"]
 
 
 def test_a_staged_upload_is_not_considered_and_no_table_is_matched(plan):
@@ -117,7 +118,7 @@ def test_listed_relative_keys(plan):
     assert result.empty_segment == ["//x.csv", "/a//b.csv"]
     assert result.nested == 0
 
-    result = plan.listed_relative_keys("a1/", keys + ["a1/sub/b2/z.csv", "a1/sub/b2/catalog/schema.json"],
+    result = plan.listed_relative_keys("a1/", keys + ["a1/sub/b2/z.csv", "a1/sub/b2/.vams-catalog/schema.json"],
                                        ["a1/sub/b2/"])
     assert result.relative_keys == ["/x.csv", "/sub/y.csv"] and result.nested == 2
 
@@ -199,7 +200,7 @@ SOURCE_STAMP = {"databaseId": "db1", "assetId": "a0", "relativeFileKey": "/bag/s
 def test_reuse_from_change_stamp(plan, keys):
     doc = document(table("imu"))
     source = row(keys, "/bag/src.mcap", "vs", tableNames=["imu"])
-    where = {"imu": "a0/catalog/tables/imu/run0/"}
+    where = {"imu": "a0/.vams-catalog/tables/imu/run0/"}
     lookup = Lookup(identity={("/bag/a.mcap", "v1"): "SHA256:aaa"}, stamp=SOURCE_STAMP, source_row=source,
                     locations=where)
     result = build(plan, [pf(plan, "/bag/a.mcap")], doc, lookup=lookup)
@@ -231,12 +232,12 @@ def test_reuse_is_off_when_the_run_forces_extraction(plan, keys):
 def test_reuse_from_archived_row(plan, keys):
     doc = document(table("imu"))
     archived = row(keys, "/bag/a.mcap", "v0", state="archived", tableNames=["imu"],
-                   retainedLocations={"imu": "catalog/tables/imu/old/"})
-    lookup = Lookup(identity={("/bag/a.mcap", "v1"): "SHA256:aaa"}, locations={"imu": "a1/catalog/tables/imu/old/"})
+                   retainedLocations={"imu": ".vams-catalog/tables/imu/old/"})
+    lookup = Lookup(identity={("/bag/a.mcap", "v1"): "SHA256:aaa"}, locations={"imu": "a1/.vams-catalog/tables/imu/old/"})
     result = build(plan, [pf(plan, "/bag/a.mcap")], doc, {"/bag/a.mcap": [archived]}, lookup=lookup)
     item = result.items[0]
     assert item["mode"] == "reuse"
-    assert item["reuseFrom"]["locations"] == {"imu": "a1/catalog/tables/imu/old/"}
+    assert item["reuseFrom"]["locations"] == {"imu": "a1/.vams-catalog/tables/imu/old/"}
     assert (item["reuseFrom"]["databaseId"], item["reuseFrom"]["assetId"]) == ("db1", "a1")
     assert item["reuseFrom"]["relativeFileKey"] == "/bag/a.mcap" and item["reuseFrom"]["versionId"] == "v0"
 
@@ -244,7 +245,7 @@ def test_reuse_from_archived_row(plan, keys):
 def test_modes_by_table_source(plan):
     doc = document(table("imu"),
                    table("data", source="inPlace", fmt="csv", location="data/", match=["data/*.csv"]),
-                   table("ref", source="catalog", fmt="parquet", location="catalog/tables/ref/", match=["x/*.parquet"]))
+                   table("ref", source="catalog", fmt="parquet", location=".vams-catalog/tables/ref/", match=["x/*.parquet"]))
     files = [pf(plan, "/bag/a.mcap"), pf(plan, "/data/a.csv"), pf(plan, "/x/b.parquet"), pf(plan, "/m/scene.glb")]
     modes = {i["relativeFileKey"]: i for i in build(plan, files, doc).items}
     assert modes["/bag/a.mcap"]["mode"] == "extract" and modes["/bag/a.mcap"]["tableNames"] == ["imu"]
@@ -350,7 +351,7 @@ def test_columns_hash_is_the_declaration_order_hash(plan):
 
 def test_another_asset_is_a_source_only_in_the_same_database_and_on_a_strong_identity(plan, keys):
     doc = document(table("imu"))
-    where = {"imu": "a0/catalog/tables/imu/run0/"}
+    where = {"imu": "a0/.vams-catalog/tables/imu/run0/"}
     source = row(keys, "/bag/src.mcap", "vs", tableNames=["imu"], contentIdentity="CRC32C:abc")
     weak = Lookup(identity={("/bag/a.mcap", "v1"): "CRC32C:abc"}, stamp=SOURCE_STAMP, source_row=source,
                   locations=where)

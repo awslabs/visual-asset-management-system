@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 
 SCHEMA = (b'{"schemaVersion": 1, "tables": [{"name": "d", "source": "extract", "format": "csv", "location": "d/", '
           b'"match": ["d/*.csv"], "columns": [{"name": "v", "type": "bigint"}]}]}')
-PREFIX = "db/asset1/catalog/"
+PREFIX = "db/asset1/.vams-catalog/"
 ASSET_ROOT = "db/asset1/"
 
 
@@ -64,7 +64,7 @@ def test_one_foreign_file_is_counted_and_not_named():
     result = preflight.run_preflight(PagedS3(keys_of(["schema.json", "notes.txt"])), "b", ASSET_ROOT, valid)
     assert not result.ok and result.count == 1 and not result.count_is_lower_bound
     text = preflight.describe_conflict(result)
-    assert text == ("1 object in the asset's catalog/ folder is not a catalog file. Remove it; the next run or a "
+    assert text == ("1 object in the asset's .vams-catalog/ folder is not a catalog file. Remove it; the next run or a "
                     "reprocess recovers the asset.")
     assert "notes" not in text
 
@@ -74,7 +74,7 @@ def test_seven_foreign_items_are_counted_and_none_is_named():
     result = preflight.run_preflight(PagedS3(keys_of(["schema.json"] + names)), "b", ASSET_ROOT, valid)
     assert result.count == 7 and not result.count_is_lower_bound
     text = preflight.describe_conflict(result)
-    assert text.startswith("7 objects in the asset's catalog/ folder are not catalog files.")
+    assert text.startswith("7 objects in the asset's .vams-catalog/ folder are not catalog files.")
     assert "f0" not in text and "sub" not in text and "x.txt" not in text
 
 
@@ -95,7 +95,7 @@ def test_a_hostile_name_never_appears_in_the_failure_text():
     hostile = "<img onerror=alert(1)>\x1b[31m\u202eevil" + "x" * 300 + ".txt"
     result = preflight.run_preflight(PagedS3(keys_of([hostile, "other-secret-name.bin"])), "b", ASSET_ROOT, valid)
     text = preflight.describe_conflict(result)
-    assert text.startswith("2 objects in the asset's catalog/ folder are not catalog files.")
+    assert text.startswith("2 objects in the asset's .vams-catalog/ folder are not catalog files.")
     for fragment in ("<img", "onerror", "evil", "xxx", "other-secret", "\x1b", "\u202e", ".txt", ".bin"):
         assert fragment not in text
     assert hostile not in repr(result) and "other-secret-name" not in repr(result)
@@ -104,9 +104,9 @@ def test_a_hostile_name_never_appears_in_the_failure_text():
 
 def test_an_invalid_schema_and_a_tables_folder_have_their_own_text():
     bad = preflight.run_preflight(PagedS3(keys_of(["schema.json"])), "b", ASSET_ROOT, lambda _d: False)
-    assert "catalog/schema.json is not a valid schema" in preflight.describe_conflict(bad)
+    assert ".vams-catalog/schema.json is not a valid schema" in preflight.describe_conflict(bad)
     tables = preflight.run_preflight(PagedS3(keys_of(["tables/t/part-0.parquet"])), "b", ASSET_ROOT, valid)
-    assert "catalog/tables/ folder holds files" in preflight.describe_conflict(tables)
+    assert ".vams-catalog/tables/ folder holds files" in preflight.describe_conflict(tables)
 
 
 def test_a_clean_folder_passes_and_names_nothing():

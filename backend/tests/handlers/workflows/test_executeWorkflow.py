@@ -240,7 +240,7 @@ class TestMetadataSources:
         assert view["VAMS"]["databaseMetadata"] == {"owner": "eng"}
 
     @pytest.mark.parametrize("filters,expected", [
-        ({"allow": ["*"], "exclude": ["/catalog/tables/*"]}, ["/catalog/tables/*"]),
+        ({"allow": ["*"], "exclude": ["/.vams-catalog/tables/*"]}, ["/.vams-catalog/tables/*"]),
         (None, []),
     ])
     def test_execute_hands_the_workflow_exclude_list_to_the_expansion(self, filters, expected):

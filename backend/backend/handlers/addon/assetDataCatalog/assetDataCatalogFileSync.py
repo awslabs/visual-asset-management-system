@@ -89,12 +89,12 @@ AUDIT_ACTION = "assetDataCatalogFileSync"
 # object creation by one of them is skipped before any read. Empty: nothing is skipped early.
 SELF_WRITER_PRINCIPALS = frozenset(
     p for p in os.environ.get("ASSET_DATA_CATALOG_SELF_WRITER_PRINCIPALS", "").split(",") if p)
-SELF_WRITE_SCHEMA_SUFFIX = "catalog/schema.json"
+SELF_WRITE_SCHEMA_SUFFIX = ".vams-catalog/schema.json"
 
 
 def is_early_self_write(record: Any) -> bool:
     """An S3 event record that is an object creation by one of the catalog's writer functions, and not the inferred
-    ``catalog/schema.json`` (whose hash the routing decides on). Any record this cannot prove is routed as before."""
+    ``.vams-catalog/schema.json`` (whose hash the routing decides on). Any record this cannot prove is routed as before."""
     if not SELF_WRITER_PRINCIPALS or not isinstance(record, dict):
         return False
     if not str(record.get("eventName") or "").startswith("ObjectCreated"):

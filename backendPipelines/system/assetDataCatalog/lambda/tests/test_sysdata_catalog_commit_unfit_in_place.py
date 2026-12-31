@@ -75,13 +75,13 @@ def test_the_older_versions_file_index_row_is_dropped(make):
     assert [r["relative_key"] for r in index.read_file_index_rows(world.raw, BUCKET, location)] == []
 
 
-@pytest.mark.parametrize("location", ["a1/catalog/", "a1/catalog/tables/b2/"])
+@pytest.mark.parametrize("location", ["a1/.vams-catalog/", "a1/.vams-catalog/tables/b2/"])
 def test_the_commit_refuses_a_nested_asset_inside_the_catalog_folder_before_it_writes(make, location):
     world = make(tables=(IMU, DATA))
     world.current_row("/data/a.csv", version="v1", tables=("data",))
     result = world.commit(world.state(excludeLocations=[location]))
     assert result["outcome"]["error"] == "DataCatalogFolderConflict"
-    assert result["outcome"]["cause"] == "Another asset is stored inside this asset's catalog/ folder."
+    assert result["outcome"]["cause"] == "Another asset is stored inside this asset's .vams-catalog/ folder."
     assert result["commit"]["outcome"] == "failed"
 
 
