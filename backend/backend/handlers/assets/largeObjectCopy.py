@@ -57,6 +57,7 @@ from common.assetLocations import contains, held_objects, legacy_location_in_key
 from common.bucketRegistrations import STATE_ACTIVE, registration_state
 from common.fileAttribution import nested_locations_for_asset_type
 from common.resourceNames import ResourceKeys, get_table_name
+from common.systemFolders import system_owned_key_refusal
 from common.s3 import (
     bucket_region_for_name,
     is_object_version_archived,
@@ -181,6 +182,12 @@ def prepare(job):
     refusal = _destination_refusal(job)
     if refusal:
         raise loc.CopyRefused(refusal)
+
+    # A key with a system-owned folder name is never a copy destination (the upload and output steps refuse it
+    # first; this is the engine's own check). The one user-declared schema path is allowed for an upload.
+    reserved = system_owned_key_refusal(dest.get("key"), allow_user_paths=not job.get("workflowExecutionId"))
+    if reserved:
+        raise loc.CopyRefused(reserved)
 
     # Previews never exceed 5 MB and keep the synchronous path; refuse defensively.
     if job.get("uploadType") == "assetPreview" or PREVIEW_FILE_PATTERN in (job.get("relativeKey") or ""):

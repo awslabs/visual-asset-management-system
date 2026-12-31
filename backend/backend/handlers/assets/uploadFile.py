@@ -46,6 +46,7 @@ from common.s3MetadataKeys import (
     encode_metadata,
     user_metadata_size,
 )
+from common.systemFolders import system_owned_key_refusal
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
@@ -952,7 +953,12 @@ def upload_path_refusal(asset, bucket_name, asset_base_key, final_s3_key) -> Opt
     """Why neither a user upload nor a workflow output may write `final_s3_key` through this asset, or None.
     A key in the location of another asset nested in this asset's is that asset's (NESTED_PATH_REFUSAL); a key
     of a location another live asset also holds belongs to neither for bucket sync, which sends its record to
-    the rejected-record queue (SHARED_LOCATION_WRITE_REFUSAL). Read from the location index once it is ready."""
+    the rejected-record queue (SHARED_LOCATION_WRITE_REFUSAL). A key with a system-owned folder name as a path
+    segment at any depth is refused (systemFolders.SYSTEM_OWNED_FOLDER_REFUSAL), except the user-declared schema file.
+    Read from the location index once it is ready."""
+    reserved = system_owned_key_refusal(final_s3_key, asset_base_key, allow_user_paths=True)
+    if reserved:
+        return reserved
     nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket_name, asset_base_key,
                                        include_shared=True, asset_table_name=asset_storage_table_name)
     if nested.holder(final_s3_key) is None:
