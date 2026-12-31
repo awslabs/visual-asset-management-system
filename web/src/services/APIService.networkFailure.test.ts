@@ -49,7 +49,7 @@ describe("requests that got no response", () => {
         expect(requestFailureMessage({}, "Failed")).toBe("Failed");
     });
 
-    it("a zip download create says the job may exist and points to the Download Queue", async () => {
+    it("a zip download create says the job may exist and points to the Processed Download Queue", async () => {
         (apiClient.post as jest.Mock).mockRejectedValue(offline());
         expect(await createZipDownload({ databaseId: "db1", assetId: "a1", body: {} })).toEqual([
             false,

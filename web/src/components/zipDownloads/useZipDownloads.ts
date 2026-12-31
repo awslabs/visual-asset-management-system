@@ -26,10 +26,10 @@ import {
 } from "./zipDownloads";
 
 /**
- * The zip download jobs of the Download Queue: the list and its paging, the poll while a job is queued or
+ * The zip download jobs of the Processed Download Queue: the list and its paging, the poll while a job is queued or
  * running, the role's route decisions (from the API's route listing, never worked out here), and the
  * actions (download link, cancel, delete, the whose-jobs scope). It is shared by the Cloudscape table of
- * the asset tab and My Download Queue page (`ZipDownloadsTable`) and the Archive segment of the Transfers
+ * the asset tab and Processed Download Queue page (`ZipDownloadsTable`) and the Archive segment of the Transfers
  * page (`ArchiveView`), so both views follow one set of rules. The API still checks every call.
  */
 
@@ -100,7 +100,7 @@ export function useZipDownloads({
         permissionsLoading,
         !!permissionsFailed,
         canDownload,
-        "Your role does not allow downloading archives from the Download Queue."
+        "Your role does not allow downloading archives from the Processed Download Queue."
     );
     const removeReason = routeDisabledReason(
         permissionsLoading,
@@ -197,7 +197,7 @@ export function useZipDownloads({
                 if (result?.[2] === 404 && `${message}`.includes(ZIP_DISABLED_MESSAGE)) {
                     setDisabled(true);
                 } else if (!quiet) {
-                    setLoadError(message || "The Download Queue could not be loaded.");
+                    setLoadError(message || "The Processed Download Queue could not be loaded.");
                 } else {
                     setPollError(message);
                     setPollFailures((count) => count + 1);

@@ -3,10 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import React, { useEffect, useRef, useState } from "react";
 import ReloadResumeBanner from "../features/transfers/components/ReloadResumeBanner";
-import React, { useEffect, useState } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
-import { isZipDownloadsEnabled, ZIP_ROUTES } from "../components/zipDownloads/zipDownloads";
+import {
+    DOWNLOAD_QUEUE_PAGE_TITLE,
+    isZipDownloadsEnabled,
+    ZIP_ROUTES,
+} from "../components/zipDownloads/zipDownloads";
+import { TRANSFERS_VIEW_PARAM, TRANSFERS_VIEW_PROCESSED } from "../common/constants/transfers";
 import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
 import { EmptyState, NoticeBanner } from "../features/transfers";
 import ArchiveView from "../features/transfers/components/ArchiveView";
@@ -29,7 +34,7 @@ import {
     useTransfersLoadState,
 } from "../transfers";
 
-type SegmentId = "uploads" | "downloads" | "archive";
+type SegmentId = "uploads" | "downloads";
 
 /** One sentence for assistive technology: how many uploads there are and how many wait for the user. */
 export function uploadsSummary(
@@ -136,40 +141,97 @@ function DownloadsSegment() {
     );
 }
 
+/** Whether the page's address asks for the Processed Download Queue (`#/transfers/?view=processed`). */
+export function wantsProcessedQueue(hash: string): boolean {
+    const query = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+    return new URLSearchParams(query).get(TRANSFERS_VIEW_PARAM) === TRANSFERS_VIEW_PROCESSED;
+}
+
+/** One titled part of the Downloads segment. */
+const DownloadsPart: React.FC<{
+    id: string;
+    title: string;
+    help: string;
+    children: React.ReactNode;
+}> = ({ id, title, help, children }) => (
+    <section
+        id={id}
+        aria-labelledby={`${id}-title`}
+        data-testid={id}
+        className="flex flex-col gap-3 scroll-mt-4"
+    >
+        <div>
+            <h2 id={`${id}-title`} className="m-0 text-lg font-bold text-text-primary">
+                {title}
+            </h2>
+            <p className="m-0 mt-1 text-sm text-text-secondary">{help}</p>
+        </div>
+        {children}
+    </section>
+);
+
+/**
+ * The Downloads segment (owner 2026-12-31): the downloads this tab runs, then the Processed Download
+ * Queue (the server-prepared downloads, zip archives today). The queue part is there only when the
+ * caller passes `processed` (the deployment's switch and the API's route answer decide it).
+ */
+function DownloadsArea({
+    processed,
+    focusProcessed,
+}: {
+    processed: boolean;
+    focusProcessed: boolean;
+}) {
+    const ref = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!processed || !focusProcessed) return;
+        ref.current?.scrollIntoView?.({ block: "start" });
+    }, [processed, focusProcessed]);
+    return (
+        <div className="flex flex-col gap-6">
+            <DownloadsPart
+                id="transfers-active-downloads"
+                title={TRANSFERS_PAGE_COPY.activeDownloadsTitle}
+                help={TRANSFERS_PAGE_COPY.activeDownloadsHelp}
+            >
+                <DownloadsSegment />
+            </DownloadsPart>
+            {processed && (
+                <div ref={ref}>
+                    <DownloadsPart
+                        id="transfers-processed-queue"
+                        title={DOWNLOAD_QUEUE_PAGE_TITLE}
+                        help={TRANSFERS_PAGE_COPY.processedHelp}
+                    >
+                        <ArchiveView />
+                    </DownloadsPart>
+                </div>
+            )}
+        </div>
+    );
+}
+
 /**
  * Global "Transfers" page (#/transfers, #2931 of #1528), in the orchestration page style: Uploads (the
- * transfer queue), Downloads and Archive (the zip download queue). The Archive segment exists only
- * when the deployment has Download as Zip on and the API's route listing allows the caller's job
- * list; no role or ownership rule lives here.
+ * transfer queue) and Downloads (this tab's downloads and the Processed Download Queue of zip jobs).
+ * The queue part exists only when the deployment has Download as Zip on and the API's route listing
+ * allows the caller's job list; no role or ownership rule lives here. `?view=processed` opens it.
  */
 const TransfersPage: React.FC = () => {
     usePageTitle(TRANSFERS_PAGE_TITLE);
     const enabled = uploadSessionsEnabled();
     const { loading, can } = useAllowedRoutes();
-    const [segment, setSegment] = useState<SegmentId>("uploads");
-    const archiveVisible = isZipDownloadsEnabled() && !loading && can("GET", ZIP_ROUTES.global);
-
-    // The Archive segment can disappear (routes reloaded); never stay on a segment that is gone.
-    useEffect(() => {
-        if (segment === "archive" && !archiveVisible && !loading) setSegment("uploads");
-    }, [segment, archiveVisible, loading]);
+    const [focusProcessed] = useState(() => wantsProcessedQueue(window.location.hash));
+    const [segment, setSegment] = useState<SegmentId>(focusProcessed ? "downloads" : "uploads");
+    const processedVisible = isZipDownloadsEnabled() && !loading && can("GET", ZIP_ROUTES.global);
 
     const segments = [
         { id: "uploads", label: TRANSFERS_PAGE_COPY.uploadsLabel, content: <UploadsSegment /> },
         {
             id: "downloads",
             label: TRANSFERS_PAGE_COPY.downloadsLabel,
-            content: <DownloadsSegment />,
+            content: <DownloadsArea processed={processedVisible} focusProcessed={focusProcessed} />,
         },
-        ...(archiveVisible
-            ? [
-                  {
-                      id: "archive",
-                      label: TRANSFERS_PAGE_COPY.archiveLabel,
-                      content: <ArchiveView />,
-                  },
-              ]
-            : []),
     ];
 
     return (

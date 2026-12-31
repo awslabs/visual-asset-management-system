@@ -176,7 +176,7 @@ describe("ArchiveView", () => {
         expect(button).toBeDisabled();
         expect(button.closest("span")).toHaveAttribute(
             "title",
-            "Your role does not allow downloading archives from the Download Queue."
+            "Your role does not allow downloading archives from the Processed Download Queue."
         );
     });
 
@@ -223,7 +223,7 @@ describe("ArchiveView", () => {
         mockGlobalList.mockResolvedValueOnce([false, "Service down", 500]);
         render(<ArchiveView />);
         expect(
-            await screen.findByText("The Download Queue could not be loaded")
+            await screen.findByText("The Processed Download Queue could not be loaded")
         ).toBeInTheDocument();
         mockGlobalList.mockResolvedValueOnce(page([job("1", "SUCCEEDED")]));
         await userEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -249,7 +249,9 @@ describe("ArchiveView", () => {
     it("explains a role that cannot list the jobs, and offers a re-check when the check failed", async () => {
         mockAllowed = {};
         const { unmount } = render(<ArchiveView />);
-        expect(screen.getByText("The Download Queue is not available")).toBeInTheDocument();
+        expect(
+            screen.getByText("The Processed Download Queue is not available")
+        ).toBeInTheDocument();
         expect(
             screen.getByText("Your role does not allow listing download jobs.")
         ).toBeInTheDocument();
@@ -270,6 +272,8 @@ describe("ArchiveView", () => {
             404,
         ]);
         render(<ArchiveView />);
-        expect(await screen.findByText("The Download Queue is not available")).toBeInTheDocument();
+        expect(
+            await screen.findByText("The Processed Download Queue is not available")
+        ).toBeInTheDocument();
     });
 });

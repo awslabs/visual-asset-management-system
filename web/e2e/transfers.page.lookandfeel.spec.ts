@@ -186,11 +186,9 @@ test.describe("Transfers page look and feel", () => {
                 await expectNoSeriousA11yViolations(page, "[data-testid=transfers-page]");
                 await shot(page, `${info.project.name}-${viewport.name}-${theme}-downloads`);
 
-                await page.getByRole("tab", { name: "Archive" }).click();
-                await expect(page.getByRole("tab", { name: "Archive" })).toHaveAttribute(
-                    "data-state",
-                    "active"
-                );
+                // The Processed Download Queue sits below the active downloads in the same segment.
+                await expect(page.getByTestId("transfers-processed-queue")).toBeVisible();
+                await expect(page.getByRole("tab")).toHaveCount(2);
                 await expectNoHorizontalOverflow(page);
                 await shot(page, `${info.project.name}-${viewport.name}-${theme}-archive`);
             });
@@ -259,8 +257,6 @@ test.describe("Transfers page look and feel", () => {
             .evaluate((el) => getComputedStyle(el).boxShadow !== "none");
         expect(ring, "no visible focus indicator on the tab").toBe(true);
         await page.keyboard.press("ArrowRight");
-        await expect(page.getByRole("tab", { name: "Archive" })).toBeFocused();
-        await page.keyboard.press("ArrowRight");
         await expect(uploads).toBeFocused();
     });
 
@@ -297,23 +293,41 @@ test.describe("Transfers page function", () => {
         await expectNoSeriousA11yViolations(page, "[data-testid=transfers-page]");
     });
 
-    test("Archive exists only with Download as Zip on and the API allowing the job list", async ({
+    test("the Processed Download Queue is under Downloads only with Download as Zip on and the API allowing the job list", async ({
         page,
     }) => {
         await open(page);
-        await expect(page.getByRole("tab", { name: "Archive" })).toBeVisible();
+        await page.getByRole("tab", { name: "Downloads" }).click();
+        await expect(
+            page.getByRole("heading", { level: 2, name: "Processed Download Queue" })
+        ).toBeVisible();
         const second = await page.context().newPage();
         await open(second, "light", { ...FULL, apiRoutes: [] });
-        await expect(second.getByRole("tab", { name: "Uploads" })).toBeVisible();
-        await expect(second.getByRole("tab", { name: "Archive" })).toHaveCount(0);
+        await second.getByRole("tab", { name: "Downloads" }).click();
+        await expect(second.getByTestId("transfers-active-downloads")).toBeVisible();
+        await expect(second.getByTestId("transfers-processed-queue")).toHaveCount(0);
         await second.close();
         const third = await page.context().newPage();
         await open(third, "light", {
             features: ["UPLOADSESSIONS"],
             apiRoutes: ["GET /download/zip"],
         });
-        await expect(third.getByRole("tab", { name: "Archive" })).toHaveCount(0);
+        await third.getByRole("tab", { name: "Downloads" }).click();
+        await expect(third.getByTestId("transfers-processed-queue")).toHaveCount(0);
         await third.close();
+    });
+
+    test("?view=processed opens Downloads at the Processed Download Queue", async ({ page }) => {
+        await page.addInitScript((c) => ((window as any).__harnessConfig = c), FULL);
+        await page.goto(`${PAGE}#/transfers?view=processed`);
+        await page.waitForFunction(() => (window as any).__harness?.setDark);
+        await expect(page.getByRole("tab", { name: "Downloads" })).toHaveAttribute(
+            "data-state",
+            "active"
+        );
+        const queue = page.getByTestId("transfers-processed-queue");
+        await expect(queue).toBeVisible();
+        await expect(queue).toBeInViewport();
     });
 
     test("every upload state shows its action; a changed file offers Upload again in the menu", async ({

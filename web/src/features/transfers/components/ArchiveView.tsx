@@ -33,7 +33,7 @@ const HEADERS = [
 /**
  * The Archive segment of the Transfers page: the caller's zip download jobs in the Transfers list style
  * (Tailwind lane). The data, polling, route decisions and actions come from `useZipDownloads`, the
- * same hook the Cloudscape Download Queue table uses, so both views follow one set of rules. The
+ * same hook the Cloudscape Processed Download Queue table uses, so both views follow one set of rules. The
  * whose-jobs toggle belongs to an asset's own tab and is not offered here.
  */
 const ArchiveView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
@@ -75,8 +75,8 @@ const ArchiveView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
         return (
             <NoticeBanner tone="error" title="Your permissions could not be checked" announce>
                 <p className="m-0">
-                    The check for what your role may do did not complete, so the Download Queue is
-                    not shown.
+                    The check for what your role may do did not complete, so the Processed Download
+                    Queue is not shown.
                 </p>
                 <button
                     type="button"
@@ -90,14 +90,14 @@ const ArchiveView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
     }
     if (!permissionsLoading && !canList) {
         return (
-            <NoticeBanner tone="info" title="The Download Queue is not available">
+            <NoticeBanner tone="info" title="The Processed Download Queue is not available">
                 Your role does not allow listing download jobs.
             </NoticeBanner>
         );
     }
     if (disabled) {
         return (
-            <NoticeBanner tone="info" title="The Download Queue is not available">
+            <NoticeBanner tone="info" title="The Processed Download Queue is not available">
                 {`${ZIP_DISABLED_MESSAGE}.`}
             </NoticeBanner>
         );
@@ -204,7 +204,11 @@ const ArchiveView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
                 </NoticeBanner>
             )}
             {pollFailures >= 2 && !loadError && (
-                <NoticeBanner tone="warning" title="Could not refresh the Download Queue" announce>
+                <NoticeBanner
+                    tone="warning"
+                    title="Could not refresh the Processed Download Queue"
+                    announce
+                >
                     <p className="m-0">
                         {`${
                             pollError ? `${pollError.replace(/\.$/, "")}. ` : ""
@@ -216,7 +220,11 @@ const ArchiveView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
                 </NoticeBanner>
             )}
             {loadError && (
-                <NoticeBanner tone="error" title="The Download Queue could not be loaded" announce>
+                <NoticeBanner
+                    tone="error"
+                    title="The Processed Download Queue could not be loaded"
+                    announce
+                >
                     <p className="m-0">{loadError}</p>
                     <button type="button" className={`${RETRY} mt-2`} onClick={() => load(false)}>
                         Retry

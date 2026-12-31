@@ -82,7 +82,7 @@ describe("CreateZipDownloadModal", () => {
         expect(screen.getByText("/textures/")).toBeInTheDocument();
         expect(
             screen.getByText(
-                /Download Queue tab and in My Download Queue\. You can download it for 7 days/
+                /Processed Download Queue tab and in Processed Download Queue\. You can download it for 7 days/
             )
         ).toBeInTheDocument();
     });

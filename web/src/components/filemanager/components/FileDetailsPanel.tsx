@@ -241,9 +241,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
             onDismiss={() => setZipCreatedName(null)}
             statusIconAriaLabel="Success"
             action={
-                // The asset's own Download Queue tab. The panel sits on that asset's page, so the
+                // The asset's own Processed Download Queue tab. The panel sits on that asset's page, so the
                 // link only changes `?tab=` (keeping the file selection and version) and the page
-                // switches tabs without remounting. My Download Queue stays in the profile menu.
+                // switches tabs without remounting. Processed Download Queue stays in the profile menu.
                 <Button
                     onClick={() =>
                         navigate(

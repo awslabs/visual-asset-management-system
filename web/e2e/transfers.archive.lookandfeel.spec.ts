@@ -4,7 +4,7 @@
  */
 
 /**
- * Look and feel and function of the Archive segment of the Transfers page (#2931 of #1528), and the
+ * Look and feel and function of the Processed Download Queue under Downloads on the Transfers page (#2931 of #1528), and the
  * page background below the content of every segment, in Chromium and Firefox at 390, 768 and 1440 px,
  * light and dark.
  *
@@ -92,9 +92,11 @@ async function open(page: Page, theme: "light" | "dark", config: Config = FULL) 
     await page.evaluate((dark) => (window as any).__harness.setDark(dark), theme === "dark");
 }
 
+/** Opens Downloads, where the Processed Download Queue sits below the active downloads. */
 async function openArchive(page: Page, theme: "light" | "dark", config: Config = FULL) {
     await open(page, theme, config);
-    await page.getByRole("tab", { name: "Archive" }).click();
+    await page.getByRole("tab", { name: "Downloads" }).click();
+    await expect(page.getByTestId("transfers-processed-queue")).toBeVisible();
 }
 
 async function shot(page: Page, name: string) {
@@ -108,7 +110,7 @@ const expectNoSeam = (page: Page) => expectNoBackgroundSeam(page, "transfers-pag
 const rows = (page: Page) => page.getByTestId("archive-row");
 const rowFor = (page: Page, name: string): Locator => rows(page).filter({ hasText: name }).first();
 
-test.describe("Archive segment look and feel", () => {
+test.describe("Processed Download Queue look and feel", () => {
     for (const viewport of VIEWPORTS) {
         for (const theme of THEMES) {
             test(`every status at ${viewport.name}px, ${theme}`, async ({ page }, info) => {
@@ -214,8 +216,6 @@ test.describe("Archive segment look and feel", () => {
                 await expectNoSeam(page);
                 await page.getByRole("tab", { name: "Downloads" }).click();
                 await expect(page.getByTestId("transfers-downloads-empty")).toBeVisible();
-                await expectNoSeam(page);
-                await page.getByRole("tab", { name: "Archive" }).click();
                 await expect(rows(page)).toHaveCount(ALL_STATUSES.length);
                 await expectNoSeam(page);
             });
@@ -223,19 +223,21 @@ test.describe("Archive segment look and feel", () => {
     }
 });
 
-test.describe("Archive segment function", () => {
-    test("the segment is absent with Download as Zip off, and with a role that cannot list jobs", async ({
+test.describe("Processed Download Queue function", () => {
+    test("the queue is absent with Download as Zip off, and with a role that cannot list jobs", async ({
         page,
         browser,
     }) => {
         await open(page, "light", { ...FULL, features: ["UPLOADSESSIONS"] });
-        await expect(page.getByRole("tab", { name: "Uploads" })).toBeVisible();
-        await expect(page.getByRole("tab", { name: "Archive" })).toHaveCount(0);
+        await page.getByRole("tab", { name: "Downloads" }).click();
+        await expect(page.getByTestId("transfers-active-downloads")).toBeVisible();
+        await expect(page.getByTestId("transfers-processed-queue")).toHaveCount(0);
 
         const denied = await browser.newPage();
         await open(denied, "light", { ...FULL, apiRoutes: ["GET /transfers"] });
-        await expect(denied.getByRole("tab", { name: "Uploads" })).toBeVisible();
-        await expect(denied.getByRole("tab", { name: "Archive" })).toHaveCount(0);
+        await denied.getByRole("tab", { name: "Downloads" }).click();
+        await expect(denied.getByTestId("transfers-active-downloads")).toBeVisible();
+        await expect(denied.getByTestId("transfers-processed-queue")).toHaveCount(0);
         await denied.close();
     });
 

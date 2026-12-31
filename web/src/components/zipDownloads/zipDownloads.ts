@@ -9,7 +9,7 @@ import { assetFilePath } from "../../utils/assetFilePath";
 
 /**
  * Download as Zip: shared types, route templates and pure helpers for the create modal, the asset
- * page's "Download Queue" tab and the global "My Download Queue" page. Kept free of React so every rule here (selection
+ * page's "Processed Download Queue" tab and the global "Processed Download Queue" page. Kept free of React so every rule here (selection
  * shapes, archive names, polling) is checked on its own.
  */
 
@@ -60,17 +60,17 @@ export const ZIP_ROUTES = {
     allUsers: "/database/{databaseId}/assets/{assetId}/download/zip-all-users",
 } as const;
 
-/** Web route of the global "My Download Queue" page (the route keeps its original name). */
+/** Web route of the global "Processed Download Queue" page (the route keeps its original name). */
 export const ZIP_DOWNLOADS_PAGE_PATH = "/zipdownloads";
 
-/** Tab id of the asset page's "Download Queue" tab (the id keeps its original name). */
+/** Tab id of the asset page's "Processed Download Queue" tab (the id keeps its original name). */
 export const ZIP_DOWNLOADS_TAB_ID = "zipDownloads";
 
 /** Query parameter of the asset page that selects a tab (`#/databases/{db}/assets/{id}?tab=`). */
 export const ASSET_TAB_QUERY_PARAM = "tab";
 
 /**
- * Link to an asset's Download Queue tab. `currentSearch` (the asset page's own query string) keeps
+ * Link to an asset's Processed Download Queue tab. `currentSearch` (the asset page's own query string) keeps
  * its other parameters, such as the file selection and the asset version, so following the link
  * from the asset page only switches the tab.
  */
@@ -91,8 +91,8 @@ export const assetDownloadQueueLink = (
  * User-facing names of the queue. The queue lists download jobs; archive (zip) jobs are the only
  * kind today, so the names do not say "zip".
  */
-export const DOWNLOAD_QUEUE_PAGE_TITLE = "My Download Queue";
-export const DOWNLOAD_QUEUE_TAB_LABEL = "Download Queue";
+export const DOWNLOAD_QUEUE_PAGE_TITLE = "Processed Download Queue";
+export const DOWNLOAD_QUEUE_TAB_LABEL = "Processed Download Queue";
 
 /** The API's 404 body while app.pipelines.useZipDownloads is disabled. */
 export const ZIP_DISABLED_MESSAGE = "Zip downloads are not enabled for this deployment";
@@ -156,7 +156,7 @@ export function mergeZipJobs(
 }
 
 /**
- * The Download Queue search: the jobs whose asset ID, asset name, request ID, archive name or
+ * The Processed Download Queue search: the jobs whose asset ID, asset name, request ID, archive name or
  * requester (all-users view) contains the text, ignoring case. It filters the rows already loaded;
  * blank text keeps them all.
  */

@@ -161,20 +161,23 @@ export function detailFor(item: TransferItem): string {
 /** Title of the Transfers page (#/transfers) and its profile-menu entry. */
 export const TRANSFERS_PAGE_TITLE = "Transfers";
 
-/** Text of the Transfers page's three segments. */
+/** Text of the Transfers page: its Uploads and Downloads segments. */
 export const TRANSFERS_PAGE_COPY = {
     description:
-        "Your uploads and downloads in this browser, and your prepared archives. Keep this browser tab open while a transfer runs.",
+        "Your uploads and downloads in this browser, and your Processed Download Queue. Keep this browser tab open while a transfer runs.",
+    activeDownloadsTitle: "Active downloads",
+    activeDownloadsHelp: "Downloads this browser tab is running.",
+    processedHelp:
+        "Downloads the server prepares for you, such as zip archives of files. Download each one when it is ready.",
     disabledTitle: "Transfers are not available",
     disabled: "Resumable uploads are not enabled for this deployment.",
     segmentsLabel: "Transfer types",
     uploadsLabel: "Uploads",
     downloadsLabel: "Downloads",
-    archiveLabel: "Archive",
     uploadsEmptyTitle: "No uploads",
     downloadsEmptyTitle: "No downloads",
     uploadsEmpty: `Files you upload to the ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
-    downloadsEmpty: `Files you download from the ${Synonyms.asset}'s file manager, one at a time or as a folder, appear here while they save and after they finish, until you dismiss them. Prepared archives are under Archive.`,
+    downloadsEmpty: `Files you download from the ${Synonyms.asset}'s file manager, one at a time or as a folder, appear here while they save and after they finish, until you dismiss them. Prepared archives are in the Processed Download Queue below.`,
     downloadsLimited:
         "Downloads pick up after a dropped connection or an expired link in Chrome and Edge. Reloading or closing this tab ends a download that is still running: it then shows as Interrupted, and you download the file again.",
 } as const;
@@ -203,6 +206,8 @@ export const PANEL_COPY = {
     sentLabel: "Sent",
     offlineRate: "Offline",
     andMore: (count: number) => `and ${count} more`,
+    showAll: (count: number) => `Show all ${count} on the ${TRANSFERS_PAGE_TITLE} page`,
+    shownOf: (shown: number, total: number) => `Showing the ${shown} most recent of ${total}`,
     failedFallback: "Failed",
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",
