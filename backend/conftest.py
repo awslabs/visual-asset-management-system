@@ -260,6 +260,11 @@ def setup_mock_imports():
         'common.addonConstants',
         os.path.join(os.path.dirname(__file__), 'backend', 'common', 'addonConstants.py')
     )
+    # systemFolders merges the system-owned folder lanes (pure data, like constants below).
+    sys.modules['common.systemFolders'] = import_module_from_path(
+        'common.systemFolders',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'systemFolders.py')
+    )
     constants_module = import_module_from_path(
         'common.constants',
         os.path.join(os.path.dirname(__file__), 'backend', 'common', 'constants.py')
