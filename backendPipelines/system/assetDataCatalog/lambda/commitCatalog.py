@@ -181,6 +181,13 @@ def _aux_key(uri: str) -> str:
     return key
 
 
+def tables_left_schema(table_rows: Dict[str, Any], declared: Set[str], handled: Set[str]) -> List[str]:
+    """The committed tables the run's schema no longer declares, sorted: each has a ``TABLE#`` row but is neither
+    declared nor already written or deregistered by this run. ``file_index`` always stays."""
+    return sorted(name for name in table_rows
+                  if name not in declared and name not in handled and name != catalogLayout.FILE_INDEX_TABLE)
+
+
 def _read_planning_document(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     uri = (state.get("schema") or {}).get("documentS3Key") or ""
     if not uri:
@@ -275,6 +282,9 @@ class _Commit:
         self.in_place_registered: Dict[str, Optional[Dict[str, Any]]] = {}
         # The tables of the planning document: an earlier invocation that crashed may have registered any of them.
         self.declared: Set[str] = set()
+        self.document_read = False
+        # Committed tables the planning document no longer declares: their rows and Glue tables go with the commit.
+        self.tables_left_schema: List[str] = []
         self.in_place_names: Set[str] = set()
         self.registered_names: Set[str] = set()
         self.swap_time = int(time.time())
@@ -483,6 +493,8 @@ class _Commit:
         generation = int(record.get("generation", 0))
         decls = {table["name"]: table for table in (document or {}).get("tables") or []}
         self.declared = set(decls)
+        # Only a run that read its planning document knows which tables the schema still declares.
+        self.document_read = isinstance((document or {}).get("tables"), list)
         self.in_place_names = {name for name, decl in decls.items() if decl.get("source") != "extract"}
         no_change = self._no_change(kept, tables_to_deregister, schema, record, hint_refresh)
         plan: Optional[catalogCommit.CommitPlan] = None
@@ -549,7 +561,8 @@ class _Commit:
         intent = {"outcome": OUTCOME_NO_CHANGE if no_change else OUTCOME_COMMITTED, "generationBefore": generation,
                   "tables": tables, "counts": counts, "writes": writes, "skipped": skips, "rows": asdict(rows),
                   "swapTime": self.swap_time, "reason": reason,
-                  "deleteTables": [t["table"] for t in tables if t["action"] == guardedCommit.ACTION_DEREGISTERED]}
+                  "deleteTables": [t["table"] for t in tables if t["action"] == guardedCommit.ACTION_DEREGISTERED]
+                  + list(self.tables_left_schema)}
         intent["appendTables"] = sorted(entry["table"] for entry in plan.tables if entry["path"] == "append") \
             if plan else []
         intent["before"] = self._before(record, index, updates, remove, rows, tables)
@@ -866,7 +879,13 @@ class _Commit:
                 index_row["supersededLocations"] = index_superseded
             rows.table_rows.append(index_row)
         deregistered = [e["table"] for e in entries if e["action"] == guardedCommit.ACTION_DEREGISTERED]
-        rows.deregistered_tables = deregistered
+        self.tables_left_schema = (
+            tables_left_schema(self.table_rows, self.declared, {r["recordKey"][len("TABLE#"):] for r in rows.table_rows}
+                               | set(deregistered))
+            if plan is not None and self.document_read else [])
+        # A table the schema no longer declares (a re-inference that kept fewer tables, the table limit, a folder that
+        # left the schema) loses its TABLE# row and its Glue table with this commit; it is no failure of the run.
+        rows.deregistered_tables = deregistered + self.tables_left_schema
         if (self.state.get("relativeFileKey") or "/") != "/":
             digest = hashlib.sha1(self.state["relativeFileKey"].encode("utf-8")).hexdigest()  # nosec B324 - a key
             rows.reprocess_record_keys.append("REPROCESS#" + digest)
