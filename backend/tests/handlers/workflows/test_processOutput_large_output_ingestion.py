@@ -280,8 +280,8 @@ def _finalize_call(outcome, state=None):
 @pytest.mark.unit
 class TestFinalize:
     def test_the_saved_notes_and_count_reach_the_recording(self):
-        direct = {"fileType": "directWrite", "relativeFilePath": "catalog/schema.json",
-                  "s3Key": "assets/asset1/catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1"}
+        direct = {"fileType": "directWrite", "relativeFilePath": ".vams-catalog/schema.json",
+                  "s3Key": "assets/asset1/.vams-catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1"}
         state = _state(resultLogNotes=["N"], directWritesOmitted=2,
                        collectedOutputFiles=[*_state()["collectedOutputFiles"], direct])
         call = _finalize_call({"big/cloud.e57": {"status": "SUCCEEDED", "destVersionId": "v9"}}, state)

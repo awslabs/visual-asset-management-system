@@ -18,15 +18,15 @@ def test_part_name():
 
 
 def test_run_folder():
-    assert layout.run_folder("imu", "3f2a9c0b11de") == "catalog/tables/imu/3f2a9c0b11de/"
+    assert layout.run_folder("imu", "3f2a9c0b11de") == ".vams-catalog/tables/imu/3f2a9c0b11de/"
 
 
 def test_file_index_folder():
-    assert layout.run_folder(layout.FILE_INDEX_TABLE, "3f2a9c0b11de") == "catalog/tables/file_index/3f2a9c0b11de/"
+    assert layout.run_folder(layout.FILE_INDEX_TABLE, "3f2a9c0b11de") == ".vams-catalog/tables/file_index/3f2a9c0b11de/"
 
 
 def test_byo_location():
-    assert layout.byo_location("imu") == "catalog/tables/imu/"
+    assert layout.byo_location("imu") == ".vams-catalog/tables/imu/"
 
 
 @pytest.mark.parametrize("key,expected", [
@@ -49,8 +49,8 @@ def test_catalog_object_key_rejects_escapes(relative):
 
 
 def test_catalog_object_key_joins_a_clean_path():
-    assert layout.catalog_object_key("a1/", "catalog/schema.json") == "a1/catalog/schema.json"
-    assert layout.catalog_object_key("a1/", "catalog/tables/imu/") == "a1/catalog/tables/imu/"
+    assert layout.catalog_object_key("a1/", ".vams-catalog/schema.json") == "a1/.vams-catalog/schema.json"
+    assert layout.catalog_object_key("a1/", ".vams-catalog/tables/imu/") == "a1/.vams-catalog/tables/imu/"
     with pytest.raises(ValueError):
         layout.catalog_object_key("a1", "x")
 
@@ -64,13 +64,13 @@ def test_hidden_segments():
 
 
 def test_location_uri_for_unusual_roots_is_raw():
-    uri = layout.location_uri("b", "assets/day 1/a+b é#2/", "catalog/tables/imu/3f2a9c0b11de/")
-    assert uri == "s3://b/assets/day 1/a+b é#2/catalog/tables/imu/3f2a9c0b11de/"
+    uri = layout.location_uri("b", "assets/day 1/a+b é#2/", ".vams-catalog/tables/imu/3f2a9c0b11de/")
+    assert uri == "s3://b/assets/day 1/a+b é#2/.vams-catalog/tables/imu/3f2a9c0b11de/"
     assert "%" not in uri
 
 
 def test_a_percent_in_a_root_is_kept_once():
-    assert layout.location_uri("b", "assets/100%/", "catalog/tables/t/r/") == "s3://b/assets/100%/catalog/tables/t/r/"
+    assert layout.location_uri("b", "assets/100%/", ".vams-catalog/tables/t/r/") == "s3://b/assets/100%/.vams-catalog/tables/t/r/"
 
 
 def test_location_encoding_is_the_s0a_record():

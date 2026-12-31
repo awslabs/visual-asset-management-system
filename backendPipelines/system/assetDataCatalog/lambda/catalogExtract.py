@@ -4,7 +4,7 @@
 """Extraction of one plan item (``ExtractFileTask`` / ``FargateExtractJob``).
 
 ``extract_item`` reads the pinned version of one source file, decodes it against the run's table declarations and
-writes ``catalog/tables/{table}/{runKey}/part-{sourceKey}-{nnnnn}.parquet`` (Snappy, row groups at most
+writes ``.vams-catalog/tables/{table}/{runKey}/part-{sourceKey}-{nnnnn}.parquet`` (Snappy, row groups at most
 ``ROW_GROUP_MAX_BYTES``, parts at most ``PART_MAX_BYTES``) as direct stamped writes. It returns the item's
 ``ItemResult``: its status, its ``FILE#`` row values, its ``file_index`` row and every object it wrote.
 

@@ -40,7 +40,7 @@ export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [
         },
         label: "Data Catalog",
         description:
-            "Builds a queryable catalog of this asset's data files in its catalog/ folder and registers it with AWS Glue, so the files can be queried with Amazon Athena directly or through new capability features in the web, CLI, MCP, and API.",
+            "Builds a queryable catalog of this asset's data files in its .vams-catalog/ folder and registers it with AWS Glue, so the files can be queried with Amazon Athena directly or through new capability features in the web, CLI, MCP, and API.",
         filesConsidered: [
             "Parquet (.parquet)",
             "CSV (.csv)",
@@ -48,18 +48,18 @@ export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [
             "MCAP (.mcap)",
             "ROS 1 bag (.bag)",
             "ROS 2 bag (.db3, .db3.zstd)",
-            "catalog/schema.json",
+            ".vams-catalog/schema.json",
             "Every other file, for the file index",
         ],
         produces: [
-            "catalog/schema.json, inferred when absent",
-            "Parquet tables under catalog/tables/ for MCAP, bag, db3 and mixed folders",
+            ".vams-catalog/schema.json, inferred when absent",
+            "Parquet tables under .vams-catalog/tables/ for MCAP, bag, db3 and mixed folders",
             "AWS Glue tables and a file index entry",
             "data-catalog-catalog-report.json in each execution's results, and execution.outputs.json listing the files written directly into the asset",
         ],
         systemWorkflowIds: [SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID],
         removalEffect:
-            "Queries are blocked and Glue registrations are removed. Files under catalog/ are kept.",
+            "Queries are blocked and Glue registrations are removed. Files under .vams-catalog/ are kept.",
         retired: false,
         allowedOnNewDatabases: false,
         isAvailable: (config) => config.app.addons.useAssetDataCatalog.enabled === true,

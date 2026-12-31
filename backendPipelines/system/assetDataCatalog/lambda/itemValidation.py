@@ -10,7 +10,7 @@ fields. A record key, a table name or a Glue table input is never taken from a r
 
 * the ``FILE#`` key is ``dataCatalogKeys.file_record_key`` of the plan item's path and version;
 * every table a result names must be one of the plan item's tables, and every part key must be a part of that table
-  in this run's folder (``{assetRoot}catalog/tables/{table}/{runKey}/part-{sourceKey}-{nnnnn}.parquet``);
+  in this run's folder (``{assetRoot}.vams-catalog/tables/{table}/{runKey}/part-{sourceKey}-{nnnnn}.parquet``);
 * the ``file_index`` row's identity columns must be this asset's and this file's, its other columns typed and bounded;
 * an unknown attribute anywhere fails the item.
 
@@ -153,7 +153,7 @@ def _tables(entries: Any, key: str, tables: List[str], asset_root: str, run_key:
         if name not in tables or name in seen or not isinstance(name, str) or not _TABLE.fullmatch(name):
             raise ResultInvalid("tables table")
         seen.add(name)
-        part = re.compile("^" + re.escape(f"{asset_root}catalog/tables/{name}/{run_key}/part-{source_key}-")
+        part = re.compile("^" + re.escape(f"{asset_root}.vams-catalog/tables/{name}/{run_key}/part-{source_key}-")
                           + r"[0-9]{5}\.parquet$")
         parts = entry.get("parts") or []
         if not isinstance(parts, list) or len(parts) > PARTS_MAX:
@@ -392,7 +392,7 @@ def validate_undo_before(before: Any, asset_key: str, location_prefix: str, exec
 def check_table_input(table_input: Any, asset_key: str, name: str, location_prefix: str,
                       optional: bool = False) -> None:
     """Raise ``ResultInvalid`` unless ``table_input`` names this asset's table ``name`` and a Location under the
-    asset's root (``location_prefix`` is ``s3://{bucket}/{assetRoot}catalog/`` or the root itself)."""
+    asset's root (``location_prefix`` is ``s3://{bucket}/{assetRoot}.vams-catalog/`` or the root itself)."""
     import glueRegistration
     if table_input is None and optional:
         return

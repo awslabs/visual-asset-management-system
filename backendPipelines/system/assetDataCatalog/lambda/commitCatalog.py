@@ -387,7 +387,7 @@ class _Commit:
             return self._superseded(0, dict(state.get("counts") or {}), [])
         if record.get(guardedCommit.UNDO_ROWS_ATTRIBUTE):
             self._heal_undone_rows(record)
-        # The gate refused a nested asset inside this asset's catalog/ folder; the commit refuses it again, so a write
+        # The gate refused a nested asset inside this asset's .vams-catalog/ folder; the commit refuses it again, so a write
         # list built for another folder can never reach a nested asset's catalog.
         if catalogLayout.nested_location_in_catalog_folder(self.root, state.get("excludeLocations")):
             return self._failure(ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_NESTED_IN_CATALOG)
@@ -453,7 +453,7 @@ class _Commit:
 
     def _superseded(self, generation_before: int, counts: Dict[str, int], skips: List[Dict]) -> Dict[str, Any]:
         """The asset was deregistered while the run worked: what this run registered is deleted (idempotent) and the
-        run ends ``superseded``, never as a failure. ``catalog/schema.json`` is outside the write list."""
+        run ends ``superseded``, never as a failure. ``.vams-catalog/schema.json`` is outside the write list."""
         try:
             if not self.declared:
                 # Reached before the run read its planning document: an earlier invocation may still have

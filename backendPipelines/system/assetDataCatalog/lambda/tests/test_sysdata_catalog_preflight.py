@@ -17,7 +17,7 @@ schema = load_local("catalogSchema")
 pytestmark = pytest.mark.unit
 
 ROOT = "db/asset1/"
-PREFIX = ROOT + "catalog/"
+PREFIX = ROOT + ".vams-catalog/"
 CORPUS_PATH = os.path.join(REPO_ROOT, "backend", "tests", "handlers", "addon", "assetDataCatalog", "fixtures",
                            "catalog_schema_corpus.json")
 with open(CORPUS_PATH, "r", encoding="utf-8") as _handle:

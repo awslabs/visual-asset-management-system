@@ -224,7 +224,7 @@ class RunWorld:
 
     # -- S3 ----------------------------------------------------------------------------------------------------
     def folder(self, table: str, run_key: str = RUN_KEY) -> str:
-        return f"{ROOT}catalog/tables/{table}/{run_key}/"
+        return f"{ROOT}.vams-catalog/tables/{table}/{run_key}/"
 
     def put_source(self, relative_key: str, body: bytes = b"t_ns\n1\n") -> str:
         return self.raw.put_object(Bucket=BUCKET, Key=self.keys.object_key(ROOT, relative_key), Body=body)["VersionId"]
