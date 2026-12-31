@@ -178,6 +178,42 @@ def _parse_filters(filters_str: Optional[str]) -> List[Dict[str, Any]]:
     }]
 
 
+def _check_usage_range(downloads_min: Optional[int], downloads_max: Optional[int],
+                       upload_from: Optional[str], upload_to: Optional[str]) -> None:
+    """Refuse an inverted or malformed usage range before the request is sent."""
+    from datetime import datetime
+    if downloads_min is not None and downloads_max is not None and downloads_min > downloads_max:
+        raise click.UsageError("--downloads-min must not exceed --downloads-max")
+    for name, value in (("--last-upload-from", upload_from), ("--last-upload-to", upload_to)):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            except ValueError:
+                raise click.UsageError(f"{name} must be an ISO 8601 date or date-time, for example 2026-12-31")
+
+
+def _usage_filter_clauses(downloads_min: Optional[int], downloads_max: Optional[int],
+                          upload_from: Optional[str] = None, upload_to: Optional[str] = None
+                          ) -> List[Dict[str, Any]]:
+    """Keyword-search filter clauses for the Total Downloads and Last Upload Date options. An asset or file
+    without downloads has no counter field and reads as zero, so a range that includes zero also matches
+    records without the field (as the web filters do)."""
+    _check_usage_range(downloads_min, downloads_max, upload_from, upload_to)
+    clauses: List[Dict[str, Any]] = []
+    if downloads_min is not None or downloads_max is not None:
+        low = "*" if downloads_min is None else str(downloads_min)
+        high = "*" if downloads_max is None else str(downloads_max)
+        query = f"num_um_dl_count:[{low} TO {high}]"
+        if (downloads_min or 0) == 0:
+            query = f"({query} OR (*:* AND NOT _exists_:num_um_dl_count))"
+        clauses.append({"query_string": {"query": query}})
+    if upload_from is not None or upload_to is not None:
+        low = "*" if upload_from is None else f'"{upload_from.strip()}"'
+        high = "*" if upload_to is None else f'"{upload_to.strip()}"'
+        clauses.append({"query_string": {"query": f"date_um_ul_last:[{low} TO {high}]"}})
+    return clauses
+
+
 def _build_sort_config(sort_field: Optional[str], sort_desc: bool) -> List[Any]:
     """Build sort configuration for search request."""
     if not sort_field:
@@ -540,6 +576,10 @@ def search():
 @click.option('--favorites-only', is_flag=True,
               help='Only your own favorite assets (needs the USAGEMETRICS feature switch)')
 @click.option('--include-metrics', is_flag=True, help='Add isFavorite (your star) to each asset hit')
+@click.option('--downloads-min', type=click.IntRange(min=0), help='Only results with at least this many downloads')
+@click.option('--downloads-max', type=click.IntRange(min=0), help='Only results with at most this many downloads')
+@click.option('--last-upload-from', help='Only assets last uploaded on or after this ISO date or date-time')
+@click.option('--last-upload-to', help='Only assets last uploaded on or before this ISO date or date-time')
 @click.option('--geo-point', help="Geo point filter: 'lat,lon' or 'lat,lon,radiusMeters'")
 @click.option('--geo-bbox', help="Geo bounding box filter: 'topLeftLat,topLeftLon,bottomRightLat,bottomRightLon'")
 @click.option('--geo-geojson', help='Path to a GeoJSON file (Geometry, Feature, or FeatureCollection) for the geo filter')
@@ -554,6 +594,8 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
            metadata_mode: str, include_metadata: bool, explain_results: bool,
            sort_field: Optional[str], sort_desc: bool, from_offset: int, size: int,
            filters: Optional[str], include_archived: bool, favorites_only: bool, include_metrics: bool,
+           downloads_min: Optional[int], downloads_max: Optional[int],
+           last_upload_from: Optional[str], last_upload_to: Optional[str],
            geo_point: Optional[str], geo_bbox: Optional[str], geo_geojson: Optional[str],
            geo_relation: str,
            output_format: str, json_output: bool):
@@ -657,6 +699,9 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
         if filters:
             parsed_filters = _parse_filters(filters)
             search_request["filters"] = parsed_filters
+        usage_clauses = _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
+        if usage_clauses:
+            search_request["filters"] = list(search_request.get("filters", [])) + usage_clauses
 
         # Parse and add geospatial filter
         geo_search = _parse_geo_options(geo_point, geo_bbox, geo_geojson, geo_relation)
@@ -745,6 +790,10 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
 @click.option('--include-archived', is_flag=True, help='Include archived files')
 @click.option('--favorites-only', is_flag=True,
               help="Only the files of your own favorite assets (needs the USAGEMETRICS feature switch)")
+@click.option('--include-metrics', is_flag=True,
+              help="Add isFavorite (the star of the file's asset) to each file hit")
+@click.option('--downloads-min', type=click.IntRange(min=0), help='Only results with at least this many downloads')
+@click.option('--downloads-max', type=click.IntRange(min=0), help='Only results with at most this many downloads')
 @click.option('--geo-point', help="Geo point filter: 'lat,lon' or 'lat,lon,radiusMeters'")
 @click.option('--geo-bbox', help="Geo bounding box filter: 'topLeftLat,topLeftLon,bottomRightLat,bottomRightLon'")
 @click.option('--geo-geojson', help='Path to a GeoJSON file (Geometry, Feature, or FeatureCollection) for the geo filter')
@@ -758,7 +807,8 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
 def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str],
           metadata_mode: str, include_metadata: bool, explain_results: bool,
           sort_field: Optional[str], sort_desc: bool, from_offset: int, size: int,
-          filters: Optional[str], include_archived: bool, favorites_only: bool,
+          filters: Optional[str], include_archived: bool, favorites_only: bool, include_metrics: bool,
+          downloads_min: Optional[int], downloads_max: Optional[int],
           geo_point: Optional[str], geo_bbox: Optional[str], geo_geojson: Optional[str],
           geo_relation: str,
           output_format: str, json_output: bool):
@@ -823,6 +873,8 @@ def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str
         }
         if favorites_only:
             search_request["favoritesOnly"] = True
+        if include_metrics:
+            search_request["includeMetrics"] = True
         
         # Add general query
         if query:
@@ -837,6 +889,9 @@ def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str
         if filters:
             parsed_filters = _parse_filters(filters)
             search_request["filters"] = parsed_filters
+        usage_clauses = _usage_filter_clauses(downloads_min, downloads_max)
+        if usage_clauses:
+            search_request["filters"] = list(search_request.get("filters", [])) + usage_clauses
 
         # Parse and add geospatial filter
         geo_search = _parse_geo_options(geo_point, geo_bbox, geo_geojson, geo_relation)
@@ -1203,6 +1258,14 @@ def _require_vector_search(profile_manager) -> None:
               help='Match whole-file vectors only; skip video windows and text chunks')
 @click.option('--no-enrich', is_flag=True,
               help='Skip the OpenSearch enrichment step (hits then carry no OpenSearch fields)')
+@click.option('--favorites-only', is_flag=True,
+              help='Only your own favorite assets and their files (needs the USAGEMETRICS feature switch)')
+@click.option('--include-metrics', is_flag=True,
+              help='Add isFavorite and the download and upload counters to each hit')
+@click.option('--downloads-min', type=click.IntRange(min=0), help='Only hits with at least this many downloads')
+@click.option('--downloads-max', type=click.IntRange(min=0), help='Only hits with at most this many downloads')
+@click.option('--last-upload-from', help='Assets only (--entity-type asset): last uploaded on or after this ISO date')
+@click.option('--last-upload-to', help='Assets only (--entity-type asset): last uploaded on or before this ISO date')
 @click.option('--filters', '--filter', 'filters',
               help='OpenSearch filters in JSON array or query string format '
                    '(ignored with a warning when OpenSearch is disabled)')
@@ -1215,7 +1278,10 @@ def _require_vector_search(profile_manager) -> None:
 @requires_setup_and_auth
 def nlp(ctx: click.Context, query: str, entity_type: str, databases: tuple, include_archived: bool,
         size: int, file_classes: tuple, file_exts: tuple, no_segments: bool, no_enrich: bool,
-        filters: Optional[str], metadata_query: Optional[str], output_format: str, json_output: bool):
+        filters: Optional[str], metadata_query: Optional[str], output_format: str, json_output: bool,
+        favorites_only: bool = False, include_metrics: bool = False,
+        downloads_min: Optional[int] = None, downloads_max: Optional[int] = None,
+        last_upload_from: Optional[str] = None, last_upload_to: Optional[str] = None):
     """
     Search files by meaning, using a natural-language query (vector search).
 
@@ -1238,6 +1304,8 @@ def nlp(ctx: click.Context, query: str, entity_type: str, databases: tuple, incl
         vamscli search nlp -q "hydraulic schematic" --file-class document --no-segments
         vamscli search nlp -q "turbine blade" --entity-type asset --json-output
         vamscli search nlp -q "turbine blade" --no-enrich
+        vamscli search nlp -q "pump" --favorites-only --include-metrics --downloads-min 5
+        vamscli search nlp -q "pump" --entity-type asset --last-upload-from 2026-12-01
     """
     # Setup/auth already validated by the decorator; the feature gate names why it refuses
     profile_manager = get_profile_manager_from_context(ctx)
@@ -1275,6 +1343,20 @@ def nlp(ctx: click.Context, query: str, entity_type: str, databases: tuple, incl
         if metadata_query:
             search_request["metadataQuery"] = metadata_query
             search_request["metadataSearchMode"] = "both"
+        # Usage options (answered from the usage tables, not the index): only the fields asked are sent
+        _check_usage_range(downloads_min, downloads_max, last_upload_from, last_upload_to)
+        if (last_upload_from or last_upload_to) and entity_type != "asset":
+            raise click.UsageError("--last-upload-from and --last-upload-to need --entity-type asset")
+        if favorites_only and not profile_manager.has_feature_switch(FEATURE_USAGEMETRICS):
+            raise click.ClickException(USAGE_METRICS_DISABLED_MESSAGE)
+        if favorites_only:
+            search_request["favoritesOnly"] = True
+        if include_metrics:
+            search_request["includeMetrics"] = True
+        for field, value in (("totalDownloadsMin", downloads_min), ("totalDownloadsMax", downloads_max),
+                             ("lastUploadFrom", last_upload_from), ("lastUploadTo", last_upload_to)):
+            if value is not None:
+                search_request[field] = value
 
         output_status("Executing search...", status_quiet)
 

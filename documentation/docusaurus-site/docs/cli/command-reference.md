@@ -107,6 +107,8 @@ vamscli sync file pull ./models -d my-db -a my-asset --allow-modify
 ```bash
 vamscli search simple -q "training" --entity-types asset
 vamscli search nlp -q "rusty pipe near the north tank"
+vamscli search nlp -q "pump" --favorites-only --include-metrics --downloads-min 5
+vamscli search assets --downloads-max 10 --last-upload-from 2026-12-01
 vamscli metadata asset list -d my-db -a my-asset
 vamscli metadata-schema list -d my-database -e assetMetadata
 ```
