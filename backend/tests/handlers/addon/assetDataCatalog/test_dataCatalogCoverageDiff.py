@@ -80,7 +80,7 @@ def seed_consistent_asset():
     for path in ("/a.csv", "/b.csv"):
         seed_listed_file(path, "v" + path[1], ("t",))
         put_object(f"{folder}part-{source_key(path)}-00000.parquet", b"p", CATALOG_STAMP)
-    put_object("a1/catalog/tables/file_index/bbbbbbbbbbbb/part-all-00000.parquet", b"p", CATALOG_STAMP)
+    put_object("a1/.vams-catalog/tables/file_index/bbbbbbbbbbbb/part-all-00000.parquet", b"p", CATALOG_STAMP)
 
 
 def set_coverage_check_due():
@@ -241,8 +241,8 @@ def test_missing_file_index_part_invokes_restore_file_index(diff_env):
 
 def test_a_user_provided_table_is_not_part_checked(diff_env):
     seed_table_record("byo", None, source="catalog")
-    seed_file_record("/catalog/tables/byo/f.parquet", "v1", table_names=("byo",))
-    put_object("a1/catalog/tables/byo/f.parquet", b"x", UPLOAD_STAMP)
+    seed_file_record("/.vams-catalog/tables/byo/f.parquet", "v1", table_names=("byo",))
+    put_object("a1/.vams-catalog/tables/byo/f.parquet", b"x", UPLOAD_STAMP)
     result = run_coverage_diff(diff_env, "db1", "a1", "a1/")
     assert result.repairs == 0 and result.orphan_part_tables == []
 
@@ -359,13 +359,13 @@ def test_a_registration_row_that_is_missing_is_not_connected(diff_env):
 def test_listing_excludes_previews_reserved_segments_markers_and_pipeline_catalog(diff_env, mocker):
     seed_table_record("t", "aaaaaaaaaaaa")
     seed_table_record("byo", None, source="catalog")
-    for key in ("a1/x.previewFile.png", "a1/preview/p.png", "a1/folder/", "a1/catalog/schema.json",
-                "a1/catalog/tables/t/aaaaaaaaaaaa/part-x-00000.parquet", "a1/catalog/tables/byo/f.parquet",
+    for key in ("a1/x.previewFile.png", "a1/preview/p.png", "a1/folder/", "a1/.vams-catalog/schema.json",
+                "a1/.vams-catalog/tables/t/aaaaaaaaaaaa/part-x-00000.parquet", "a1/.vams-catalog/tables/byo/f.parquet",
                 "a1/data.csv"):
         put_object(key, b"x", UPLOAD_STAMP)
     files = _batched_files(mocker)
     run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert sorted(path for path, _version in files) == ["/catalog/tables/byo/f.parquet", "/data.csv"]
+    assert sorted(path for path, _version in files) == ["/.vams-catalog/tables/byo/f.parquet", "/data.csv"]
 
 
 @pytest.mark.parametrize("capabilities,state", [(("dataCatalogued",), "deregistering"),

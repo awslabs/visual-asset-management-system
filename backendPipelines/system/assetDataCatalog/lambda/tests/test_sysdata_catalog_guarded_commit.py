@@ -47,13 +47,13 @@ def test_a_first_commit_registers_the_table_and_the_partition(make):
     assert [c["TableInput"]["Name"] for c in created] == [glue_name(world, "imu")]
     assert "Description" not in json.dumps(created[0]) and "Comment" not in json.dumps(created[0])
     location = created[0]["TableInput"]["StorageDescriptor"]["Location"]
-    assert location == f"s3://{BUCKET}/{ROOT}catalog/tables/imu/{RUN_KEY}/"
+    assert location == f"s3://{BUCKET}/{ROOT}.vams-catalog/tables/imu/{RUN_KEY}/"
     partition = world.glue.partitions[(world.db_key, world.asset_key)]
-    assert partition["StorageDescriptor"]["Location"].endswith(f"catalog/tables/file_index/{RUN_KEY}/")
+    assert partition["StorageDescriptor"]["Location"].endswith(f".vams-catalog/tables/file_index/{RUN_KEY}/")
     assert result["commit"]["tables"] == [{"table": "imu", "source": "extract", "action": "updated", "rows": 2,
                                            "reason": None}]
     row = world.row("TABLE#imu")
-    assert row["location"] == f"catalog/tables/imu/{RUN_KEY}/" and row["partCount"] == 1
+    assert row["location"] == f".vams-catalog/tables/imu/{RUN_KEY}/" and row["partCount"] == 1
     assert row["columnsHash"] == load_local("catalogPlan").columns_hash(IMU)
     assert row["glueTableInput"] == created[0]["TableInput"]
     assert world.row("TABLE#file_index")["location"].endswith(f"file_index/{RUN_KEY}/")
@@ -146,7 +146,7 @@ def test_rows_after_the_commit(make):
     assert len(current) == 1 and current[0]["state"] == "current" and current[0]["versionId"] != "v0"
     assert world.keys.file_record_key("/imu/a.csv", "v0") not in rows
     table = world.row("TABLE#imu")
-    assert table["location"] == f"catalog/tables/imu/{RUN_KEY}/"
+    assert table["location"] == f".vams-catalog/tables/imu/{RUN_KEY}/"
     assert [s["location"] for s in table["supersededLocations"]] == [relative]
     superseded_at = table["supersededLocations"][0]["supersededAt"]
     assert int(superseded_at) == superseded_at  # integer epoch seconds (DynamoDB returns a Decimal)
@@ -188,13 +188,13 @@ def test_additive_column_change_updates_the_table_in_place(make):
     before = list(world.glue.calls)
     world.commit(world.state(schema={"columnChanges": {"imu": "additive"}}))
     assert world.s3.named("copy_object") == []
-    assert not [c for c in world.s3.named("put_object") if "/catalog/tables/imu/" in c["Key"]]
+    assert not [c for c in world.s3.named("put_object") if "/.vams-catalog/tables/imu/" in c["Key"]]
     updates = world.glue.named("update_table")
     imu_updates = [u for u in updates if u["TableInput"]["Name"] == glue_name(world, "imu")]
     assert len(imu_updates) == 1
     descriptor = imu_updates[0]["TableInput"]["StorageDescriptor"]
     assert descriptor["Location"].endswith(relative) and "x" in [c["Name"] for c in descriptor["Columns"]]
-    assert world.latest(f"{ROOT}catalog/tables/imu/{RUN_KEY}/") == []
+    assert world.latest(f"{ROOT}.vams-catalog/tables/imu/{RUN_KEY}/") == []
     row = world.row("TABLE#imu")
     assert row["location"] == relative and not row.get("supersededLocations")
     assert row["columnsHash"] == load_local("catalogPlan").columns_hash(wider)
@@ -279,7 +279,7 @@ def test_exhaustion_restores_and_fails(make):
     prune_key = load_local("dataCatalogKeys").run_key(f"prune-{PRUNE}")
     assert prune_key == "cf788bdba757"
     row = world.row("TABLE#imu")
-    assert row["location"] == f"catalog/tables/imu/{prune_key}/"
+    assert row["location"] == f".vams-catalog/tables/imu/{prune_key}/"
     assert [s["location"] for s in row["supersededLocations"]] == [old]
     assert locations[glue_name(world, "imu")].endswith(f"imu/{prune_key}/")
     kept = world.latest(f"{ROOT}{row['location']}")
@@ -387,8 +387,8 @@ def test_file_index_swap_error_after_an_append_compensates(make):
     with mock.patch("uuid.uuid4", return_value=PRUNE):
         result = world.commit()
     assert result["outcome"]["error"] == "DataCatalogCommitFailed"
-    assert world.row("TABLE#imu")["location"] == "catalog/tables/imu/cf788bdba757/"
-    assert world.glue.locations()[glue_name(world, "imu")].endswith("catalog/tables/imu/cf788bdba757/")
+    assert world.row("TABLE#imu")["location"] == ".vams-catalog/tables/imu/cf788bdba757/"
+    assert world.glue.locations()[glue_name(world, "imu")].endswith(".vams-catalog/tables/imu/cf788bdba757/")
     assert not world.record().get("appendPendingRunIds")
     assert world.record().get("commitLeaseOwner") is None
     for location in world.glue.locations().values():
