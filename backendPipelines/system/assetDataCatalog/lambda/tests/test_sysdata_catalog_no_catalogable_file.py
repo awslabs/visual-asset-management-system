@@ -41,7 +41,7 @@ def test_an_asset_with_no_catalogable_file_commits(pipeline, files):
     import pyarrow.parquet as pq
     body = pipeline.raw.get_object(Bucket=BUCKET, Key=parts[0])["Body"].read()
     assert pq.read_table(io.BytesIO(body)).num_rows == len(files)
-    schema = json.loads(pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json")["Body"].read())
+    schema = json.loads(pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json")["Body"].read())
     assert schema["schemaVersion"] == 1 and schema["tables"] == []
     record = pipeline.record()
     assert record["state"] == "enabled" and "failureReason" not in record and record.get("openRuns") == []
@@ -57,6 +57,6 @@ def test_second_run_on_an_asset_with_no_catalogable_file_passes_the_gate(pipelin
 
 
 def test_control_a_catalog_folder_without_a_schema_is_refused(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/tables/x/a.parquet", Body=b"x")
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/tables/x/a.parquet", Body=b"x")
     gate = pipeline.handlers["catalogGate"].lambda_handler(pipeline.initial_state("exec-1"), None)
     assert gate["outcome"]["error"] == "DataCatalogFolderConflict"

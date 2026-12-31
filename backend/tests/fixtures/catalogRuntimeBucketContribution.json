@@ -11,52 +11,52 @@
             "name": "Stage",
             "tagValues": ["stage"],
             "actions": ["s3:PutObject"],
-            "resourceSuffixes": ["*/catalog/tables/*"],
+            "resourceSuffixes": ["*/.vams-catalog/tables/*"],
             "requireBucketOwnerFullControl": true
         },
         {
             "name": "StageAbort",
             "tagValues": ["stage"],
             "actions": ["s3:AbortMultipartUpload"],
-            "resourceSuffixes": ["*/catalog/tables/*"]
+            "resourceSuffixes": ["*/.vams-catalog/tables/*"]
         },
         {
             "name": "Write",
             "tagValues": ["write"],
             "actions": ["s3:PutObject"],
-            "resourceSuffixes": ["*/catalog/*"],
+            "resourceSuffixes": ["*/.vams-catalog/*"],
             "requireBucketOwnerFullControl": true
         },
         {
             "name": "WriteAbort",
             "tagValues": ["write"],
             "actions": ["s3:AbortMultipartUpload"],
-            "resourceSuffixes": ["*/catalog/*"]
+            "resourceSuffixes": ["*/.vams-catalog/*"]
         },
         {
             "name": "PurgeVersions",
             "tagValues": ["write"],
             "actions": ["s3:DeleteObjectVersion"],
-            "resourceSuffixes": ["*/catalog/*"]
+            "resourceSuffixes": ["*/.vams-catalog/*"]
         },
         {
             "name": "Ros2",
             "tagValues": ["ros2"],
             "actions": ["s3:PutObject"],
-            "resourceSuffixes": ["*/catalog/ros2/*"],
+            "resourceSuffixes": ["*/.vams-catalog/ros2/*"],
             "requireBucketOwnerFullControl": true
         },
         {
             "name": "Ros2Abort",
             "tagValues": ["ros2"],
             "actions": ["s3:AbortMultipartUpload"],
-            "resourceSuffixes": ["*/catalog/ros2/*"]
+            "resourceSuffixes": ["*/.vams-catalog/ros2/*"]
         },
         {
             "name": "Schema",
             "tagValues": ["schema"],
             "actions": ["s3:PutObject"],
-            "resourceSuffixes": ["*/catalog/schema.json"],
+            "resourceSuffixes": ["*/.vams-catalog/schema.json"],
             "requireBucketOwnerFullControl": true
         }
     ],

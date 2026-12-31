@@ -13,8 +13,8 @@ from sysdata_catalog_harness import REPO_ROOT, load_local
 
 pytestmark = pytest.mark.unit
 
-K = "a1/catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00000.parquet"
-DST = "a1/catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00001.parquet"
+K = "a1/.vams-catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00000.parquet"
+DST = "a1/.vams-catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00001.parquet"
 
 
 class Spy:
@@ -72,10 +72,10 @@ def test_a_system_run_is_stamped_with_the_system_user():
 
 def test_put_carries_the_acl_and_the_stamp_and_reports_the_response_version():
     spy, module = Spy(), writes()
-    record = module.put_stamped_object(spy, "b", "a1/catalog/schema.json", b"abc", stamp(), root="a1/")
+    record = module.put_stamped_object(spy, "b", "a1/.vams-catalog/schema.json", b"abc", stamp(), root="a1/")
     name, call = spy.calls[0]
     assert name == "put_object" and call["ACL"] == "bucket-owner-full-control" and call["Metadata"] == stamp()
-    assert record == {"key": "a1/catalog/schema.json", "versionId": "v-put", "bytes": 3, "unchangedCopy": False}
+    assert record == {"key": "a1/.vams-catalog/schema.json", "versionId": "v-put", "bytes": 3, "unchangedCopy": False}
 
 
 def test_put_of_a_file_body_needs_its_size():
@@ -118,9 +118,9 @@ def test_delete_names_the_version():
     assert spy.calls == [("delete_object", {"Bucket": "b", "Key": K, "VersionId": "v9"})]
 
 
-@pytest.mark.parametrize("key", ["a1/data/x.csv", "a1/catalog", "a1/catalog/../x", "a1//catalog/x", "catalog/",
-                                 "a1/catalog/./x", "a1/Catalog/x", "a1/sub/catalog/x.parquet", "a2/catalog/x.parquet",
-                                 "a1/catalog/"])
+@pytest.mark.parametrize("key", ["a1/data/x.csv", "a1/catalog", "a1/.vams-catalog/../x", "a1//catalog/x", ".vams-catalog/",
+                                 "a1/.vams-catalog/./x", "a1/Catalog/x", "a1/sub/catalog/x.parquet", "a2/catalog/x.parquet",
+                                 "a1/.vams-catalog/"])
 def test_writes_and_deletes_outside_catalog_are_refused(key):
     spy, module = Spy(), writes()
     for call in (lambda: module.put_stamped_object(spy, "b", key, b"x", stamp(), root="a1/"),
@@ -144,7 +144,7 @@ def test_a_root_that_is_not_a_clean_folder_refuses_every_write_and_delete(root):
 
 def test_a_key_under_the_nested_asset_catalog_is_refused_and_one_under_the_run_root_is_allowed():
     spy, module = Spy(), writes()
-    nested = "a1/sub/catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00000.parquet"
+    nested = "a1/sub/.vams-catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00000.parquet"
     with pytest.raises(module.NotACatalogKey):
         module.put_stamped_object(spy, "b", nested, b"x", stamp(), root="a1/")
     module.put_stamped_object(spy, "b", nested, b"x", stamp(), root="a1/sub/")

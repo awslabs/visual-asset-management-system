@@ -35,7 +35,7 @@ def _source(world):
     workdir.mkdir()
     world.extract.extract_item(world.s3, world.item("/data/src.csv", version, tables=["runs"]), run, world.stamp,
                                str(workdir), world.extract.LAMBDA_LIMITS, document=DOC, context=context)
-    return version, "a1/catalog/tables/runs/" + "o" * 12 + "/"
+    return version, "a1/.vams-catalog/tables/runs/" + "o" * 12 + "/"
 
 
 def _reuse_item(world, source_version, folder):
