@@ -70,9 +70,12 @@ export function panelItems(
     return [...running, ...finished].slice(0, max);
 }
 
-/** The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show. */
+/**
+ * The Cloudscape TopNavigation utility that opens the panel. It is always there while upload sessions are on
+ * (owner 2026-12-31): the panel, empty or not, is the way to the Transfers page, which has no profile-menu
+ * entry.
+ */
 export function transferUtility(snapshot: TransferSnapshot, open: boolean, onToggle: () => void) {
-    if (snapshot.items.length === 0) return null;
     const busy = snapshot.activeCount > 0;
     const text = busy ? `Transfers ${snapshot.aggregatePercent}%` : "Transfers";
     return {

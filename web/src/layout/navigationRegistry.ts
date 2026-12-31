@@ -35,7 +35,6 @@ import { customNavSections } from "../custom/customNavigation";
 import { isApiRouteAllowed } from "../common/constants/authRoutes";
 import { featuresEnabled } from "../common/constants/featuresEnabled";
 import { DOWNLOAD_QUEUE_PAGE_TITLE } from "../components/zipDownloads/zipDownloads";
-import { TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import type { WebRouteCheck } from "../services/webRoutesCheck";
 import { API_KEYS_ADMIN_NAV_HREF, API_KEYS_USER_NAV_HREF } from "./activeNavHref";
 
@@ -188,13 +187,8 @@ function coreProfileNavEntries(): NavEntry[] {
                     href: "#/zipdownloads/",
                     featuresEnabledRestriction: [featuresEnabled.ZIPDOWNLOADS],
                 },
-                {
-                    // Transfers (uploads, downloads, archives): the deployment has the page only with the UPLOADSESSIONS switch
-                    type: "link",
-                    text: TRANSFERS_PAGE_TITLE,
-                    href: "#/transfers/",
-                    featuresEnabledRestriction: [featuresEnabled.UPLOADSESSIONS],
-                },
+                // No Transfers entry (owner 2026-12-31): the top-bar Transfers button is always there with
+                // upload sessions on, and its panel links to the Transfers page when the API allows it.
                 {
                     type: "link",
                     text: "API Key Management",
