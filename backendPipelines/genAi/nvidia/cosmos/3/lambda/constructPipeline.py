@@ -98,6 +98,8 @@ def lambda_handler(event, context):
         "definition": ["python", "__main__.py", json.dumps(definition)],
         "inputMetadataS3Location": input_metadata_s3_location,
         "inputConfigurationS3Location": input_configuration_s3_location,
+        # Where the container leaves the reason of a run its input file failed, for pipelineEnd.
+        "inputOutputS3AssetAuxiliaryFilesPath": inputOutput_s3_assetAuxiliary_files_path,
         "externalSfnTaskToken": external_sfn_task_token,
         "status": "STARTING",
     }

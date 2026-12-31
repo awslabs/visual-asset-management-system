@@ -98,6 +98,29 @@ def container_failure_cause(error, label):
     return (sentence + ".")[:CAUSE_MAX_CHARS]
 
 
+def input_failure_message(event):
+    """The reason the container left for a run its input file failed, or None.
+
+    The container writes `{jobName}-failure.json` to the run's auxiliary folder only for such a run, so
+    a missing document is the usual case and the caller falls back to the AWS Batch reason.
+    """
+    folder, job_name = event.get("inputOutputS3AssetAuxiliaryFilesPath"), event.get("jobName")
+    if not isinstance(folder, str) or not folder.startswith("s3://") or not job_name:
+        return None
+    bucket, _, prefix = folder[len("s3://"):].partition("/")
+    key = f"{prefix.rstrip('/')}/{job_name}-failure.json".lstrip("/")
+    try:
+        # Short limits: an unreachable bucket must not use up the time left to answer the task token.
+        s3 = boto3.client('s3', region_name=os.environ["AWS_REGION"], config=Config(
+            connect_timeout=5, read_timeout=10, retries={'max_attempts': 2, 'mode': 'adaptive'}))
+        document = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read(65536))
+    except Exception as e:  # the caller has a fallback, and the task token must still be answered
+        logger.info(f"No input failure reason to report ({type(e).__name__})")
+        return None
+    message = document.get("message") if isinstance(document, dict) and document.get("failed") is True else None
+    return _clean(message)[:CAUSE_MAX_CHARS] or None if isinstance(message, str) else None
+
+
 def lambda_handler(event, context):
     """
     ClosePipeline
@@ -136,7 +159,7 @@ def lambda_handler(event, context):
             sfn.send_task_failure(
                 taskToken=externalSfnTaskToken,
                 error='Pipeline Failure: ' + str(error_msg),
-                cause=container_failure_cause(error_info, "Cosmos 3")
+                cause=input_failure_message(event) or container_failure_cause(error_info, "Cosmos 3")
             )
 
     return event
