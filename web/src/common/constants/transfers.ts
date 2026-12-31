@@ -16,6 +16,12 @@ export const DEFAULT_STREAMS = 6;
 export const MIN_STREAMS = 2;
 export const MAX_STREAMS = 8;
 
+/**
+ * Rows the top-bar Transfers panel lists at most (owner UAT 2026-12-31): the uploads still running first,
+ * then the most recently finished. The Transfers page lists every upload.
+ */
+export const TRANSFER_PANEL_MAX_ROWS = 50;
+
 /** Failed files a Transfers row names before it says "and N more". */
 export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
 

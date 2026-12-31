@@ -177,6 +177,8 @@ export const PANEL_COPY = {
     sentLabel: "Sent",
     offlineRate: "Offline",
     andMore: (count: number) => `and ${count} more`,
+    showAll: (count: number) => `Show all ${count} on the ${TRANSFERS_PAGE_TITLE} page`,
+    shownOf: (shown: number, total: number) => `Showing the ${shown} most recent of ${total}`,
     failedFallback: "Failed",
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",

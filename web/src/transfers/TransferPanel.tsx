@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../features/transfers";
 import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
@@ -11,26 +11,61 @@ import UploadsList from "../features/transfers/components/UploadsList";
 import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
 import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
 import { useTransferSnapshot, useTransfersLoadState } from "./index";
-import { TransferSnapshot } from "./types";
+import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
+import { TRANSFER_PANEL_MAX_ROWS } from "../common/constants/transfers";
 
 /**
  * A link to the Transfers page, shown only after the API's web-route decision allows `/transfers`.
  * The panel itself does not depend on that route: a role without it keeps the panel and no link.
  */
-function OpenTransfersPageLink({ onFollow }: { onFollow: () => void }) {
+function OpenTransfersPageLink({
+    onFollow,
+    shown,
+    total,
+}: {
+    onFollow: () => void;
+    shown: number;
+    total: number;
+}) {
     const allowed = useWebRouteAllowed("/transfers");
-    if (!allowed) return null;
+    const capped = shown < total;
+    if (!allowed && !capped) return null;
     return (
-        <div className="border-t border-border-default px-4 py-2 orch-outline">
-            <a
-                href="#/transfers/"
-                onClick={onFollow}
-                className="text-xs font-semibold text-blue-700 underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
-            >
-                Open {TRANSFERS_PAGE_TITLE} page
-            </a>
+        <div
+            className="border-t border-border-default px-4 py-2 orch-outline"
+            data-testid="transfer-panel-footer"
+        >
+            {allowed ? (
+                <a
+                    href="#/transfers/"
+                    onClick={onFollow}
+                    className="text-xs font-semibold text-blue-700 underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+                >
+                    {capped ? PANEL_COPY.showAll(total) : `Open ${TRANSFERS_PAGE_TITLE} page`}
+                </a>
+            ) : (
+                <p className="m-0 text-xs text-text-secondary">
+                    {PANEL_COPY.shownOf(shown, total)}
+                </p>
+            )}
         </div>
     );
+}
+
+/**
+ * The rows the panel lists (owner UAT 2026-12-31): every upload still running, in queue order, then the
+ * finished ones, most recent first, up to `max` rows in all. The snapshot itself, and so the top-bar
+ * button's percent and badge, still count every upload.
+ */
+export function panelItems(
+    items: TransferItem[],
+    max: number = TRANSFER_PANEL_MAX_ROWS
+): TransferItem[] {
+    const running = items.filter((item) => !TERMINAL_STATES.includes(item.state));
+    const finished = items
+        .filter((item) => TERMINAL_STATES.includes(item.state))
+        .sort((a, b) => b.createdAt - a.createdAt);
+    return [...running, ...finished].slice(0, max);
 }
 
 /** The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show. */
@@ -99,7 +134,8 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     }, [open, onClose]);
 
     // A short sentence for assistive technology when the set of states changes, not on every byte.
-    const summary = snapshot.items
+    const shown = useMemo(() => panelItems(snapshot.items), [snapshot.items]);
+    const summary = shown
         .map(
             (item) =>
                 `${assetDisplayName(item)}: ${STATE_COPY[item.state].label}. ${detailFor(item)}`
@@ -189,10 +225,14 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                                 {PANEL_COPY.emptyBody}
                             </EmptyState>
                         ) : (
-                            <UploadsList items={snapshot.items} />
+                            <UploadsList items={shown} />
                         )}
                     </div>
-                    <OpenTransfersPageLink onFollow={onClose} />
+                    <OpenTransfersPageLink
+                        onFollow={onClose}
+                        shown={shown.length}
+                        total={snapshot.items.length}
+                    />
                 </div>
             )}
         </>

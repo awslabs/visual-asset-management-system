@@ -9,7 +9,8 @@ import userEvent from "@testing-library/user-event";
 import { TRANSFER_STATES_NEEDING_USER } from "../common/constants/transfers";
 import { STATE_COPY } from "./copy";
 import { buildSnapshot } from "./store";
-import { TransferPanel, transferUtility } from "./TransferPanel";
+import { TransferPanel, panelItems, transferUtility } from "./TransferPanel";
+import { TRANSFER_PANEL_MAX_ROWS } from "../common/constants/transfers";
 import type { TransferItem, TransferState } from "./types";
 
 let mockWebRouteAllowed = false;
@@ -582,6 +583,66 @@ describe("TransferPanel Open Transfers page link", () => {
         expect(screen.getByTestId("transfer-row")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Resume" }));
         expect(mockEngine.resume).toHaveBeenCalled();
+    });
+});
+
+describe("TransferPanel with hundreds of uploads (owner UAT 2026-12-31)", () => {
+    afterEach(() => {
+        mockWebRouteAllowed = false;
+    });
+
+    // 300 uploads, each to its own asset: 20 still running, 280 finished, created in order.
+    const many = () =>
+        Array.from({ length: 300 }, (_, i) =>
+            item(i % 15 === 0 ? "active" : "succeeded", {
+                id: `u${i}`,
+                assetId: `asset-${i}`,
+                assetLabel: `Asset ${i}`,
+                createdAt: i,
+            })
+        );
+
+    it("lists running uploads first, then the most recent finished, up to the cap", () => {
+        const rows = panelItems(many());
+        expect(rows).toHaveLength(TRANSFER_PANEL_MAX_ROWS);
+        const running = rows.filter((r) => r.state === "active");
+        expect(running).toHaveLength(20);
+        expect(rows.slice(0, 20).every((r) => r.state === "active")).toBe(true);
+        // Finished: newest first.
+        const finished = rows.slice(20).map((r) => r.createdAt);
+        expect(finished).toEqual([...finished].sort((a, b) => b - a));
+        expect(finished[0]).toBe(299);
+        // Below the cap nothing is dropped.
+        expect(panelItems(many().slice(0, 10))).toHaveLength(10);
+    });
+
+    it("renders the capped rows with a Show all link, and the button still counts every upload", () => {
+        mockSnapshot = buildSnapshot(many());
+        mockWebRouteAllowed = true;
+        const started = performance.now();
+        render(<TransferPanel open onClose={() => undefined} />);
+        const elapsed = performance.now() - started;
+        expect(screen.getAllByTestId("transfer-row")).toHaveLength(TRANSFER_PANEL_MAX_ROWS);
+        expect(
+            screen.getByRole("link", { name: "Show all 300 on the Transfers page" })
+        ).toHaveAttribute("href", "#/transfers/");
+        // The top-bar button reads the whole snapshot.
+        expect(mockSnapshot.items).toHaveLength(300);
+        expect(mockSnapshot.activeCount).toBe(20);
+        const utility = transferUtility(mockSnapshot, true, () => undefined)!;
+        expect(utility.ariaLabel).toContain("20 in progress");
+        // Generous bound for a slow CI runner; the uncapped list took several times longer.
+        expect(elapsed).toBeLessThan(5000);
+    });
+
+    it("says how many it shows when the Transfers page is not allowed", () => {
+        mockSnapshot = buildSnapshot(many());
+        mockWebRouteAllowed = false;
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("link")).toBeNull();
+        expect(screen.getByTestId("transfer-panel-footer")).toHaveTextContent(
+            "Showing the 50 most recent of 300"
+        );
     });
 });
 
