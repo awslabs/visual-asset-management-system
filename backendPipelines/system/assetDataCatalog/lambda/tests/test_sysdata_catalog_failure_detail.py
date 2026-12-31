@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The failure text of a refused catalog/ folder: the pre-flight counts the foreign items and never names one,
+"""The failure text of a refused .vams-catalog/ folder: the pre-flight counts the foreign items and never names one,
 the gate puts the text in the run's outcome, the report step stores it as ``failureDetail`` on the asset record, and
 the next run that succeeds removes it."""
 
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 SCHEMA = (b'{"schemaVersion": 1, "tables": [{"name": "d", "source": "extract", "format": "csv", "location": "d/", '
           b'"match": ["d/*.csv"], "columns": [{"name": "v", "type": "bigint"}]}]}')
-PREFIX = "db/asset1/catalog/"
+PREFIX = "db/asset1/.vams-catalog/"
 ASSET_ROOT = "db/asset1/"
 
 
@@ -70,7 +70,7 @@ def test_one_foreign_file_is_counted_and_not_named():
     result = preflight.run_preflight(PagedS3(keys_of(["schema.json", "notes.txt"])), "b", ASSET_ROOT, valid)
     assert not result.ok and result.count == 1 and not result.count_is_lower_bound
     text = preflight.describe_conflict(result)
-    assert text == ("1 object in the asset's catalog/ folder is not a catalog file. Remove it; the next run or a "
+    assert text == ("1 object in the asset's .vams-catalog/ folder is not a catalog file. Remove it; the next run or a "
                     "reprocess recovers the asset.")
     assert "notes" not in text
 
@@ -80,7 +80,7 @@ def test_seven_foreign_items_are_counted_and_none_is_named():
     result = preflight.run_preflight(PagedS3(keys_of(["schema.json"] + names)), "b", ASSET_ROOT, valid)
     assert result.count == 7 and not result.count_is_lower_bound
     text = preflight.describe_conflict(result)
-    assert text.startswith("7 objects in the asset's catalog/ folder are not catalog files.")
+    assert text.startswith("7 objects in the asset's .vams-catalog/ folder are not catalog files.")
     assert "f0" not in text and "sub" not in text and "x.txt" not in text
 
 
@@ -101,7 +101,7 @@ def test_a_hostile_name_never_appears_in_the_failure_text():
     hostile = "<img onerror=alert(1)>\x1b[31m\u202eevil" + "x" * 300 + ".txt"
     result = preflight.run_preflight(PagedS3(keys_of([hostile, "other-secret-name.bin"])), "b", ASSET_ROOT, valid)
     text = preflight.describe_conflict(result)
-    assert text.startswith("2 objects in the asset's catalog/ folder are not catalog files.")
+    assert text.startswith("2 objects in the asset's .vams-catalog/ folder are not catalog files.")
     for fragment in ("<img", "onerror", "evil", "xxx", "other-secret", "\x1b", "\u202e", ".txt", ".bin"):
         assert fragment not in text
     assert hostile not in repr(result) and "other-secret-name" not in repr(result)
@@ -110,9 +110,9 @@ def test_a_hostile_name_never_appears_in_the_failure_text():
 
 def test_an_invalid_schema_and_a_tables_folder_have_their_own_text():
     bad = preflight.run_preflight(PagedS3(keys_of(["schema.json"])), "b", ASSET_ROOT, lambda _d: False)
-    assert "catalog/schema.json is not a valid schema" in preflight.describe_conflict(bad)
+    assert ".vams-catalog/schema.json is not a valid schema" in preflight.describe_conflict(bad)
     tables = preflight.run_preflight(PagedS3(keys_of(["tables/t/part-0.parquet"])), "b", ASSET_ROOT, valid)
-    assert "catalog/tables/ folder holds files" in preflight.describe_conflict(tables)
+    assert ".vams-catalog/tables/ folder holds files" in preflight.describe_conflict(tables)
 
 
 def test_a_clean_folder_passes_and_names_nothing():
@@ -128,21 +128,21 @@ def pipeline(monkeypatch):
 
 
 def test_the_run_stores_the_text_and_the_next_good_run_removes_it(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     pipeline.put("/d/1.csv", b"v\n1\n")
     versions = []
     for name in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt"]:
-        versions.append((name, pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/" + name,
+        versions.append((name, pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/" + name,
                                                        Body=b"x")["VersionId"]))
     state = pipeline.run("exec-1", report=True)
     assert state["outcome"]["error"] == "DataCatalogFolderConflict"
     record = pipeline.record()
     assert record["failureReason"] == "DataCatalogFolderConflict"
     assert record["failureDetail"] == state["outcome"]["cause"]
-    assert record["failureDetail"].startswith("7 objects in the asset's catalog/ folder are not catalog files.")
+    assert record["failureDetail"].startswith("7 objects in the asset's .vams-catalog/ folder are not catalog files.")
     assert not any(f"{name}" in record["failureDetail"] for name, _version in versions)
     for name, version in versions:
-        pipeline.raw.delete_object(Bucket=BUCKET, Key=ROOT + "catalog/" + name, VersionId=version)
+        pipeline.raw.delete_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/" + name, VersionId=version)
     good = pipeline.run("exec-2", report=True)
     assert good["commit"]["outcome"] == "committed"
     record = pipeline.record()
@@ -151,7 +151,7 @@ def test_the_run_stores_the_text_and_the_next_good_run_removes_it(pipeline):
 
 def test_a_later_failure_with_another_code_drops_the_old_text(pipeline):
     import catalogState  # the pipeline's own module, as loaded by the driver
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     pipeline.put("/d/1.csv", b"v\n1\n")
     pipeline.run("exec-1")
     table = pipeline.states

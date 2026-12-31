@@ -32,7 +32,7 @@ export interface DataCatalogAssetStatus {
     lastCatalogCompletedAt?: string | null;
     tables: { table: string; source: string }[];
     failureReason?: string | null;
-    /** Plain text naming the cause (for a folder conflict: how many objects of catalog/ are not catalog files, never their names). */
+    /** Plain text naming the cause (for a folder conflict: how many objects of .vams-catalog/ are not catalog files, never their names). */
     failureDetail?: string | null;
     noTableReason?: "dataFilesAtAssetRoot" | "dataFilesSkipped" | "noLiveFiles" | null;
     rootDataFileCount?: number | null;

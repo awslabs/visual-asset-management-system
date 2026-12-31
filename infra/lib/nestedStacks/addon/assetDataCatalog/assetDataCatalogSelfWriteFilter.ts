@@ -9,7 +9,7 @@
  *
  * The catalog's own writes into an asset folder (the staged parts of the extract step, the file index and parts the
  * commit step writes, the copies of the prune function) reach the file topic like any write. A key cannot tell them
- * apart from a user's write under `catalog/`, so the writer decides: an S3 event record names it in
+ * apart from a user's write under `.vams-catalog/`, so the writer decides: an S3 event record names it in
  * `userIdentity.principalId`, `AWS:<role id>:<session>`, and a Lambda function's session is its own name.
  *
  * An earlier design set an SNS subscription filter policy on these principals. SNS evaluates a key under an array of objects
@@ -17,7 +17,7 @@
  * mixes a self-write with a record it cannot classify (no principal, for example) without also delivering every
  * self-write batch, and a wrong guess would drop a user's write silently. The filter is therefore gone (fail open:
  * every message reaches the queue), and the file subscriber skips, record by record and before any read, an object
- * creation whose principal is one of these and whose key is not `catalog/schema.json`
+ * creation whose principal is one of these and whose key is not `.vams-catalog/schema.json`
  * (`assetDataCatalogFileSync.py`, `selfWriteEarlySkip`). The function's environment carries the principals as
  * `ASSET_DATA_CATALOG_SELF_WRITER_PRINCIPALS` (comma-separated). The Fargate extractor's sessions are task ids, not a
  * fixed name, so its writes are routed and ignored as before. With `app.iamRoleConfig.useCustomVamsStackRoles` the
