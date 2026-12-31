@@ -11,9 +11,9 @@ import CapabilitiesCell from "./CapabilitiesCell";
 
 const REGISTRY = [
     {
-        id: "dataCatalogued",
+        id: "exampleCapability",
         kind: "optIn",
-        label: "Data Catalog",
+        label: "Example capability",
         description: "",
         available: true,
     },
@@ -23,29 +23,29 @@ const REGISTRY = [
 describe("the Capabilities results column shows labels (#3001)", () => {
     it("maps each id to the label the API reports, the raw id when it reports none", () => {
         expect(
-            capabilityLabels(["dataCatalogued", "unknownCap", "retiredCap"], REGISTRY as any)
-        ).toEqual(["Data Catalog", "unknownCap", "Retired thing"]);
+            capabilityLabels(["exampleCapability", "unknownCap", "retiredCap"], REGISTRY as any)
+        ).toEqual(["Example capability", "unknownCap", "Retired thing"]);
         expect(capabilityLabels("not a list", REGISTRY as any)).toEqual([]);
     });
 
     it("renders the label, not the stored id", () => {
         render(
             <RuntimeConfigContext.Provider value={{ assetCapabilities: REGISTRY }}>
-                <CapabilitiesCell value={["dataCatalogued"]} />
+                <CapabilitiesCell value={["exampleCapability"]} />
             </RuntimeConfigContext.Provider>
         );
-        expect(screen.getByText("Data Catalog")).toBeTruthy();
-        expect(screen.queryByText("dataCatalogued")).toBeNull();
+        expect(screen.getByText("Example capability")).toBeTruthy();
+        expect(screen.queryByText("exampleCapability")).toBeNull();
     });
 
     it("falls back to the id with no registry, and a dash with no capability", () => {
         const { container } = render(
             <RuntimeConfigContext.Provider value={{}}>
-                <CapabilitiesCell value={["dataCatalogued"]} />
+                <CapabilitiesCell value={["exampleCapability"]} />
                 <CapabilitiesCell value={[]} />
             </RuntimeConfigContext.Provider>
         );
-        expect(screen.getByText("dataCatalogued")).toBeTruthy();
+        expect(screen.getByText("exampleCapability")).toBeTruthy();
         expect(container.textContent).toContain("-");
     });
 });
