@@ -398,11 +398,11 @@ export const DATA_CATALOG_QUERY_S3_NAG_REASON =
  * Reason for the object wildcards of the catalog pipeline's write grant (passed for the pipeline and prune
  * roles).
  *
- * IAM `*` spans `/`, so one pattern per registration covers the `catalog/` folder of every asset without
+ * IAM `*` spans `/`, so one pattern per registration covers the `.vams-catalog/` folder of every asset without
  * enumerating them; the code confines each write to the executing asset's own folder.
  */
 export const DATA_CATALOG_CATALOG_WRITE_NAG_REASON =
-    "The catalog pipeline writes only inside each asset's catalog/ folder.";
+    "The catalog pipeline writes only inside each asset's .vams-catalog/ folder.";
 
 /**
  * Reason for the Glue table wildcard. The per-asset tables are created at runtime, so their names are

@@ -514,7 +514,7 @@ describe("the cdk-nag suppressions carry the design reasons", () => {
             "Athena reads catalog and in-place dataset objects with the query Lambda's identity through forward access sessions; there is no execution role."
         );
         expect(DATA_CATALOG_CATALOG_WRITE_NAG_REASON).toBe(
-            "The catalog pipeline writes only inside each asset's catalog/ folder."
+            "The catalog pipeline writes only inside each asset's .vams-catalog/ folder."
         );
         expect(DATA_CATALOG_GLUE_TABLE_NAG_REASON).toBe(
             "Per-asset tables are created at runtime; the scope is the add-on's own Glue database."
@@ -524,7 +524,8 @@ describe("the cdk-nag suppressions carry the design reasons", () => {
             DATA_CATALOG_CATALOG_WRITE_NAG_REASON,
             DATA_CATALOG_GLUE_TABLE_NAG_REASON,
         ]) {
-            expect(reason.match(/\./g)).toHaveLength(1);
+            // The folder name `.vams-catalog` carries a dot of its own; it is not a sentence end.
+            expect(reason.replace(/\.vams-catalog/g, "").match(/\./g)).toHaveLength(1);
             expect(reason.endsWith(".")).toBe(true);
         }
     });

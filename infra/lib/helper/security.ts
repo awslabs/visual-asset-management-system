@@ -1504,7 +1504,7 @@ export function runtimeBucketAccessTagsOf(scope: IConstruct): Map<string, Record
  *
  * - `queryRead`: reads the current objects (an Athena query reads S3 as the calling role).
  * - `catalogWrite`: reads, lists versions, checks a bucket's versioning and default encryption, and writes and
- *   deletes versions at any key under the registration's base prefix that has a `catalog/` folder segment (the handlers confine them to each asset's own folder).
+ *   deletes versions at any key under the registration's base prefix that has a `.vams-catalog/` folder segment (the handlers confine them to each asset's own folder).
  * - `subscriberRead`: reads, and lists versions anywhere in the bucket (current truth lists any file key).
  */
 export type CatalogBucketAccessMode = "queryRead" | "catalogWrite" | "subscriberRead";
@@ -1523,15 +1523,15 @@ export const CATALOG_ACCESS_READ_NAG_REASON =
  * Reason for the object-ARN wildcards of `catalogWrite`.
  *
  * Reads cover the asset files as above. Writes and version deletes use one pattern per registration: the
- * bucket ARN, the registration's base prefix, then `*`, `/catalog/` and `*`. IAM `*` spans `/`, so the
- * pattern reaches any key under that base prefix that has a `catalog/` folder segment: the `catalog/` folder
+ * bucket ARN, the registration's base prefix, then `*`, `/.vams-catalog/` and `*`. IAM `*` spans `/`, so the
+ * pattern reaches any key under that base prefix that has a `.vams-catalog/` folder segment: the `.vams-catalog/` folder
  * of every asset the registration holds whatever its layout, and also a folder with that name deeper inside
  * an asset or inside another folder of the prefix. The grant cannot name each asset's own root (it differs
  * per row); the handlers confine every write and version delete to the asset's own catalog folder through
  * `catalogPaths.catalog_key`, which also refuses a key held by a nested asset.
  */
 export const CATALOG_ACCESS_WRITE_NAG_REASON =
-    "Object ARNs of the named same-Region asset buckets: reads cover their asset files, and writes and version deletes reach any key under the registration's base prefix that has a catalog/ folder segment, which the handlers confine to each asset's own catalog folder.";
+    "Object ARNs of the named same-Region asset buckets: reads cover their asset files, and writes and version deletes reach any key under the registration's base prefix that has a .vams-catalog/ folder segment, which the handlers confine to each asset's own catalog folder.";
 
 /**
  * The asset bucket records a catalog role may be granted on: those in the deployment Region (the record's
@@ -1556,7 +1556,7 @@ function catalogBasePrefix(prefix: string | undefined): string {
  * Grants a role the explicit S3 and KMS actions one catalog mode needs on every eligible asset bucket
  * (`catalogEligibleAssetBucketRecords`). Names no feature: the callers decide which role gets which mode.
  *
- * | mode | objects | bucket | writes (`<base prefix>*` + `/catalog/*`) | external keys |
+ * | mode | objects | bucket | writes (`<base prefix>*` + `/.vams-catalog/*`) | external keys |
  * | --- | --- | --- | --- | --- |
  * | queryRead | GetObject, GetObjectVersion | ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  * | catalogWrite | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, GetBucketVersioning, GetEncryptionConfiguration, ListBucketVersions | PutObject, PutObjectAcl, DeleteObjectVersion, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
@@ -1626,7 +1626,9 @@ export function grantCatalogAccessToAllAssetBuckets(
                     "s3:AbortMultipartUpload",
                 ],
                 resources: records.map((record) =>
-                    record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*/catalog/*`)
+                    record.bucket.arnForObjects(
+                        `${catalogBasePrefix(record.prefix)}*/.vams-catalog/*`
+                    )
                 ),
             })
         );
@@ -1659,8 +1661,12 @@ export function grantCatalogAccessToAllAssetBuckets(
         if (write) {
             appliesTo.push(
                 // The base prefix is literal (no `*` or `?`), so a wildcard prefix stays a finding.
-                { regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/\\*$/g" },
-                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/\\*$/g" }
+                {
+                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/\\.vams-catalog/\\*$/g",
+                },
+                {
+                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/\\.vams-catalog/\\*$/g",
+                }
             );
         }
         addIamNagSuppressions(grantee as Construct, [
