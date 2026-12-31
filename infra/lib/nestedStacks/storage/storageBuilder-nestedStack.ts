@@ -13,7 +13,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as events from "aws-cdk-lib/aws-events";
 import * as cdk from "aws-cdk-lib";
-import { Duration, Names, RemovalPolicy, NestedStack, Validations } from "aws-cdk-lib";
+import { Duration, RemovalPolicy, NestedStack, Validations } from "aws-cdk-lib";
 import { BlockPublicAccess } from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import {
@@ -2019,7 +2019,6 @@ export function storageResourcesBuilder(
                 config,
                 kmsEncryptionKey
             ),
-            filesStorageTableNodeId: Names.nodeUniqueId(uploadSessionFilesStorageTable.node),
         };
     }
 

@@ -4,7 +4,7 @@
  */
 
 import { Construct } from "constructs";
-import { NestedStack } from "aws-cdk-lib";
+import { Names, NestedStack } from "aws-cdk-lib";
 import * as cloudformation from "aws-cdk-lib/aws-cloudformation";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -28,7 +28,7 @@ export type Storage2DynamoTables = Pick<storageResources["dynamo"], never>;
  */
 export type Storage2UploadSessions = Pick<
     NonNullable<storageResources["uploadSessions"]>,
-    "filesStorageTable"
+    "filesStorageTable" | "filesStorageTableNodeId"
 >;
 
 /** What StorageResourcesBuilder2 hands back; the core stack merges it into `storageResources`. */
@@ -146,6 +146,8 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
                             : undefined,
                     }
                 ),
+                // The stream cleanup function's event source mapping is named from the table's node id.
+                filesStorageTableNodeId: Names.nodeUniqueId(uploadSessionFilesStorageTable.node),
             };
             // Only when upload sessions are enabled: the SSM name of the table is published then.
             props.resourceNameRegistry.register({
