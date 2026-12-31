@@ -52,9 +52,9 @@ def test_no_other_template_grants_the_job_type():
         assert not [c for c in _constraints(path.name) if c["objectType"] == "job"], path.name
 
 
-def test_the_admin_seed_is_get_only():
+def test_the_admin_seed_is_admin_only():
     source = (REPO_ROOT / "infra/lib/nestedStacks/auth/constructs/"
               "dynamodb-authdefaults-admin-construct.ts").read_text()
     start = source.index('S: "initial_admin_allow_all_jobs"')
     segment = source[start:source.index('S: "job"', start)]
-    assert segment.count("permission: {") == 1 and 'S: "GET"' in segment
+    assert segment.count("groupId: {") == 4 and "roleNameAdmin" in segment
