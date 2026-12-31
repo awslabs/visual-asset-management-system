@@ -29,6 +29,9 @@ import {
     USAGE_METRICS_INDEX_SYNC_BATCH_SIZE,
     USAGE_METRICS_INDEX_SYNC_DLQ_ALARM_ID,
     USAGE_METRICS_INDEX_SYNC_DLQ_ID,
+    USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_ALARM_ID,
+    USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_PERIOD,
+    USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_THRESHOLD_MS,
     USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE,
     USAGE_METRICS_INDEX_SYNC_RETRY_ATTEMPTS,
     USAGE_METRICS_INDEX_SYNC_EVENT_SOURCE_ID,
@@ -508,6 +511,28 @@ describe("usage metrics index sync (#3103, slice 4)", () => {
         expect(alarms).toHaveLength(1);
     });
 
+    test("an IteratorAge alarm on the sync function watches the stream backlog", () => {
+        const s = synthTemplate("commercial");
+        const alarms = s.where("AWS::CloudWatch::Alarm", (r) =>
+            r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_ALARM_ID)
+        );
+        expect(alarms).toHaveLength(1);
+        const p = alarms[0].properties;
+        expect(p.Namespace).toBe("AWS/Lambda");
+        expect(p.MetricName).toBe("IteratorAge");
+        expect(p.Statistic).toBe("Maximum");
+        expect(p.Period).toBe(USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_PERIOD.toSeconds());
+        expect(p.Threshold).toBe(USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_THRESHOLD_MS);
+        expect(p.ComparisonOperator).toBe("GreaterThanThreshold");
+        expect(p.TreatMissingData).toBe("notBreaching");
+        // The dimension names the sync function itself.
+        const [fun] = syncFunctions(s);
+        expect(JSON.stringify(p.Dimensions)).toContain(fun.logicalId);
+        // Same style as the dead-letter alarm: a named alarm with no action of its own.
+        expect(p.AlarmActions).toBeUndefined();
+        expect(String(p.AlarmName)).toMatch(/usageMetricsIndexSyncIteratorAge$/);
+    });
+
     test("the search stack waits for the storage stack that owns the table stream", () => {
         const s = synthTemplate("commercial");
         const root = Object.values(s.templates).find((t: any) =>
@@ -536,6 +561,11 @@ describe("usage metrics index sync (#3103, slice 4)", () => {
                 r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_DLQ_ID)
             )
         ).toHaveLength(0);
+        expect(
+            s.where("AWS::CloudWatch::Alarm", (r) =>
+                r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_ALARM_ID)
+            )
+        ).toHaveLength(0);
         expect(metricsTable(s).properties.StreamSpecification).toEqual({
             StreamViewType: "NEW_IMAGE",
         });
@@ -551,5 +581,10 @@ describe("usage metrics index sync (#3103, slice 4)", () => {
         });
         expect(syncFunctions(s)).toHaveLength(0);
         expect(syncMappings(s)).toHaveLength(0);
+        expect(
+            s.where("AWS::CloudWatch::Alarm", (r) =>
+                r.logicalId.startsWith(USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_ALARM_ID)
+            )
+        ).toHaveLength(0);
     });
 });

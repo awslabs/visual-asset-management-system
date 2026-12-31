@@ -256,6 +256,15 @@ export const USAGE_METRICS_INDEX_SYNC_WINDOW = Duration.seconds(60);
 export const USAGE_METRICS_INDEX_SYNC_BATCH_SIZE = 500;
 export const USAGE_METRICS_INDEX_SYNC_DLQ_ID = "UsageMetricsIndexSyncDLQ";
 export const USAGE_METRICS_INDEX_SYNC_DLQ_ALARM_ID = "UsageMetricsIndexSyncDLQAlarm";
+export const USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_ALARM_ID =
+    "UsageMetricsIndexSyncIteratorAgeAlarm";
+/**
+ * The stream backlog that alarms: the oldest record the sync read was this old (Maximum over 15 minutes). One
+ * batch per shard handles a few hundred changed rows a second; a sustained spread-out burst above that grows
+ * the backlog, and records older than USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE (6 hours) are dropped.
+ */
+export const USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_THRESHOLD_MS = 600_000;
+export const USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_PERIOD = Duration.minutes(15);
 export const USAGE_METRICS_INDEX_SYNC_RETRY_ATTEMPTS = 5;
 export const USAGE_METRICS_INDEX_SYNC_MAX_RECORD_AGE = Duration.hours(6);
 export const USAGE_METRICS_INDEX_SYNC_DLQ_RETENTION = Duration.days(14);
@@ -369,6 +378,26 @@ export function buildUsageMetricsIndexSyncFunction(
             statistic: cloudwatch.Stats.MAXIMUM,
         }),
         threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
+    // The stream backlog (#3103): the sync falls behind the counter changes. Lambda reports the age of the last
+    // record of each batch it read (IteratorAge, by function); a backlog that reaches the 6-hour record age
+    // loses updates, which a reindex repairs. Built with the sync, so only where the sync is deployed.
+    new cloudwatch.Alarm(scope, USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_ALARM_ID, {
+        alarmName: `${config.name}-${config.app.baseStackName}-usageMetricsIndexSyncIteratorAge`,
+        alarmDescription:
+            "The usage metrics index sync is more than 10 minutes behind the usage metrics table's stream: " +
+            "usage counters in search are stale. Records older than 6 hours are dropped; if the backlog " +
+            "keeps growing, raise the sync's parallelization factor or batch size, and run a reindex for " +
+            "any updates that were dropped.",
+        metric: fun.metric("IteratorAge", {
+            period: USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_PERIOD,
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: USAGE_METRICS_INDEX_SYNC_ITERATOR_AGE_THRESHOLD_MS,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
         evaluationPeriods: 1,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
