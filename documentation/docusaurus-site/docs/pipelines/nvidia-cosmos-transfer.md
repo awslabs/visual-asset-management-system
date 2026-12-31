@@ -1,5 +1,9 @@
 # NVIDIA Cosmos Transfer Pipeline
 
+:::warning[Deprecated in v2.8.0]
+The NVIDIA Cosmos Transfer 2.5 pipeline is deprecated in VAMS v2.8.0, and its removal is planned for v2.9.0. NVIDIA has moved the upstream Cosmos-Transfer2.5 code to limited maintenance and points users to Cosmos 3. The pipeline still deploys and runs; each enabled model key prints a deprecation warning at synthesis. The replacement is the Control-Signal Transfer template of Cosmos 3 Nano: [Migrating from Cosmos 2.x to Cosmos 3](migrating-cosmos-2x-to-cosmos-3.md) maps each model and lists what changes.
+:::
+
 The NVIDIA Cosmos Transfer pipeline generates stylized and transformed videos from source videos combined with control signals. Using Cosmos-Transfer2.5 models, the pipeline enables video-to-video transformation with visual guidance from depth maps, edge detection, semantic segmentation, or visual blur.
 
 :::info[Cosmos Transfer v2.5]
@@ -11,8 +15,8 @@ VAMS supports the **Cosmos-Transfer2.5-2B** model for video transformation using
 | Property                    | Value                                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | **Model Family**            | Cosmos-Transfer2.5 (control signal-based video transformation)                                                |
-| **Pipeline ID**             | `cosmos-transfer2-edge-2b`                                                                                    |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.enabled`                                             |
+| **Pipeline ID**             | `nvidia-cosmos-transfer2-edge-2b`                                                                             |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled` and `app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.enabled` |
 | **Execution type**          | Lambda (asynchronous with callback)                                                                           |
 | **Supported input formats** | `.mp4`, `.mov`, `.avi` (source video); control signal (optional, auto-computed or provided)                   |
 | **Output**                  | MP4 video file stored at `outputS3AssetFilesPath`                                                             |

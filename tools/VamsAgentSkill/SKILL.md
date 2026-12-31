@@ -128,6 +128,8 @@ query state. Do **not** run commands in any mutating category:
 -   **Start / stop / deactivate / kill / submit** (compute of any add-on, such as
     desktops, instances and jobs)
 -   **Upload** or otherwise transfer data into VAMS
+-   **Register / enable / disable / validate** (bucket registrations; a
+    validation writes a test object to the bucket and replaces the recorded run)
 
 When you discover commands via `--help`, classify each by intent using the verbs
 above; if it is mutating, do not use it in read-only mode.

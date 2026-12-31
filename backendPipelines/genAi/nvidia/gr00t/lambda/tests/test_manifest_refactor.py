@@ -43,7 +43,7 @@ for k, v in {
     "STATE_MACHINE_LOG_GROUP_ARN": "arn:aws:logs:us-east-1:1:log-group:/aws/vendedlogs/Gr00tFinetune:*",
     "BATCH_JOB_LOG_GROUP_NAME": "/aws/batch/job",
     "BATCH_JOB_LOG_GROUP_ARN": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/batch/job",
-    "BATCH_JOB_DEFINITION_NAME": "Gr00tFinetuneJobDef-gr00tN1_5_3B",
+    "BATCH_JOB_DEFINITION_NAME": "Gr00tFinetuneJobDef-gr00tN1_7_3B",
 }.items():
     os.environ.setdefault(k, v)
 
@@ -438,7 +438,7 @@ class TestOpenPipeline:
             "logGroupArn": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/batch/job",
             "logGroupName": "/aws/batch/job",
             "logStreamName": "",
-            "logStreamPrefix": "Gr00tFinetuneJobDef-gr00tN1_5_3B/default/",
+            "logStreamPrefix": "Gr00tFinetuneJobDef-gr00tN1_7_3B/default/",
             "stageName": "Gr00tBatchJob",
             "sourceType": "batch",
             "label": "Gr00tBatchJob container",
