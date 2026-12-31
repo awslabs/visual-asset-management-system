@@ -1633,7 +1633,7 @@ AUDIT_ID_FIELDS = (
     "workflowId", "executionId", "executionGroupId", "assetLinkId", "commentId", "tagId", "tagTypeId",
     "metadataSchemaId", "subscriptionId", "roleName", "constraintId", "targetUserId", "apiKeyId",
     "uploadId", "triggerType", "sessionId", "targetDatabaseId", "targetAssetId", "targetFilePath",
-    "schemaName", "cascadeId", "evaluationId",
+    "schemaName", "cascadeId", "evaluationId", "jobId",
 )
 
 # The id field that names an entity of each type, used when log_action is given no entity_id.
@@ -1648,7 +1648,7 @@ _ENTITY_ID_FIELDS = {
     "apiKey": "apiKeyId", "workstation": "sessionId",  # pragma: allowlist secret - constant, an auth method name, not a key
     "complianceSchema": "schemaName", "complianceBinding": "databaseId",
     "complianceEvaluation": "evaluationId", "complianceState": "assetId",
-    "complianceCascade": "cascadeId",
+    "complianceCascade": "cascadeId", "job": "jobId",
 }
 
 # Path parameters whose name differs from the id field of the entity they name, by entity type:

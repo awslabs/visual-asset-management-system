@@ -1772,6 +1772,12 @@ Run `pytest` from `backend/` after `pip install -r requirements-dev.txt`; CI run
 
 New-handler / model / test skeletons: `backend/HANDLER_TEMPLATES.md`. Gold Standard: `backend/handlers/assets/assetService.py`.
 
+## Jobs (core Jobs framework)
+
+**Asynchronous work.** New asynchronous or long-running processing runs through the core workflow engine, or registers a kind with the core Jobs framework (`backend/backend/common/jobs`; lanes `common/jobKinds.py`, `common/addonJobKinds.py` and `custom/customJobKinds.py`; routes `/jobs`). A feature does not add its own job table, status vocabulary, cancel route or polling route. A feature tracks its run by storing the run or backend id on its job and reading it at read time (`reconcile`); it does not register a callback in core. Core `common/jobs` names no add-on and no pipeline. A feature-specific job API needs a maintainer exception recorded on the issue. A job kind's params model is Pydantic v1, its Tier 2 checks map onto existing permission objects, and its outputs are checked again when fetched. See `documentation/docusaurus-site/docs/api/jobs.md`.
+
+Layout: `common/jobs/states.py` (the six states and the legal moves), `kinds.py` (the `JobKind` contract, `JobContext`, `JobLaunchRejected`), `registry.py` (core, add-on and custom lanes merged, fail closed, an add-on kind only while its switch is on), `store.py` (the record, `JobsStorageTable` access, conditional writes, monotonic ids), `service.py` (create, read, list, shared view, cancel and reconcile, free of Lambda types) and `handlers/jobs/jobsService.py` (Tier 1, paging tokens, audit actions). Rules the tests pin: an own job is decided by the route and the owner binding (another user's job is the same `404` as an unknown one); a create runs the kind's checks and denies generically; the shared view needs the `job` object type per job plus the kind's `authorize_read`, one asset at a time; a response never carries the backend reference or another user's params; reconcile runs only for open rows idle 30 s, at most 10 per request, and an answer outside the contract is ignored; every state write is conditional and a finished job never changes. Tests register a kind of their own (`tests/common/jobs`, which loads the package by path because the root harness mocks `common`); core ships no kind.
+
 ## Fork Extension Points
 
 Upstream VAMS ships these files empty and never edits them again, so a fork that adds net-new

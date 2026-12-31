@@ -52,7 +52,7 @@ _CONSUMED_KEYS = frozenset({
     "executionGroupId", "assetLinkId", "commentId", "tagId", "tagTypeId", "metadataSchemaId",
     "subscriptionId", "roleName", "constraintId", "targetUserId", "uploadId", "triggerType",
     "sessionId", "targetDatabaseId", "targetAssetId", "targetFilePath", "schemaName", "cascadeId",
-    "evaluationId",
+    "evaluationId", "jobId",
 })
 
 # The label and entity type of a permission-probe summary row (see :func:`authorization`).

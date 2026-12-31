@@ -330,7 +330,7 @@ export class CoreVAMSStack extends cdk.Stack {
             apiBuilder2NestedStack.addStackDependency(resourceNamesNestedStack);
             apiBuilder2NestedStack.addStackDependency(apiBuilderNestedStack);
 
-            //Deploy Backend API framework - third stack (nested stack), only when audit log search is on
+            //Deploy Backend API framework - third stack (nested stack); always built (the core Jobs service), and holds audit log search when on
             //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template) or
             //buckets can be registered at run time (app.assetBuckets.runtimeRegistration.enabled,
             //default false). Holds the audit log search Lambda and its /audit routes and the bucket
@@ -341,22 +341,21 @@ export class CoreVAMSStack extends cdk.Stack {
             //are not built (nor, for audit search, the handle table in the storage stack).
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
             const runtimeBucketsEnabled = Config.isRuntimeBucketsEnabled(props.config);
-            let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
-            if (auditSearchEnabled || runtimeBucketsEnabled) {
-                apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
-                    config: props.config,
-                    registry: apiRouteRegistry,
-                    storageResources: storageResourcesNestedStack.storageResources,
-                    lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
-                    vpc: this.vpc,
-                    subnets: this.subnetsIsolated,
-                    auditSearchEnabled: auditSearchEnabled,
-                    runtimeBucketsEnabled: runtimeBucketsEnabled,
-                });
-                apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
-                apiBuilder3NestedStack.addStackDependency(storageResources2NestedStack);
-                apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
-            }
+            // Always built: besides the two switched services it holds the core Jobs service (the
+            // /jobs routes), which every deployment serves.
+            const apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
+                config: props.config,
+                registry: apiRouteRegistry,
+                storageResources: storageResourcesNestedStack.storageResources,
+                lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
+                vpc: this.vpc,
+                subnets: this.subnetsIsolated,
+                auditSearchEnabled: auditSearchEnabled,
+                runtimeBucketsEnabled: runtimeBucketsEnabled,
+            });
+            apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilder3NestedStack.addStackDependency(storageResources2NestedStack);
+            apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
             if (auditSearchEnabled) {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
             }
@@ -549,9 +548,7 @@ export class CoreVAMSStack extends cdk.Stack {
             apiNestedStack.addStackDependency(authBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilder2NestedStack);
-            if (apiBuilder3NestedStack) {
-                apiNestedStack.addStackDependency(apiBuilder3NestedStack);
-            }
+            apiNestedStack.addStackDependency(apiBuilder3NestedStack);
             apiNestedStack.addStackDependency(searchBuilderNestedStack);
             apiNestedStack.addStackDependency(addonBuilderNestedStack);
             apiNestedStack.addStackDependency(customBuilderNestedStack);

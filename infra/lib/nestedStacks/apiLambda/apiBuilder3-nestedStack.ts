@@ -15,6 +15,7 @@ import {
     buildBucketValidationFunction,
     BUCKET_REGISTRATION_ROUTES,
 } from "../../lambdaBuilder/bucketFunctions";
+import { buildJobsService, JOB_ROUTES } from "../../lambdaBuilder/jobsFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 
@@ -38,7 +39,8 @@ export interface ApiBuilder3NestedStackProps {
 /**
  * ApiBuilder3NestedStack
  *
- * Third backend API nested stack. It holds the audit log search service and its five `/audit`
+ * Third backend API nested stack. It holds the core Jobs service and its `/jobs` routes (every
+ * deployment), the audit log search service and its five `/audit`
  * routes, and the run-time bucket registration service and its `/buckets/register` and
  * `/buckets/{bucketId}` routes, each only when its switch is on. With `useGlobalVpc.useForAllLambdas` on, every function carries a VpcConfig block and a
  * security group, so a template body grows fast, and CloudFormation refuses a change set for a body
@@ -63,6 +65,23 @@ export class ApiBuilder3NestedStack extends NestedStack {
         super(parent, name);
 
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
+
+        // The core Jobs framework's service: every deployment, no switch (inert until a kind registers).
+        const jobsService = buildJobsService(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
+        for (const route of JOB_ROUTES) {
+            attachFunctionToApi(this, jobsService, {
+                routePath: route.routePath,
+                method: route.method,
+                registry: registry,
+            });
+        }
 
         if (props.auditSearchEnabled) {
             const auditLogService = buildAuditLogService(
