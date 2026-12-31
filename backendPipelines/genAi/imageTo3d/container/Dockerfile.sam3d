@@ -281,9 +281,13 @@ RUN git clone https://github.com/EasternJournalist/utils3d.git /tmp/utils3d && \
 RUN pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/sam3d && \
     python -c "import importlib.util as u; s = u.find_spec('sam3d_objects'); assert s is not None; print('sam3d_objects at', s.origin)"
 
-# Upstream patches an unmerged hydra fix into the installed package. Its own script asserts the hydra
-# version before replacing the file, so a version bump fails here rather than at run time.
-RUN python /opt/sam3d/patching/hydra && \
+# Upstream patches an unmerged hydra fix into the installed package, by downloading a replacement file from a
+# personal fork that no longer exists. The same edits are held in patches/sam3d_hydra_job_exception.py instead,
+# which checks the SHA-256 of hydra/core/utils.py before and after, so a hydra version bump fails here rather
+# than at run time and nothing is downloaded.
+COPY patches/sam3d_hydra_job_exception.py /opt/ml/code/patches/sam3d_hydra_job_exception.py
+RUN python /opt/ml/code/patches/sam3d_hydra_job_exception.py \
+        "$(python -c 'import hydra.core.utils as u; print(u.__file__)')" && \
     python -c "import hydra; print('hydra', hydra.__version__, 'patched')"
 
 # The generator's image encoder is DINOv2, which upstream loads through torch.hub from GitHub
