@@ -191,15 +191,15 @@ execution before camera reconstruction starts.
 
 ### GPU Instance Availability
 
-This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stack creates a GPU compute environment using the `BatchGpuPipelineConstruct` with the following defaults:
+This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stack creates a GPU compute environment using the `BatchGpuPipelineConstruct`, and its AWS Batch job definition sets:
 
-| Resource       | Default Value             |
-| :------------- | :------------------------ |
-| vCPUs          | 15                        |
-| Memory         | 60,000 MiB (~58 GB)       |
-| GPU            | 1 (NVIDIA)                |
-| Retry attempts | 3                         |
-| Job timeout    | 43,200 seconds (12 hours) |
+| Resource    | Value                                  |
+| :---------- | :------------------------------------- |
+| vCPUs       | 16                                     |
+| Memory      | 60,000 MiB (about 58.6 GiB)            |
+| GPU         | 1 (NVIDIA)                             |
+| Attempts    | 1 (a failed job is not retried)        |
+| Job timeout | 259,200 seconds (72 hours) per attempt |
 
 The compute environment launches `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` or `g6.8xlarge`, without the types the deployment Region does not offer, because AWS Batch sets a compute environment that lists such a type to `INVALID` at the first job. In `eu-west-1`, which offers no G6, it lists the two G5 types; AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, so there it lists `g6.4xlarge` and `g6.8xlarge` alone. `cdk synth` warns about each type it leaves out, and stops with an error in a Region that offers none of them (`us-west-1`, `ap-northeast-3` and `ap-southeast-1`).
 
