@@ -315,6 +315,8 @@ Refresh authentication tokens using a stored refresh token. Only works with Amaz
 vamscli auth refresh
 ```
 
+The command also reads the deployment's feature switches again, as `vamscli auth login` does. The CLI checks the switches saved in the profile, so after an administrator turns a feature on, run `vamscli auth refresh` (or sign in again) before you use its commands. If the switches cannot be read, the command prints a warning, keeps the saved ones, and still refreshes the tokens.
+
 ---
 
 ## auth set-override

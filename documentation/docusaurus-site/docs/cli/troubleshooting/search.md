@@ -70,7 +70,7 @@ The deployment was built without `app.vectorSearch.enabled`. The `/search/nlp` r
 
 **Resolution:**
 
--   Confirm the deployment's feature switches with `vamscli features list`. A `VECTORSEARCH` entry means the command is available.
+-   Confirm the deployment's feature switches with `vamscli features list`. A `VECTORSEARCH` entry means the command is available. The list is the one saved at sign-in: if the feature was turned on since, run `vamscli auth refresh` to read it again.
 -   The `NOOPENSEARCH` switch does not affect this command; use the keyword commands (`search assets`, `search files`) when only OpenSearch is available.
 
 ### Vector Index Is Being Built

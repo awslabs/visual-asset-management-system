@@ -14,7 +14,7 @@ from ..utils.exceptions import (
     SearchError, SearchDisabledError, SearchUnavailableError, 
     InvalidSearchParametersError, SearchQueryError, SearchMappingError
 )
-from ..utils.features import is_feature_enabled
+from ..utils.features import feature_switches_hint, is_feature_enabled
 from ..constants import FEATURE_NOOPENSEARCH, FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE
 
 # Shown under a keyword search 503 (OpenSearch enabled but unreachable for now).
@@ -1156,7 +1156,7 @@ def _require_vector_search(profile_manager) -> None:
     message = VECTOR_SEARCH_DISABLED_MESSAGE
     if not is_feature_enabled(FEATURE_NOOPENSEARCH, profile_manager):
         message += " Use 'vamscli search assets' or 'vamscli search files' instead."
-    raise click.ClickException(message)
+    raise click.ClickException(f"{message}\n{feature_switches_hint(profile_manager)}")
 
 
 @search.command()
