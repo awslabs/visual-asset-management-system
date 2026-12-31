@@ -21,27 +21,31 @@ Search the asset index with general text search, advanced filters, metadata sear
 vamscli search assets [OPTIONS]
 ```
 
-| Option                                 | Type    | Required | Description                                                                |
-| -------------------------------------- | ------- | -------- | -------------------------------------------------------------------------- |
-| `-q`, `--query`                        | TEXT    | No       | General text search query                                                  |
-| `--metadata-query`                     | TEXT    | No       | Metadata search query in `field:value` format; supports `AND`/`OR`         |
-| `--metadata-mode`                      | CHOICE  | No       | Metadata search scope: `key`, `value`, or `both` (default `both`)          |
-| `--include-metadata` / `--no-metadata` | Flag    | No       | Include metadata fields in the general search (default: include)           |
-| `--explain-results`                    | Flag    | No       | Include match explanations in results                                      |
-| `--sort-field`                         | TEXT    | No       | Field to sort by (for example, `str_assetname`); omit to sort by `_score`  |
-| `--sort-desc`                          | Flag    | No       | Sort descending (default is ascending when `--sort-field` is set)          |
-| `--from`                               | INTEGER | No       | Pagination start offset (default: 0)                                       |
-| `--size`                               | INTEGER | No       | Results per page (default: 100, max: 2000)                                 |
-| `--filters`                            | TEXT    | No       | Advanced filters in query string or JSON array format                      |
-| `--include-archived`                   | Flag    | No       | Include archived assets                                                    |
-| `--favorites-only`                     | Flag    | No       | Only your own favorite assets (needs the `USAGEMETRICS` switch)            |
-| `--include-metrics`                    | Flag    | No       | Add `isFavorite` (your star) to each asset hit                             |
-| `--geo-point`                          | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                      |
-| `--geo-bbox`                           | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`    |
-| `--geo-geojson`                        | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)           |
-| `--geo-relation`                       | CHOICE  | No       | Spatial relation: `intersects` (default), `within`, `contains`, `disjoint` |
-| `--output-format`                      | CHOICE  | No       | `table` (default), `json`, or `csv`                                        |
-| `--json-output`                        | Flag    | No       | Output the raw API response as JSON                                        |
+| Option                                 | Type    | Required | Description                                                                   |
+| -------------------------------------- | ------- | -------- | ----------------------------------------------------------------------------- |
+| `-q`, `--query`                        | TEXT    | No       | General text search query                                                     |
+| `--metadata-query`                     | TEXT    | No       | Metadata search query in `field:value` format; supports `AND`/`OR`            |
+| `--metadata-mode`                      | CHOICE  | No       | Metadata search scope: `key`, `value`, or `both` (default `both`)             |
+| `--include-metadata` / `--no-metadata` | Flag    | No       | Include metadata fields in the general search (default: include)              |
+| `--explain-results`                    | Flag    | No       | Include match explanations in results                                         |
+| `--sort-field`                         | TEXT    | No       | Field to sort by (for example, `str_assetname`); omit to sort by `_score`     |
+| `--sort-desc`                          | Flag    | No       | Sort descending (default is ascending when `--sort-field` is set)             |
+| `--from`                               | INTEGER | No       | Pagination start offset (default: 0)                                          |
+| `--size`                               | INTEGER | No       | Results per page (default: 100, max: 2000)                                    |
+| `--filters`                            | TEXT    | No       | Advanced filters in query string or JSON array format                         |
+| `--include-archived`                   | Flag    | No       | Include archived assets                                                       |
+| `--favorites-only`                     | Flag    | No       | Only your own favorite assets (needs the `USAGEMETRICS` switch)               |
+| `--include-metrics`                    | Flag    | No       | Add `isFavorite` (your star) to each asset hit                                |
+| `--downloads-min`                      | INTEGER | No       | Only assets with at least this many downloads (an asset with none reads as 0) |
+| `--downloads-max`                      | INTEGER | No       | Only assets with at most this many downloads                                  |
+| `--last-upload-from`                   | TEXT    | No       | Only assets last uploaded on or after this ISO date or date-time              |
+| `--last-upload-to`                     | TEXT    | No       | Only assets last uploaded on or before this ISO date or date-time             |
+| `--geo-point`                          | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                         |
+| `--geo-bbox`                           | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`       |
+| `--geo-geojson`                        | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)              |
+| `--geo-relation`                       | CHOICE  | No       | Spatial relation: `intersects` (default), `within`, `contains`, `disjoint`    |
+| `--output-format`                      | CHOICE  | No       | `table` (default), `json`, or `csv`                                           |
+| `--json-output`                        | Flag    | No       | Output the raw API response as JSON                                           |
 
 :::note
 `--output-format json` and `--json-output` are equivalent: both emit the raw API response. Use `--output-format csv` to write comma-separated rows to standard output, suitable for redirecting to a file.
@@ -160,7 +164,7 @@ Search the file index with file-specific filtering, metadata search, sorting, ge
 vamscli search files [OPTIONS]
 ```
 
-The options table is identical to [`search assets`](#search-assets), with three differences: `--include-archived` includes archived files, `--sort-field` typically targets file fields such as `str_key` or `str_fileext`, and `--favorites-only` limits the search to the files of your favorite assets (there is no `--include-metrics`). The `--size` maximum is 2000.
+The options table is identical to [`search assets`](#search-assets), with three differences: `--include-archived` includes archived files, `--sort-field` typically targets file fields such as `str_key` or `str_fileext`, and `--favorites-only` limits the search to the files of your favorite assets and `--include-metrics` adds `isFavorite` to each file hit, which is the star of the file's asset (read-only; change it with `vamscli favorites`). `search files` takes `--downloads-min` and `--downloads-max` (Total Downloads of the file) but not the last-upload options. The `--size` maximum is 2000.
 
 Usage counters are search fields on both indexes (`num_um_dl_count`, `num_um_fav_count`, `date_um_dl_last` and the others; see the search API's usage counters section). Sort with `--sort-field num_um_dl_count --sort-desc` and filter with `--filters 'num_um_fav_count:>=3'`. Counters in search can lag the API by a minute or more.
 
@@ -277,6 +281,12 @@ vamscli search nlp -q TEXT [OPTIONS]
 | `--file-ext`         | TEXT    | No       | Hard filter on the file extension; repeatable                                                                                                                                                                                                                        |
 | `--no-segments`      | Flag    | No       | Match whole-file vectors only; skip video time windows and text chunks                                                                                                                                                                                               |
 | `--no-enrich`        | Flag    | No       | Skip the OpenSearch enrichment step (the API field `enrich`, default on); hits then carry no OpenSearch fields                                                                                                                                                       |
+| `--favorites-only`   | Flag    | No       | Only your own favorite assets and their files (needs the `USAGEMETRICS` switch; works without OpenSearch)                                                                                                                                                            |
+| `--include-metrics`  | Flag    | No       | Add `isFavorite` (the asset's star) and the usage counters to each hit, read from the usage tables                                                                                                                                                                   |
+| `--downloads-min`    | INTEGER | No       | Only hits with at least this many downloads (no downloads reads as 0)                                                                                                                                                                                                |
+| `--downloads-max`    | INTEGER | No       | Only hits with at most this many downloads                                                                                                                                                                                                                           |
+| `--last-upload-from` | TEXT    | No       | With `--entity-type asset` only: assets last uploaded on or after this ISO date or date-time                                                                                                                                                                         |
+| `--last-upload-to`   | TEXT    | No       | With `--entity-type asset` only: assets last uploaded on or before this ISO date or date-time                                                                                                                                                                        |
 | `--filters`          | TEXT    | No       | OpenSearch filters (JSON array or query string, as for `search assets`); ignored with a warning when OpenSearch is disabled                                                                                                                                          |
 | `--metadata-query`   | TEXT    | No       | Metadata `key:value` constraint; OpenSearch-only, like `--filters`                                                                                                                                                                                                   |
 | `--output-format`    | CHOICE  | No       | `table` (default), `json`, or `csv`                                                                                                                                                                                                                                  |
@@ -295,6 +305,8 @@ vamscli search nlp -q "rusty pipe near the north tank"
 vamscli search nlp -q "forklift safety training video" -d plant-a -d plant-b --size 10
 vamscli search nlp -q "hydraulic schematic" --file-class document --no-segments
 vamscli search nlp -q "turbine blade" --entity-type asset --json-output
+vamscli search nlp -q "pump" --favorites-only --include-metrics --downloads-min 5
+vamscli search nlp -q "pump" --entity-type asset --last-upload-from 2026-12-01
 ```
 
 ---
