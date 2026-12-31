@@ -14,7 +14,6 @@ import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import type { storageResources } from "./storageBuilder-nestedStack";
 import { USER_FAVORITES_BY_ENTITY_INDEX } from "./storageBuilder-nestedStack";
-import { buildUsageMetricsQueue } from "../../lambdaBuilder/usageMetricsFunctions";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
 
 /**
@@ -27,16 +26,9 @@ export type Storage2DynamoTables = Pick<
     "usageMetricsStorageTable" | "userFavoritesStorageTable"
 >;
 
-/** The members of `storageResources.sqs` that are built in StorageResourcesBuilder2. */
-export type Storage2SqsQueues = Pick<
-    storageResources["sqs"],
-    "usageMetricsQueue" | "usageMetricsDLQ"
->;
-
 /** What StorageResourcesBuilder2 hands back; the core stack merges it into `storageResources`. */
 export interface storage2Resources {
     dynamo: Storage2DynamoTables;
-    sqs: Storage2SqsQueues;
 }
 
 /**
@@ -102,12 +94,6 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             kmsKey
         );
 
-        // The usage metrics queue (#3103; built here since #3122, it shipped in no release) is a storage resource for the same reason: the producers (ApiBuilder and
-        // ApiBuilder2 handlers) and the aggregator (ApiBuilder2) reference it from the stack they already
-        // depend on. The aggregator's event source mapping is the only reader, and exists only with
-        // app.usageMetrics.enabled.
-        const UsageMetricsQueues = buildUsageMetricsQueue(this, props.config, kmsKey);
-
         // Usage Metrics (#3103; built here since #3122, it shipped in no release) — usage counters, one item per entity. Asset `A#<databaseId>#<assetId>` /
         // `#A`, file `A#<databaseId>#<assetId>` / `F#<filePath>` (a path whose key passes 1,000 bytes is
         // keyed by its SHA-256), database `D#<databaseId>` / `#D`. The attributes are named by the metric
@@ -158,10 +144,6 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
                 usageMetricsStorageTable: usageMetricsStorageTable,
                 userFavoritesStorageTable: userFavoritesStorageTable,
             },
-            sqs: {
-                usageMetricsQueue: UsageMetricsQueues.queue,
-                usageMetricsDLQ: UsageMetricsQueues.deadLetterQueue,
-            },
         };
         // Usage metrics and favorites (#3103).
         props.resourceNameRegistry.register({
@@ -171,12 +153,6 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
         props.resourceNameRegistry.register({
             paramKey: RESOURCE_PARAM_KEYS.dynamoTables.userFavoritesStorage,
             value: userFavoritesStorageTable.tableName,
-        });
-        // The usage metrics queue URL, which the producers send to (resolved by
-        // common/usageMetrics.py when USAGE_METRICS_QUEUE_URL is not set).
-        props.resourceNameRegistry.register({
-            paramKey: RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue,
-            value: UsageMetricsQueues.queue.queueUrl,
         });
 
         // Same IAM wildcard-shape suppressions as StorageResourcesBuilder; a no-op while the stack has

@@ -404,17 +404,17 @@ describe("resource names", () => {
     });
 });
 
-describe("the usage metrics storage lives in the second storage stack (#3122)", () => {
-    test("both tables, the queue and the dead-letter queue are built in StorageResourcesBuilder2", () => {
-        // None of them shipped in a release, so none is in StorageResourcesBuilder.
+describe("the usage metrics storage and the second storage stack (#3122)", () => {
+    test("both tables are built in StorageResourcesBuilder2; the queues stay in StorageResourcesBuilder", () => {
+        // The tables shipped in no release, so neither is in StorageResourcesBuilder. The queues stay there: the
+        // file-created indexing handler, built in that stack, sends to the queue, and Storage never references
+        // StorageResourcesBuilder2.
         const s = synthTemplate("commercial");
-        for (const r of [
-            metricsTable(s),
-            favoritesTable(s),
-            ...queues(s, "UsageMetricsQueue"),
-            ...queues(s, "UsageMetricsDLQ"),
-        ]) {
+        for (const r of [metricsTable(s), favoritesTable(s)]) {
             expect(r.stack).toContain("StorageResourcesBuilder2");
+        }
+        for (const r of [...queues(s, "UsageMetricsQueue"), ...queues(s, "UsageMetricsDLQ")]) {
+            expect(r.stack).not.toContain("StorageResourcesBuilder2");
         }
     });
 });
