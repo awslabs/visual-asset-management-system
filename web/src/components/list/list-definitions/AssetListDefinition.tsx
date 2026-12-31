@@ -51,7 +51,11 @@ const USAGE_COLUMN_IDS = [
 // on the 1280 px screenshots: the table frame is about 900 px wide and the Description column sizes to its
 // text (about 520 px), which pushed Type and Total Downloads 260 px past the frame even with Tags hidden;
 // the other columns need about 715 px. With the usage switch off no column is hidden, exactly as before.
-export const ASSET_LIST_USAGE_HIDDEN_COLUMNS = ["tags", "description", ...USAGE_COLUMN_IDS.slice(1)];
+export const ASSET_LIST_USAGE_HIDDEN_COLUMNS = [
+    "tags",
+    "description",
+    ...USAGE_COLUMN_IDS.slice(1),
+];
 const USAGE_HIDDEN_COLUMN_IDS = ASSET_LIST_USAGE_HIDDEN_COLUMNS;
 
 /** A usage count; a row whose metrics could not be read shows a dash, never zero. */
