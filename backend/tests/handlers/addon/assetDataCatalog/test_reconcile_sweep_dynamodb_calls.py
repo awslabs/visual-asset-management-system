@@ -66,7 +66,7 @@ def _drive_every_case(prune_stub):
     invoke({"operation": "enqueue"})
     # a stale pending run, schema drift, a superseded folder, finished open runs, append-pending
     seed_data_catalog_asset()
-    put_object("a1/catalog/schema.json", b'{"schemaVersion": 1, "tables": []}', UPLOAD_STAMP)
+    put_object("a1/.vams-catalog/schema.json", b'{"schemaVersion": 1, "tables": []}', UPLOAD_STAMP)
     cases.seed_table_superseded("t", cases.NOW - 661)
     cases.seed_record(schemaVersionId="older", pendingReprocessRunId="r9", pendingReprocessSince=cases.iso(cases.NOW - 1300),
                       openRuns=[cases.entry(run_id="r0", run_key="k0", execution_id="e0", age=60), cases.entry()],

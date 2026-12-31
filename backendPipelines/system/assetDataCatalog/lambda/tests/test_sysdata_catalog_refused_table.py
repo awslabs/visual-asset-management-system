@@ -29,7 +29,7 @@ def pipeline(monkeypatch):
     aws_environment(monkeypatch)
     with mock_aws():
         p = Pipeline()
-        p.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+        p.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
         p.put("/imu/a.csv", b"v\n1\n")
         p.put("/logs/l.csv", b"v\n2\n")
         yield p
@@ -73,7 +73,7 @@ def test_a_refused_table_leaves_no_current_row_and_a_later_run_catalogs_it(pipel
     assert pipeline.record()["failureReason"] == "DataCatalogTableRegistrationFailed"
     # The write list names no object of the refused table's run folder.
     writes = pipeline.aux_json(first["commit"]["writesS3Key"])
-    assert not any("/catalog/tables/logs/" in w["key"] for w in writes)
+    assert not any("/.vams-catalog/tables/logs/" in w["key"] for w in writes)
     # Glue accepts the table again: a later run that is not forced catalogs the file.
     pipeline.glue.create_table = real
     second = pipeline.run("exec-2")

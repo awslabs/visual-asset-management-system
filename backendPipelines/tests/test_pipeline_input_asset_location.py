@@ -139,7 +139,7 @@ NO_SUBFOLDER_PIPELINES = {
     "simulation/isaacLabTraining/lambda/vamsExecuteIsaacLabPipeline.py":
         "training run: output is a checkpoint set at the run's output paths, not a file beside an input",
     "system/assetDataCatalog/lambda/vamsExecuteAssetDataCatalogPipeline.py":
-        "catalogs the whole asset and writes its tables and schema under the asset's catalog/ folder, no output "
+        "catalogs the whole asset and writes its tables and schema under the asset's .vams-catalog/ folder, no output "
         "file beside an input; the root, the file's path and the nested locations come from the manifest",
     "system/genAiMetadata/lambda/vamsExecuteSystemGenAiMetadataPipeline.py":
         "writes metadata and attributes for the file through the API, no output file beside the input",
