@@ -35,6 +35,7 @@ from common.s3MetadataKeys import (
 from common.s3PathPatterns import (
     AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, is_init_marker, key_has_reserved_segment,
 )
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from common.s3 import is_object_version_archived, region_routing_s3_client
 from common.bucketRegistrations import (
     REGISTRATION_DUPLICATE_OF_FIELD,
@@ -127,7 +128,7 @@ PREPARED_DOWNLOADS_FOLDERS = frozenset({AUXILIARY_PREPARED_DOWNLOADS_PREFIX.stri
 
 def _is_system_key(object_key: str, prefix: str) -> bool:
     """Whether a key is VAMS system data: a reserved folder or the prepared-downloads folder as a segment."""
-    return key_has_reserved_segment(object_key, prefix, RESERVED_S3_PREFIX_FOLDERS | PREPARED_DOWNLOADS_FOLDERS)
+    return key_has_reserved_segment(object_key, prefix, RESERVED_S3_PREFIX_FOLDERS | PREPARED_DOWNLOADS_FOLDERS | SYSTEM_OWNED_FOLDERS)
 
 # Initialize AWS clients
 retry_config = BotoConfig(retries={'max_attempts': 5, 'mode': 'adaptive'})
