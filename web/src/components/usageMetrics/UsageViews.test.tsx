@@ -39,24 +39,25 @@ describe("asset list definition", () => {
         ]);
     });
 
-    it("with the usage columns, starts Tags and the extra usage columns hidden but keeps them in the preferences", () => {
+    it("with the usage columns, starts Tags, Description and the extra usage columns hidden but keeps them in the preferences", () => {
         const def: any = createAssetListDefinition({ showUsageMetrics: true });
         const shown = def.visibleColumns.filter((c: string) => !def.hiddenColumns.includes(c));
-        // The star and Total Downloads stay; six columns fit a 1280 px page with the navigation open.
+        // The star and Total Downloads stay; five columns fit a 1280 px page with the navigation open.
         expect(shown).toEqual([
             "assetName",
             "favorite",
             "databaseId",
-            "description",
             "assetType",
             "usageDownloads",
         ]);
         expect(def.visibleColumns).toContain("tags");
         expect(def.hiddenColumns).toEqual(
-            expect.arrayContaining(["tags", "usageUploads", "usageLastDownload"])
+            expect.arrayContaining(["tags", "description", "usageUploads", "usageLastDownload"])
         );
         const ids = def.columnDefinitions.map((c: any) => c.id);
         expect(ids).toContain("tags");
+        expect(ids).toContain("description");
+        expect(def.visibleColumns).toContain("description");
     });
 });
 
