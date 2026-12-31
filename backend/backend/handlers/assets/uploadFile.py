@@ -9,7 +9,7 @@ import time
 import re
 import threading
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from typing import Dict, List, Optional
 from datetime import timedelta
 from common.timestamps import utc_now
@@ -1593,6 +1593,48 @@ def locate_staged_multipart_upload(bucket_name: str, temp_s3_key: str, legacy_te
 # API Implementations
 #######################
 
+def create_staged_multipart_uploads(bucket_name: str, temp_s3_keys: List[str], metadata: Dict[str, str]) -> List[str]:
+    """Create one multipart upload per staging key, in parallel, and return their S3 upload ids in key order.
+
+    One create after another took a 1,000-file request, the documented limit, past API Gateway's 29-second
+    timeout (#2914). When a create fails, the creates not started yet are dropped, the uploads already created
+    are aborted (best effort: the bucket lifecycle rule expires one that is left) and the error is raised."""
+    if not temp_s3_keys:
+        return []
+
+    def _create(key):
+        return s3.create_multipart_upload(
+            Bucket=bucket_name,
+            Key=key,
+            ContentType='application/octet-stream',
+            # Grant the bucket owner full control so an object uploaded into a
+            # cross-account asset bucket is owned/readable by that account. The
+            # ACL is set on the multipart upload; completed parts inherit it.
+            ACL='bucket-owner-full-control',
+            Metadata=metadata,
+        )['UploadId']
+
+    def _abort(created):
+        key, s3_upload_id = created
+        try:
+            abort_staged_multipart_upload(bucket_name, key, s3_upload_id)
+        except Exception as e:
+            logger.warning(f"Could not abort multipart upload {s3_upload_id} of a failed initialization: {e}")
+
+    with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(temp_s3_keys))) as executor:
+        futures = [executor.submit(_create, key) for key in temp_s3_keys]
+        wait(futures, return_when=FIRST_EXCEPTION)
+        for future in futures:
+            future.cancel()  # no effect on one that runs or has finished
+        wait(futures)
+        finished = [(key, future) for key, future in zip(temp_s3_keys, futures) if not future.cancelled()]
+        error = next((future.exception() for _, future in finished if future.exception()), None)
+        if error is None:
+            return [future.result() for _, future in finished]
+        list(executor.map(_abort, [(key, future.result()) for key, future in finished if not future.exception()]))
+    raise error
+
+
 def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_roles):
     """Initialize a multipart upload for asset files or preview"""
     assetId = request_model.assetId
@@ -1746,7 +1788,15 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     total_parts = 0
 
     # Every file has already passed validation above, so no rejection can occur once the first
-    # multipart upload has been created.
+    # multipart upload has been created. A zero-byte file has none: it is created at completion.
+    # Each upload is created in the temporary location with the uploadId in its metadata.
+    try:
+        s3_upload_ids = iter(create_staged_multipart_uploads(
+            bucket_name, [key for key, num_parts in zip(temp_s3_keys, file_num_parts) if num_parts], staged_metadata))
+    except ClientError as e:
+        raise_if_storage_access_denied(e, "an upload initialization")
+        raise
+
     for file, temp_s3_key, num_parts in zip(request_model.files, temp_s3_keys, file_num_parts):
         total_parts += num_parts
         
@@ -1761,23 +1811,8 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
                 partUploadUrls=[]  # No presigned URLs needed
             ))
         else:
-            # Create multipart upload in temporary location with uploadId in metadata
-            try:
-                resp = s3.create_multipart_upload(
-                    Bucket=bucket_name,
-                    Key=temp_s3_key,
-                    ContentType='application/octet-stream',
-                    # Grant the bucket owner full control so an object uploaded into a
-                    # cross-account asset bucket is owned/readable by that account. The
-                    # ACL is set on the multipart upload; completed parts inherit it.
-                    ACL='bucket-owner-full-control',
-                    Metadata=staged_metadata,
-                )
-            except ClientError as e:
-                raise_if_storage_access_denied(e, "an upload initialization")
-                raise
-            s3_upload_id = resp['UploadId']
-            
+            s3_upload_id = next(s3_upload_ids)
+
             # Generate presigned URLs for parts
             part_urls = []
             for part_number in range(1, num_parts + 1):
