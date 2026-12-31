@@ -121,6 +121,8 @@ export interface WorkflowSystemConfig {
     metadataInputs?: Record<string, boolean>;
     inputFileFilters?: { allow?: string[]; exclude?: string[] };
     concurrencyRestriction?: ConcurrencyRestriction;
+    /** Caps on trigger launches per minute; an absent or 0 field is unlimited. */
+    launchRate?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number };
     outputTarget?: { locationType?: OutputLocationType; allowOverride?: boolean };
     // Whether a file written by ANOTHER workflow may fire this workflow's triggers. A workflow never
     // fires on output it wrote itself, whatever this is set to, so an A->A loop cannot be enabled.
