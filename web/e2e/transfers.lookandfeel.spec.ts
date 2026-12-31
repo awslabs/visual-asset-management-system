@@ -256,6 +256,26 @@ test.describe("Transfers panel look and feel", () => {
         }
     }
 
+    for (const theme of THEMES) {
+        test(`the panel has a visible border and shadow, ${theme} (owner UAT 2026-12-31)`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await open(page, theme);
+            await page.evaluate(() => (window as any).__harness.seed([{ state: "active" }]));
+            const panel = await openPanel(page);
+            const style = await computed(panel, [
+                "borderTopWidth",
+                "borderTopColor",
+                "boxShadow",
+                "backgroundColor",
+            ]);
+            expect(style.borderTopWidth).toBe("1px");
+            expect(style.borderTopColor).not.toBe(style.backgroundColor);
+            expect(style.boxShadow).not.toBe("none");
+        });
+    }
+
     test("matches the orchestration module: pill family, weight and radius, same font", async ({
         page,
     }) => {
