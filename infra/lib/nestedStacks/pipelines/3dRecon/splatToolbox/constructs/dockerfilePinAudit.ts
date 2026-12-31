@@ -446,22 +446,62 @@ export const BUILD_JOBS_ARG = "VAMS_BUILD_JOBS";
 export const DEFAULT_BUILD_JOBS = 4;
 
 /**
- * What the sync puts in place of upstream's `ENV NINJA_JOBS=` line. ARG rather than ENV: a build argument
- * is in the environment of every later `RUN` step but is not kept in the image, so the build host's bound
- * does not become the run-time parallelism of the CUDA extensions the image compiles when a job first loads
- * them.
+ * What the sync declares just before the first compile step. ARG rather than ENV: a build argument is in the
+ * environment of every later `RUN` step but is not kept in the image, so the build host's bound does not
+ * become the run-time parallelism of the CUDA extensions the image compiles when a job first loads them.
+ *
+ * Docker keys every `RUN` after an `ARG` on its value, so a build with another job count reuses no cached
+ * layer after the block. Declared before the first compile step rather than at the top, the package and
+ * CUDA layers above it stay cached whatever the job count.
  */
 const BUILD_JOBS_BLOCK = [
     "# VAMS: one bound on the parallel jobs of every compile step. buildspec.yml passes it from the build",
     `# host's memory; a build that passes none uses ${DEFAULT_BUILD_JOBS}. MAX_JOBS bounds the PyTorch extension builds,`,
     "# CMAKE_BUILD_PARALLEL_LEVEL the cmake builds pip runs, NINJA_JOBS and VAMS_BUILD_JOBS the ninja and make steps.",
+    "# Declared here, before the first compile step, so the layers above do not depend on the job count.",
     `ARG ${BUILD_JOBS_ARG}=${DEFAULT_BUILD_JOBS}`,
     `ARG NINJA_JOBS=\${${BUILD_JOBS_ARG}}`,
     `ARG MAX_JOBS=\${${BUILD_JOBS_ARG}}`,
     `ARG CMAKE_BUILD_PARALLEL_LEVEL=\${${BUILD_JOBS_ARG}}`,
 ].join("\n");
 
-const NINJA_JOBS_ENV = /^ENV\s+NINJA_JOBS[=\s].*$/m;
+/** Upstream's `ENV NINJA_JOBS=` line with its line break. An ENV overrides an ARG of the same name, so it goes. */
+const NINJA_JOBS_ENV = /^ENV\s+NINJA_JOBS[=\s].*(?:\r?\n|$)/m;
+/**
+ * A command that compiles, or can (pip and python build extensions), at a command position of a `RUN`:
+ * after `RUN`, `&&`, `||`, `;` or `|`, and after any `NAME=value` assignments. A package name in an
+ * `apt-get install` list (`make`, `ninja-build`, `gcc-10`) is not at a command position.
+ */
+const COMPILE_COMMAND =
+    /(?:\bRUN\s+|&&|\|\||;|\|)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:make|ninja|cmake|nvcc|gcc(?:-\d+)?|g\+\+(?:-\d+)?|\.\/configure|pip3?|python3?(?:\.\d+)?)(?=\s|$)/;
+
+/**
+ * The 0-based index of the line that opens the first `RUN` instruction that compiles, or -1. A comment line
+ * inside a continued `RUN` is dropped, as Docker drops it.
+ */
+function firstCompileStepLine(lines: string[]): number {
+    let index = 0;
+    while (index < lines.length) {
+        const parts: { n: number; text: string }[] = [];
+        for (;;) {
+            const text = lines[index];
+            if (!/^\s*#/.test(text)) {
+                parts.push({ n: index, text });
+            }
+            index++;
+            if (!/\\\s*$/.test(text) || index >= lines.length) {
+                break;
+            }
+        }
+        if (parts.length > 0 && /^\s*RUN\b/.test(parts[0].text)) {
+            const instruction = parts.map((part) => part.text.replace(/\\\s*$/, " ")).join(" ");
+            if (COMPILE_COMMAND.test(instruction)) {
+                return parts[0].n;
+            }
+        }
+    }
+    return -1;
+}
 /** The values a `-j` of a compile step may carry once the sync has bounded it. */
 const BOUND_JOBS = /^"?\$\{?(?:VAMS_BUILD_JOBS|NINJA_JOBS)\}?"?$/;
 /** A build tool at a command position (after `RUN`, `&&`, `||` or `;`), with its arguments. */
@@ -478,9 +518,10 @@ const JOBS_OPTION =
  * follows the host's vCPU count rather than its memory, and a host with less memory per vCPU than an nvcc
  * job needs is killed for running out of it.
  *
- * Replaces upstream's `ENV NINJA_JOBS=` line with the ARG block above (the ninja steps already read
- * `NINJA_JOBS`) and points every `make -j $(nproc)` and `make -j<n>` at the bound. Idempotent. Throws
- * when the `NINJA_JOBS` line is missing or comes after the first `RUN`, and when a compile step is left
+ * Removes upstream's `ENV NINJA_JOBS=` line, declares the ARG block above just before the first compile
+ * step (above that step's own comment lines; the ninja steps already read `NINJA_JOBS`) and points every
+ * `make -j $(nproc)` and `make -j<n>` at the bound. Idempotent. Throws when the `NINJA_JOBS` line or a
+ * compile step is missing, when the bound comes after a compile step, and when a compile step is left
  * unbounded or overrides the bound, so a changed upstream Dockerfile fails the synth.
  */
 export function boundCompileJobs(dockerfile: string): string {
@@ -493,7 +534,20 @@ export function boundCompileJobs(dockerfile: string): string {
                     "of the build host and can run out of memory."
             );
         }
-        bounded = bounded.replace(NINJA_JOBS_ENV, () => BUILD_JOBS_BLOCK);
+        const lines = bounded.replace(NINJA_JOBS_ENV, "").split("\n");
+        let at = firstCompileStepLine(lines);
+        if (at === -1) {
+            throw new Error(
+                "could not locate the first compile step (a RUN that runs make, ninja, cmake, a compiler, pip " +
+                    "or python) in the upstream Dockerfile to declare the bound on the image build's compile jobs " +
+                    "before it."
+            );
+        }
+        while (at > 0 && /^\s*#/.test(lines[at - 1])) {
+            at--;
+        }
+        lines.splice(at, 0, BUILD_JOBS_BLOCK, "");
+        bounded = lines.join("\n");
     }
     bounded = bounded.replace(
         /(&&|\bRUN)(\s*)make(\s+)-j\s*(?:\$\(nproc\)|\d+)/g,
@@ -502,12 +556,12 @@ export function boundCompileJobs(dockerfile: string): string {
     );
 
     const problems: string[] = [];
-    const block = bounded.indexOf(`ARG ${BUILD_JOBS_ARG}=`);
-    const firstRun = bounded.search(/^RUN\b/m);
-    if (firstRun !== -1 && firstRun < block) {
-        problems.push("the bound is declared after the first RUN step");
-    }
     const lines = bounded.split(/\r?\n/);
+    const block = lines.findIndex((line) => line.startsWith(`ARG ${BUILD_JOBS_ARG}=`));
+    const firstCompile = firstCompileStepLine(lines);
+    if (firstCompile !== -1 && firstCompile < block) {
+        problems.push(`the bound is declared after a compile step (line ${firstCompile + 1})`);
+    }
     const logical = lines
         .filter((line) => !/^\s*#/.test(line))
         .join("\n")

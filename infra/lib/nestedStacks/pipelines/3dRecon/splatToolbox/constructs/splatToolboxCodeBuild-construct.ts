@@ -107,13 +107,13 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
             description: "Build Splat Toolbox container image and push to ECR",
             environment: {
                 buildImage: Config.CODEBUILD_BUILD_IMAGE,
-                // X_LARGE for its DISK, not its CPU: LARGE provides 128 GB and the upstream
-                // Dockerfile's `apt-get upgrade -y` over an NVIDIA CUDA base image unpacks the whole
-                // CUDA stack a second time, which exhausts it —
+                // X_LARGE for its DISK, not its CPU: on LARGE (128 GB) the upstream Dockerfile's
+                // `apt-get upgrade -y` over an NVIDIA CUDA base image unpacks the whole CUDA stack a
+                // second time and runs the disk out —
                 // `unable to make backup link of '.../libcusolver_static.a' before installing new
-                // version: No space left on device`, at layer 6 of 77. X_LARGE provides 824 GB and is
-                // the cheaper of the two tiers that do. Its memory sets the compile jobs: buildspec.yml
-                // runs one per VAMS_BUILD_GIB_PER_JOB GiB of it, at most one per vCPU.
+                // version: No space left on device`, at layer 6 of 77. The host's memory sets the
+                // compile jobs: buildspec.yml runs one per VAMS_BUILD_GIB_PER_JOB GiB of it, at most one
+                // per vCPU, and prints the count.
                 computeType: codebuild.ComputeType.X_LARGE,
                 privileged: true,
                 environmentVariables: {

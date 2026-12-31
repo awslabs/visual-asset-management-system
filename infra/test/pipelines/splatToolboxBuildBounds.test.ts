@@ -20,7 +20,8 @@
  * The Dockerfile rewrites are asserted against an EMBEDDED fixture, for the reason
  * `splatDockerfilePinAudit.test.ts` gives: the synced Dockerfile is gitignored and absent from a fresh
  * checkout. The fixture quotes the upstream Dockerfile at the pinned commit verbatim, in the line
- * ranges each chunk marker names: every line that names a CUDA architecture or runs a compile step.
+ * ranges each chunk marker names: every line that names a CUDA architecture or runs a compile step, and
+ * the steps before the first compile step, which the bound is declared after.
  * The sync runs the same rewrites against the real file at synth and throws when an anchor is missing.
  */
 
@@ -53,6 +54,63 @@ const UPSTREAM_DOCKERFILE_LINES: string[] = [
     "# --- Dockerfile lines 107-108 ---",
     "# Prepare the container environment and directories",
     "RUN mkdir -p ${CODE_PATH}",
+    "# --- Dockerfile lines 123-178 ---",
+    "RUN DEBIAN_FRONTEND=noninteractive apt-get clean && apt-get update -y && apt-get upgrade -y && apt-get install -y --no-install-recommends \\",
+    "    git \\",
+    "    unzip \\",
+    "    wget \\",
+    "# Building from source for specific version    cmake \\ ",
+    "    make \\",
+    "    ninja-build \\",
+    "    build-essential \\",
+    "    libboost-program-options-dev \\",
+    "    libboost-filesystem-dev \\",
+    "    libboost-graph-dev \\",
+    "    libboost-system-dev \\",
+    "# Building from source for specific version    libeigen3-dev \\",
+    "    libflann-dev \\",
+    "    libfreeimage-dev \\",
+    "    libmetis-dev \\",
+    "    libgoogle-glog-dev \\",
+    "    libgtest-dev \\",
+    "    libsqlite3-dev \\",
+    "    libglew-dev \\",
+    "    qtbase5-dev \\",
+    "    libqt5opengl5-dev \\",
+    "    libcgal-dev \\",
+    "    libopenimageio-dev \\",
+    "# Building from source for specific version    libceres-dev \\",
+    "    libffi-dev \\",
+    "    libgflags-dev \\",
+    "    libatlas-base-dev \\",
+    "    libsuitesparse-dev \\",
+    "    gcc-10 g++-10 \\",
+    "    gfortran \\",
+    "    libssl-dev \\",
+    "    libbz2-dev \\",
+    "    libexpat1-dev \\",
+    "    zlib1g-dev \\",
+    "    liblzma-dev \\",
+    "    libreadline-dev \\",
+    "    libncursesw5-dev \\",
+    "    libdb-dev \\",
+    "    curl \\",
+    "    vulkan-tools \\",
+    "    libvulkan1 \\",
+    "    libvulkan-dev \\",
+    "    mesa-vulkan-drivers \\",
+    "    libgl1 \\",
+    "    libglvnd0 \\",
+    "    libglx0 \\",
+    "    libegl1 \\",
+    "    libxext6 \\",
+    "    libboost-thread-dev \\",
+    "    libboost-regex-dev \\",
+    "    libtiff-dev \\",
+    "    libjpeg-dev \\",
+    "    libpng-dev \\",
+    "    libraw-dev \\",
+    "    && rm -rf /var/lib/apt/lists/*",
     "# --- Dockerfile lines 180-188 ---",
     "# Install Python version and make it the default",
     "RUN cd /usr/src \\",
@@ -286,10 +344,53 @@ describe("boundCompileJobs", () => {
         );
     });
 
-    it("declares the bound before the first RUN step", () => {
-        const declared = bounded.indexOf(`ARG ${BUILD_JOBS_ARG}=`);
-        expect(declared).toBeGreaterThan(-1);
-        expect(declared).toBeLessThan(bounded.search(/^RUN\b/m));
+    it("declares the bound just before the first compile step, after the last step that compiles nothing", () => {
+        // Docker keys every RUN after an ARG on its value, so the RUNs above the block keep their cache
+        // when the job count changes. Upstream's first compile step is the Python build; the RUN before
+        // it is the apt-get install, whose package list names make and ninja-build without running them.
+        const lines = bounded.split("\n");
+        const declared = lines.indexOf(`ARG ${BUILD_JOBS_ARG}=${DEFAULT_BUILD_JOBS}`);
+        const firstCompile = lines.indexOf("RUN cd /usr/src \\");
+        const aptInstall = lines.findIndex((line) => line.includes("apt-get upgrade -y"));
+        const aptEnd = lines.indexOf("    && rm -rf /var/lib/apt/lists/*", aptInstall);
+        expect(Math.min(declared, firstCompile, aptInstall, aptEnd)).toBeGreaterThan(-1);
+        expect(lines.slice(aptInstall, aptEnd + 1)).toContain("    make \\");
+        expect(declared).toBeGreaterThan(aptEnd);
+        expect(declared).toBeLessThan(firstCompile);
+        // Nothing but the block, a blank line and the Python build's own comment sits between them.
+        expect(
+            lines
+                .slice(aptEnd + 1, firstCompile)
+                .filter((line) => line !== "" && !/^(?:#|ARG )/.test(line))
+        ).toEqual([]);
+        expect(lines[firstCompile - 1]).toBe("# Install Python version and make it the default");
+    });
+
+    it("keeps every step above the bound free of compile commands", () => {
+        const lines = bounded.split("\n");
+        const declared = lines.indexOf(`ARG ${BUILD_JOBS_ARG}=${DEFAULT_BUILD_JOBS}`);
+        const above = lines.slice(0, declared).filter((line) => /^RUN\b/.test(line));
+        // [control] the steps above are there to be checked.
+        expect(above).toEqual([
+            "RUN mkdir -p ${CODE_PATH}",
+            expect.stringContaining("apt-get upgrade -y"),
+        ]);
+        expect(lines.slice(0, declared).join("\n")).not.toMatch(
+            /\$\{(?:VAMS_BUILD_JOBS|NINJA_JOBS)\}/
+        );
+    });
+
+    it("declares the bound before a pip or python step that comes first", () => {
+        const pipFirst = UPSTREAM_DOCKERFILE.replace(
+            "# Install Python version and make it the default\n",
+            "RUN pip install git+https://github.com/example/extension.git\n" +
+                "# Install Python version and make it the default\n"
+        );
+        expect(pipFirst).not.toEqual(UPSTREAM_DOCKERFILE);
+        const lines = boundCompileJobs(pipFirst).split("\n");
+        expect(lines.indexOf(`ARG ${BUILD_JOBS_ARG}=${DEFAULT_BUILD_JOBS}`)).toBeLessThan(
+            lines.indexOf("RUN pip install git+https://github.com/example/extension.git")
+        );
     });
 
     it("bounds the Python build and the Ceres build", () => {
@@ -318,12 +419,25 @@ describe("boundCompileJobs", () => {
         expect(() => boundCompileJobs(without)).toThrow(/'ENV NINJA_JOBS='/);
     });
 
-    it("fails the sync when the bound would come after a compile step", () => {
-        const late = UPSTREAM_DOCKERFILE.replace("ENV NINJA_JOBS=2\n", "").replace(
-            "WORKDIR ${CODE_PATH}/spz",
-            "ENV NINJA_JOBS=2\nWORKDIR ${CODE_PATH}/spz"
+    it("fails the sync when the bound comes after a compile step", () => {
+        // A file already carrying the block, with a compile step above it.
+        const late = bounded.replace(
+            "RUN mkdir -p ${CODE_PATH}\n",
+            "RUN mkdir -p ${CODE_PATH}\nRUN pip install ./early-extension\n"
         );
-        expect(() => boundCompileJobs(late)).toThrow(/declared after the first RUN step/);
+        expect(late).not.toEqual(bounded);
+        expect(() => boundCompileJobs(late)).toThrow(/declared after a compile step/);
+    });
+
+    it("fails the sync when the Dockerfile has no compile step", () => {
+        const none = [
+            "ENV NINJA_JOBS=2",
+            "RUN mkdir -p /opt/ml/code",
+            "RUN apt-get install -y --no-install-recommends \\",
+            "    make \\",
+            "    ninja-build",
+        ].join("\n");
+        expect(() => boundCompileJobs(none)).toThrow(/first compile step/);
     });
 
     it("fails the sync on a compile step outside the bound", () => {
@@ -462,7 +576,8 @@ describe("buildspec.yml derives the bound from the build host's memory", () => {
     it.each([
         // 8 vCPU / 15 GB: the host the unbounded build ran out of memory on.
         ["8 vCPU, 15 GB", { memTotalKiB: 15_632_000, vcpus: 8 }, 2],
-        // 72 vCPU / 145 GB: the project's X_LARGE compute type.
+        // What a BUILD_GENERAL1_XLARGE build of the project reported on a test deployment.
+        ["48 vCPU, 92.9 GiB", { memTotalKiB: 97_393_528, vcpus: 48 }, 15],
         ["72 vCPU, 145 GB", { memTotalKiB: 145 * GIB_KIB, vcpus: 72 }, 24],
         ["at most one job per vCPU", { memTotalKiB: 145 * GIB_KIB, vcpus: 16 }, 16],
         ["at least one job", { memTotalKiB: 3 * GIB_KIB, vcpus: 2 }, 1],

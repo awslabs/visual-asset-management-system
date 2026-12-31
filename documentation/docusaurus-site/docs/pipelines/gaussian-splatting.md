@@ -238,9 +238,9 @@ Left at `false`, the image is built locally during `cdk deploy`.
 The sync makes two changes to the upstream Dockerfile's build settings, and fails the synthesis when the Dockerfile no longer has the lines they change:
 
 -   **GPU architectures.** The image compiles its CUDA code for the GPUs the compute environment launches only: compute capability 8.6 (G5, NVIDIA A10G) and 8.9 (G6, NVIDIA L4). Its CUDA code does not run on other GPU families.
--   **Compile jobs.** Every compile step runs at most `VAMS_BUILD_JOBS` parallel jobs. The CodeBuild build sets it to one job per 6 GiB of the build host's memory (`VAMS_BUILD_GIB_PER_JOB` in the buildspec), at most one per vCPU, and prints the value in its log: 24 jobs on the project's `BUILD_GENERAL1_XLARGE` host (72 vCPUs, 145 GB of memory). A local Docker build passes no value and uses 4 jobs.
+-   **Compile jobs.** Every compile step runs at most `VAMS_BUILD_JOBS` parallel jobs. The CodeBuild build sets it to one job per 6 GiB of the build's memory (`VAMS_BUILD_GIB_PER_JOB` in the buildspec), at most one per vCPU and at least one, and prints the count, the memory and the vCPUs in its log (`Compile jobs ...`). The count follows the host CodeBuild gives the build, not the compute type alone. A local Docker build passes no value and uses 4 jobs. The bound is declared just before the first compile step, so a build with another job count than the cached image's rebuilds the compile steps and reuses the layers above them.
 
-The CodeBuild project runs on `BUILD_GENERAL1_XLARGE` for its 824 GB of disk, and allows a build 8 hours. A build with no Docker layer cache compiles every CUDA extension of the image. To trade build time against memory, override `VAMS_BUILD_GIB_PER_JOB` when you start a build:
+The CodeBuild project runs on `BUILD_GENERAL1_XLARGE`, because the disk of a `BUILD_GENERAL1_LARGE` host (128 GB) runs out while the image's CUDA layers unpack, and allows a build 8 hours. A build with no Docker layer cache compiles every CUDA extension of the image. To trade build time against memory, override `VAMS_BUILD_GIB_PER_JOB` when you start a build:
 
 ```bash
 aws codebuild start-build --project-name <SplatToolboxCodeBuild project> \

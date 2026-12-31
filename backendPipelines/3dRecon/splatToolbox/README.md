@@ -119,7 +119,9 @@ The sync also rewrites two build settings of the upstream Dockerfile (`dockerfil
 -   `boundCompileJobs` bounds every compile step by the `VAMS_BUILD_JOBS` build argument: `MAX_JOBS` for the
     PyTorch extension builds, `CMAKE_BUILD_PARALLEL_LEVEL` for the cmake builds pip runs, `NINJA_JOBS` and
     the `make -j` steps. `container/buildspec.yml` sets it to one job per `VAMS_BUILD_GIB_PER_JOB` (6) GiB
-    of the build host's memory, at most one per vCPU; a build that passes none uses 4.
+    of the build's memory, at most one per vCPU and at least one, and prints the count; a build that passes
+    none uses 4. The build arguments are declared just before the first compile step, so the layers above
+    it do not depend on the job count.
 
 Both fail the synth when the Dockerfile lacks the line they rewrite, or has a step they do not cover. The
 CodeBuild project (`splatToolboxCodeBuild-construct.ts`) runs on `BUILD_GENERAL1_XLARGE` with an 8-hour
