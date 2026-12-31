@@ -1491,7 +1491,11 @@ A pipeline that writes files into the output asset itself (rather than staging t
 {
     "schemaVersion": 1,
     "directWrites": [
-        { "relativeFileKey": "/catalog/schema.json", "versionId": "<S3 VersionId>", "bytes": 120 },
+        {
+            "relativeFileKey": "/.vams-catalog/schema.json",
+            "versionId": "<S3 VersionId>",
+            "bytes": 120
+        },
         {
             "relativeFileKey": "/catalog/parts/p-0.parquet",
             "versionId": "<S3 VersionId>",
