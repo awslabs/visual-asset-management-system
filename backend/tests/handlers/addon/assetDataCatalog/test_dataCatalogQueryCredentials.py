@@ -31,13 +31,13 @@ def statements(text):
 # ---- the builder ------------------------------------------------------------------------------------------------
 
 def test_the_policy_names_only_what_the_statement_reads():
-    text = creds.build_session_policy(glue_tables=["a_x_imu"], s3=[creds.S3Grant("bkt", "a1/catalog/")], **FIXED)
+    text = creds.build_session_policy(glue_tables=["a_x_imu"], s3=[creds.S3Grant("bkt", "a1/.vams-catalog/")], **FIXED)
     st = statements(text)
     objects = next(s for s in st if s["Action"] == ["s3:GetObject", "s3:GetObjectVersion"])
-    assert objects["Resource"] == ["arn:aws:s3:::bkt/a1/catalog/*"]
+    assert objects["Resource"] == ["arn:aws:s3:::bkt/a1/.vams-catalog/*"]
     listing = next(s for s in st if s.get("Condition"))
     assert listing["Resource"] == "arn:aws:s3:::bkt"
-    assert listing["Condition"] == {"StringLike": {"s3:prefix": ["a1/catalog/*"]}}
+    assert listing["Condition"] == {"StringLike": {"s3:prefix": ["a1/.vams-catalog/*"]}}
     glue = next(s for s in st if "glue:GetTable" in s["Action"])
     assert "arn:aws:glue:us-east-1:111122223333:table/vams_data_catalog_0123456789ab/a_x_imu" in glue["Resource"]
     assert not any(r.endswith("table/vams_data_catalog_0123456789ab/*") for r in glue["Resource"])
@@ -46,7 +46,7 @@ def test_the_policy_names_only_what_the_statement_reads():
 
 
 def test_no_key_means_no_kms_statement_and_partition_is_used():
-    text = creds.build_session_policy(glue_tables=["t"], s3=[creds.S3Grant("bkt", "a1/catalog/")],
+    text = creds.build_session_policy(glue_tables=["t"], s3=[creds.S3Grant("bkt", "a1/.vams-catalog/")],
                                       **{**FIXED, "kms_key_arn": None, "partition": "aws-us-gov"})
     assert "kms:" not in text and "arn:aws-us-gov:s3:::bkt" in text and "arn:aws:" not in text
 
@@ -63,7 +63,7 @@ def test_nothing_to_grant_is_refused():
 
 
 def test_the_worst_exact_case_fits_or_falls_to_the_coarse_rung():
-    exact = [creds.S3Grant("vams-asset-bucket-123456789012-us-east-1", f"assets/recording-{i:04d}/catalog/")
+    exact = [creds.S3Grant("vams-asset-bucket-123456789012-us-east-1", f"assets/recording-{i:04d}/.vams-catalog/")
              for i in range(creds.EXACT_PREFIX_LIMIT)]
     tables = [f"a_{'f' * 32}_imu_{i}" for i in range(creds.EXACT_PREFIX_LIMIT)]
     coarse = creds.coarse_catalog_grants(["vams-asset-bucket-123456789012-us-east-1"], "imu")
@@ -72,18 +72,18 @@ def test_the_worst_exact_case_fits_or_falls_to_the_coarse_rung():
     assert len(text) <= creds.MAX_SESSION_POLICY_CHARS
     # Neither 16 exact prefixes nor the per-bucket wildcard with 16 tables named fit with the fixed statements.
     assert rung == "coarse"
-    assert "/*/catalog/tables/imu/*" in text and "a_*_imu" in text
+    assert "/*/.vams-catalog/tables/imu/*" in text and "a_*_imu" in text
 
 
 def test_over_the_exact_limit_goes_coarse_even_when_short():
-    exact = [creds.S3Grant("b", f"{i}/catalog/") for i in range(creds.EXACT_PREFIX_LIMIT + 1)]
+    exact = [creds.S3Grant("b", f"{i}/.vams-catalog/") for i in range(creds.EXACT_PREFIX_LIMIT + 1)]
     text, rung = creds.ladder_policy(exact=exact, coarse=creds.coarse_catalog_grants(["b"]), exact_tables=["t"],
                                      coarse_tables=["t"], **FIXED)
-    assert rung == "tables" and "arn:aws:s3:::b/*/catalog/*" in text
+    assert rung == "tables" and "arn:aws:s3:::b/*/.vams-catalog/*" in text
 
 
 def test_a_small_exact_case_stays_exact():
-    _text, rung = creds.ladder_policy(exact=[creds.S3Grant("b", "a1/catalog/")],
+    _text, rung = creds.ladder_policy(exact=[creds.S3Grant("b", "a1/.vams-catalog/")],
                                       coarse=creds.coarse_catalog_grants(["b"]),
                                       exact_tables=["t"], coarse_tables=["t"], **FIXED)
     assert rung == "exact"
@@ -225,7 +225,7 @@ def test_an_asset_catalog_table_starts_with_its_catalog_folder_only(world):
     world.table(A, "imu", columns=SENSOR)
     response = world.run(a4({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
-    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/{A}/catalog/*"]
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/{A}/.vams-catalog/*"]
     assert world.athena_clients == [{"aws_access_key_id": "AK", "aws_secret_access_key": "SK",
                                      "aws_session_token": "ST"}]
     assert len(world.athena.started) == 1
@@ -238,13 +238,13 @@ def test_an_in_place_table_also_gets_its_data_folder(world):
     world.glue.tables[name]["StorageDescriptor"]["Location"] = f"s3://{BUCKET}/{A}/frames/"
     response = world.run(a4({"table": "frames", "select": [{"kind": "column", "ref": {"column": "x"}}]}))
     assert response["statusCode"] == 200, response["body"]
-    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/{A}/catalog/*",
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/{A}/.vams-catalog/*",
                                                   f"arn:aws:s3:::{BUCKET}/{A}/frames/*"]
 
 
 @pytest.mark.parametrize("folder", ["frames/", "data/csv/", "deep/er/jsonl/"])
 def test_in_place_tables_in_any_sub_folder_keep_working(world, folder):
-    """The case that broke a static narrowing to catalog/: CSV, Parquet and JSON Lines tables read in place."""
+    """The case that broke a static narrowing to .vams-catalog/: CSV, Parquet and JSON Lines tables read in place."""
     world.asset()
     world.table(A, "frames", source="inPlace", columns=[("x", "bigint")])
     name = f"a_{keys.asset_key(D, A)}_frames"
@@ -259,7 +259,7 @@ def test_a_catalog_table_reads_only_the_catalog_folder(world):
     world.table(A, "user_parquet", source="catalog", columns=[("x", "bigint")])
     response = world.run(a4({"table": "user_parquet", "select": [{"kind": "column", "ref": {"column": "x"}}]}))
     assert response["statusCode"] == 200, response["body"]
-    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/{A}/catalog/*"]
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/{A}/.vams-catalog/*"]
 
 
 def test_an_in_place_location_outside_the_asset_fails_closed(world):
@@ -278,30 +278,30 @@ def listing_prefixes(policy):
 
 
 def test_a_database_file_index_query_over_two_assets_names_their_own_catalog_folders(world):
-    """P-3 (live): the database query named ``<bucket>/*/catalog/*``. Two assets fit the exact rung."""
+    """P-3 (live): the database query named ``<bucket>/*/.vams-catalog/*``. Two assets fit the exact rung."""
     world.asset()
     world.asset("a2")
     response = world.run(a6())
     assert response["statusCode"] == 200, response["body"]
     policy = policy_of(world)
-    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/{A}/catalog/*", f"arn:aws:s3:::{BUCKET}/a2/catalog/*"]
-    assert listing_prefixes(policy) == [f"{A}/catalog/*", "a2/catalog/*"]
+    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/{A}/.vams-catalog/*", f"arn:aws:s3:::{BUCKET}/a2/.vams-catalog/*"]
+    assert listing_prefixes(policy) == [f"{A}/.vams-catalog/*", "a2/.vams-catalog/*"]
     assert "/*/" not in json.dumps(policy)
     glue = next(s for s in policy["Statement"] if "glue:GetTable" in s["Action"])["Resource"]
     assert glue[-1].endswith("/file_index")
 
 
 def test_a_union_over_two_assets_names_their_own_table_folders(world):
-    """P-3 (live): the union named ``<bucket>/*/catalog/tables/<table>/*``; two branches fit the exact rung."""
+    """P-3 (live): the union named ``<bucket>/*/.vams-catalog/tables/<table>/*``; two branches fit the exact rung."""
     for asset_id in ("r1", "r2"):
         world.asset(asset_id)
         world.table(asset_id, "imu", columns=SENSOR)
     response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
     policy = policy_of(world)
-    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/r1/catalog/tables/imu/*",
-                                        f"arn:aws:s3:::{BUCKET}/r2/catalog/tables/imu/*"]
-    assert listing_prefixes(policy) == ["r1/catalog/tables/imu/*", "r2/catalog/tables/imu/*"]
+    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/r1/.vams-catalog/tables/imu/*",
+                                        f"arn:aws:s3:::{BUCKET}/r2/.vams-catalog/tables/imu/*"]
+    assert listing_prefixes(policy) == ["r1/.vams-catalog/tables/imu/*", "r2/.vams-catalog/tables/imu/*"]
     assert "/*/" not in json.dumps(policy)
     glue = next(s for s in policy["Statement"] if "glue:GetTable" in s["Action"])["Resource"]
     assert sum(1 for r in glue if r.endswith("_imu")) == 2 and not any("a_*_" in r for r in glue)
@@ -315,7 +315,7 @@ def test_a_union_too_large_for_the_exact_rung_names_its_branch_tables_on_the_buc
     response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
     policy = policy_of(world)
-    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+    assert object_resources(policy) == [f"arn:aws:s3:::{BUCKET}/*/.vams-catalog/tables/imu/*"]
     glue = next(s for s in policy["Statement"] if "glue:GetTable" in s["Action"])["Resource"]
     assert sum(1 for r in glue if r.endswith("_imu")) == len(names) and not any("a_*_" in r for r in glue)
 
@@ -326,7 +326,7 @@ def test_assets_whose_prefixes_do_not_fit_fall_to_the_bucket_wildcard(world):
         world.table(asset_id, "imu", columns=SENSOR)
     response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
-    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/*/.vams-catalog/tables/imu/*"]
 
 
 def test_the_exact_database_assets_bound_decides_when_rows_are_read(world, monkeypatch):
@@ -337,7 +337,7 @@ def test_the_exact_database_assets_bound_decides_when_rows_are_read(world, monke
     monkeypatch.setattr(creds, "EXACT_DATABASE_ASSETS", 1)
     response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
-    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+    assert object_resources(policy_of(world)) == [f"arn:aws:s3:::{BUCKET}/*/.vams-catalog/tables/imu/*"]
 
 
 def test_an_asset_query_never_has_a_wildcard_asset_segment(world):
@@ -346,13 +346,13 @@ def test_an_asset_query_never_has_a_wildcard_asset_segment(world):
     response = world.run(a4({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
     policy = policy_of(world)
-    assert listing_prefixes(policy) == [f"{A}/catalog/*"]
+    assert listing_prefixes(policy) == [f"{A}/.vams-catalog/*"]
     assert "/*/" not in json.dumps(policy)
 
 
 def test_an_asset_query_has_no_wider_rung_to_fall_to():
     """The asset grant is the same on every rung, so no rung of an asset query holds a wildcard asset segment."""
-    exact = [creds.S3Grant("b", "a1/catalog/")]
+    exact = [creds.S3Grant("b", "a1/.vams-catalog/")]
     policies = creds.ladder_policies(exact=exact, coarse=exact, exact_tables=["t"], coarse_tables=["t"], **FIXED)
     assert [rung for _text, rung in policies] == ["exact"]
 
@@ -388,8 +388,8 @@ def test_a_packed_size_refusal_moves_to_the_next_rung(world, monkeypatch):
     response = world.run(a6({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == 200, response["body"]
     first, second = (json.loads(call["Policy"]) for call in sts.calls)
-    assert object_resources(first)[0].endswith("/r1/catalog/tables/imu/*")
-    assert object_resources(second) == [f"arn:aws:s3:::{BUCKET}/*/catalog/tables/imu/*"]
+    assert object_resources(first)[0].endswith("/r1/.vams-catalog/tables/imu/*")
+    assert object_resources(second) == [f"arn:aws:s3:::{BUCKET}/*/.vams-catalog/tables/imu/*"]
 
 
 def test_a_packed_size_refusal_of_every_rung_fails_closed(world, monkeypatch):
@@ -442,7 +442,7 @@ def test_only_off_turns_scoped_sessions_off(value, on):
 
 def test_get_bucket_location_is_granted_without_the_prefix_condition():
     """A GetBucketLocation request carries no s3:prefix, so under the listing's condition it would be denied."""
-    grants = [creds.S3Grant("bkt", "a1/catalog/"), creds.S3Grant("bkt2", "a2/catalog/")]
+    grants = [creds.S3Grant("bkt", "a1/.vams-catalog/"), creds.S3Grant("bkt2", "a2/.vams-catalog/")]
     text = creds.build_session_policy(glue_tables=["t"], s3=grants, **FIXED)
     st = statements(text)
     location = [s for s in st if "s3:GetBucketLocation" in s["Action"] and "Condition" not in s]
@@ -453,7 +453,7 @@ def test_get_bucket_location_is_granted_without_the_prefix_condition():
     assert all(s["Action"] == ["s3:ListBucket"] for s in conditioned)
 
 
-@pytest.mark.parametrize("prefix", ["a?/catalog/", "a$/catalog/", "${aws:username}/catalog/", "a*/catalog/"])
+@pytest.mark.parametrize("prefix", ["a?/.vams-catalog/", "a$/.vams-catalog/", "${aws:username}/.vams-catalog/", "a*/.vams-catalog/"])
 def test_a_wildcard_or_variable_in_a_prefix_is_refused(prefix):
     with pytest.raises(creds.ScopedCredentialsUnavailable):
         creds.S3Grant("bkt", prefix)
@@ -466,13 +466,13 @@ def test_a_wildcard_in_a_bucket_is_refused(bucket):
 
 
 def test_only_the_coarse_rung_writes_a_star():
-    assert creds.coarse_catalog_grants(["b"])[0].prefix == "*/catalog/"
+    assert creds.coarse_catalog_grants(["b"])[0].prefix == "*/.vams-catalog/"
 
 
 @pytest.mark.parametrize("name", ["t?", "t$", "${aws:userid}"])
 def test_a_table_name_with_a_wildcard_or_variable_is_refused(name):
     with pytest.raises(creds.ScopedCredentialsUnavailable):
-        creds.build_session_policy(glue_tables=[name], s3=[creds.S3Grant("b", "a1/catalog/")], **FIXED)
+        creds.build_session_policy(glue_tables=[name], s3=[creds.S3Grant("b", "a1/.vams-catalog/")], **FIXED)
 
 
 def test_the_coarse_table_pattern_is_still_accepted():

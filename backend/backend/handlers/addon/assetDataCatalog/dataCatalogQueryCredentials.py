@@ -17,16 +17,16 @@ Fail closed. Any error building the policy or assuming the role raises ``ScopedC
 answers a generic 503, takes no slot and writes no record. Nothing ever falls back to the role's own credentials.
 
 The S3 grant is chosen per query kind; the ceiling of every rung is the role's static grant:
-  * asset query: always exact, never a wildcard asset segment: the asset's own ``<root>catalog/`` folder (extract
+  * asset query: always exact, never a wildcard asset segment: the asset's own ``<root>.vams-catalog/`` folder (extract
     and catalog tables, ``file_index``), plus the table's own Glue Location for an ``inPlace`` table (CSV, Parquet
     or JSON Lines read in place from the asset's data folder). There is no coarse rung: one that does not fit fails
     closed.
   * database query (``file_index``, or a logical-table union) over at most ``EXACT_DATABASE_ASSETS`` assets: the exact
-    rung names each asset's own prefix (``<root>catalog/`` or ``<root>catalog/tables/<table>/``) and, for a union,
+    rung names each asset's own prefix (``<root>.vams-catalog/`` or ``<root>.vams-catalog/tables/<table>/``) and, for a union,
     each branch's Glue table.
   * the fallback rungs, in order, when the exact one does not fit (or the scope has more assets): the per-bucket
     wildcard with the branch tables still named (``tables``), then the per-bucket wildcard with ``a_*_<table>``
-    (``coarse``). The wildcard is ``<bucket>/*/catalog/*`` (``file_index``) or ``<bucket>/*/catalog/tables/<table>/*``
+    (``coarse``). The wildcard is ``<bucket>/*/.vams-catalog/*`` (``file_index``) or ``<bucket>/*/.vams-catalog/tables/<table>/*``
     (a union): it covers that folder of every asset in the scope's buckets, including assets the caller may not
     read. What keeps a query to its assets on those rungs is the compiler's scope list (and, on ``tables``, the
     Glue table names).
@@ -248,16 +248,16 @@ def assume_scoped(sts_client: Any, *, role_arn: str, policy: str, query_id: str,
 
 
 def asset_catalog_grant(bucket: str, root: str, table: Optional[str] = None) -> S3Grant:
-    """One asset's own prefix: ``<root>catalog/`` (``file_index``) or ``<root>catalog/tables/<table>/`` (a union
+    """One asset's own prefix: ``<root>.vams-catalog/`` (``file_index``) or ``<root>.vams-catalog/tables/<table>/`` (a union
     branch). ``root`` is the asset's stored root; a root or table name holding ``*``, ``?`` or ``$`` is refused."""
     if not isinstance(root, str) or not root:
         raise ScopedCredentialsUnavailable("no asset root")
     root = root if root.endswith("/") else root + "/"
-    suffix = "catalog/" if table is None else f"catalog/tables/{check_policy_name(table)}/"
+    suffix = ".vams-catalog/" if table is None else f".vams-catalog/tables/{check_policy_name(table)}/"
     return S3Grant(bucket, root + suffix)
 
 
 def coarse_catalog_grants(buckets: Iterable[str], table: Optional[str] = None) -> List[S3Grant]:
-    """``<bucket>/*/catalog/*`` (``file_index``) or ``<bucket>/*/catalog/tables/<table>/*`` (a union), per bucket."""
-    suffix = "*/catalog/" if table is None else f"*/catalog/tables/{table}/"
+    """``<bucket>/*/.vams-catalog/*`` (``file_index``) or ``<bucket>/*/.vams-catalog/tables/<table>/*`` (a union), per bucket."""
+    suffix = "*/.vams-catalog/" if table is None else f"*/.vams-catalog/tables/{table}/"
     return [S3Grant(bucket, suffix, coarse=True) for bucket in sorted(set(buckets))]

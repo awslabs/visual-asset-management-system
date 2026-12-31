@@ -954,7 +954,7 @@ def _bounded(call: Callable[[], Any], seconds: float) -> Any:
 
 
 def _live_time_columns(row: Dict[str, Any], details: Dict[str, Any], logical_table: str) -> frozenset:
-    """The ``timeColumn`` of the table in the asset's live ``catalog/schema.json``, which a ``timeRange`` predicate
+    """The ``timeColumn`` of the table in the asset's live ``.vams-catalog/schema.json``, which a ``timeRange`` predicate
     may use. A missing, oversize or invalid file gives none (the compiler then refuses ``timeRange``); any other
     S3 error is a dependency outage."""
     try:
@@ -1189,7 +1189,7 @@ class _Grants:
 
 
 def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedTable) -> Optional[_Grants]:
-    """One asset: its ``catalog/`` folder (extract and catalog tables, ``file_index``) and, for a table that reads a
+    """One asset: its ``.vams-catalog/`` folder (extract and catalog tables, ``file_index``) and, for a table that reads a
     folder in place, the folder the table's Glue Location names. ``None`` (fail closed) when the root is unknown."""
     if not SCOPED_CREDENTIALS_ON:
         return None
@@ -1197,7 +1197,7 @@ def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedT
     if not isinstance(root, str) or not root or any(c in root for c in creds.POLICY_SPECIAL_CHARACTERS):
         return None  # a root that would act as an IAM wildcard or variable is never granted
     root = root if root.endswith("/") else root + "/"
-    grants = [creds.S3Grant(details["bucketName"], root + "catalog/")]
+    grants = [creds.S3Grant(details["bucketName"], root + ".vams-catalog/")]
     if table.source not in (ABSENT_SOURCE, "catalog") and table.logical_name != FILE_INDEX_TABLE:
         folder = creds.s3_location(table.location)
         if folder is None or folder.bucket != details["bucketName"] or not folder.prefix.startswith(root):
@@ -1209,8 +1209,8 @@ def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedT
 
 def _exact_database_grants(database_id: str, asset_ids: Sequence[str],
                            table: Optional[str]) -> Tuple[creds.S3Grant, ...]:
-    """The exact rung of a database query: each asset's own prefix (``<root>catalog/``, or
-    ``<root>catalog/tables/<table>/`` for a union), read only for a scope of at most ``EXACT_DATABASE_ASSETS`` assets
+    """The exact rung of a database query: each asset's own prefix (``<root>.vams-catalog/``, or
+    ``<root>.vams-catalog/tables/<table>/`` for a union), read only for a scope of at most ``EXACT_DATABASE_ASSETS`` assets
     (one batch read of the asset rows, one registration read per bucket). Empty (the caller then uses a fallback
     rung) for a larger scope, or when an asset's row or root cannot give an exact prefix. A read that fails is a 503."""
     ids = list(dict.fromkeys(asset_ids))

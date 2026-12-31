@@ -35,7 +35,7 @@ REVIEWED = {
 
 FIXED = dict(partition="aws", region="us-east-1", account="111122223333", workgroup="wg", glue_database="db",
              results=creds.S3Grant("results", "athena/"), kms_key_arn="arn:aws:kms:us-east-1:111122223333:key/k")
-ONE = dict(glue_tables=["t"], s3=[creds.S3Grant("b", "a1/catalog/")])
+ONE = dict(glue_tables=["t"], s3=[creds.S3Grant("b", "a1/.vams-catalog/")])
 
 
 @pytest.mark.parametrize("name", list(REVIEWED))
@@ -53,7 +53,7 @@ def test_each_action_constant_is_what_its_statement_grants(monkeypatch, name):
 
 
 def test_the_exact_prefix_limit_moves_the_ladder(monkeypatch):
-    grants = [creds.S3Grant("b", f"{i}/catalog/") for i in range(4)]
+    grants = [creds.S3Grant("b", f"{i}/.vams-catalog/") for i in range(4)]
     kwargs = dict(exact=grants, coarse=creds.coarse_catalog_grants(["b"]), exact_tables=["t"], coarse_tables=["t"],
                   **FIXED)
     monkeypatch.setattr(creds, "EXACT_PREFIX_LIMIT", 4)
