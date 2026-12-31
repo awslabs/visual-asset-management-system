@@ -55,6 +55,9 @@ export const SCOPE_TOO_LARGE_MESSAGE = scopeTooLargeMessage();
 /** The database Data Catalog page, when the database's allowed capabilities (from the API) lack Data Catalog. */
 export const DATABASE_NOT_ALLOWED_MESSAGE = `No ${Synonyms.asset} here can be catalogued until an administrator adds Data Catalog to the ${Synonyms.database}'s allowed capabilities (edit the ${Synonyms.database}). Then turn it on for each ${Synonyms.asset}. ${Synonyms.Assets} catalogued before it was removed stay searchable here.`;
 
+/** The folder an asset's catalog lives in. VAMS reserves the name (backend `VAMS_OWNED_FOLDERS`). */
+export const CATALOG_FOLDER_NAME = ".vams-catalog";
+
 export const DATABASE_PAGE_TITLE = "Data Catalog";
 
 /**
@@ -63,8 +66,8 @@ export const DATABASE_PAGE_TITLE = "Data Catalog";
  */
 export const FAILURE_REASON_TEXT: Record<string, string> = {
     AssetNotSetForDataCatalog: `This ${Synonyms.asset} is not set for Data Catalog, or lost it while the run was queued. Add the capability again. If its id cannot be used, ask an administrator.`,
-    DataCatalogFolderConflict: `The ${Synonyms.asset}'s catalog/ folder holds something Data Catalog does not own: a catalog/schema.json that is not valid, other files, or another ${Synonyms.asset}. Fix or move it, then reprocess.`,
-    DataCatalogSchemaIncompatible: `Every table in this run was taken out of the catalog because the ${Synonyms.asset}'s data does not match the declared schema. Fix the data or catalog/schema.json, then reprocess.`,
+    DataCatalogFolderConflict: `The ${Synonyms.asset}'s .vams-catalog/ folder holds something Data Catalog does not own: a .vams-catalog/schema.json that is not valid, other files, or another ${Synonyms.asset}. Fix or move it, then reprocess.`,
+    DataCatalogSchemaIncompatible: `Every table in this run was taken out of the catalog because the ${Synonyms.asset}'s data does not match the declared schema. Fix the data or .vams-catalog/schema.json, then reprocess.`,
     DataCatalogBucketKeyNotConfigured: `The ${Synonyms.asset}'s bucket uses KMS encryption and its registration has no key. Ask an administrator to add the key, then reprocess.`,
     DataCatalogAssetLocationNotSupported: `Data Catalog needs a folder location. The ${Synonyms.asset} is a single file, its location changed after the run started, or its location is not supported. Reprocess, or ask an administrator.`,
     DataCatalogCommitConflict: `Another change to the catalog kept this run from committing, or an object this run did not write is in its catalog folder. Nothing was written. Reprocess the ${Synonyms.asset}; if it repeats, remove the foreign object.`,

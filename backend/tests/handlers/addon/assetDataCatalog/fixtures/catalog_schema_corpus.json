@@ -856,7 +856,7 @@
      "name": "a",
      "source": "catalog",
      "format": "parquet",
-     "location": "catalog/tables/a/"
+     "location": ".vams-catalog/tables/a/"
     }
    ]
   },
@@ -4483,7 +4483,7 @@
      "name": "t1",
      "source": "inPlace",
      "format": "csv",
-     "location": "catalog/tables/a/",
+     "location": ".vams-catalog/tables/a/",
      "match": [
       "data/*.csv"
      ]
@@ -4502,7 +4502,7 @@
      "name": "a",
      "source": "catalog",
      "format": "csv",
-     "location": "catalog/tables/a/"
+     "location": ".vams-catalog/tables/a/"
     }
    ]
   },
@@ -4734,7 +4734,7 @@
      "name": "a",
      "source": "catalog",
      "format": "parquet",
-     "location": "catalog/tables/b/"
+     "location": ".vams-catalog/tables/b/"
     }
    ]
   },
@@ -5151,7 +5151,7 @@
      "name": "t1",
      "source": "inPlace",
      "format": "csv",
-     "location": "data/catalog/",
+     "location": "data/.vams-catalog/",
      "match": [
       "data/*.csv"
      ]
@@ -5350,13 +5350,13 @@
      "name": "a",
      "source": "catalog",
      "format": "parquet",
-     "location": "catalog/tables/b/"
+     "location": ".vams-catalog/tables/b/"
     },
     {
      "name": "a",
      "source": "catalog",
      "format": "parquet",
-     "location": "catalog/tables/a/"
+     "location": ".vams-catalog/tables/a/"
     }
    ]
   },
@@ -5450,7 +5450,7 @@
      "name": "a",
      "source": "inPlace",
      "format": "csv",
-     "location": "data/catalog/",
+     "location": "data/.vams-catalog/",
      "match": [
       "*.csv"
      ]
@@ -5459,7 +5459,7 @@
      "name": "b",
      "source": "inPlace",
      "format": "csv",
-     "location": "data/catalog/",
+     "location": "data/.vams-catalog/",
      "match": [
       "*.csv"
      ]

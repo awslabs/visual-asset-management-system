@@ -46,7 +46,7 @@ def extract_inferred(world, relative_key, data):
 def _assert_part_layout(world, table_name, relative_key):
     keys = world.part_keys(table_name)
     source = world.keys.source_key(relative_key)
-    assert keys == [f"a1/catalog/tables/{table_name}/{'k' * 12}/part-{source}-00000.parquet"]
+    assert keys == [f"a1/.vams-catalog/tables/{table_name}/{'k' * 12}/part-{source}-00000.parquet"]
     meta = world.read_part(keys[0]).metadata
     assert all(meta.row_group(0).column(i).compression == "SNAPPY" for i in range(meta.num_columns))
     return keys[0]
@@ -151,7 +151,7 @@ def test_split_limits(world):
     keys = world.part_keys("runs")
     source = world.keys.source_key("/data/a.csv")
     assert len(keys) > 1
-    assert keys == [f"a1/catalog/tables/runs/{'k' * 12}/part-{source}-{n:05d}.parquet" for n in range(len(keys))]
+    assert keys == [f"a1/.vams-catalog/tables/runs/{'k' * 12}/part-{source}-{n:05d}.parquet" for n in range(len(keys))]
     total = 0
     for key in keys:
         size = world.raw.head_object(Bucket=BUCKET, Key=key)["ContentLength"]
@@ -399,7 +399,7 @@ def test_the_file_row_identity_is_the_plan_form():
 
 
 def _part_key(world, key, table_name="runs"):
-    return f"a1/catalog/tables/{table_name}/{'k' * 12}/part-{world.keys.source_key(key)}-00000.parquet"
+    return f"a1/.vams-catalog/tables/{table_name}/{'k' * 12}/part-{world.keys.source_key(key)}-00000.parquet"
 
 
 def test_parts_are_written_only_where_no_object_is(world):
