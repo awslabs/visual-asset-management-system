@@ -393,6 +393,71 @@ describe("boundCompileJobs", () => {
         );
     });
 
+    /** The fixture with `step` added just above its first compile step, the Python build. */
+    const withStepFirst = (step: string): string => {
+        const added = UPSTREAM_DOCKERFILE.replace(
+            "# Install Python version and make it the default\n",
+            `${step}\n# Install Python version and make it the default\n`
+        );
+        expect(added).not.toEqual(UPSTREAM_DOCKERFILE);
+        return added;
+    };
+    /** Where `step`'s first line, the bound and the Python build sit in the bounded file. */
+    const placement = (step: string): { step: number; bound: number; pythonBuild: number } => {
+        const lines = boundCompileJobs(withStepFirst(step)).split("\n");
+        const at = {
+            step: lines.indexOf(step.split("\n")[0]),
+            bound: lines.indexOf(`ARG ${BUILD_JOBS_ARG}=${DEFAULT_BUILD_JOBS}`),
+            pythonBuild: lines.indexOf("RUN cd /usr/src \\"),
+        };
+        expect(Math.min(at.step, at.bound, at.pythonBuild)).toBeGreaterThan(-1);
+        return at;
+    };
+
+    it("reads a continued RUN on past a comment or an empty line inside it, as Docker does", () => {
+        // Docker drops these lines before it joins the continuation, so the pip step is part of the RUN.
+        for (const dropped of [
+            "# build the helper extension",
+            "  # indented, ending in no backslash",
+            "",
+        ]) {
+            const at = placement(`RUN echo start \\\n${dropped}\n    && pip install ./helper`);
+            expect(at.bound).toBeLessThan(at.step);
+        }
+        // [control] the same RUN without the dropped line.
+        const plain = placement("RUN echo start \\\n    && pip install ./helper");
+        expect(plain.bound).toBeLessThan(plain.step);
+    });
+
+    it("does not read a compile command inside such a comment line as a compile step", () => {
+        // [control] the comment is dropped, not read: the RUN compiles nothing, so the bound stays just
+        // before the Python build.
+        const at = placement("RUN echo start \\\n#    && pip install ./helper\n    && echo done");
+        expect(at.step).toBeLessThan(at.bound);
+        expect(at.bound).toBeLessThan(at.pythonBuild);
+    });
+
+    it("finds a compile step behind RUN flags", () => {
+        for (const step of [
+            "RUN --mount=type=cache,target=/root/.cache pip install ./helper",
+            "RUN --network=none make -C helper",
+            "RUN --mount=type=cache,target=/root/.cache --network=host \\\n    pip install ./helper",
+            "RUN --some-boolean-flag ninja -C helper -j${NINJA_JOBS}",
+        ]) {
+            const at = placement(step);
+            expect(at.bound).toBeLessThan(at.step);
+        }
+    });
+
+    it("does not read a RUN with flags that compiles nothing as a compile step", () => {
+        // [control] a flagged apt-get install whose package list names make and ninja-build.
+        const at = placement(
+            "RUN --mount=type=cache,target=/var/cache/apt apt-get install -y make ninja-build"
+        );
+        expect(at.step).toBeLessThan(at.bound);
+        expect(at.bound).toBeLessThan(at.pythonBuild);
+    });
+
     it("bounds the Python build and the Ceres build", () => {
         expect(bounded).toContain(`&& make -j${bound} \\\n    && make altinstall`);
         expect(bounded).toContain(`&& make -j${bound} && make install`);
@@ -429,6 +494,29 @@ describe("boundCompileJobs", () => {
         expect(() => boundCompileJobs(late)).toThrow(/declared after a compile step/);
     });
 
+    it("fails the sync when that compile step sits behind RUN flags or a comment inside its RUN", () => {
+        for (const early of [
+            "RUN --mount=type=cache,target=/root/.cache pip install ./early-extension",
+            "RUN echo start \\\n# build the early extension\n    && pip install ./early-extension",
+        ]) {
+            const late = bounded.replace(
+                "RUN mkdir -p ${CODE_PATH}\n",
+                `RUN mkdir -p \${CODE_PATH}\n${early}\n`
+            );
+            expect(late).not.toEqual(bounded);
+            expect(() => boundCompileJobs(late)).toThrow(
+                /declared after a compile step \(line \d+\)/
+            );
+        }
+        // [control] a RUN that compiles nothing, followed by the same comment, is no compile step.
+        const ended = bounded.replace(
+            "RUN mkdir -p ${CODE_PATH}\n",
+            "RUN mkdir -p ${CODE_PATH}\nRUN echo start\n# build the early extension\n"
+        );
+        expect(ended).not.toEqual(bounded);
+        expect(() => boundCompileJobs(ended)).not.toThrow();
+    });
+
     it("fails the sync when the Dockerfile has no compile step", () => {
         const none = [
             "ENV NINJA_JOBS=2",
@@ -446,6 +534,8 @@ describe("boundCompileJobs", () => {
             ["RUN cd b && make -j install", /not bounded/],
             ["RUN cmake --build c --parallel 8", /not bounded/],
             ["RUN cd d && \\\n    ninja -j 16", /not bounded/],
+            ["RUN --network=none ninja -C i install", /runs without -j/],
+            ["RUN --mount=type=cache,target=/root/.cache make -j8 -C j", /not bounded/],
             ['RUN cmake --build e -j"$(nproc)"', /nproc/],
             ["ENV MAX_JOBS=16", /sets MAX_JOBS itself/],
             [
@@ -460,6 +550,9 @@ describe("boundCompileJobs", () => {
     it("accepts a serial make and a cmake --build that takes CMAKE_BUILD_PARALLEL_LEVEL", () => {
         const serial = `${UPSTREAM_DOCKERFILE}\nRUN cd g && make install && cmake --build h --target all`;
         expect(() => boundCompileJobs(serial)).not.toThrow();
+        // [control] a bounded ninja behind RUN flags.
+        const flagged = `${UPSTREAM_DOCKERFILE}\nRUN --network=none ninja -C k -j\${NINJA_JOBS} install`;
+        expect(() => boundCompileJobs(flagged)).not.toThrow();
     });
 
     it("does not read the apt package list or a pip install of ninja as a compile step", () => {
@@ -634,7 +727,7 @@ describe("the CodeBuild project", () => {
         expect(projects).toHaveLength(1);
     });
 
-    it("keeps the X_LARGE host, whose disk the image needs", () => {
+    it("keeps the X_LARGE host, which builds the image faster and with more memory headroom", () => {
         expect(projects[0].Properties.Environment.ComputeType).toBe("BUILD_GENERAL1_XLARGE");
     });
 

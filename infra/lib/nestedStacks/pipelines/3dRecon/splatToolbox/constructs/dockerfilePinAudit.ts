@@ -469,35 +469,52 @@ const BUILD_JOBS_BLOCK = [
 /** Upstream's `ENV NINJA_JOBS=` line with its line break. An ENV overrides an ARG of the same name, so it goes. */
 const NINJA_JOBS_ENV = /^ENV\s+NINJA_JOBS[=\s].*(?:\r?\n|$)/m;
 /**
- * A command that compiles, or can (pip and python build extensions), at a command position of a `RUN`:
- * after `RUN`, `&&`, `||`, `;` or `|`, and after any `NAME=value` assignments. A package name in an
- * `apt-get install` list (`make`, `ninja-build`, `gcc-10`) is not at a command position.
+ * `RUN` and the flags it may carry before its command, `--name` or `--name=value`
+ * (`--mount=type=cache,target=/root/.cache`, `--network=none`). Docker takes a flag's value only after `=`.
  */
-const COMPILE_COMMAND =
-    /(?:\bRUN\s+|&&|\|\||;|\|)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:make|ninja|cmake|nvcc|gcc(?:-\d+)?|g\+\+(?:-\d+)?|\.\/configure|pip3?|python3?(?:\.\d+)?)(?=\s|$)/;
+const RUN_AND_FLAGS = String.raw`\bRUN(?:\s+--[A-Za-z][A-Za-z0-9-]*(?:=\S*)?)*\s+`;
+/**
+ * A command that compiles, or can (pip and python build extensions), at a command position of a `RUN`:
+ * after `RUN` and its flags, `&&`, `||`, `;` or `|`, and after any `NAME=value` assignments. A package name
+ * in an `apt-get install` list (`make`, `ninja-build`, `gcc-10`) is not at a command position.
+ */
+const COMPILE_COMMAND = new RegExp(
+    String.raw`(?:${RUN_AND_FLAGS}|&&|\|\||;|\|)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*` +
+        String.raw`(?:make|ninja|cmake|nvcc|gcc(?:-\d+)?|g\+\+(?:-\d+)?|\.\/configure|pip3?|python3?(?:\.\d+)?)(?=\s|$)`
+);
+/** A line Docker drops: a comment, or (inside a continued instruction) a line with nothing on it. */
+const DROPPED_LINE = /^\s*(?:#|$)/;
+/** The backslash that continues an instruction on the next line. */
+const CONTINUATION = /\\\s*$/;
 
 /**
- * The 0-based index of the line that opens the first `RUN` instruction that compiles, or -1. A comment line
- * inside a continued `RUN` is dropped, as Docker drops it.
+ * The 0-based index of the line that opens the first `RUN` instruction that compiles, or -1. Lines are
+ * joined as Docker joins them: a line ending in a backslash continues on the next line, and a comment line
+ * or an empty line inside a continued instruction is dropped without ending it, whether or not it ends in
+ * a backslash itself.
  */
 function firstCompileStepLine(lines: string[]): number {
     let index = 0;
     while (index < lines.length) {
-        const parts: { n: number; text: string }[] = [];
-        for (;;) {
-            const text = lines[index];
-            if (!/^\s*#/.test(text)) {
-                parts.push({ n: index, text });
-            }
-            index++;
-            if (!/\\\s*$/.test(text) || index >= lines.length) {
-                break;
-            }
+        const opening = index;
+        const first = lines[index++];
+        if (DROPPED_LINE.test(first)) {
+            continue;
         }
-        if (parts.length > 0 && /^\s*RUN\b/.test(parts[0].text)) {
-            const instruction = parts.map((part) => part.text.replace(/\\\s*$/, " ")).join(" ");
+        const parts = [first];
+        let continued = CONTINUATION.test(first);
+        while (continued && index < lines.length) {
+            const next = lines[index++];
+            if (DROPPED_LINE.test(next)) {
+                continue;
+            }
+            parts.push(next);
+            continued = CONTINUATION.test(next);
+        }
+        if (/^\s*RUN\b/.test(first)) {
+            const instruction = parts.map((part) => part.replace(CONTINUATION, " ")).join(" ");
             if (COMPILE_COMMAND.test(instruction)) {
-                return parts[0].n;
+                return opening;
             }
         }
     }
@@ -505,8 +522,10 @@ function firstCompileStepLine(lines: string[]): number {
 }
 /** The values a `-j` of a compile step may carry once the sync has bounded it. */
 const BOUND_JOBS = /^"?\$\{?(?:VAMS_BUILD_JOBS|NINJA_JOBS)\}?"?$/;
-/** A build tool at a command position (after `RUN`, `&&`, `||` or `;`), with its arguments. */
-const BUILD_TOOL = /(?:\bRUN\s+|&&|\|\||;)\s*(make|ninja|cmake\s+--build)\b([^&|;\n]*)/;
+/** A build tool at a command position (after `RUN` and its flags, `&&`, `||` or `;`), with its arguments. */
+const BUILD_TOOL = new RegExp(
+    String.raw`(?:${RUN_AND_FLAGS}|&&|\|\||;)\s*(make|ninja|cmake\s+--build)\b([^&|;\n]*)`
+);
 /** The job-count option of make, ninja and `cmake --build`, with its value (unset when it has none). */
 const JOBS_OPTION =
     /(?:^|\s)(?:-j|--jobs|--parallel)(?:=|[ \t]*)("?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?|\$\([^)]*\)|\d+)?/;
