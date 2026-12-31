@@ -56,7 +56,10 @@ def _create(existing_key, layout=DATABASE_LAYOUT, base_prefix="assets/", s3_exte
     m.assert_location_not_owned_by_index = MagicMock(side_effect=_ReachedOwnershipCheck)
     request = m.CreateAssetRequestModel(
         databaseId=database_id, assetName="asset-a", description="a description", isDistributable=True,
-        tags=[], bucketExistingKey=existing_key)
+        tags=[], **({} if s3_external else {"bucketExistingKey": existing_key}))
+    if s3_external:
+        # As bucket sync sets it: a stored key's own folder, not held to the field's pattern (#3064)
+        request = request.copy(update={"bucketExistingKey": existing_key})
     try:
         m.create_asset(request, {"tokens": ["tester"], "roles": []}, s3_external)
     except _ReachedOwnershipCheck:
@@ -167,13 +170,15 @@ class TestDatabaseFolderExistingKey:
         assert error is None, error
         m.assert_existing_key_not_owned.assert_called_once()
 
-    @pytest.mark.parametrize("existing_key", ["db-two/x/", "missing-db/folder-a/"])
+    @pytest.mark.parametrize("existing_key", ["db-two/x/", "missing-db/folder-a/", "missing-db/folder a/",
+                                              "missing-db/Pi\u00e8ce 1/"])
     def test_bucket_sync_fallback_create_is_not_checked(self, existing_key):
         # Bucket sync places an asset of the registration's fallback database at a folder that names a
         # database that does not exist; its create passes s3ExternalGenerated.
         m, error = _create(existing_key, s3_external=True)
         assert error is None, error
         m.assert_existing_key_not_owned.assert_called_once()
+        assert m.assert_existing_key_not_owned.call_args.args[1] == f"assets/{existing_key}"
 
 
 @pytest.mark.unit
