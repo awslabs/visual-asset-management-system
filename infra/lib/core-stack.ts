@@ -200,6 +200,10 @@ export class CoreVAMSStack extends cdk.Stack {
             storageResourcesNestedStack.storageResources.dynamo,
             storageResources2NestedStack.storage2Resources.dynamo
         );
+        Object.assign(
+            storageResourcesNestedStack.storageResources.sqs,
+            storageResources2NestedStack.storage2Resources.sqs
+        );
 
         // Asset bucket registrations whose configured assetLayout differs from the stored layout, which
         // the deployment keeps (#1979). A root-stack output, so cdk deploy prints it.

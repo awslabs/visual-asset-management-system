@@ -40,7 +40,6 @@ import {
     buildComplianceJobQueue,
     buildComplianceTriggerQueue,
 } from "../../lambdaBuilder/complianceFunctions";
-import { buildUsageMetricsQueue } from "../../lambdaBuilder/usageMetricsFunctions";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { Service, Partition } from "../../helper/service-helper";
@@ -54,7 +53,7 @@ import {
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
-import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
+import type { Storage2DynamoTables, Storage2SqsQueues } from "./storageBuilder2-nestedStack";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -196,7 +195,8 @@ export interface storageResources {
         // in the background) run from it in the compliance job Lambda.
         complianceJobQueue: sqs.Queue;
         complianceJobDLQ: sqs.Queue;
-        // The usage metrics queue and its dead-letter queue (buildUsageMetricsQueue, #3103): the
+        // The usage metrics queue and its dead-letter queue (buildUsageMetricsQueue, #3103; built in
+        // StorageResourcesBuilder2 and merged in by core-stack.ts): the
         // producers send one message per counted action, the usage metrics aggregator sums them.
         usageMetricsQueue: sqs.Queue;
         usageMetricsDLQ: sqs.Queue;
@@ -872,11 +872,6 @@ export function storageResourcesBuilder(
     // The compliance job queue lives here too, so the database service (ApiBuilder) and the binding
     // service, trigger and job Lambda (ApiBuilder2) reference it from the stack they already depend on.
     const ComplianceJobQueues = buildComplianceJobQueue(scope, kmsEncryptionKey);
-    // The usage metrics queue (#3103) lives here for the same reason: the producers (ApiBuilder and
-    // ApiBuilder2 handlers) and the aggregator (ApiBuilder2) reference it from the stack they already
-    // depend on. The aggregator's event source mapping is the only reader, and exists only with
-    // app.usageMetrics.enabled.
-    const UsageMetricsQueues = buildUsageMetricsQueue(scope, config, kmsEncryptionKey);
 
     /**
      * Create CloudWatch Log Groups for Audit Logging
@@ -3138,40 +3133,6 @@ export function storageResourcesBuilder(
         },
     ]);
 
-    // Usage Metrics (#3103) — usage counters, one item per entity. Asset `A#<databaseId>#<assetId>` /
-    // `#A`, file `A#<databaseId>#<assetId>` / `F#<filePath>` (a path whose key passes 1,000 bytes is
-    // keyed by its SHA-256), database `D#<databaseId>` / `#D`. The attributes are named by the metric
-    // registry (backend common/usageMetricsRegistry.py, infra/common/usageMetricsRegistry.json:
-    // `<id>Count`, `last<Id>At`, `last<Id>By`); none is a key, so a new metric adds attributes only.
-    // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. No stream and
-    // no TTL: the table is isolated from the asset, file and database streams, so a counter write
-    // never reaches an indexer or the compliance trigger. Deployed whatever app.usageMetrics.enabled
-    // says (an empty on-demand table costs nothing, and turning the switch off and on again reuses
-    // it). RETAIN and auto-named like every VAMS table.
-    const usageMetricsStorageTable = new dynamodb.Table(scope, "UsageMetricsStorageTable", {
-        ...dynamodbDefaultProps,
-        partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
-        sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
-    });
-
-    // User Favorites (#3103) — one item per favorite. PK userId (the authenticated caller, never from a
-    // request), SK fav, a typed entity key: `A#<databaseId>#<assetId>` for an asset favorite now; the
-    // `F#` prefix is reserved for file favorites and nothing writes it yet. The sort key `#META` holds
-    // the user's favorite counter for the per-user cap. FavoritesByEntityIndex (keys only) lists the
-    // favorites of one asset and its files for any user (cleanup and recount only). No stream and no
-    // TTL. RETAIN and auto-named.
-    const userFavoritesStorageTable = new dynamodb.Table(scope, "UserFavoritesStorageTable", {
-        ...dynamodbDefaultProps,
-        partitionKey: { name: "userId", type: dynamodb.AttributeType.STRING },
-        sortKey: { name: "fav", type: dynamodb.AttributeType.STRING },
-    });
-    userFavoritesStorageTable.addGlobalSecondaryIndex({
-        indexName: USER_FAVORITES_BY_ENTITY_INDEX,
-        partitionKey: { name: "scopeKey", type: dynamodb.AttributeType.STRING },
-        sortKey: { name: "entityUser", type: dynamodb.AttributeType.STRING },
-        projectionType: dynamodb.ProjectionType.KEYS_ONLY,
-    });
-
     ///DEPRECATED TABLES
 
     //Build storage resources object
@@ -3191,13 +3152,15 @@ export function storageResourcesBuilder(
             assetIndexerSnsTopic: AssetIndexerSnsTopic,
             databaseIndexerSnsTopic: DatabaseIndexerSnsTopic,
         },
+        // The usage metrics queues (Storage2SqsQueues) are built in StorageResourcesBuilder2 and merged in by core-stack.ts.
         sqs: {
             complianceTriggerQueue: ComplianceTriggerQueue,
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
-            usageMetricsQueue: UsageMetricsQueues.queue,
-            usageMetricsDLQ: UsageMetricsQueues.deadLetterQueue,
-        },
+        } satisfies Omit<
+            storageResources["sqs"],
+            keyof Storage2SqsQueues
+        > as storageResources["sqs"],
         cloudWatchAuditLogGroups: auditLogGroups,
         eventBridge: {
             orchestrationBus: orchestrationBus,
@@ -3271,9 +3234,6 @@ export function storageResourcesBuilder(
             complianceEvaluationStorageTable: complianceEvaluationStorageTable,
             complianceCascadeStorageTable: complianceCascadeStorageTable,
             complianceAuditStorageTable: complianceAuditStorageTable,
-            // Usage metrics and favorites
-            usageMetricsStorageTable: usageMetricsStorageTable,
-            userFavoritesStorageTable: userFavoritesStorageTable,
         } satisfies Omit<
             storageResources["dynamo"],
             keyof Storage2DynamoTables
@@ -4052,15 +4012,6 @@ export function storageResourcesBuilder(
             storageResources.dynamo.complianceCascadeStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.complianceAuditStorage]:
             storageResources.dynamo.complianceAuditStorageTable.tableName,
-        // Usage metrics and favorites (#3103)
-        [RESOURCE_PARAM_KEYS.dynamoTables.usageMetricsStorage]:
-            storageResources.dynamo.usageMetricsStorageTable.tableName,
-        [RESOURCE_PARAM_KEYS.dynamoTables.userFavoritesStorage]:
-            storageResources.dynamo.userFavoritesStorageTable.tableName,
-        // The usage metrics queue URL, which the producers send to (resolved by
-        // common/usageMetrics.py when USAGE_METRICS_QUEUE_URL is not set).
-        [RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue]:
-            storageResources.sqs.usageMetricsQueue.queueUrl,
         [RESOURCE_PARAM_KEYS.s3Buckets.assetAuxiliary]:
             storageResources.s3.assetAuxiliaryBucket.bucketName,
         [RESOURCE_PARAM_KEYS.s3Buckets.artefacts]: storageResources.s3.artefactsBucket.bucketName,
