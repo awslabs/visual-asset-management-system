@@ -73,7 +73,7 @@ def test_a_repeat_finds_the_merged_part(world):
 
 def test_records_outside_the_folder_pass_through(world):
     folder = world.folder("t", NEW)
-    other = {"key": "a1/catalog/tables/x/y/part-0123456789ab-00000.parquet", "versionId": "v", "bytes": 1,
+    other = {"key": "a1/.vams-catalog/tables/x/y/part-0123456789ab-00000.parquet", "versionId": "v", "bytes": 1,
              "unchangedCopy": False}
     assert compact(world, folder, [other]) == [other]
 

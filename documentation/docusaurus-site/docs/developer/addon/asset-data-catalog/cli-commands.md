@@ -28,7 +28,7 @@ Every command takes `--json-output`, which prints the API's response body unchan
 
 ### data-catalog status
 
-Show an asset's catalog status: `catalogStatus`, `generation`, the registered tables, any `failureReason` and, when the status carries one, `Failure detail:` (for a folder conflict how many objects in the asset's `catalog/` folder are not catalog files, never their names; control characters are shown as `?`). When the catalog is ready, only `file_index` exists and data files sit directly at the asset root, the output adds a line naming them: a file at the asset root never forms a table, so move the data files into a folder under the asset. When only `file_index` exists for another reason, the line says so: data files in the asset's folders that the last run skipped (its catalog report names each file and why), or no live file outside `catalog/` (for example every file archived). `--json-output` carries `noTableReason`, `rootDataFileCount` and `folderDataFileCount`. See [CLI troubleshooting](cli-troubleshooting.md) for the failure reasons.
+Show an asset's catalog status: `catalogStatus`, `generation`, the registered tables, any `failureReason` and, when the status carries one, `Failure detail:` (for a folder conflict how many objects in the asset's `.vams-catalog/` folder are not catalog files, never their names; control characters are shown as `?`). When the catalog is ready, only `file_index` exists and data files sit directly at the asset root, the output adds a line naming them: a file at the asset root never forms a table, so move the data files into a folder under the asset. When only `file_index` exists for another reason, the line says so: data files in the asset's folders that the last run skipped (its catalog report names each file and why), or no live file outside `.vams-catalog/` (for example every file archived). `--json-output` carries `noTableReason`, `rootDataFileCount` and `folderDataFileCount`. See [CLI troubleshooting](cli-troubleshooting.md) for the failure reasons.
 
 | Option                | Description            |
 | --------------------- | ---------------------- |
@@ -151,7 +151,7 @@ The resolved `files` are downloaded through the asset download route, which take
 
 ### data-catalog ros2 start
 
-Start a ROS 2 job on one bag of an asset: camera topics to images (`camera`), PointCloud2 topics to LAS point clouds (`pointCloud`), or a conversion, split or merge to MCAP (`conversion`). The job runs on the add-on's isolated batch compute, is billed for the compute it uses, and writes only under the asset's `catalog/ros2/<jobId>/` folder. Needs `ASSET_DATA_CATALOG_ROS2_JOBS` as well as `ASSET_DATA_CATALOG_ADDON`.
+Start a ROS 2 job on one bag of an asset: camera topics to images (`camera`), PointCloud2 topics to LAS point clouds (`pointCloud`), or a conversion, split or merge to MCAP (`conversion`). The job runs on the add-on's isolated batch compute, is billed for the compute it uses, and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. Needs `ASSET_DATA_CATALOG_ROS2_JOBS` as well as `ASSET_DATA_CATALOG_ADDON`.
 
 | Option                | Description                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------ |

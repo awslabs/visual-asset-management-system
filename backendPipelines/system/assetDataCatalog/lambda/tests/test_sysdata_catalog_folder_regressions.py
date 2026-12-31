@@ -51,7 +51,7 @@ def glue_name(pipeline, table):
 
 
 def schema_of(pipeline):
-    return json.loads(pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json")["Body"].read())
+    return json.loads(pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json")["Body"].read())
 
 
 # -- JSON Lines folders with different key sets ----------------------------------------------------------------------
@@ -78,7 +78,7 @@ def test_a_json_lines_table_no_file_fits_is_deregistered(pipeline):
     schema = {"schemaVersion": 1, "tables": [{"name": "ev", "source": "inPlace", "format": "jsonl",
                                               "location": "ev/", "match": ["ev/*.jsonl"],
                                               "columns": [{"name": "a", "type": "bigint"}]}]}
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=json.dumps(schema).encode())
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=json.dumps(schema).encode())
     pipeline.put("/ev/x.jsonl", jsonl({"other": 1}))
     state = pipeline.run("exec-1")
     entry = {t["table"]: t for t in state["commit"]["tables"]}["ev"]
@@ -95,7 +95,7 @@ def test_an_unreadable_file_makes_an_inferred_parquet_folder_extract(pipeline):
     metrics = [t for t in schema_of(pipeline)["tables"] if t["location"] == "metrics/"][0]
     assert metrics["source"] == "extract"
     location = pipeline.glue.tables[glue_name(pipeline, metrics["name"])]["StorageDescriptor"]["Location"]
-    assert "/catalog/tables/" in location  # never the raw folder holding the bad file
+    assert "/.vams-catalog/tables/" in location  # never the raw folder holding the bad file
     assert state["commit"]["outcome"] == "committed" and "/metrics/metrics.parquet" in current(pipeline)
 
 
@@ -103,7 +103,7 @@ def test_an_unreadable_file_keeps_a_user_inplace_parquet_table_unregistered(pipe
     schema = {"schemaVersion": 1, "tables": [{"name": "m", "source": "inPlace", "format": "parquet",
                                               "location": "m/", "match": ["m/*.parquet"],
                                               "columns": [{"name": "v", "type": "bigint"}]}]}
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=json.dumps(schema).encode())
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=json.dumps(schema).encode())
     pipeline.put("/m/good.parquet", parquet())
     pipeline.put("/m/bad.parquet", b"PAR1 corrupt PAR1")
     first = pipeline.run("exec-1")

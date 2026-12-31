@@ -15,7 +15,7 @@
 
 What the job guarantees:
 
-* The original is never touched. Outputs are new objects under ``catalog/ros2/<run>/`` of the asset, which the job's
+* The original is never touched. Outputs are new objects under ``.vams-catalog/ros2/<run>/`` of the asset, which the job's
   grant limits to that folder.
 * Message bytes are copied, never parsed or rewritten, so nothing a message says can reach a parser. Schemas are
   copied as bytes (at most 1 MiB each, 8 MiB in all, the catalog's bounds).
