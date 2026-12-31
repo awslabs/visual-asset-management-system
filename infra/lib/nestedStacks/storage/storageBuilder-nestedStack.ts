@@ -53,7 +53,8 @@ import {
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
-import type { Storage2DynamoTables, Storage2SqsQueues } from "./storageBuilder2-nestedStack";
+import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
+import { buildUsageMetricsQueue } from "../../lambdaBuilder/usageMetricsFunctions";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -195,8 +196,7 @@ export interface storageResources {
         // in the background) run from it in the compliance job Lambda.
         complianceJobQueue: sqs.Queue;
         complianceJobDLQ: sqs.Queue;
-        // The usage metrics queue and its dead-letter queue (buildUsageMetricsQueue, #3103; built in
-        // StorageResourcesBuilder2 and merged in by core-stack.ts): the
+        // The usage metrics queue and its dead-letter queue (buildUsageMetricsQueue, #3103): the
         // producers send one message per counted action, the usage metrics aggregator sums them.
         usageMetricsQueue: sqs.Queue;
         usageMetricsDLQ: sqs.Queue;
@@ -872,6 +872,11 @@ export function storageResourcesBuilder(
     // The compliance job queue lives here too, so the database service (ApiBuilder) and the binding
     // service, trigger and job Lambda (ApiBuilder2) reference it from the stack they already depend on.
     const ComplianceJobQueues = buildComplianceJobQueue(scope, kmsEncryptionKey);
+    // The usage metrics queue (#3103) lives here: the producers (ApiBuilder and ApiBuilder2 handlers, and the
+    // file-created indexing handler built in this stack, which cannot reference StorageResourcesBuilder2) and the
+    // aggregator (ApiBuilder2) reference it from the stack they already depend on. The aggregator's event source
+    // mapping is the only reader, and exists only with app.usageMetrics.enabled.
+    const UsageMetricsQueues = buildUsageMetricsQueue(scope, config, kmsEncryptionKey);
 
     /**
      * Create CloudWatch Log Groups for Audit Logging
@@ -3152,15 +3157,13 @@ export function storageResourcesBuilder(
             assetIndexerSnsTopic: AssetIndexerSnsTopic,
             databaseIndexerSnsTopic: DatabaseIndexerSnsTopic,
         },
-        // The usage metrics queues (Storage2SqsQueues) are built in StorageResourcesBuilder2 and merged in by core-stack.ts.
         sqs: {
             complianceTriggerQueue: ComplianceTriggerQueue,
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
-        } satisfies Omit<
-            storageResources["sqs"],
-            keyof Storage2SqsQueues
-        > as storageResources["sqs"],
+            usageMetricsQueue: UsageMetricsQueues.queue,
+            usageMetricsDLQ: UsageMetricsQueues.deadLetterQueue,
+        },
         cloudWatchAuditLogGroups: auditLogGroups,
         eventBridge: {
             orchestrationBus: orchestrationBus,
@@ -4012,6 +4015,10 @@ export function storageResourcesBuilder(
             storageResources.dynamo.complianceCascadeStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.complianceAuditStorage]:
             storageResources.dynamo.complianceAuditStorageTable.tableName,
+        // The usage metrics queue URL, which the producers send to (resolved by
+        // common/usageMetrics.py when USAGE_METRICS_QUEUE_URL is not set).
+        [RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue]:
+            storageResources.sqs.usageMetricsQueue.queueUrl,
         [RESOURCE_PARAM_KEYS.s3Buckets.assetAuxiliary]:
             storageResources.s3.assetAuxiliaryBucket.bucketName,
         [RESOURCE_PARAM_KEYS.s3Buckets.artefacts]: storageResources.s3.artefactsBucket.bucketName,

@@ -47,10 +47,6 @@ const STORAGE2_RESOURCE_TYPES = new Set([
     "AWS::CloudFormation::WaitConditionHandle",
     "AWS::CDK::Metadata",
     "AWS::DynamoDB::Table",
-    // The usage metrics queue, its dead-letter queue and their TLS-only queue policies and alarms (#3103).
-    "AWS::SQS::Queue",
-    "AWS::SQS::QueuePolicy",
-    "AWS::CloudWatch::Alarm",
 ]);
 
 describe("StorageResourcesBuilder2 is built in every partition and holds no existing resource", () => {
