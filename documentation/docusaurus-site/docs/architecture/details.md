@@ -315,7 +315,7 @@ Most values come from `config.json` (`infra/config/config.json`), with defaults 
 | `WORKFLOWQUEUE`                 | Workflow execution queue enabled (`app.workflows.executionQueue.enabled`)                                                 |
 | `AUDITLOGSEARCH`                | Audit Log Search deployed (`app.auditLogging.search.enabled`, default `true`)                                                                                           |
 | `RUNTIMEBUCKETS`                | Asset buckets can be registered at run time (`app.assetBuckets.runtimeRegistration.enabled`, default `false`); `POST /buckets/register` and `/buckets/{bucketId}` exist |
-| `UPLOADSESSIONS`                | Resumable upload sessions deployed (`app.uploadSessions.enabled`, default `true`)                                         |
+| `UPLOADSESSIONS`                | Resumable upload sessions deployed (`app.uploadSessions.enabled`, default `true`)                                                                                       |
 
 An enabled add-on adds feature flags of its own, which are listed on the add-on's pages. See [Add-ons Overview](../developer/addons-overview.md).
 
