@@ -99,7 +99,7 @@ class TestCatalogKey:
             cp.catalog_key(row, "x", FLAT, other)
         # The leading slash of a stored location does not make the same root another one.
         same = assetLocations.NestedLocations("/assets/a1/", [], source="rows")
-        assert cp.catalog_key(row, "x", FLAT, same) == "assets/a1/catalog/x"
+        assert cp.catalog_key(row, "x", FLAT, same) == "assets/a1/.vams-catalog/x"
 
     def test_nested_is_a_required_argument(self):
         with pytest.raises(TypeError):
@@ -121,7 +121,7 @@ class TestCatalogKey:
 
 class TestCanonicalRelativeKey:
     def test_a_key_in_the_asset(self):
-        assert cp.canonical_relative_key(_row("assets/a1/"), "assets/a1/catalog/x", FLAT) == "/catalog/x"
+        assert cp.canonical_relative_key(_row("assets/a1/"), "assets/a1/.vams-catalog/x", FLAT) == "/.vams-catalog/x"
 
     @pytest.mark.parametrize("row", [_row("assets/a1"), _row(None)])
     def test_a_non_folder_location_gives_none_for_any_key(self, row):
