@@ -78,7 +78,7 @@ class World:
     def seed_table(self, table, db=DB, asset=ASSET, glue_table_input=None) -> None:
         st = _mod("dataCatalogState")
         item = {**st.catalog_state_key(db, asset, st.table_record_key(table)),
-                "source": "extract", "location": f"catalog/tables/{table}/0123456789ab/"}
+                "source": "extract", "location": f".vams-catalog/tables/{table}/0123456789ab/"}
         if glue_table_input is not None:
             item["glueTableInput"] = glue_table_input
         self.state_table.put_item(Item=item)
@@ -86,7 +86,7 @@ class World:
     def table_input(self, table, db=DB, asset=ASSET, bucket="bkt", root="assets/a1/") -> dict:
         """The ``TableInput`` a commit would have stored for ``table``."""
         return {"Name": f"a_{self.asset_key(db, asset)}_{table}",
-                "StorageDescriptor": {"Location": f"s3://{bucket}/{root}catalog/tables/{table}/0123456789ab/"}}
+                "StorageDescriptor": {"Location": f"s3://{bucket}/{root}.vams-catalog/tables/{table}/0123456789ab/"}}
 
     def seed_file(self, relative="/raw/x.csv", db=DB, asset=ASSET) -> None:
         keys, st = _mod("dataCatalogKeys"), _mod("dataCatalogState")
