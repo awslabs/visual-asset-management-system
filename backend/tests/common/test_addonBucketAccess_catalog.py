@@ -129,3 +129,11 @@ class TestCatalogContribution:
         missing = bap.missing_statements(old, bap.bucket_policy_statements(row(), with_catalog()))
         assert missing and all(sid.startswith("VamsCatalog") for sid in missing)
         assert bap.missing_statements(old, bap.bucket_policy_statements(row(), deployment())) == []
+
+    def test_a_policy_with_the_pre_rename_catalog_statements_is_reported_missing(self):
+        # A bucket policy applied from a build that named the folder `catalog/` grants nothing on `.vams-catalog/`:
+        # the validation's bucketPolicy check reports it, and a catalog run that hits the denial points there.
+        current = bap.bucket_policy_statements(row(), with_catalog())
+        old = json.loads(json.dumps(current).replace("/.vams-catalog/", "/catalog/"))
+        missing = bap.missing_statements(json.dumps({"Version": "2012-10-17", "Statement": old}), current)
+        assert missing and all(sid.startswith("VamsCatalog") for sid in missing)
