@@ -58,6 +58,7 @@ from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     preview_file_has_allowed_extension,
 )
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from common.assetLocations import (
     _is_preview_of,
     contains,
@@ -79,7 +80,7 @@ retry_config = Config(
 )
 
 #Excluded patterns or prefixes from file paths to exclude
-excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
+excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS | SYSTEM_OWNED_FOLDERS
 excluded_patterns = [] # PREVIEW_FILE_PATTERN not included here as the fileIndexer processes these in a special way
 
 # HeadObject error codes for a key or version that does not exist. A HeadObject error
