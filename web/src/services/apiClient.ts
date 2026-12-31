@@ -9,6 +9,8 @@ import { ensureValidSession, logoutExpired } from "../utils/sessionManager";
 export class ApiError extends Error {
     status: number;
     body: any;
+    /** The server's Retry-After, in milliseconds, when it sent one. */
+    retryAfterMs?: number;
     constructor(message: string, status: number, body?: any) {
         super(message);
         this.name = "ApiError";
@@ -25,6 +27,17 @@ export function isRequestBlocked(error: unknown): boolean {
     return error instanceof ApiError && error.status === 403 && error.body?.blockedBy === "waf";
 }
 
+/**
+ * Thrown instead of a redirect to the sign-in page when a request opted in with `pauseOnSignIn` and the
+ * session can no longer be refreshed. The caller keeps its work and asks the user to sign in.
+ */
+export class SignInRequiredError extends Error {
+    constructor() {
+        super("Sign in required");
+        this.name = "SignInRequiredError";
+    }
+}
+
 export { NETWORK_FAILURE_MESSAGE, isNetworkFailure } from "./networkFailure";
 
 interface ApiClientOptions {
@@ -38,6 +51,11 @@ interface ApiClientOptions {
      * Only a request that names it waits: other 503s are surfaced at once.
      */
     retryUnavailable?: number;
+    /**
+     * Opt in to pausing on a dead session: the request throws SignInRequiredError instead of signing
+     * the user out and redirecting. Used by the transfer queue, which must not lose a running upload.
+     */
+    pauseOnSignIn?: boolean;
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -104,7 +122,10 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
         }
     }
 
-    return new ApiError(errorMessage, response.status, body);
+    const error = new ApiError(errorMessage, response.status, body);
+    const retryAfter = response.headers?.get?.("Retry-After");
+    if (retryAfter) error.retryAfterMs = parseRetryAfterMs(retryAfter);
+    return error;
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -192,6 +213,7 @@ class ApiClient {
         } catch (tokenError) {
             const alive = await ensureValidSession();
             if (!alive) {
+                if (options?.pauseOnSignIn) throw new SignInRequiredError();
                 void logoutExpired();
                 throw tokenError;
             }
@@ -240,6 +262,7 @@ class ApiClient {
                 const forceRefresh = response.status === 401 && !retried;
                 const alive = await ensureValidSession(forceRefresh);
                 if (!alive) {
+                    if (options?.pauseOnSignIn) throw new SignInRequiredError();
                     void logoutExpired();
                 } else if (forceRefresh) {
                     // Re-issue once through request() so the Authorization header is rebuilt

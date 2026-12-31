@@ -244,6 +244,8 @@ To add files to an existing asset:
 
 5. Select **Finalize and Upload**, or **Cancel** to return to the asset. While the button is disabled, the reason is shown beside it. Upload progress is displayed for each file.
 
+On a deployment with resumable upload sessions the files go to the transfer queue instead: the page confirms the hand-over and the upload continues in the **Transfers** panel in the top bar. See [Uploads that continue in the Transfers panel](./upload-first-asset.md#uploads-that-continue-in-the-transfers-panel).
+
 ![Add Files page with the destination folder /scene/, files at existing paths marked Exists: uploads a new version, and two Duplicate path errors](/img/upload_add_files_destination_20261117_v2.7.png)
 
 :::tip
@@ -384,7 +386,7 @@ A file that cannot be written or downloaded shows **Failed** with its reason in 
 
 ### Download as Zip
 
-When the deployment enables Download as Zip, the **Export** menu in the file details toolbar offers **Download as Zip** for any selection of files and folders, or for the asset root. VAMS builds one zip, tar, or tar.gz archive in the background from the current files or from an asset version, and lists the archive job in the asset's **Download Queue** tab, where you download, cancel, or delete it. The whole archive is refused when a selected file is archived, a deleted version, in an archive storage class, or has a blocked file type. See [Download as Zip and the Download Queue](zip-downloads.md).
+When the deployment enables Download as Zip, the **Export** menu in the file details toolbar offers **Download as Zip** for any selection of files and folders, or for the asset root. VAMS builds one zip, tar, or tar.gz archive in the background from the current files or from an asset version, and lists the archive job in the asset's **Processed Download Queue** tab, where you download, cancel, or delete it. The whole archive is refused when a selected file is archived, a deleted version, in an archive storage class, or has a blocked file type. See [Download as Zip and the Processed Download Queue](zip-downloads.md).
 
 ---
 

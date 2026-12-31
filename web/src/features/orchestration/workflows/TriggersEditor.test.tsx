@@ -18,6 +18,7 @@ import TriggersEditor from "./TriggersEditor";
 import type { PendingTrigger } from "./TriggersEditor";
 import type { WorkflowTrigger } from "../types";
 import { TRIGGER_TYPES } from "../types";
+import { appCache } from "../../../services/appCache";
 
 jest.mock("../api/queries", () => ({
     useTriggers: jest.fn(),
@@ -200,6 +201,7 @@ describe("TriggersEditor", () => {
     });
 
     it("offers an add button for every configurable trigger type", () => {
+        appCache.setItem("config", { featuresEnabled: ["UPLOADSESSIONS"] });
         renderEditor([]);
         // Driven by TRIGGER_TYPES so a future type needs no change here or in the component.
         for (const t of TRIGGER_TYPES) {

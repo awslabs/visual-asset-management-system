@@ -35,7 +35,8 @@ const ExecutionRowActions: React.FC<ExecutionRowActionsProps> = ({
 }) => {
     // A SKIPPED record never ran, so it offers no Abort at all (the API still decides every call).
     const isSkipped = execution.executionStatus === "SKIPPED";
-    const isNonTerminal = ["NEW", "RUNNING"].includes(execution.executionStatus);
+    // QUEUED waits for a slot of the workflow execution queue; Abort takes it out of the queue.
+    const isNonTerminal = ["NEW", "QUEUED", "RUNNING"].includes(execution.executionStatus);
     const hasGroup = !!execution.executionGroupId;
     // A run a system feature started (triggerType `System-...`, as the server recorded it) is
     // refused by the rerun route; Rerun stays listed with that reason, as for system records.

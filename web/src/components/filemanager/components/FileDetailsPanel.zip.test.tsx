@@ -322,7 +322,7 @@ describe("FileDetailsPanel — Download as Zip", () => {
     });
 });
 
-describe("FileDetailsPanel — a created zip job links to the asset's Download Queue tab", () => {
+describe("FileDetailsPanel — a created zip job links to the asset's Processed Download Queue tab", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         jest.spyOn(console, "log").mockImplementation(() => undefined);
@@ -343,18 +343,26 @@ describe("FileDetailsPanel — a created zip job links to the asset's Download Q
         ["a folder", [folder]],
         ["the asset root", [root]],
         ["several files and a folder", [file, file2, folder]],
-    ])("from %s, switches this asset page to its Download Queue tab", async (_label, selected) => {
-        renderPanel(selected as FileTree[], {}, "/databases/db1/assets/a1?filePath=%2Fa.glb");
-        await chooseZip();
-        await userEvent.click(screen.getByRole("button", { name: "Mock create" }));
-        expect(screen.getByText("x.zip is being prepared.")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: /My Download Queue/ })).toBeNull();
-        await userEvent.click(screen.getByRole("button", { name: "View Download Queue" }));
-        // Same asset page (no route change), with ?tab= set and the file selection kept.
-        const target = new URL(`http://x${screen.getByTestId("location").textContent}`);
-        expect(target.pathname).toBe("/databases/db1/assets/a1");
-        expect(target.searchParams.get("tab")).toBe("zipDownloads");
-        expect(target.searchParams.get("filePath")).toBe("/a.glb");
-        expect(target.pathname).not.toBe("/zipdownloads");
-    });
+    ])(
+        "from %s, switches this asset page to its Processed Download Queue tab",
+        async (_label, selected) => {
+            renderPanel(selected as FileTree[], {}, "/databases/db1/assets/a1?filePath=%2Fa.glb");
+            await chooseZip();
+            await userEvent.click(screen.getByRole("button", { name: "Mock create" }));
+            expect(screen.getByText("x.zip is being prepared.")).toBeInTheDocument();
+            // Not the global queue: nothing links away from this asset page.
+            expect(
+                document.querySelector('a[href*="zipdownloads"], a[href*="transfers"]')
+            ).toBeNull();
+            await userEvent.click(
+                screen.getByRole("button", { name: "View Processed Download Queue" })
+            );
+            // Same asset page (no route change), with ?tab= set and the file selection kept.
+            const target = new URL(`http://x${screen.getByTestId("location").textContent}`);
+            expect(target.pathname).toBe("/databases/db1/assets/a1");
+            expect(target.searchParams.get("tab")).toBe("zipDownloads");
+            expect(target.searchParams.get("filePath")).toBe("/a.glb");
+            expect(target.pathname).not.toBe("/zipdownloads");
+        }
+    );
 });

@@ -14,7 +14,7 @@ describe("SystemTagHelp", () => {
         render(<SystemTagHelp defaultOpen />);
         expect(
             screen.getByText(
-                /Manual, File-Upload, or a system trigger value such as System-Reindex/
+                /Manual, File-Upload, Upload-Session, or a system trigger value such as System-Reindex/
             )
         ).toBeInTheDocument();
         expect(screen.queryByText(/Manual \/ fileUpload/)).toBeNull();

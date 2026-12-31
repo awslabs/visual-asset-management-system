@@ -20,6 +20,19 @@
 import { collectPageErrors, gotoFresh } from "./support/fixtures";
 import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
 
+/**
+ * Makes the API refuse the upload session routes, so the wizard keeps its direct upload. This spec is
+ * about that path; `transfers.queue.spec.ts` covers the transfer queue that takes the files on a
+ * deployment with upload sessions.
+ */
+async function useDirectUpload(page: any): Promise<void> {
+    await page.route(/\/uploads\/sessions(\?.*)?$/, (route: any) =>
+        route.request().method() === "POST"
+            ? route.fulfill({ status: 404, json: { message: "e2e: upload sessions off" } })
+            : route.fallback()
+    );
+}
+
 /** Walks the Create Asset wizard to the upload and submits it. */
 async function createThroughWizard(
     page: any,
@@ -27,6 +40,7 @@ async function createThroughWizard(
     assetName: string,
     file: { name: string; content: string }
 ): Promise<void> {
+    await useDirectUpload(page);
     await gotoFresh(page, `/#/upload/${databaseId}`);
     await expect(page.getByRole("heading", { level: 1, name: /Create and Upload/ })).toBeVisible({
         timeout: 60_000,
@@ -70,7 +84,8 @@ async function listedKeys(api: any, databaseId: string, assetId: string): Promis
 
 /** Follows View Asset after a finished upload and returns the id the API gave the new asset. */
 async function viewCreatedAsset(page: any, databaseId: string): Promise<string> {
-    await expect(page.getByText("Upload Complete")).toBeVisible({ timeout: 90_000 });
+    // The heading and a toast can both say it (the queued path shows both): either one will do.
+    await expect(page.getByText("Upload Complete").first()).toBeVisible({ timeout: 90_000 });
     await page.getByRole("button", { name: "View Asset" }).click();
     await expect(page).toHaveURL(new RegExp(`/databases/${databaseId}/assets/[^/]+$`), {
         timeout: 30_000,
@@ -141,6 +156,10 @@ async function mockAsyncOutcome(
     });
     await page.route(/\/uploads\/[^/?]+(\?.*)?$/, (route: any) => {
         if (route.request().method() !== "GET") return route.fallback();
+        // `GET /uploads/sessions?status=OPEN` is the transfer queue's own list of open sessions, not an
+        // upload status; it must not use up an answer meant for the page's status poll.
+        if (new URL(route.request().url()).pathname.endsWith("/uploads/sessions"))
+            return route.fallback();
         const index = Math.min(state.polls.length, statuses.length - 1);
         state.polls.push(route.request().url());
         const answer = statuses[index];

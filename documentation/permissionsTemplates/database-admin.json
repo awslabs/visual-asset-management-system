@@ -18,6 +18,19 @@
     ],
     "constraints": [
         {
+            "name": "{{ROLE_NAME}}-api-routes-execution-queue-deny",
+            "description": "Withhold the workflow execution queue status route from {{ROLE_NAME}}: its figures cover every database, not only {{DATABASE_ID}}. A deny overrides the broad /workflows GET allow.",
+            "objectType": "api",
+            "criteriaAnd": [
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/workflows/executions/queue"
+                }
+            ],
+            "groupPermissions": [{ "action": "GET", "type": "deny" }]
+        },
+        {
             "name": "{{ROLE_NAME}}-user-api-keys",
             "description": "Allow self-service API key management (own keys only, expiration required)",
             "objectType": "api",
@@ -108,6 +121,11 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/zipdownloads"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/transfers"
                 },
                 {
                     "field": "route__path",

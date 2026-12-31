@@ -225,8 +225,11 @@ SETS.update({
 })
 # Sets in which some request is decided by a deny line (an allow line also matches it). In the
 # read-only sets a deny line only ever repeats what no allow line grants.
+# The database-scoped templates deny the deployment-wide workflow execution queue status route (#3000), a
+# request their broad /workflows GET allow would otherwise grant.
 DENY_DECIDES = {"template database-admin + deny-tagged-assets", "synthetic two roles, MFA",
-                "synthetic two roles, no MFA", "everything at once", "rewritten values"}
+                "synthetic two roles, no MFA", "everything at once", "rewritten values",
+                "template database-admin.json", "template database-readonly.json", "template database-user.json"}
 # The combined set walks ~250 lines per check; every Nth request of its sweep keeps it affordable.
 SWEEP_STRIDE = {"everything at once": 5}
 

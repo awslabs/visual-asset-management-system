@@ -9,6 +9,8 @@ import type { CompleteUploadResponse } from "../../services/AssetUploadService";
 export interface UploadOutcome extends CompleteUploadResponse {
     /** No file of the upload was stored, and at least one file failed. */
     noFilesStored?: boolean;
+    /** The files were handed to the transfer queue, which keeps uploading after this page. */
+    queuedTransfer?: { id: string; fileCount: number };
 }
 
 /**

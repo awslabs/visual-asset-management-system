@@ -63,6 +63,10 @@ describe("featuresEnabled constants", () => {
         expect(featuresEnabled.VECTORSEARCH).toBe("VECTORSEARCH");
     });
 
+    it("names the upload sessions switch with the value /secure-config publishes", () => {
+        expect(featuresEnabled.UPLOADSESSIONS).toBe("UPLOADSESSIONS");
+    });
+
     it("every constant equals its own key, so a switch can be looked up by name", () => {
         // The values travel as bare strings through /secure-config; a constant whose value drifts from
         // its key would silently gate on a switch no deployment publishes.

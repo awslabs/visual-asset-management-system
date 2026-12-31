@@ -29,6 +29,13 @@ const statusConfig: Record<ExecutionStatus, StatusStyle> = {
         bgColor: "bg-blue-100 dark:bg-blue-900/30",
         textColor: "text-blue-800 dark:text-blue-300",
     },
+    // A run waiting for a slot of the workflow execution queue; styled like NEW, which this badge also
+    // shows as queued.
+    QUEUED: {
+        label: "Queued",
+        bgColor: "bg-blue-50 dark:bg-blue-900/20",
+        textColor: "text-blue-700 dark:text-blue-300",
+    },
     NEW: {
         label: "Queued",
         bgColor: "bg-blue-50 dark:bg-blue-900/20",
@@ -76,9 +83,9 @@ const unknownStatusStyle = (status: string): StatusStyle => ({
 
 const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
     const config = statusConfig[status] || unknownStatusStyle(status as string);
-    // Non-terminal states get a moving indicator: RUNNING a spinner, NEW (queued) a pulsing dot.
+    // Non-terminal states get a moving indicator: RUNNING a spinner, NEW and QUEUED a pulsing dot.
     const isRunning = status === "RUNNING";
-    const isQueued = status === "NEW";
+    const isQueued = status === "NEW" || status === "QUEUED";
 
     return (
         <span

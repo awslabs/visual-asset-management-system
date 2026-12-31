@@ -12,6 +12,7 @@ import {
     draftToTrigger,
     emptyDraft,
     excludeCapabilitiesProblem,
+    sessionFieldProblems,
     validateDraft,
 } from "./triggerDraft";
 import type { TriggerDraft } from "./triggerDraft";
@@ -40,7 +41,13 @@ const TriggerDraftsEditor: React.FC<TriggerDraftsEditorProps> = ({
     const handleSave = () => {
         if (!draft) return;
         const { triggerIdInvalid, keyCollides } = validateDraft(draft, existingKeys);
-        if (triggerIdInvalid || keyCollides || excludeCapabilitiesProblem(draft)) return;
+        if (
+            triggerIdInvalid ||
+            keyCollides ||
+            excludeCapabilitiesProblem(draft) ||
+            Object.keys(sessionFieldProblems(draft)).length > 0
+        )
+            return;
         const next = draftToTrigger(draft);
         onChange(
             draft.editingKey
@@ -61,6 +68,7 @@ const TriggerDraftsEditor: React.FC<TriggerDraftsEditorProps> = ({
                 saveError={null}
                 pipelineRefs={pipelineRefs}
                 existingKeys={existingKeys}
+                siblingTriggers={drafts}
             />
         );
     }

@@ -70,7 +70,7 @@ A role is a named permission group. Users are assigned to roles, and roles have 
 Both default roles are seeded at deployment time. `admin` receives the administrator account named by
 `app.adminUserId`, plus the reserved `SYSTEM_USER` identity so system processes satisfy both
 authorization tiers. `basicReadOnly` grants GET on the read paths (assets, files, metadata, databases,
-pipelines, workflows, executions, tags, comments, subscriptions, metadata schemas), the non-mutating
+pipelines, workflows, executions, tags, comments, subscriptions, metadata schemas) and the web routes of those pages, including `/transfers` while `app.uploadSessions.enabled` is on (the seeded role has no `/uploads/sessions` API grant, so the Transfers page shows its Downloads segment only), the non-mutating
 POST paths (`/auth/routes`, `/search`, `/check-subscription`), the file download request
 (`POST /database/{databaseId}/assets/{assetId}/download`, which the file viewers use), the asset export
 request (`POST /database/{databaseId}/assets/{assetId}/export`), `DELETE /unsubscribe`, so its users can
@@ -86,7 +86,8 @@ which makes it the reliable way to carve an exception out of a prefix grant.
 
 :::warning[The default roles and their constraints are rewritten when the seed content changes]
 The seeded authorization defaults are written to Amazon DynamoDB by the AWS CDK deployment. When a release
-or a configuration change changes the seed content, such as enabling an add-on that adds constraints or
+or a configuration change changes the seed content, such as enabling an add-on that adds constraints,
+turning `app.uploadSessions.enabled` on or off (which adds or removes the `/transfers` web route of `basicReadOnly`) or
 changing `app.adminUserId`, the deployment replaces the affected stored records in full and re-creates any that were deleted. This is deliberate: read-only role constraints are added and
 adjusted between releases, and rewriting is how an existing deployment receives those changes.
 
@@ -291,53 +292,54 @@ For the complete list of templates, JSON format details, and instructions on app
 
 The following web routes can be checked via the `web` object type with the `route__path` field. Requests for these routes are made through the `POST /auth/routes` API. These control front-end navigation visibility only and do not impact API data access.
 
-| Route Path                                                           | Page                                  |
-| -------------------------------------------------------------------- | ------------------------------------- |
-| `*`                                                                  | Page not found (always allowed)       |
-| `/`                                                                  | Default landing page (always allowed) |
-| `/assetIngestion`                                                    | Asset ingestion                       |
-| `/assets`                                                            | Assets listing                        |
-| `/auth/api-keys`                                                     | API key management                    |
-| `/auth/cognitousers`                                                 | Amazon Cognito user management        |
-| `/auth/constraints`                                                  | Constraint management                 |
-| `/auth/roles`                                                        | Role management                       |
-| `/auth/tags`                                                         | Tag management                        |
-| `/auth/tags/:databaseId`                                             | Tag management (database-scoped)      |
-| `/auth/userroles`                                                    | User-role assignment                  |
-| `/buckets`                                                           | Bucket Management                     |
-| `/databases`                                                         | Database listing                      |
-| `/databases/:databaseId/assets`                                      | Database assets listing               |
-| `/databases/:databaseId/assets/:assetId`                             | Asset detail (database-scoped)        |
-| `/databases/:databaseId/assets/:assetId/download`                    | Asset download                        |
-| `/databases/:databaseId/assets/:assetId/file`                        | File viewer                           |
-| `/databases/:databaseId/assets/:assetId/file/*`                      | File viewer (nested path)             |
-| `/databases/:databaseId/assets/:assetId/uploads`                     | Modify asset uploads                  |
-| `/databases/:databaseId/pipelines`                                   | Database pipelines                    |
-| `/databases/:databaseId/pipelines/:pipelineId`                       | Pipeline detail                       |
-| `/databases/:databaseId/pipelines/:pipelineId/templates`             | Pipeline templates listing            |
-| `/databases/:databaseId/pipelines/:pipelineId/templates/:templateId` | Template detail                       |
-| `/databases/:databaseId/pipelines/:pipelineId/templates/create`      | Create pipeline template              |
-| `/databases/:databaseId/pipelines/create`                            | Create pipeline                       |
-| `/databases/:databaseId/workflows`                                   | Database workflows                    |
-| `/databases/:databaseId/workflows/:workflowId`                       | Workflow detail                       |
-| `/databases/:databaseId/workflows/:workflowId/triggers`              | Workflow triggers                     |
-| `/databases/:databaseId/workflows/create`                            | Create workflow                       |
-| `/executions`                                                        | Executions listing                    |
-| `/executions/:executionId`                                           | Execution detail                      |
-| `/metadataschema`                                                    | Metadata schema listing               |
-| `/metadataschema/:databaseId`                                        | Database metadata schemas             |
-| `/pipelines`                                                         | Pipeline listing                      |
-| `/search`                                                            | Search page                           |
-| `/search/:databaseId/assets`                                         | Database-scoped search                |
-| `/upload`                                                            | Upload page                           |
-| `/upload/:databaseId`                                                | Database-scoped upload                |
-| `/workflows`                                                         | Workflow listing                      |
-| `/workflows/create`                                                  | Create workflow                       |
-| `/compliance/schemas`                                                | Compliance schema listing             |
-| `/compliance/quarantine`                                             | Quarantined assets listing            |
-| `/compliance/cascades`                                               | Cascade approval queue                |
-| `/compliance/audit`                                                  | Compliance audit log                  |
-| `/databases/:databaseId/compliance`                                  | Database compliance overview          |
+| Route Path                                                           | Page                                     |
+| -------------------------------------------------------------------- | ---------------------------------------- |
+| `*`                                                                  | Page not found (always allowed)          |
+| `/`                                                                  | Default landing page (always allowed)    |
+| `/assetIngestion`                                                    | Asset ingestion                          |
+| `/assets`                                                            | Assets listing                           |
+| `/auth/api-keys`                                                     | API key management                       |
+| `/auth/cognitousers`                                                 | Amazon Cognito user management           |
+| `/auth/constraints`                                                  | Constraint management                    |
+| `/auth/roles`                                                        | Role management                          |
+| `/auth/tags`                                                         | Tag management                           |
+| `/auth/tags/:databaseId`                                             | Tag management (database-scoped)         |
+| `/auth/userroles`                                                    | User-role assignment                     |
+| `/buckets`                                                           | Bucket Management                        |
+| `/databases`                                                         | Database listing                         |
+| `/databases/:databaseId/assets`                                      | Database assets listing                  |
+| `/databases/:databaseId/assets/:assetId`                             | Asset detail (database-scoped)           |
+| `/databases/:databaseId/assets/:assetId/download`                    | Asset download                           |
+| `/databases/:databaseId/assets/:assetId/file`                        | File viewer                              |
+| `/databases/:databaseId/assets/:assetId/file/*`                      | File viewer (nested path)                |
+| `/databases/:databaseId/assets/:assetId/uploads`                     | Modify asset uploads                     |
+| `/databases/:databaseId/pipelines`                                   | Database pipelines                       |
+| `/databases/:databaseId/pipelines/:pipelineId`                       | Pipeline detail                          |
+| `/databases/:databaseId/pipelines/:pipelineId/templates`             | Pipeline templates listing               |
+| `/databases/:databaseId/pipelines/:pipelineId/templates/:templateId` | Template detail                          |
+| `/databases/:databaseId/pipelines/:pipelineId/templates/create`      | Create pipeline template                 |
+| `/databases/:databaseId/pipelines/create`                            | Create pipeline                          |
+| `/databases/:databaseId/workflows`                                   | Database workflows                       |
+| `/databases/:databaseId/workflows/:workflowId`                       | Workflow detail                          |
+| `/databases/:databaseId/workflows/:workflowId/triggers`              | Workflow triggers                        |
+| `/databases/:databaseId/workflows/create`                            | Create workflow                          |
+| `/executions`                                                        | Executions listing                       |
+| `/executions/:executionId`                                           | Execution detail                         |
+| `/metadataschema`                                                    | Metadata schema listing                  |
+| `/metadataschema/:databaseId`                                        | Database metadata schemas                |
+| `/pipelines`                                                         | Pipeline listing                         |
+| `/search`                                                            | Search page                              |
+| `/search/:databaseId/assets`                                         | Database-scoped search                   |
+| `/transfers`                                                         | Transfers (uploads, downloads, archives) |
+| `/upload`                                                            | Upload page                              |
+| `/upload/:databaseId`                                                | Database-scoped upload                   |
+| `/workflows`                                                         | Workflow listing                         |
+| `/workflows/create`                                                  | Create workflow                          |
+| `/compliance/schemas`                                                | Compliance schema listing                |
+| `/compliance/quarantine`                                             | Quarantined assets listing               |
+| `/compliance/cascades`                                               | Cascade approval queue                   |
+| `/compliance/audit`                                                  | Compliance audit log                     |
+| `/databases/:databaseId/compliance`                                  | Database compliance overview             |
 
 ## API route reference
 

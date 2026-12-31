@@ -522,7 +522,7 @@ def get_run_row(table, lane: str, execution_id: str) -> Optional[dict]:
 
 
 def status_summary(table, lane: str, now: Optional[int] = None) -> dict:
-    """Counter figures plus the age of the oldest queued run, for the metrics."""
+    """Counter figures plus the age of the oldest queued run, for the metrics and the status route."""
     now = int(now if now is not None else time.time())
     counter = get_counter(table, lane)
     oldest = list_queued(table, lane, limit=1)

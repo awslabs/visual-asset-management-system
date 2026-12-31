@@ -27,6 +27,7 @@ import {
     referencingFileExtensions,
     referencingFileNames,
 } from "../../common/constants/fileFormats";
+import { registerFileOrigin } from "../../transfers/handleStore";
 import { extensionViolation, parseAllowedExtensions } from "../../utils/fileExtensionValidation";
 
 export interface UploadRootFile {
@@ -269,7 +270,10 @@ export async function rootFromDirectoryHandle(dirHandle: any): Promise<UploadRoo
         for await (const entry of handle.values()) {
             const path = prefix ? `${prefix}/${entry.name}` : entry.name;
             if (entry.kind === "file") {
-                files.push({ handle: await entry.getFile(), path });
+                const file: File = await entry.getFile();
+                // Remember the folder, so a reload can reopen the file (#2932).
+                registerFileOrigin(file, { kind: "directory", directory: dirHandle, path });
+                files.push({ handle: file, path });
             } else if (entry.kind === "directory") {
                 await walk(entry, path);
             }
@@ -320,14 +324,29 @@ export async function rootsFromDataTransferItems(
         .map((item) => ({
             entry: (item as any).webkitGetAsEntry?.() ?? null,
             file: item.getAsFile(),
+            // Chromium only; like the entry, it is readable only during the drop event (#2932).
+            handle: (item as any).getAsFileSystemHandle?.() as Promise<any> | undefined,
         }));
 
     const roots: UploadRoot[] = [];
-    for (const { entry, file } of dropped) {
+    for (const { entry, file, handle: handlePromise } of dropped) {
+        const dropHandle = await handlePromise?.catch(() => null);
         if (entry?.isDirectory) {
-            roots.push(await rootFromDirectoryEntry(entry));
+            const root = await rootFromDirectoryEntry(entry);
+            if (dropHandle?.kind === "directory" && root.kind === "folder") {
+                root.files.forEach((f) =>
+                    registerFileOrigin(f.handle, {
+                        kind: "directory",
+                        directory: dropHandle,
+                        path: f.path,
+                    })
+                );
+            }
+            roots.push(root);
         } else if (entry?.isFile) {
             const handle = file ?? (await readEntryFile(entry));
+            if (dropHandle?.kind === "file")
+                registerFileOrigin(handle, { kind: "file", handle: dropHandle });
             roots.push({ kind: "file", name: entry.name, handle });
         } else if (!entry && file) {
             // Browsers without webkitGetAsEntry deliver plain Files only.

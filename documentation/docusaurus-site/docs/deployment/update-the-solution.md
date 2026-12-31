@@ -102,7 +102,7 @@ npx cdk diff
 :::warning[Default roles and constraints are rewritten when the seed content changes]
 The seeded authorization defaults are an exception to the "unchanged resources are left untouched" rule
 above. When a release or a configuration change changes the seed content, such as enabling an add-on that
-adds constraints or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
+adds constraints, turning `app.uploadSessions.enabled` on or off (the `/transfers` web route of `basicReadOnly`) or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
 defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
 that were deleted. This is intentional: read-only role constraints are added and adjusted between
 releases, and rewriting is how an existing deployment receives those changes without a migration step. A
@@ -919,6 +919,18 @@ vamscli role constraint create -c <ROLE>-compliance-overview-web-route --json-in
 ```
 
 `vamscli role constraint list` shows the role's constraints before and after. `POST /auth/constraints/{constraintId}` with the same body, `constraintId` and `identifier` set to the `-c` value, does the same through the API.
+
+### v2.8.0 and later: Transfers page for roles built from older templates
+
+The shipped permission templates allow the `/transfers` web route, which opens the **Transfers** page (listed in the profile menu when the deployment enables resumable uploads). A role built from an earlier copy of a template does not hold it, so its users see no **Transfers** menu entry and `#/transfers` shows the no-access panel. Nothing else changes for them: the **Transfers** panel in the top bar and every upload keep working, because they do not use that route, and the panel's **Open Transfers page** link appears only when the API allows the route. The routes the page itself uses (`/uploads/sessions`, `/download/zip`) are checked on each call as before.
+
+To give such a role the page, add one `web` constraint with `GET` for the role. Replace `<ROLE>` with the role name. Running the command again rewrites the same constraint.
+
+```bash
+vamscli role constraint create -c <ROLE>-transfers-web-route --json-input '{"name": "<ROLE>-transfers-web-route", "description": "Allow navigation to the Transfers page", "objectType": "web", "criteriaAnd": [], "criteriaOr": [{"field": "route__path", "operator": "starts_with", "value": "/transfers"}], "groupPermissions": [{"groupId": "<ROLE>", "permission": "GET", "permissionType": "allow"}]}'
+```
+
+Do not import the template again; that creates a second copy of every constraint the role already holds.
 
 ### v2.6.7 and later: let read-only roles open files in the viewers
 

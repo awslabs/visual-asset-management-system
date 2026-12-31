@@ -3796,7 +3796,7 @@ const zipFailure = (
  * exist, and creating it again could start a second one.
  */
 export const ZIP_CREATE_OUTCOME_UNKNOWN_MESSAGE =
-    "The request got no reply, so the zip download may have been created. Check the Download Queue before trying again.";
+    "The request got no reply, so the zip download may have been created. Check the Processed Download Queue before trying again.";
 
 const zipListQuery = ({ maxItems, pageSize, startingToken }: any): Record<string, string> => {
     const query: Record<string, string> = {};
@@ -3853,7 +3853,7 @@ export const fetchAssetZipDownloads = async ({
 };
 
 /**
- * Lists every user's download jobs for one asset (one page, newest first): the Download Queue's
+ * Lists every user's download jobs for one asset (one page, newest first): the Processed Download Queue's
  * "Show all users". The API decides who may call it (the route plus asset read) and returns, per row,
  * `requestedBy`, `isOwn` and its own `canDownload` / `canRemove` decisions for the caller.
  * @returns {Promise<[boolean, {Items, NextToken} | string, number?]>}

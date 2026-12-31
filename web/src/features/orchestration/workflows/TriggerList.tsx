@@ -8,7 +8,9 @@ import type { WorkflowTrigger } from "../types";
 import { TRIGGER_TYPES, triggerBaseTypeOf } from "../types";
 import { typeLabel } from "./triggerDraft";
 import type { PendingTrigger } from "./triggerDraft";
+import { UPLOAD_SESSION_TRIGGER_TYPE } from "../../../common/constants/uploadSessionTrigger";
 import { triggerBtnDanger, triggerBtnPrimary, triggerCell } from "./triggerStyles";
+import { useFeaturesEnabled } from "../../../context/RuntimeConfigContext";
 import { DisabledReasonButton } from "../components/DisabledReason";
 import { SYSTEM_RECORD_REASONS } from "../permissions/systemRecordReasons";
 
@@ -51,6 +53,9 @@ const TriggerList: React.FC<TriggerListProps> = ({
     canSet = true,
     canDelete = true,
 }) => {
+    // The deployment's feature list decides which types are offered; the API still refuses a type
+    // the deployment does not have.
+    const features = useFeaturesEnabled();
     const addReason = locked ? SYSTEM_RECORD_REASONS.addTrigger : undefined;
     const deleteReason = locked ? SYSTEM_RECORD_REASONS.deleteTrigger : undefined;
     const hasRowActions = canSet || canDelete;
@@ -62,19 +67,21 @@ const TriggerList: React.FC<TriggerListProps> = ({
                     {/* One add button per configurable type, so a type added to TRIGGER_TYPES
                         appears here without touching this component. */}
                     {canSet &&
-                        TRIGGER_TYPES.map((t) => (
-                            <DisabledReasonButton
-                                key={t.type}
-                                onClick={() => onAdd(t.type)}
-                                // The reason replaces the type description while the button is
-                                // disabled, so one tooltip says why rather than two competing.
-                                title={addReason ? undefined : t.description}
-                                disabledReason={addReason}
-                                className={triggerBtnPrimary}
-                            >
-                                Add {t.label.toLowerCase()} trigger
-                            </DisabledReasonButton>
-                        ))}
+                        TRIGGER_TYPES.filter((t) => !t.feature || features.includes(t.feature)).map(
+                            (t) => (
+                                <DisabledReasonButton
+                                    key={t.type}
+                                    onClick={() => onAdd(t.type)}
+                                    // The reason replaces the type description while the button is
+                                    // disabled, so one tooltip says why rather than two competing.
+                                    title={addReason ? undefined : t.description}
+                                    disabledReason={addReason}
+                                    className={triggerBtnPrimary}
+                                >
+                                    Add {t.label.toLowerCase()} trigger
+                                </DisabledReasonButton>
+                            )
+                        )}
                 </div>
             </div>
 
@@ -144,6 +151,12 @@ const TriggerList: React.FC<TriggerListProps> = ({
                                                     <span className="text-text-secondary">
                                                         any uploaded file
                                                     </span>
+                                                )}
+                                                {triggerBaseTypeOf(trigger) ===
+                                                    UPLOAD_SESSION_TRIGGER_TYPE && (
+                                                    <div className="text-xs text-text-secondary">
+                                                        once, when a session ends
+                                                    </div>
                                                 )}
                                             </td>
                                             <td className={triggerCell}>
