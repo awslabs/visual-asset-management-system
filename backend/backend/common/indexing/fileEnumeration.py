@@ -39,6 +39,7 @@ from common.assetLocations import (
 from common.assetLocations import normalize_base_prefix as _normalize_registration_prefix
 from common.bucketRegistrations import active_registrations, primary_bucket_id, primary_registrations
 from common.s3PathPatterns import PREVIEW_FILE_PATTERN, RESERVED_S3_PREFIX_FOLDERS
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from common.validators import validate
 from customLogging.logger import safeLogger
 
@@ -79,7 +80,7 @@ def is_excluded_s3_key(s3_key: str) -> bool:
     """True for preview-file objects and for keys with a reserved system folder as a path segment."""
     if any(pattern in s3_key for pattern in EXCLUDED_KEY_PATTERNS):
         return True
-    return any(part in RESERVED_S3_PREFIX_FOLDERS for part in s3_key.split("/"))
+    return any(part in RESERVED_S3_PREFIX_FOLDERS or part in SYSTEM_OWNED_FOLDERS for part in s3_key.split("/"))
 
 
 def extract_asset_id_from_key(object_key: str, base_prefix: str) -> Optional[str]:
