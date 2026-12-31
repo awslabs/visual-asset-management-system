@@ -195,3 +195,35 @@ def test_a_failure_to_clear_the_pending_markers_still_reports_the_token():
     m.lambda_handler(dict(RUN_STATE), None)
     m.sfn.send_task_failure.assert_called_once()
     m.catalogState.stamp_open_run_ended.assert_called_once()
+
+
+DENIED_CAUSE = json.dumps({
+    "errorMessage": "An error occurred (AccessDenied) when calling the PutObject operation: User: arn:aws:sts::"
+                    "123456789012:assumed-role/r/s is not authorized to perform: s3:PutObject on resource: "
+                    "\"arn:aws:s3:::bucket-x/asset/.vams-catalog/schema.json\" because no identity-based policy "
+                    "allows the s3:PutObject action",
+    "errorType": "ClientError"})
+
+
+def test_a_denied_catalog_write_records_an_operator_hint_without_the_error_text():
+    m = _end_with_state_table()
+    m.lambda_handler(dict(ERROR_STATE, error={"Error": "ClientError", "Cause": DENIED_CAUSE}), None)
+    detail = m.catalogState.set_failure_reason.call_args.kwargs["detail"]
+    assert detail == m.S3_WRITE_DENIED_DETAIL
+    assert "bucketPolicy" in detail and "regenerated bucket policy" in detail
+    # Nothing of the error text (account, role, bucket, key) reaches the stored detail.
+    for fragment in ("123456789012", "bucket-x", "assumed-role", "schema.json"):
+        assert fragment not in detail
+
+
+@pytest.mark.parametrize("cause", [
+    "x",
+    json.dumps({"errorMessage": "An error occurred (AccessDenied) when calling the GetObject operation: no",
+                "errorType": "ClientError"}),
+    json.dumps({"errorMessage": "An error occurred (SlowDown) when calling the PutObject operation: busy"}),
+    None,
+])
+def test_any_other_cause_records_no_detail(cause):
+    m = _end_with_state_table()
+    m.lambda_handler(dict(ERROR_STATE, error={"Error": "States.TaskFailed", "Cause": cause}), None)
+    assert m.catalogState.set_failure_reason.call_args.kwargs["detail"] is None
