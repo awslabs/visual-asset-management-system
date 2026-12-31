@@ -128,7 +128,7 @@ const systemGenAi = (c: ConfigShape) =>
 function makeModelFields(
     basePath: string,
     label: string,
-    opts: { hasAutoTrigger: boolean }
+    opts: { hasAutoTrigger: boolean; help?: string }
 ): FieldMeta[] {
     const fields: FieldMeta[] = [
         {
@@ -137,6 +137,7 @@ function makeModelFields(
             input: "boolean",
             section: "pipelines-gpu",
             advanced: true,
+            ...(opts.help ? { help: opts.help } : {}),
         },
         {
             path: `${basePath}.autoRegisterWithVAMS`,
@@ -170,7 +171,7 @@ function makeModelFields(
             section: "pipelines-gpu",
             advanced: true,
             placeholder: ".mp4,.mov,.jpg",
-            help: "Comma-separated extensions; leave empty to disable auto-trigger.",
+            help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
         });
     }
     return fields;
@@ -179,29 +180,49 @@ function makeModelFields(
 const COSMOS = "app.pipelines.useNvidiaCosmos";
 const COSMOS3 = "app.pipelines.useNvidiaCosmos3";
 const GR00T = "app.pipelines.useNvidiaGr00t";
+const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
 const IMAGETO3D = "app.pipelines.useImageTo3d";
+
+/** The enable-field help of a Cosmos 2.x model deprecated in v2.8.0, naming its replacement. */
+function cosmos2Deprecated(replacement: string): string {
+    return (
+        "Deprecated in v2.8.0, planned for removal in v2.9.0; still deploys and runs. " +
+        `Use ${replacement} instead (see Migrating from Cosmos 2.x to Cosmos 3).`
+    );
+}
 
 const cosmosModelFields: FieldMeta[] = [
     ...makeModelFields(`${COSMOS}.modelsPredict.text2world2B_v2`, "Cosmos Text2World 2B", {
         hasAutoTrigger: false,
+        help: cosmos2Deprecated("Cosmos 3 Edge 4B (or Nano 16B)"),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.video2world2B_v2`, "Cosmos Video2World 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated(
+            "the Image-to-Video template of Cosmos 3 Edge 4B or the Video-to-Video template of Nano 16B"
+        ),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.text2world14B_v2`, "Cosmos Text2World 14B", {
         hasAutoTrigger: false,
+        help: cosmos2Deprecated("Cosmos 3 Nano 16B (or Super 64B)"),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.video2world14B_v2`, "Cosmos Video2World 14B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated(
+            "the Video-to-Video template of Cosmos 3 Nano 16B (or Super Image2Video 64B)"
+        ),
     }),
     ...makeModelFields(`${COSMOS}.modelsTransfer.transfer2B`, "Cosmos Transfer 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("the Control-Signal Transfer template of Cosmos 3 Nano 16B"),
     }),
     ...makeModelFields(`${COSMOS}.modelsReason.reason2B`, "Cosmos Reason 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("Cosmos 3 Edge Reason 4B"),
     }),
     ...makeModelFields(`${COSMOS}.modelsReason.reason8B`, "Cosmos Reason 8B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("Cosmos 3 Nano Reason 16B"),
     }),
 ];
 
@@ -226,6 +247,18 @@ const cosmos3ModelFields: FieldMeta[] = [
             hasAutoTrigger: true,
         }
     ),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.edge4B`, "Cosmos 3 Edge 4B", {
+        hasAutoTrigger: true,
+        help: "One-GPU Cosmos 3 tier (L40S or A10G): text-to-video, text-to-image, image-to-video and reasoning.",
+    }),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.edgeReason4B`, "Cosmos 3 Edge Reason 4B", {
+        hasAutoTrigger: true,
+        help: "Reasoning (video or image in, text out) on one GPU, with a built-in workflow that takes one file. Shares the Edge 4B compute environment.",
+    }),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.nanoReason16B`, "Cosmos 3 Nano Reason 16B", {
+        hasAutoTrigger: true,
+        help: "Reasoning (video or image in, text out) on four GPUs, with a built-in workflow that takes one file. Shares the Nano 16B compute environment.",
+    }),
 ];
 
 /**
@@ -402,6 +435,33 @@ const CORE_FIELDS: FieldMeta[] = [
         advanced: true,
         help: "With the {databaseId}/{assetId} layout set above, a file written straight to the bucket under a folder named after a database that does not exist creates that database (with an audit record). Anyone who can write to the bucket can then create databases. Default off.",
         visibleWhen: (c) => !!getByPath(c, "app.assetBuckets.createNewBucket"),
+    },
+    {
+        path: "app.assetBuckets.runtimeRegistration.enabled",
+        label: "Register buckets at run time",
+        input: "boolean",
+        section: "essentials",
+        advanced: true,
+        help: "Lets administrators register, change and remove asset buckets of this account through the API (/buckets/register and /buckets/{bucketId}) without a redeploy. A registration starts pending and answers no lookups until it passes validation and is enabled. Buckets in the configuration stay read-only to these routes. Default off.",
+    },
+    {
+        path: "app.assetBuckets.runtimeRegistration.regions",
+        label: "Run-time bucket Regions",
+        input: "string-array",
+        section: "essentials",
+        advanced: true,
+        help: "Regions other than the deployment Region where a bucket registered at run time may be. Leave empty for the deployment Region only. Not available in AWS GovCloud (US) or the AWS European Sovereign Cloud yet.",
+        visibleWhen: (c) => getByPath(c, "app.assetBuckets.runtimeRegistration.enabled") === true,
+    },
+    {
+        path: "app.assetBuckets.runtimeRegistration.maxBuckets",
+        label: "Run-time buckets: most registrations",
+        input: "number",
+        section: "essentials",
+        advanced: true,
+        min: 1,
+        help: "The most buckets that can be registered at run time, deleted ones not counted. Default 25, at most 250.",
+        visibleWhen: (c) => getByPath(c, "app.assetBuckets.runtimeRegistration.enabled") === true,
     },
     {
         path: "app.assetBuckets.presignedUrlNetworkRestrictions",
@@ -2316,7 +2376,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "GR00T-N1.5-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
+        help: "GR00T-N1.7-3B fine-tuning for embodied AI. Requires VPC + GPU + internet.",
     },
     {
         path: `${GR00T}.huggingFaceToken`,
@@ -2324,7 +2384,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Must have access to nvidia/GR00T-N1.5-3B.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Its account must have accepted the gated nvidia/Cosmos-Reason2-2B licence (the GR00T N1.7 backbone).",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2361,12 +2421,93 @@ const CORE_FIELDS: FieldMeta[] = [
         min: 0,
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
-    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_5_3B`, "Gr00t N1.5 3B", {
+    ...makeModelFields(`${GR00T}.modelsFinetune.gr00tN1_7_3B`, "Gr00t N1.7 3B", {
         hasAutoTrigger: false,
     }).map((f) => ({
         ...f,
         visibleWhen: (c: ConfigShape) => !!getByPath(c, `${GR00T}.enabled`),
     })),
+
+    // NVIDIA FoundationFlow scene flow (an NVIDIA Isaac research model, its own nested stack)
+    {
+        path: `${FOUNDATIONFLOW}.enabled`,
+        label: "NVIDIA FoundationFlow scene flow",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Dense metric 3D scene flow between two RGB-D frames (an NVIDIA Isaac research model, non-commercial licence). Requires VPC + GPU + internet.",
+    },
+    {
+        path: `${FOUNDATIONFLOW}.acceptNvidiaNonCommercialLicense`,
+        label: "FoundationFlow — accept the NVIDIA non-commercial licence",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Required to enable FoundationFlow. Its code and weights are licensed under the NVIDIA License for non-commercial research or evaluation use only, and its checkpoint carries Meta's DINOv3 weights under the DINOv3 License. Set to true only where this deployment's use complies with both.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.huggingFaceToken`,
+        label: "FoundationFlow — HuggingFace token",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. The token's account must have accepted the nvidia/FoundationFlow licence gate.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.huggingFaceTokenSecretArn`,
+        label: "FoundationFlow — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.useCodeBuild`,
+        label: "FoundationFlow — build via CodeBuild",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.autoRegisterWithVAMS`,
+        label: "FoundationFlow — auto-register with VAMS",
+        input: "boolean",
+        section: "pipelines-gpu",
+        advanced: true,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.autoTriggerOnFileExtensionsUpload`,
+        label: "FoundationFlow — auto-trigger file extensions",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        placeholder: ".zip",
+        help: "Any non-empty value enables the file-upload trigger; the workflow input filters select the matching files.",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.instanceTypes`,
+        label: "FoundationFlow — instance types",
+        input: "string-array",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Must be non-empty when FoundationFlow is enabled: one GPU or more, NVIDIA Ampere, Ada Lovelace or Hopper (no g4dn, p3 or p3dn), and room for the pair job's 4 vCPUs and 16,384 MiB (no g5.xlarge or g6.xlarge).",
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
+    {
+        path: `${FOUNDATIONFLOW}.maxVCpus`,
+        label: "FoundationFlow — max vCPUs",
+        input: "number",
+        section: "pipelines-gpu",
+        advanced: true,
+        min: 1,
+        visibleWhen: (c) => !!getByPath(c, `${FOUNDATIONFLOW}.enabled`),
+    },
 
     // NVIDIA Cosmos 3 shared settings + models
     {
@@ -2375,7 +2516,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Omnimodal world-model generation (Nano 16B, Super 64B). Requires VPC + GPU + internet.",
+        help: "Omnimodal world-model generation and reasoning (Edge 4B on one GPU, Nano 16B, Super 64B). Requires VPC + GPU + internet.",
     },
     {
         path: `${COSMOS3}.huggingFaceToken`,

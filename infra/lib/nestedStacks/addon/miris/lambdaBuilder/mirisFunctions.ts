@@ -29,6 +29,7 @@ import {
     suppressCdkNagDynamoStreamListWildcard,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
+    tagRuntimeBucketAccess,
 } from "../../../../helper/security";
 
 const BACKEND_CODE_PATH = path.join(__dirname, "../../../../../../backend/backend");
@@ -122,6 +123,7 @@ export function buildGetMirisAssetStatusFunction(
             })
         );
     }
+    tagRuntimeBucketAccess(fun.role, "read", config);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -212,6 +214,7 @@ export function buildMintMirisViewerKeyFunction(
     // 404, so the function holds the status function's listing grant on the same buckets.
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     const assetBucketRecords = s3AssetBuckets.getS3AssetBucketRecords();
+    tagRuntimeBucketAccess(fun.role, "read", config);
     if (assetBucketRecords.length > 0) {
         fun.addToRolePolicy(
             new iam.PolicyStatement({
