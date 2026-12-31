@@ -33,6 +33,7 @@ from botocore.exceptions import ClientError
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from common.s3MetadataKeys import VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_SOURCE_RELOCATION_VALUES
 from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
@@ -77,7 +78,7 @@ logger = safeLogger(service_name="PhysnaFileSync")
 UNREADABLE_CONSUMER = "physnaFileSync"
 
 # Reuse the same skip set as Garnet
-_EXCLUDED_PREFIXES = RESERVED_S3_PREFIX_FOLDERS
+_EXCLUDED_PREFIXES = RESERVED_S3_PREFIX_FOLDERS | SYSTEM_OWNED_FOLDERS
 _EXCLUDED_PATTERNS = EXCLUDED_FILE_PATH_PATTERNS
 
 _s3 = region_routing_s3_client()
