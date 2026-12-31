@@ -28,9 +28,23 @@ serves (absent from a message published by an earlier release). Name and prefix 
 into its asset folder; a consumer that attributes a file passes the bucketId to
 `fileAttribution.attribute_object(registration_bucket_id=...)`, which refuses an owner in another
 registration. `stamped_bucket_id` reads it from the first envelope level that carries it.
+
+A run-time registered bucket's message has the same shape: bucket sync rewrites the bucket's EventBridge
+event into the SNS `Notification` of the configured path before it forwards anything
+(`s3EventBridge.normalize_sqs_event`), so no consumer needs to know how a bucket was registered.
+
+A body a consumer cannot read is never dropped silently. `UnreadableMessages` collects the ones one
+invocation meets: each is logged once at WARNING with where it was found and its shape (`body_shape`:
+the JSON type and top-level key names, never a value, an object key or user data), and the invocation's
+total is written as one embedded-metric line (`UnreadableIndexerMessages`, namespace `VAMS/Indexing`,
+dimensions `Deployment` and `Consumer`). `s3_records_from_indexer_message` reports the nested bodies it
+skips to the collector it is given.
 """
 
 import json
+import os
+import sys
+import time
 from typing import Any, List, Optional
 
 # A record that carries an `s3` object is an S3 event record whatever envelope it arrived in.
@@ -65,8 +79,111 @@ def carry_bucket_id_stamp(record: Any, *envelopes: Any) -> Any:
 # The SNS envelope an SQS body carries after an SNS -> SQS hop.
 SNS_NOTIFICATION_TYPE = "Notification"
 
+# The count of the bodies a consumer of the indexer messages could not read, as an embedded-metric line.
+UNREADABLE_METRIC = "UnreadableIndexerMessages"
+METRIC_NAMESPACE = "VAMS/Indexing"
+METRIC_DEPLOYMENT_DIMENSION = "Deployment"
+METRIC_CONSUMER_DIMENSION = "Consumer"
+METRIC_DIMENSIONS = (METRIC_DEPLOYMENT_DIMENSION, METRIC_CONSUMER_DIMENSION)
+UNKNOWN_DEPLOYMENT = "unknown"
 
-def s3_records_from_indexer_message(message: Any) -> List[dict]:
+# Key names listed in one shape (more are counted), and the characters of one name kept.
+MAX_SHAPE_KEYS = 10
+MAX_SHAPE_KEY_LENGTH = 64
+_SHAPE_KEY_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-")
+
+
+def _shape_key(key: Any) -> str:
+    text = key if isinstance(key, str) else type(key).__name__
+    kept = "".join(c if c in _SHAPE_KEY_CHARACTERS else "?" for c in text[:MAX_SHAPE_KEY_LENGTH])
+    return kept + ("..." if len(text) > MAX_SHAPE_KEY_LENGTH else "")
+
+
+def body_shape(value: Any) -> str:
+    """A log-safe description of a message body by its shape alone: the JSON type, and for an object its
+    top-level key names (sorted, at most MAX_SHAPE_KEYS, each cut and reduced to letters, digits and
+    `_.:-`). Never a value, so never an object key, a file name or a metadata value. Text is described by
+    what it parses to."""
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return f"text that is not JSON ({len(value)} characters)"
+        if isinstance(parsed, str):
+            return f"JSON text ({len(value)} characters)"
+        return "JSON " + body_shape(parsed)
+    if isinstance(value, dict):
+        keys = sorted(_shape_key(key) for key in value)
+        listed = ", ".join(keys[:MAX_SHAPE_KEYS])
+        more = f" +{len(keys) - MAX_SHAPE_KEYS} more" if len(keys) > MAX_SHAPE_KEYS else ""
+        return f"object with keys [{listed}]{more}"
+    if isinstance(value, list):
+        return f"array of {len(value)} item(s)"
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    return type(value).__name__
+
+
+def metric_deployment() -> str:
+    """The deployment a datapoint belongs to: the first segment of the deployment's resource-name prefix
+    (`VAMS_RESOURCE_PARAM_PREFIX`, `/{name}-{baseStackName}/resourceNames`), the rule of
+    `vamsObjectTags.metric_deployment`; `unknown` without one."""
+    prefix = os.environ.get("VAMS_RESOURCE_PARAM_PREFIX", "")
+    return (prefix or "").strip("/").split("/")[0] or UNKNOWN_DEPLOYMENT
+
+
+class UnreadableMessages:
+    """The bodies one invocation of a consumer of the indexer messages could not read.
+
+    `note` logs each one once at WARNING, naming the consumer, where in the message it was found and its
+    shape (`body_shape`), and counts it; the body is then skipped, as before, rather than failed, since a
+    body that cannot be read now cannot be read on a redelivery either. `report` writes the invocation's
+    count as one embedded-metric line (`UnreadableIndexerMessages`, namespace `VAMS/Indexing`, dimensions
+    `Deployment` and `Consumer`) and starts the count again. Neither ever raises."""
+
+    def __init__(self, consumer: str, logger: Any):
+        self.consumer = consumer
+        self.logger = logger
+        self.count = 0
+
+    def note(self, where: str, body: Any) -> None:
+        self.count += 1
+        try:
+            self.logger.warning(f"{self.consumer}: the {where} is not a message this consumer reads "
+                                f"({body_shape(body)}); it is skipped and counted in {UNREADABLE_METRIC}")
+        except Exception:  # nosec B110 - a log line must never fail the consumer
+            pass
+
+    def report(self) -> int:
+        count, self.count = self.count, 0
+        if count <= 0:
+            return 0
+        try:
+            sys.stdout.write(json.dumps({
+                "_aws": {
+                    "Timestamp": int(time.time() * 1000),
+                    "CloudWatchMetrics": [{
+                        "Namespace": METRIC_NAMESPACE,
+                        "Dimensions": [list(METRIC_DIMENSIONS)],
+                        "Metrics": [{"Name": UNREADABLE_METRIC, "Unit": "Count"}],
+                    }],
+                },
+                METRIC_DEPLOYMENT_DIMENSION: metric_deployment(),
+                METRIC_CONSUMER_DIMENSION: self.consumer,
+                UNREADABLE_METRIC: count,
+            }) + "\n")
+        except Exception:  # nosec B110 - a metric line is best-effort and must never fail the consumer
+            pass
+        return count
+
+
+def s3_records_from_indexer_message(message: Any, unreadable: Optional[UnreadableMessages] = None) -> List[dict]:
     """The flat list of S3 event records a file-indexer message carries, in delivery order.
 
     `message` is the raw SNS `Message` payload (a dict or its JSON string form). Accepted shapes are
@@ -74,11 +191,19 @@ def s3_records_from_indexer_message(message: Any) -> List[dict]:
     a further nested `Notification` layer), an SNS event (`Records[].Sns.Message`), an SNS envelope
     itself, a flat S3 event (`Records[]` of records carrying `s3`) and a single `{s3: ...}` record.
     Anything else -- a DynamoDB stream record, a compliance message, malformed JSON -- yields `[]`.
+
+    With `unreadable`, each part of the message the walk cannot read (a nested body, an SNS `Message`, a
+    record) is noted there, and a message that yields no record without any part noted is noted whole.
     """
+    noted_before = unreadable.count if unreadable is not None else 0
     payload = _as_json_object(message)
     if payload is None:
-        return []
-    return _collect_s3_records(payload)
+        found: List[dict] = []
+    else:
+        found = _collect_s3_records(payload, unreadable, "message")
+    if not found and unreadable is not None and unreadable.count == noted_before:
+        unreadable.note("message", message)
+    return found
 
 
 def _as_json_object(value: Any) -> Optional[dict]:
@@ -94,31 +219,48 @@ def _as_json_object(value: Any) -> Optional[dict]:
     return None
 
 
-def _collect_s3_records(payload: dict) -> List[dict]:
+def _note(unreadable: Optional[UnreadableMessages], where: str, body: Any) -> None:
+    if unreadable is not None:
+        unreadable.note(where, body)
+
+
+def _collect_s3_records(payload: dict, unreadable: Optional[UnreadableMessages] = None,
+                        where: str = "message") -> List[dict]:
     """Walk one envelope level of `payload` and gather the S3 records beneath it."""
     if isinstance(payload.get(S3_RECORD_KEY), dict):
         return [payload]
 
     if payload.get("Type") == SNS_NOTIFICATION_TYPE and "Message" in payload:
         inner = _as_json_object(payload.get("Message"))
-        return _collect_s3_records(inner) if inner is not None else []
+        if inner is None:
+            _note(unreadable, f"SNS Message of the {where}", payload.get("Message"))
+            return []
+        return _collect_s3_records(inner, unreadable, f"SNS Message of the {where}")
 
     records = payload.get("Records")
     if not isinstance(records, list):
+        _note(unreadable, where, payload)
         return []
 
     found: List[dict] = []
     for record in records:
         if not isinstance(record, dict):
+            _note(unreadable, f"record of the {where}", record)
             continue
         if isinstance(record.get(S3_RECORD_KEY), dict):
             found.append(record)
         elif "body" in record:
             inner = _as_json_object(record.get("body"))
-            if inner is not None:
-                found.extend(_collect_s3_records(inner))
+            if inner is None:
+                _note(unreadable, f"SQS body in the {where}", record.get("body"))
+                continue
+            found.extend(_collect_s3_records(inner, unreadable, f"SQS body in the {where}"))
         elif isinstance(record.get("Sns"), dict):
             inner = _as_json_object(record["Sns"].get("Message"))
-            if inner is not None:
-                found.extend(_collect_s3_records(inner))
+            if inner is None:
+                _note(unreadable, f"SNS Message in the {where}", record["Sns"].get("Message"))
+                continue
+            found.extend(_collect_s3_records(inner, unreadable, f"SNS Message in the {where}"))
+        else:
+            _note(unreadable, f"record of the {where}", record)
     return found

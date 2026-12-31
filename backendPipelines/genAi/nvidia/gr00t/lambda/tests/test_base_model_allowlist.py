@@ -68,7 +68,7 @@ TASK_TOKEN = "tok-fix053"
 
 # The vamsSchema bundle the deployment registers. Read from the shipped files so a template edit that
 # breaks the allowlist is caught here rather than at deploy time.
-_TEMPLATES_DIR = os.path.abspath(os.path.join(_LAMBDA_DIR, "..", "vamsSchema", "templates"))
+_TEMPLATES_DIR = os.path.abspath(os.path.join(_LAMBDA_DIR, "..", "vamsSchemaN1.7", "templates"))
 
 
 def _shipped_template_config(template_id):
@@ -78,9 +78,10 @@ def _shipped_template_config(template_id):
         template = json.load(handle)
     body = template["configBody"]
     for placeholder, value in {
-        "{{CHECKPOINT_FOLDER}}": "gr00tOutput_N1.5-3B_20260101T000000_abcd1234",
+        "{{CHECKPOINT_FOLDER}}": "gr00tOutput_N1.7-3B_20260101T000000_abcd1234",
         "{{EVAL_TRAJECTORIES}}": "5",
         "{{EVAL_STEPS}}": "150",
+        "{{EXECUTION_HORIZON}}": "16",
     }.items():
         body = body.replace(placeholder, value)
     return json.loads(body)
@@ -199,14 +200,15 @@ class TestDisallowedBaseModelIsRejected(_Harness):
         """FIX-053: the MERGED value is what reaches the container. An allowed value on the asset must
         not launder a disallowed value supplied at execute time."""
         response, invoke, sfn = self.run(
-            asset_metadata={"GROOT_BASE_MODEL_PATH": "nvidia/GR00T-N1.5-3B"},
+            asset_metadata={"GROOT_BASE_MODEL_PATH": "nvidia/GR00T-N1.7-3B"},
             config={"mode": "finetune", "baseModelPath": "attacker/evil-model"})
         self.assert_rejected(response, invoke, sfn)
 
-    def test_rejected_in_evaluate_mode_too(self):
+    def test_rejected_in_evaluate_mode_too(self, monkeypatch):
         """FIX-053: one pipeline hosts both templates (mode finetune and mode evaluate), and the
         evaluate path loads the base model as well — the check has to run on both."""
-        config = _shipped_template_config("gr00t-evaluate-default")
+        monkeypatch.setenv("GR00T_MODEL_VERSION", "N1.7")
+        config = _shipped_template_config("gr00t-n1-7-evaluate-default")
         config["baseModelPath"] = "attacker/evil-model"
         response, invoke, sfn = self.run(asset_metadata={}, config=config)
         self.assert_rejected(response, invoke, sfn)
@@ -222,14 +224,14 @@ class TestAllowedBaseModelStillLaunches(_Harness):
     def test_nvidia_repo_is_accepted(self):
         """FIX-053: the minimum allowlist entry the owner required — the `nvidia/` prefix."""
         response, invoke, sfn = self.run(
-            asset_metadata={}, config={"mode": "finetune", "baseModelPath": "nvidia/GR00T-N1.5-3B"})
+            asset_metadata={}, config={"mode": "finetune", "baseModelPath": "nvidia/GR00T-N1.7-3B"})
         self.assert_launched(response, invoke, sfn)
-        assert self.merged_config(invoke)["baseModelPath"] == "nvidia/GR00T-N1.5-3B"
+        assert self.merged_config(invoke)["baseModelPath"] == "nvidia/GR00T-N1.7-3B"
 
     @pytest.mark.parametrize("local_path", [
         "/m/base",                                                      # asserted by test_manifest_refactor
         "/mnt/efs/gr00t-models/hf_cache",                               # the EFS HuggingFace cache
-        "/opt/ml/input/gr00tOutput_N1.5-3B_20260101T000000_abcd1234",    # a previous run's checkpoint
+        "/opt/ml/input/gr00tOutput_N1.7-3B_20260101T000000_abcd1234",    # a previous run's checkpoint
     ])
     def test_local_and_efs_paths_are_accepted(self, local_path):
         """FIX-053: an absolute local/EFS path is a legitimate base model — the container defaults to
@@ -242,7 +244,7 @@ class TestAllowedBaseModelStillLaunches(_Harness):
 
     def test_absent_base_model_is_accepted(self):
         """FIX-053: an omitted baseModelPath is valid — the container falls back to its own
-        `nvidia/GR00T-N1.5-3B` default, so requiring the field would break plain runs."""
+        `nvidia/GR00T-N1.7-3B` default, so requiring the field would break plain runs."""
         response, invoke, sfn = self.run(
             asset_metadata={}, config={"mode": "finetune", "datasetPath": "dataset"})
         self.assert_launched(response, invoke, sfn)
@@ -254,20 +256,23 @@ class TestAllowedBaseModelStillLaunches(_Harness):
         source separately would reject a run that never uses the bad value."""
         response, invoke, sfn = self.run(
             asset_metadata={"GROOT_BASE_MODEL_PATH": "attacker/evil-model"},
-            config={"mode": "finetune", "baseModelPath": "nvidia/GR00T-N1.5-3B"})
+            config={"mode": "finetune", "baseModelPath": "nvidia/GR00T-N1.7-3B"})
         self.assert_launched(response, invoke, sfn)
-        assert self.merged_config(invoke)["baseModelPath"] == "nvidia/GR00T-N1.5-3B"
+        assert self.merged_config(invoke)["baseModelPath"] == "nvidia/GR00T-N1.7-3B"
 
-    @pytest.mark.parametrize("template_id", ["gr00t-finetune-default", "gr00t-evaluate-default"])
-    def test_shipped_templates_stay_runnable(self, template_id):
+    @pytest.mark.parametrize("template_id", ["gr00t-n1-7-finetune-default", "gr00t-n1-7-evaluate-default"])
+    def test_shipped_templates_stay_runnable(self, template_id, monkeypatch):
         """FIX-053: both templates in the registered vamsSchema bundle must pass validation unchanged,
         read from the shipped files rather than restated here."""
+        monkeypatch.setenv("GR00T_MODEL_VERSION", "N1.7")
         config = _shipped_template_config(template_id)
         response, invoke, sfn = self.run(asset_metadata={}, config=config)
         self.assert_launched(response, invoke, sfn)
         payload = json.loads(invoke.call_args.kwargs["Payload"].decode("utf-8"))
         assert payload["mode"] == ("evaluate" if "evaluate" in template_id else "finetune")
-        assert self.merged_config(invoke)["baseModelPath"] == "nvidia/GR00T-N1.5-3B"
+        # The evaluate template loads the checkpoint, not a base model, so it names none.
+        expected = None if "evaluate" in template_id else "nvidia/GR00T-N1.7-3B"
+        assert self.merged_config(invoke).get("baseModelPath") == expected
 
     def test_a_leading_slash_value_is_a_local_path_not_a_repo_id(self):
         """FIX-053: classification is by SHAPE. A leading slash makes a value an absolute local path,
@@ -275,9 +280,9 @@ class TestAllowedBaseModelStillLaunches(_Harness):
         such a value downloads nothing. Rejecting every leading-slash value would break the local/EFS
         paths above, including the `/m/base` that test_manifest_refactor asserts."""
         response, invoke, sfn = self.run(
-            asset_metadata={}, config={"mode": "finetune", "baseModelPath": "/nvidia/GR00T-N1.5-3B"})
+            asset_metadata={}, config={"mode": "finetune", "baseModelPath": "/nvidia/GR00T-N1.7-3B"})
         self.assert_launched(response, invoke, sfn)
-        assert self.merged_config(invoke)["baseModelPath"] == "/nvidia/GR00T-N1.5-3B"
+        assert self.merged_config(invoke)["baseModelPath"] == "/nvidia/GR00T-N1.7-3B"
 
     def test_blank_base_model_is_dropped_rather_than_forwarded(self):
         """FIX-053: a template that renders an empty baseModelPath leaves the container on its own
@@ -309,11 +314,11 @@ class TestAllowlistLookalikesAreRejected(_Harness):
         "nvidia-evil/x",                    # a different owner whose name starts with the allowed one
         "x/nvidia/y",                       # the allowed owner buried mid-path
         "attacker/nvidia",                  # the allowed owner used as the REPOSITORY name
-        "//nvidia/GR00T-N1.5-3B",           # extra leading slash: neither a repo id nor a clean path
+        "//nvidia/GR00T-N1.7-3B",           # extra leading slash: neither a repo id nor a clean path
         "nvidia/../attacker/evil-model",    # traversal out of the allowed owner
         "/mnt/efs/../../attacker/model",    # traversal out of a local path
-        "hf.co/nvidia/GR00T-N1.5-3B",       # host-qualified, so the owner is not the first segment
-        "GR00T-N1.5-3B",                    # a bare canonical repo id, owned by nobody allowlisted
+        "hf.co/nvidia/GR00T-N1.7-3B",       # host-qualified, so the owner is not the first segment
+        "GR00T-N1.7-3B",                    # a bare canonical repo id, owned by nobody allowlisted
         "nvidia",                           # an owner on its own is not a repository
         "nvidia/GR00T;evil",                # punctuation no repository name carries
     ])
@@ -347,8 +352,8 @@ class TestValidateBaseModelPath:
         assert "nvidia" in owners
 
     @pytest.mark.parametrize("value", [
-        "nvidia/GR00T-N1.5-3B",
-        "NVIDIA/GR00T-N1.5-3B",             # owner matching is case-insensitive
+        "nvidia/GR00T-N1.7-3B",
+        "NVIDIA/GR00T-N1.7-3B",             # owner matching is case-insensitive
         "nvidia/GR00T-N1-2B",
         "/m/base",
         "/mnt/efs/gr00t-models/hf_cache/",  # a trailing slash is a path, not a missing segment
@@ -362,13 +367,13 @@ class TestValidateBaseModelPath:
 
     def test_surrounding_whitespace_is_stripped(self):
         assert vamsExecuteGr00tFinetunePipeline.validate_base_model_path(
-            "  nvidia/GR00T-N1.5-3B\n") == "nvidia/GR00T-N1.5-3B"
+            "  nvidia/GR00T-N1.7-3B\n") == "nvidia/GR00T-N1.7-3B"
 
     @pytest.mark.parametrize("value", [
         "attacker/evil-model",
         "nvidia-evil/x",
         "x/nvidia/y",
-        "//nvidia/GR00T-N1.5-3B",
+        "//nvidia/GR00T-N1.7-3B",
         "nvidia/../attacker/evil-model",
         "/mnt/efs/../../attacker/model",
         "/",                                # the filesystem root is not a model
@@ -396,4 +401,4 @@ class TestValidateBaseModelPath:
             vamsExecuteGr00tFinetunePipeline.ADDITIONAL_BASE_MODEL_OWNERS_ENV, "*, ../evil, /, ")
         assert vamsExecuteGr00tFinetunePipeline.allowed_base_model_owners() == ("nvidia",)
         assert vamsExecuteGr00tFinetunePipeline.validate_base_model_path(
-            "nvidia/GR00T-N1.5-3B") == "nvidia/GR00T-N1.5-3B"
+            "nvidia/GR00T-N1.7-3B") == "nvidia/GR00T-N1.7-3B"

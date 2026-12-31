@@ -2,18 +2,18 @@
 Cosmos 3 Inference Wrapper
 
 Builds a cosmos-framework sample-argument JSON file and invokes the framework
-inference entrypoint. Handles single-GPU (Nano) via `python -m
-cosmos_framework.scripts.inference` and multi-GPU (Super) via `torchrun`.
+inference entrypoint. A job that reserves one GPU runs `python -m
+cosmos_framework.scripts.inference`; a job that reserves more runs it under `torchrun`.
 
-The five Cosmos 3 checkpoints are all served from the one cosmos-framework
-repo; the variant is selected by --checkpoint-path and the task by the
-sample-arg `model_mode`.
+Every Cosmos 3 checkpoint is served from the one cosmos-framework repo; the variant
+is selected by --checkpoint-path and the task by the sample-arg `model_mode`.
 """
 
 import json
 import logging
 import os
 import collections
+import re
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -31,13 +31,54 @@ VARIANT_CHECKPOINT = {
     "super": "Cosmos3-Super",
     "super-text2image": "Cosmos3-Super-Text2Image",
     "super-image2video": "Cosmos3-Super-Image2Video",
+    "edge": "Cosmos3-Edge",
+    # The reasoning-first registrations run the same checkpoints as their tier's generator.
+    "nano-reason": "Cosmos3-Nano",
+    "edge-reason": "Cosmos3-Edge",
 }
 VARIANT_DEFAULT_MODE = {
     "nano": "text2video",
     "super": "text2video",
     "super-text2image": "text2image",
     "super-image2video": "image2video",
+    "edge": "text2video",
+    "nano-reason": "reasoner",
+    "edge-reason": "reasoner",
 }
+# Parameter count the reasoning output names in `modelSize`, as the Cosmos Reason pipeline does.
+VARIANT_MODEL_SIZE = {
+    "nano": "16B",
+    "nano-reason": "16B",
+    "edge": "4B",
+    "edge-reason": "4B",
+    "super": "64B",
+    "super-text2image": "64B",
+    "super-image2video": "64B",
+}
+
+# Reasoning: video or image in, text out (the framework's `model_mode=reasoner`, written to
+# `reasoner_text.txt`). Frames are sampled from a video at REASONER_VIDEO_FPS, the framework's
+# documented default, set explicitly so a framework bump cannot change it. At 4 frames a second
+# Cosmos3-Edge returned a few words instead of a caption for the default prompt; at 2 it returned a
+# reasoning block and a full caption.
+REASONER_MODE = "reasoner"
+REASONER_VIDEO_FPS = 2.0
+REASONER_TEXT_FILE = "reasoner_text.txt"
+JOB_LOG_TAIL_FILE = "_job_log_tail.txt"
+REASONER_VIDEO_EXTENSIONS = (".mp4", ".mov")
+# The video types the framework's sample check accepts (cosmos_framework/inference/common/args.py
+# VIDEO_EXTENSIONS at the pinned commit). Any other reasoning video is remuxed to .mp4 first.
+FRAMEWORK_VIDEO_EXTENSIONS = (".mp4",)
+DEFAULT_VIDEO_REASONING_PROMPT = "Caption the video in detail."
+DEFAULT_IMAGE_REASONING_PROMPT = "Describe the image in detail."
+
+# Cosmos3-Edge generates 50 to 150 frames and defaults to 121 (model card); the framework rounds a
+# frame count up to the next multiple of four plus one. No resolution is passed for Edge, so its
+# checkpoint's own tier (480) applies and a 720p tier is never requested.
+EDGE_VARIANTS = ("edge", "edge-reason")
+EDGE_MIN_FRAMES = 50
+EDGE_MAX_FRAMES = 150
+EDGE_DEFAULT_FRAMES = 121
 # The launch mode follows the RESERVED GPU count, not the variant. A variant name says nothing about
 # how many GPUs the job was given, and pinning one to a single GPU capped it at a single device's
 # memory: a 16B checkpoint in bf16 is roughly 32 GiB of weights, which leaves little of an L40S's
@@ -53,6 +94,69 @@ TRANSFER_CAPABLE_VARIANTS = {"nano", "super"}
 TRANSFER_MODEL_MODE = "video2video"
 # Supported control-signal types (cosmos-framework transfer controls).
 TRANSFER_CONTROL_TYPES = ("edge", "blur", "depth", "seg", "wsm")
+
+
+def is_reasoner_video(input_file_path: Optional[str]) -> bool:
+    """Whether a reasoning input is a video (frames are sampled from it) rather than an image."""
+    return Path(input_file_path or "").suffix.lower() in REASONER_VIDEO_EXTENSIONS
+
+
+def default_reasoning_prompt(input_file_path: Optional[str]) -> str:
+    """The prompt a reasoning run uses when none was supplied, by input kind (as Cosmos Reason does)."""
+    if is_reasoner_video(input_file_path):
+        return DEFAULT_VIDEO_REASONING_PROMPT
+    return DEFAULT_IMAGE_REASONING_PROMPT
+
+
+def reasoner_vision_path(input_file_path: str) -> str:
+    """The path the reasoner reads: the input itself, or an .mp4 remux of a video the framework
+    refuses by extension (a .mov). Copies the streams; transcodes to H.264 when they cannot be copied."""
+    path = Path(input_file_path)
+    if not is_reasoner_video(input_file_path) or path.suffix.lower() in FRAMEWORK_VIDEO_EXTENSIONS:
+        return input_file_path
+    target = str(path.with_name(path.stem + "_reasoner.mp4"))
+    attempts = (
+        ["-c", "copy", "-movflags", "+faststart"],
+        ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"],
+    )
+    for codec_args in attempts:
+        result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", input_file_path, *codec_args, target],
+            capture_output=True, text=True, check=False)
+        if result.returncode == 0 and os.path.exists(target):
+            logger.info("Remuxed %s to %s for the reasoner (%s)", path.name, Path(target).name, " ".join(codec_args))
+            return target
+        logger.warning("ffmpeg %s on %s failed: %s", " ".join(codec_args), path.name, (result.stderr or "")[-400:])
+    raise RuntimeError(f"The input video {path.name} could not be converted to MP4 for the reasoner; "
+                       "upload it as .mp4.")
+
+
+def build_reasoner_sample(prompt: str, seed: int, input_file_path: str) -> dict:
+    """The sample for `model_mode=reasoner`: the prompt and the image or video it conditions on.
+
+    The generation fields (frames, guidance, negative prompt) are not reasoner inputs and are left
+    out; `video_fps` is set only for a video, since the framework reads an image as one frame.
+    """
+    sample = {
+        "model_mode": REASONER_MODE,
+        "prompt": prompt,
+        "seed": seed,
+        "vision_path": input_file_path,
+    }
+    if is_reasoner_video(input_file_path):
+        sample["video_fps"] = REASONER_VIDEO_FPS
+    return sample
+
+
+def edge_frame_count_error(num_frames) -> Optional[str]:
+    """The reason a Cosmos3-Edge video frame count cannot be used, or None."""
+    if num_frames is None:
+        return None
+    if num_frames < EDGE_MIN_FRAMES or num_frames > EDGE_MAX_FRAMES:
+        return (
+            f"COSMOS3_NUM_FRAMES must be between {EDGE_MIN_FRAMES} and {EDGE_MAX_FRAMES} on "
+            f"Cosmos3-Edge (default {EDGE_DEFAULT_FRAMES}), but {num_frames} was supplied")
+    return None
 
 
 def build_sample(
@@ -180,30 +284,42 @@ def run_inference(
         model_mode = TRANSFER_MODEL_MODE
     else:
         model_mode = task_mode or VARIANT_DEFAULT_MODE.get(variant, "text2video")
+    is_reasoner = model_mode == REASONER_MODE
 
     # Validate inputs by mode
     if model_mode in ("text2image", "text2video") and (not prompt or not prompt.strip()):
         raise ValueError(f"{model_mode} requires a non-empty prompt")
-    if model_mode in ("image2video", "video2video") and not input_file_path:
+    if model_mode in ("image2video", "video2video", REASONER_MODE) and not input_file_path:
         raise ValueError(f"{model_mode} requires an input file")
     if is_transfer and not control_blocks:
         raise ValueError("transfer requires at least one control block")
+    if variant in EDGE_VARIANTS and model_mode in ("text2video", "image2video"):
+        frame_error = edge_frame_count_error(num_frames)
+        if frame_error:
+            raise ValueError(frame_error)
     # For input-file modes without a prompt, use a generic continuation prompt
     effective_prompt = prompt
     if model_mode in ("image2video", "video2video") and (not prompt or not prompt.strip()):
         effective_prompt = "Continue the scene from the input"
 
-    sample = build_sample(
-        model_mode=model_mode,
-        prompt=effective_prompt,
-        negative_prompt=negative_prompt,
-        num_frames=num_frames,
-        guidance=guidance,
-        seed=seed,
-        input_file_path=input_file_path,
-        control_blocks=control_blocks if is_transfer else None,
-        control_guidance=control_guidance if is_transfer else None,
-    )
+    if is_reasoner:
+        if not prompt or not prompt.strip():
+            effective_prompt = default_reasoning_prompt(input_file_path)
+        sample = build_reasoner_sample(effective_prompt, seed, reasoner_vision_path(input_file_path))
+    else:
+        sample = build_sample(
+            model_mode=model_mode,
+            prompt=effective_prompt,
+            negative_prompt=negative_prompt,
+            # A still image is one frame. Edge is a general omni checkpoint, so a video frame count
+            # passed with text2image would make it write a video.
+            num_frames=1 if (variant in EDGE_VARIANTS and model_mode == "text2image") else num_frames,
+            guidance=guidance,
+            seed=seed,
+            input_file_path=input_file_path,
+            control_blocks=control_blocks if is_transfer else None,
+            control_guidance=control_guidance if is_transfer else None,
+        )
 
     sample_path = Path(SAMPLE_PATH)
     sample_path.parent.mkdir(parents=True, exist_ok=True)
@@ -265,12 +381,18 @@ def run_inference(
 
     logger.info("Running Cosmos 3 inference:")
     logger.info(f"  Variant: {variant} (checkpoint={checkpoint}, mode={model_mode})")
+    if is_reasoner:
+        logger.info(f"  Reasoning input: {Path(input_file_path).name} (video={is_reasoner_video(input_file_path)})")
     if is_transfer:
         logger.info(f"  Transfer controls: {list(control_blocks.keys())}")
     logger.info(f"  Single-GPU: {is_single_gpu} (num_gpus={num_gpus})")
     logger.info(f"  Command: {' '.join(cmd)}")
 
     returncode, output_tail = _run_streaming(cmd, env=env, cwd=COSMOS_REPO_DIR)
+    if is_reasoner:
+        # The reasoning output records the end of the framework's log as `jobLogs`, as Cosmos
+        # Reason does; the leading underscore keeps it out of the reasoner text lookup.
+        (Path(output_dir) / JOB_LOG_TAIL_FILE).write_text(output_tail, encoding="utf-8")
     if returncode != 0:
         # The tail goes in the RAISED message, not only the log: this exception's text is
         # what the workflow records as the execution's error, and that record was
@@ -283,6 +405,44 @@ def run_inference(
         )
     logger.info("Inference completed successfully")
     return output_dir
+
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+THINK_OPEN = "<think>"
+THINK_CLOSE = "</think>"
+
+
+def find_reasoner_text(output_dir: str) -> Optional[Path]:
+    """The `reasoner_text.txt` the framework wrote under its per-sample output folder, or None."""
+    matches = sorted(Path(output_dir).rglob(REASONER_TEXT_FILE))
+    return matches[0] if matches else None
+
+
+def parse_reasoner_text(text: str) -> dict:
+    """Split the reasoner's text into the Cosmos Reason output fields `result` and `reasoning`.
+
+    Terminal escape sequences are removed. Text up to a closing `</think>` is the reasoning and what
+    follows it is the answer. Cosmos3-Edge writes the closing tag with no opening one, so an opening
+    `<think>` is optional. Without a closing tag the whole text is the answer.
+    """
+    clean = _ANSI_ESCAPE.sub("", text or "").strip()
+    if THINK_CLOSE not in clean:
+        return {"result": clean}
+    head, _, answer = clean.rpartition(THINK_CLOSE)
+    reasoning = head.split(THINK_OPEN, 1)[1] if THINK_OPEN in head else head
+    reasoning, answer = reasoning.strip(), answer.strip()
+    fields = {"result": answer or reasoning}
+    if reasoning and answer:
+        fields["reasoning"] = reasoning
+    return fields
+
+
+def read_job_log_tail(output_dir: str) -> str:
+    """The end of the framework's log that a reasoning run kept, without terminal escapes."""
+    path = Path(output_dir) / JOB_LOG_TAIL_FILE
+    if not path.is_file():
+        return ""
+    return _ANSI_ESCAPE.sub("", path.read_text(encoding="utf-8", errors="replace")).strip()
 
 
 def generate_preview_gif(video_path: str, output_path: str, duration: int = 2, fps: int = 10, width: int = 320) -> str:

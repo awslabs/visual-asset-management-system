@@ -26,6 +26,7 @@ import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import path = require("path");
 
@@ -206,6 +207,7 @@ export function buildMirisUploadGateFunction(
     });
 
     // The claim key fingerprints the keys and ETags of the asset's USD files, read from a listing.
+    tagRuntimeBucketAccess(fun.role, "read", config);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
