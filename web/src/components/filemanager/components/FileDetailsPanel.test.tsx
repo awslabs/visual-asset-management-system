@@ -348,15 +348,15 @@ describe("FileDetailsPanel — Upload Files action", () => {
     });
 });
 
-describe("FileDetailsPanel — toolbar at phone width", () => {
-    // jsdom applies no stylesheet or media query, so the stylesheet is the contract. The header layout
-    // must live in classes, because an inline style would beat the phone media query.
+describe("FileDetailsPanel — layout in a narrow pane", () => {
+    // jsdom applies no stylesheet or container query, so the stylesheet is the contract. The header
+    // layout must live in classes, because an inline style would beat the container query.
     const css = require("fs").readFileSync(
         require("path").join(__dirname, "FileDetailsPanel.css"),
         "utf-8"
     ) as string;
-    const mediaStart = css.indexOf("@media (max-width: 687px)");
-    const phone = css.slice(mediaStart, css.indexOf("\n}\n", mediaStart));
+    const narrowStart = css.indexOf("@container (max-width: 900px)");
+    const narrow = css.slice(narrowStart, css.indexOf("\n}\n", narrowStart));
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -380,17 +380,36 @@ describe("FileDetailsPanel — toolbar at phone width", () => {
         }
     });
 
-    it("wraps the header and lets the toolbar shrink and wrap below the xs breakpoint", () => {
-        expect(mediaStart).toBeGreaterThan(-1);
-        expect(phone).toMatch(/\.file-info-header\s*{[^}]*flex-wrap:\s*wrap/);
-        expect(phone).toMatch(/\.file-actions\s*{[^}]*flex-wrap:\s*wrap/);
-        expect(phone).toMatch(/\.file-actions\s*{[^}]*min-width:\s*0/);
-        expect(phone).toMatch(/\.file-actions\s*{[^}]*max-width:\s*100%/);
-        expect(phone).toMatch(/\.file-info-title\s*{[^}]*max-width:\s*100%/);
+    it("wraps the header and lets the toolbar shrink and wrap in a narrow pane", () => {
+        expect(narrowStart).toBeGreaterThan(-1);
+        expect(narrow).toMatch(/\.file-info-header\s*{[^}]*flex-wrap:\s*wrap/);
+        expect(narrow).toMatch(/\.file-actions\s*{[^}]*flex-wrap:\s*wrap/);
+        expect(narrow).toMatch(/\.file-actions\s*{[^}]*min-width:\s*0/);
+        expect(narrow).toMatch(/\.file-actions\s*{[^}]*max-width:\s*100%/);
+        expect(narrow).toMatch(/\.file-info-title\s*{[^}]*max-width:\s*100%/);
     });
 
-    it("keeps the toolbar on one line beside the title from xs up", () => {
-        const base = css.slice(0, mediaStart);
+    it("tests the pane's width, not the window's (#2912)", () => {
+        // At 1280px the splitter leaves the pane about 590px, which no window-width rule matches.
+        expect(css).toMatch(/\.file-info-panel\s*{[^}]*container-type:\s*inline-size/);
+        expect(css).toMatch(
+            /@container \(max-width: 900px\) {\s*\.file-info-body--with-metadata\s*{[^}]*flex-direction:\s*column/
+        );
+        expect(css).not.toMatch(/@media[^{]*{\s*\.file-info-(header|body)/);
+    });
+
+    it("keeps a long file name on one line, with the full name in its tooltip (#2912)", () => {
+        const name = "a_geotiff_with_a_fifty_character_long_file_name.tif";
+        renderPanel(fileNode({ name, displayName: name }));
+        const title = screen.getByTitle(name);
+        expect(title).toHaveClass("file-info-name");
+        expect(title).toHaveTextContent(name);
+        expect(css).toMatch(/\.file-info-name\s*{[^}]*text-overflow:\s*ellipsis/);
+        expect(css).toMatch(/\.file-info-name\s*{[^}]*white-space:\s*nowrap/);
+    });
+
+    it("keeps the toolbar on one line beside the title in a wide pane", () => {
+        const base = css.slice(0, narrowStart);
         expect(base).toMatch(/\.file-actions\s*{[^}]*flex-wrap:\s*nowrap/);
         expect(base).toMatch(/\.file-actions\s*{[^}]*flex-shrink:\s*0/);
         expect(base).toMatch(/\.file-info-title\s*{[^}]*max-width:\s*50%/);
