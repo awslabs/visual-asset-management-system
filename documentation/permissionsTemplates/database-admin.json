@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Database Admin",
-        "description": "Administrative access for a specific database. Can create, update and delete (archive) the database and view its archived record, full CRUD on assets (including permanent delete) and on the database's archived assets (view, unarchive, permanent delete), create/delete pipelines/workflows/metadata schemas, execute workflows, and ingest assets. Can view and execute global pipelines and workflows. Administers the database's compliance: its schemas (GLOBAL schemas read-only), bindings, evaluations, quarantine and exceptions, and cascade approval.",
+        "description": "Administrative access for a specific database. Can create, update and delete (archive) the database and view its archived record, full CRUD on assets (including permanent delete) and on the database's archived assets (view, unarchive, permanent delete), create/delete pipelines/workflows/metadata schemas, execute workflows, and ingest assets. Can view and execute global pipelines and workflows. Administers the database's compliance: its schemas (GLOBAL schemas read-only), bindings, evaluations, quarantine and exceptions, and cascade approval. Opens the Bucket Management page read-only (registering or changing a bucket is reserved for the admin role).",
         "version": "1.0"
     },
     "variables": [
@@ -126,6 +126,11 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/compliance"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/buckets"
                 }
             ],
             "groupPermissions": [
@@ -137,7 +142,7 @@
         },
         {
             "name": "{{ROLE_NAME}}-api-routes",
-            "description": "Allow full API access for {{ROLE_NAME}} (excludes tag management)",
+            "description": "Allow full API access for {{ROLE_NAME}} (excludes tag and bucket management)",
             "objectType": "api",
             "criteriaAnd": [],
             "criteriaOr": [
@@ -219,11 +224,6 @@
                 {
                     "field": "route__path",
                     "operator": "starts_with",
-                    "value": "/buckets"
-                },
-                {
-                    "field": "route__path",
-                    "operator": "starts_with",
                     "value": "/unsubscribe"
                 },
                 {
@@ -281,6 +281,25 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/tag-types"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "GET",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-buckets-get",
+            "description": "Allow read-only API access to asset bucket registrations for {{ROLE_NAME}}",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/buckets"
                 }
             ],
             "groupPermissions": [

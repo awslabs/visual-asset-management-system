@@ -72,7 +72,7 @@ full `specifiedPipelines` list as JSON.
 ```bash
 # Reference two pipelines, one with a default template
 vamscli workflow create -d my-db -n "Convert + Label" \
-    --pipeline global:conversion-3d-basic:convert-to-glb \
+    --pipeline GLOBAL:conversion-3d-basic:convert-to-glb \
     --pipeline my-db:my-labeler
 
 # Supply the pipeline list and system config from files
@@ -101,7 +101,7 @@ positional, use an empty third segment to set a job name without a default templ
 ```bash
 # With a default template
 vamscli workflow create -d my-db -n "Convert then label" \
-    --pipeline global:conversion-3d-basic:convert-to-glb:convert-to-glb \
+    --pipeline GLOBAL:conversion-3d-basic:convert-to-glb:convert-to-glb \
     --pipeline my-db:my-labeler::label-converted-files
 ```
 
@@ -114,7 +114,7 @@ passed through as given:
 
 ```bash
 vamscli workflow create -d my-db -n "Convert then label" --specified-pipelines '[
-  {"pipelineDatabaseId":"global","pipelineId":"conversion-3d-basic",
+  {"pipelineDatabaseId":"GLOBAL","pipelineId":"conversion-3d-basic",
    "defaultTemplateId":"convert-to-glb","jobName":"convert-to-glb"}
 ]'
 ```
@@ -212,7 +212,7 @@ vamscli workflow trigger set -d my-db -w my-workflow \
 
 # Set with per-pipeline default templates
 vamscli workflow trigger set -d my-db -w my-workflow \
-    --default-template-ids '{"global:conversion-3d-basic": "convert-to-glb"}' --enable
+    --default-template-ids '{"GLOBAL:conversion-3d-basic": "convert-to-glb"}' --enable
 
 # Set an upload-session trigger: fire once when a session completes with 2 or more files
 vamscli workflow trigger set -d my-db -w my-workflow -t uploadSession \
@@ -273,16 +273,16 @@ selects the whole asset; `/folder/` selects a folder.
 
 ```bash
 # One input file
-vamscli workflow execute --workflow-database-id global -w my-workflow \
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \
     --input-file my-db:asset1:/model.glb
 
 # Multiple input files (may span assets) + per-pipeline template selection
-vamscli workflow execute --workflow-database-id global -w my-workflow \
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \
     --input-file my-db:asset1:/a.glb --input-file my-db:asset2:/b.glb \
     --pipeline-parameters '{"conversion-3d-basic": {"templateId": "convert-to-obj"}}'
 
 # From files + output-target override + execution group
-vamscli workflow execute --workflow-database-id global -w my-workflow \
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow \
     --input-files-file inputs.json --pipeline-parameters-file params.json \
     --output-asset-id out-asset --output-database-id my-db \
     --execution-group-id batch-2026-01
@@ -315,7 +315,7 @@ generated job name joined to that step's pipeline execution id. Pass an empty pr
 asset root instead:
 
 ```bash
-vamscli workflow execute --workflow-database-id global -w my-workflow     --input-file my-db:asset1:/model.glb --output-path-prefix ""
+vamscli workflow execute --workflow-database-id GLOBAL -w my-workflow     --input-file my-db:asset1:/model.glb --output-path-prefix ""
 ```
 
 The command prints the new `executionId`. Track it with the [Executions](executions.md) commands.

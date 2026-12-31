@@ -113,6 +113,9 @@ function coreAdminNavEntries(): NavEntry[] {
             items: [
                 { type: "link", text: "Metadata Schema", href: "#/metadataschema/" },
                 { type: "link", text: "Tags Management", href: "#/auth/tags/" },
+                // Shown on every deployment the web-route check allows (admins by seed); without the
+                // RUNTIMEBUCKETS switch the page lists the buckets read-only.
+                { type: "link", text: "Bucket Management", href: "#/buckets/" },
             ],
         },
         {
