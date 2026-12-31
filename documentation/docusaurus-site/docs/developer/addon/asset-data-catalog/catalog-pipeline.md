@@ -192,6 +192,10 @@ The asset's catalog status (the status route) is derived from its catalog-state 
 | `enabling`, or `enabled` with an open run, a pending whole-asset run or a reprocess marker still live | `building`     |
 | `enabled` otherwise                                                                                   | `ready`        |
 
+A table the run's schema no longer declares (a re-inference that kept fewer tables, the 64-table limit, or a folder that left the schema) loses its `TABLE#` row and its Glue table with the commit; that is no failure of the run.
+
+The status and asset schema routes list at most 65 tables (`file_index` and 64); state rows past that, which only a commit before this rule could leave, are left out of the answer instead of refusing it, and the asset schema route lists only the tables the live `schema.json` declares.
+
 ## Run report
 
 WriteReportTask writes `data-catalog-catalog-report.json` (schema version 1) to the run's results path. Its fields, in order: `workflowExecutionId`, `databaseId`, `assetId`, `reason` (the launcher's reason, or `direct`), `input` (the file path and version, `/` for a whole-asset run), `runKey`, `generation` (`before`, and `after` for a committed run), `outcome` (`committed`, `superseded`, `failed` or `noChange`), `schema`, `tables`, `files`, `carryOverCopies`, `writesOmitted`, `outputsManifestOmitted`, `durationMs`, `skipped`, `writes` and `deletes`. The counts come before the three arrays, so they survive when the results file is stored only in part.
