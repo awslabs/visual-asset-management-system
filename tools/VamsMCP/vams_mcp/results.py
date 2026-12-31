@@ -66,7 +66,8 @@ class Page(ToolResult):
 
 class DatabasePage(Page):
     Items: Optional[List[Any]] = Field(
-        None, description="Databases: databaseId, description, assetCount, defaultBucketId, dateCreated."
+        None, description="Databases: databaseId, description, assetCount, defaultBucketId, dateCreated, "
+        "bucketName, baseAssetsPrefix, bucketLayout."
     )
 
 
@@ -81,6 +82,9 @@ class Database(ToolResult):
     bucketStatus: Optional[str] = Field(
         None, description="'active', or 'disconnected': the bucket's registration left the configuration "
         "and files and workflows answer 409. Absent: no bucket, or the row could not be read."
+    )
+    bucketLayout: Optional[str] = Field(
+        None, description="The bucket registration's folder layout: {assetId} or {databaseId}/{assetId}."
     )
     restrictMetadataOutsideSchemas: Optional[Any] = Field(
         None, description="True: metadata keys outside a schema are refused."

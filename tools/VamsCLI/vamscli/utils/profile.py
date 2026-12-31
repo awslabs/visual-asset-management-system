@@ -14,6 +14,7 @@ from ..constants import (
     get_config_dir, get_profile_dir, validate_profile_name,
     CONFIG_FILE_NAME, AUTH_FILE_NAME, CREDENTIALS_FILE_NAME, 
     DEFAULT_PROFILE_NAME, ACTIVE_PROFILE_FILE, PROFILES_SUBDIR,
+    SECURE_CONFIG_RUNTIME_BUCKET_REGIONS,
     # Legacy constants for backward compatibility
     CONFIG_FILE, AUTH_PROFILE_FILE, CREDENTIALS_FILE
 )
@@ -552,6 +553,12 @@ class ProfileManager:
         
         # Store locationServiceApiUrl (backward compatible - uses .get())
         auth_profile['location_service_api_url'] = feature_switches_data.get('locationServiceApiUrl')
+
+        # Whether the deployment answers the run-time bucket field (VAMS 2.8.0 and later answer it with the
+        # switch on or off), so a `bucket` command can say an earlier version does not support run-time
+        # registration instead of naming a setting that version does not have.
+        auth_profile['reports_runtime_bucket_registration'] = (
+            SECURE_CONFIG_RUNTIME_BUCKET_REGIONS in feature_switches_data)
         
         # Upload session limits (only when the deployment advertises them)
         limits = feature_switches_data.get('uploadSessionLimits')
@@ -596,6 +603,21 @@ class ProfileManager:
         enabled_features = self.get_feature_switches()
         return feature_name in enabled_features
     
+    def reports_runtime_bucket_registration(self) -> Optional[bool]:
+        """
+        Whether the deployment's `/secure-config` answer at the last sign-in carried the run-time bucket
+        field (VAMS 2.8.0 and later answer it whether or not the switch is on).
+
+        Returns:
+            True or False as recorded, or None when the profile holds no record (signed in by a CLI that
+            did not record it, or not signed in)
+        """
+        auth_profile = self.load_auth_profile()
+        if not auth_profile:
+            return None
+        recorded = auth_profile.get('reports_runtime_bucket_registration')
+        return recorded if isinstance(recorded, bool) else None
+
     def get_feature_switches_info(self) -> Dict[str, Any]:
         """
         Get detailed information about feature switches.
