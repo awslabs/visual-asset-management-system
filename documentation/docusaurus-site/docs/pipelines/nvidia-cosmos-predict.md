@@ -19,7 +19,7 @@ VAMS supports the **Cosmos-Predict2.5** (v2, flow-matching) model family with 2B
 | **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos.modelsPredict.*`                                                     |
 | **Execution type**          | Lambda (asynchronous with callback)                                                                                                                                |
 | **Supported input formats** | Text2World: None (uses text prompt only), Video2World: `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`                                                            |
-| **Output (v2.5)**           | MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)                                                                                                                |
+| **Output (v2.5)**           | MP4 video (1280x704, 16fps, ~5.8 seconds / 93 frames)                                                                                                              |
 | **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                                            |
 
 ### Approximate Run Times
@@ -110,7 +110,7 @@ graph LR
 
 1. **Model Download and Caching (First Run Only)** -- On the first pipeline execution, the container downloads the Cosmos Predict2.5 model and its dependencies from HuggingFace to Amazon EFS. The v2.5 models are self-contained and download their own dependencies internally via HF_HOME. Subsequent runs reuse the cached models from EFS with S3 backup.
 
-2. **Video Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and optional input image/video, and generates a 5-second video using NVIDIA's Cosmos Predict diffusion model. The generated video is written to the auxiliary Amazon S3 bucket.
+2. **Video Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and optional input image/video, and generates a video of about 5.8 seconds using NVIDIA's Cosmos Predict diffusion model. The generated video is written to the auxiliary Amazon S3 bucket.
 
 3. **Thumbnail Generation (opt-in)** -- When the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`, the container extracts frames from the generated video and creates a `.previewFile.gif` thumbnail for web preview. `GENERATE_PREVIEW_GIF` defaults to `"false"` (see [Template configuration parameters](#template-configuration-parameters)), so a default run writes no thumbnail.
 
@@ -219,7 +219,7 @@ Add the following to your `config.json` under `app.pipelines`:
 
 ## Cosmos Predict v2.5 (Predict2.5)
 
-NVIDIA Cosmos Predict provides two inference modes: **Text2World** and **Video2World**. Both generate ~4-second videos at 1280x720 resolution and 16fps.
+NVIDIA Cosmos Predict provides two inference modes: **Text2World** and **Video2World**. Both generate videos of about 5.8 seconds (93 frames) at 1280x704 resolution and 16fps. The model fixes the resolution and the frame count; neither can be set per run.
 
 **Model Variant:** The v2.5 pipeline uses the **post-trained** checkpoint variant by default (`2B/post-trained` and `14B/post-trained`). NVIDIA provides three variants for the 2B model:
 
@@ -248,7 +248,7 @@ The v2.5 Text2World models generate videos from text prompts only.
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` asset metadata. Text2World takes no input file, so the prompt is the whole input: a run fails when neither source supplies one.
 
-**Output:** MP4 video (1280x720, 16fps, 61 frames / ~4s) stored in the asset bucket, plus a `.previewFile.gif` thumbnail when the configuration body sets `GENERATE_PREVIEW_GIF` to `true`.
+**Output:** MP4 video (1280x704, 16fps, 93 frames / ~5.8s) stored in the asset bucket, plus a `.previewFile.gif` thumbnail when the configuration body sets `GENERATE_PREVIEW_GIF` to `true`.
 
 **Example prompt:** "A futuristic city skyline at sunset with flying cars"
 
@@ -263,18 +263,18 @@ The v2.5 Video2World models generate videos from input images or videos with opt
 
 **Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
 
-**Input Frame Handling:** The v2.5 model accepts either **1 frame** (image) or **2 frames** (video) as conditioning input.
+**Input Frame Handling:** The v2.5 model accepts either an image or the last **5 frames** of a video as conditioning input. A video with fewer than 5 frames fails the run.
 
-| Input Type | File Extensions                  | Conditioning Frames | Behavior                                                                                  |
-| ---------- | -------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| Image      | `.jpg`, `.jpeg`, `.png`, `.webp` | 1 frame             | Model takes the image as the first frame and generates 60 additional frames               |
-| Video      | `.mp4`, `.mov`                   | 2 frames            | Model extracts the first 2 frames for temporal context and generates 59 additional frames |
+| Input Type | File Extensions                  | Conditioning Frames | Behavior                                                                           |
+| ---------- | -------------------------------- | ------------------- | ---------------------------------------------------------------------------------- |
+| Image      | `.jpg`, `.jpeg`, `.png`, `.webp` | 1 frame             | Model takes the image as the first frame of the 93-frame video                     |
+| Video      | `.mp4`, `.mov`                   | Last 5 frames       | Model takes the last 5 frames (2 latent frames) as the start of the 93-frame video |
 
 :::note[v2.5 Conditioning Frame Count]
-The v2.5 model uses **2 frames** for video conditioning, providing a short temporal context window. This design choice supports faster inference while still capturing temporal motion information from the input video.
+The v2.5 model uses **2 latent frames** for video conditioning, which are the last 5 frames of the input video, providing a short temporal context window. This design choice supports faster inference while still capturing temporal motion information from the input video.
 :::
 
-**Resolution Requirements:** The model expects input at **1280x720** resolution (16:9 aspect ratio). The model automatically handles resolution adjustment internally. For best quality, provide input at or near native resolution.
+**Resolution Requirements:** The model works at **1280x704** resolution. Input of another size is resized to cover it and cropped at the center. For best quality, provide input at or near native resolution.
 
 **Text Prompt (Optional):** Set the prompt as the selected template's `PROMPT` tag on the execute screen, or as the `COSMOS_PREDICT_PROMPT` metadata key on the file or the asset. If no prompt is provided, the pipeline uses a default prompt: _"Continue the scene from the input video"_.
 
@@ -312,9 +312,9 @@ The VAMS pipeline always uses the **post-trained** variant for best quality. To 
 | ---------------------- | --------------------------------------------------------------------------------------- |
 | **Architecture**       | Rectified flow (flow-matching)                                                          |
 | **Model Sizes**        | 2B, 14B                                                                                 |
-| **Output Resolution**  | 1280x720 (16:9)                                                                         |
+| **Output Resolution**  | 1280x704                                                                                |
 | **Output FPS**         | 16fps                                                                                   |
-| **Output Duration**    | ~4 seconds (61 frames)                                                                  |
+| **Output Duration**    | ~5.8 seconds (93 frames)                                                                |
 | **Inference Speed**    | ~5-10 min (g6e.12xlarge, 2B); ~10-20 min (g6e.48xlarge, 14B)                            |
 | **Model Download**     | ~5-10GB per model (unified model for text/image/video)                                  |
 | **Unified Model**      | Yes (single model handles text2world + image2world + video2world)                       |
@@ -342,7 +342,7 @@ The v2.5 Text2World models generate videos from text prompts only.
 
 **Prompt Priority:** template `PROMPT` tag > `COSMOS_PREDICT_PROMPT` asset metadata. A run fails when neither source supplies a prompt.
 
-**Output:** MP4 video (1280x720, 16fps, 61 frames / ~4s) stored in the asset bucket, plus a `.previewFile.gif` thumbnail when the configuration body sets `GENERATE_PREVIEW_GIF` to `true`.
+**Output:** MP4 video (1280x704, 16fps, 93 frames / ~5.8s) stored in the asset bucket, plus a `.previewFile.gif` thumbnail when the configuration body sets `GENERATE_PREVIEW_GIF` to `true`.
 
 **Example prompt:** "A futuristic city skyline at sunset with flying cars"
 
@@ -357,18 +357,18 @@ The v2.5 Video2World models generate videos from input images or videos with opt
 
 **Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
 
-**Input Frame Handling:** The v2.5 model accepts either **1 frame** (image) or **2 frames** (video) as conditioning input.
+**Input Frame Handling:** The v2.5 model accepts either an image or the last **5 frames** of a video as conditioning input. A video with fewer than 5 frames fails the run.
 
-| Input Type | File Extensions                  | Conditioning Frames | Behavior                                                                                  |
-| ---------- | -------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| Image      | `.jpg`, `.jpeg`, `.png`, `.webp` | 1 frame             | Model takes the image as the first frame and generates 60 additional frames               |
-| Video      | `.mp4`, `.mov`                   | 2 frames            | Model extracts the first 2 frames for temporal context and generates 59 additional frames |
+| Input Type | File Extensions                  | Conditioning Frames | Behavior                                                                           |
+| ---------- | -------------------------------- | ------------------- | ---------------------------------------------------------------------------------- |
+| Image      | `.jpg`, `.jpeg`, `.png`, `.webp` | 1 frame             | Model takes the image as the first frame of the 93-frame video                     |
+| Video      | `.mp4`, `.mov`                   | Last 5 frames       | Model takes the last 5 frames (2 latent frames) as the start of the 93-frame video |
 
 :::note[v2.5 Conditioning Frame Count]
-The v2.5 model uses **2 frames** for video conditioning, providing a short temporal context window. This design choice supports faster inference while still capturing temporal motion information from the input video.
+The v2.5 model uses **2 latent frames** for video conditioning, which are the last 5 frames of the input video, providing a short temporal context window. This design choice supports faster inference while still capturing temporal motion information from the input video.
 :::
 
-**Resolution Requirements:** The model expects input at **1280x720** resolution (16:9 aspect ratio). The model automatically handles resolution adjustment internally. For best quality, provide input at or near native resolution.
+**Resolution Requirements:** The model works at **1280x704** resolution. Input of another size is resized to cover it and cropped at the center. For best quality, provide input at or near native resolution.
 
 **Text Prompt (Optional):** Set as the selected template's `PROMPT` tag on the execute screen, or as the `COSMOS_PREDICT_PROMPT` metadata key on the file or the asset. Default prompt when not provided: _"Continue the scene from the input video"_.
 
