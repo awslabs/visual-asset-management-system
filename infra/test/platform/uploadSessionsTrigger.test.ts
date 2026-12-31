@@ -249,13 +249,17 @@ describe.each(TEMPLATES)("upload session trigger (%s) with the customer managed 
                 /^(AssetUploadsStorageTable|UploadSessionFilesStorageTable)/.test(r.logicalId)
             );
         expect(tables).toHaveLength(2);
-        const keys = new Set(
-            tables.map((r) => JSON.stringify(r.properties.SSESpecification?.KMSMasterKeyId))
+        // Both tables use the deployment key. The files table is built in StorageResourcesBuilder2 (#3122), which
+        // imports that key by ARN, so it names the key through the storage stack's key ARN Output.
+        const keyOf = (logicalIdPrefix: string) =>
+            JSON.stringify(
+                tables.find((r) => r.logicalId.startsWith(logicalIdPrefix))!.properties
+                    .SSESpecification?.KMSMasterKeyId
+            );
+        expect(keyOf("AssetUploadsStorageTable")).toMatch(/"Fn::GetAtt":\["VAMSEncryptionKMSKey[0-9A-F]{8}","Arn"\]/);
+        expect(keyOf("UploadSessionFilesStorageTable")).toMatch(
+            /^\{"Ref":"referenceto.*StorageResourcesBuilderVAMSEncryptionKMSKey[0-9A-F]{8}Arn"\}$/
         );
-        // Both tables use the deployment key (one key, not undefined).
-        expect(keys.size).toBe(1);
-        expect([...keys][0]).not.toBe(undefined);
-        expect([...keys][0]).not.toBe("null");
 
         const keyStatements = statementsOf(synth, fun).filter(
             (st) =>

@@ -705,8 +705,8 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
     });
 
     test.each([
-        ["govcloud", [13, 13, 13, 13, 10, 9, 13]],
-        ["eusovereign", [13, 13, 13, 13, 10, 10, 11]],
+        ["govcloud", [13, 13, 13, 13, 11, 9, 13]],
+        ["eusovereign", [13, 13, 13, 13, 10, 9, 13]],
     ] as [TemplateName, number[]][])("%s template", (name, perChunk) => {
         const s = synthFor(name, false);
         expect(namesPerChunk(s)).toEqual(perChunk);
