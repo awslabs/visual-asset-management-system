@@ -1315,8 +1315,11 @@ def test_the_favorites_names_match_the_favorites_code(world, monkeypatch):
 
 
 def test_the_favorites_index_names_match_the_storage_stack():
-    source = (REPO_ROOT / "infra" / "lib" / "nestedStacks" / "storage" / "storageBuilder-nestedStack.ts").read_text()
-    assert f'USER_FAVORITES_BY_ENTITY_INDEX = "{COMMON.FAV_INDEX_NAME}"' in source
+    storage = REPO_ROOT / "infra" / "lib" / "nestedStacks" / "storage"
+    # The index name constant lives in the first storage stack; the second storage stack builds the table
+    # and the index.
+    assert f'USER_FAVORITES_BY_ENTITY_INDEX = "{COMMON.FAV_INDEX_NAME}"' in (storage / "storageBuilder-nestedStack.ts").read_text()
+    source = (storage / "storageBuilder2-nestedStack.ts").read_text()
     assert f'partitionKey: {{ name: "{COMMON.FAV_INDEX_PK}"' in source
     assert f'sortKey: {{ name: "{RECONCILE.FAV_INDEX_SK}"' in source
 
