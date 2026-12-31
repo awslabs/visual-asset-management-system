@@ -240,7 +240,13 @@ test.describe("Usage metrics: unified search", () => {
         const seen = await mockApi(page);
         await setSwitch(page, true);
         await openSearch(page);
-        await page.getByRole("columnheader", { name: /^Total Downloads/ }).click();
+        // The table draws a sticky copy of its header over the real one, and the copy takes the
+        // click; Playwright's actionability check sees that as an obstruction, so the click is sent
+        // without it (it lands on the copy's Total Downloads label, as a user's click does).
+        await page
+            .getByRole("columnheader", { name: /^Total Downloads/ })
+            .first()
+            .click({ force: true });
         await expect
             .poll(() =>
                 seen.searchBodies.some((b) =>
@@ -274,8 +280,10 @@ test.describe("Usage metrics: unified search", () => {
 for (const theme of ["dark", "light"]) {
     test.describe(`Usage metrics: asset list and search accessibility (axe, ${theme})`, () => {
         test.beforeEach(async ({ page }) => {
-            await page.goto("/", { waitUntil: "domcontentloaded" });
-            await page.evaluate((t) => localStorage.setItem("vams-theme-preference", t), theme);
+            await page.addInitScript(
+                (t) => localStorage.setItem("vams-theme-preference", t),
+                theme
+            );
         });
 
         test("asset list with the star column", async ({ page }) => {
