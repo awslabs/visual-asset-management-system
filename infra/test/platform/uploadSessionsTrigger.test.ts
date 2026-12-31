@@ -256,7 +256,9 @@ describe.each(TEMPLATES)("upload session trigger (%s) with the customer managed 
                 tables.find((r) => r.logicalId.startsWith(logicalIdPrefix))!.properties
                     .SSESpecification?.KMSMasterKeyId
             );
-        expect(keyOf("AssetUploadsStorageTable")).toMatch(/"Fn::GetAtt":\["VAMSEncryptionKMSKey[0-9A-F]{8}","Arn"\]/);
+        expect(keyOf("AssetUploadsStorageTable")).toMatch(
+            /"Fn::GetAtt":\["VAMSEncryptionKMSKey[0-9A-F]{8}","Arn"\]/
+        );
         expect(keyOf("UploadSessionFilesStorageTable")).toMatch(
             /^\{"Ref":"referenceto.*StorageResourcesBuilderVAMSEncryptionKMSKey[0-9A-F]{8}Arn"\}$/
         );
