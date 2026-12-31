@@ -14,7 +14,7 @@
  * either side fails here. With app.assetBuckets.runtimeRegistration on, for the commercial, AWS GovCloud (US) and
  * AWS European Sovereign Cloud templates:
  * - the roles that carry tags in the bundle are the roles AWS CDK tags in the same configuration without
- *   pre-created roles: the same number with the read tag and the same number with the write tag;
+ *   pre-created roles, by construct path, with the same stack, read and write tags (some write, not all);
  * - each carries the stack tag = the core stack's name and the read tag, a writer also the write tag, and no
  *   other tag; the stack name is the one the bucket service and the validation function put in the generated
  *   policy (`RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT`), which also says the roles are pre-created and sets no role
@@ -222,10 +222,12 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])(
             }
             mappedSynth = precreated(name, true, false, mapping);
             mapped = mappedSynth.iamRoleBundle!;
-            // The same configuration with roles AWS CDK creates (the safety-net test's cell, shared by the cache).
+            // The same configuration with roles AWS CDK creates, with path metadata so each role's construct path
+            // can be compared with the bundle's.
             created = synthTemplate(name, {
                 mutate: switchOn,
-                mutateKey: `runtimeBucketAccessTags-${name}`,
+                mutateKey: `runtimeBucketAccessTags-${name}-paths`,
+                context: CLI_CONTEXT,
             });
         });
 
@@ -236,22 +238,33 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])(
             }
         });
 
-        test("the tagged roles are as many as AWS CDK tags without pre-created roles", () => {
-            const cdkTags = created
-                .ofType("AWS::IAM::Role")
-                .map((r) =>
-                    Object.fromEntries(
-                        ((r.properties.Tags ?? []) as any[]).map((t) => [t.Key, t.Value])
-                    )
+        test("the tagged roles are the roles AWS CDK tags without pre-created roles, with the same tags", () => {
+            // Each role AWS CDK gives the read tag, by its construct path, with its stack, read and write tags.
+            const cdkTagged: Record<string, Record<string, string>> = {};
+            for (const r of created.ofType("AWS::IAM::Role")) {
+                const tags: Record<string, string> = Object.fromEntries(
+                    ((r.properties.Tags ?? []) as any[]).map((t) => [
+                        t.Key,
+                        SynthResult.flatten(t.Value),
+                    ])
                 );
-            const cdkRead = cdkTags.filter((t) => t[READ] === TRUE).length;
-            const cdkWrite = cdkTags.filter((t) => t[WRITE] === TRUE).length;
-            // [control] The restricted partitions' templates turn fewer pipelines on.
+                if (tags[READ] !== TRUE) continue;
+                const cdkPath = String(r.raw.Metadata?.["aws:cdk:path"] ?? "");
+                expect([r.logicalId, cdkPath]).toEqual([r.logicalId, expect.stringMatching(/\//)]);
+                cdkTagged[cdkPath.replace(/\/Resource$/, "")] = Object.fromEntries(
+                    [STACK, READ, WRITE].filter((k) => k in tags).map((k) => [k, tags[k]])
+                );
+            }
+            const cdkRead = Object.keys(cdkTagged).length;
+            const cdkWrite = Object.values(cdkTagged).filter((t) => t[WRITE] === TRUE).length;
+            // [control] The restricted partitions' templates turn fewer pipelines on; some roles only read.
             expect(cdkRead).toBeGreaterThan(name === "commercial" ? 40 : 20);
+            expect(cdkWrite).toBeGreaterThan(0);
+            expect(cdkWrite).toBeLessThan(cdkRead);
             for (const bundle of [discovery, mapped]) {
-                const tagged = taggedOf(bundle);
-                expect(tagged.filter((r) => r.tags![READ] === TRUE).length).toBe(cdkRead);
-                expect(tagged.filter((r) => r.tags![WRITE] === TRUE).length).toBe(cdkWrite);
+                expect(Object.fromEntries(taggedOf(bundle).map((r) => [r.path, r.tags]))).toEqual(
+                    cdkTagged
+                );
             }
         });
 

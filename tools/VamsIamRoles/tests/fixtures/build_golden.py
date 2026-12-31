@@ -140,7 +140,9 @@ def _reduce_sidecar(source: Path, target: Path) -> None:
 
     The tool reads `roles` (tags), `passedRoles` and `trustedRoles` of it, keyed by role path, and checks
     `schemaVersion`, `vamsVersion` and `status`; every other key is kept as the synth wrote it, and each list keeps
-    the entries of the golden's roles only.
+    the entries of the golden's roles only. A `passedRoles` entry is kept by the role that passes (`passedBy`), so
+    its passed role may be outside the golden: the plan then sets that statement aside as it does for a statement
+    with no passed role. Bring the passed role in with `--add` when a cell needs the statement resolved.
     """
     if not (source / SIDECAR).is_file():
         return
