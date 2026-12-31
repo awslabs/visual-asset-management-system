@@ -1072,6 +1072,22 @@ class TestWorkflowSystemConfigHelp:
             assert value in result.output
 
 
+class TestGlobalDatabaseHelpExamples:
+    """The API refuses a lowercase 'global' database ID, so an example copied from the help has to
+    spell it GLOBAL."""
+
+    @pytest.mark.parametrize("command,example", [
+        ("create", "--pipeline GLOBAL:conversion-3d-basic:convert-to-glb"),
+        ("execute", "--workflow-database-id GLOBAL -w my-workflow"),
+    ])
+    def test_examples_spell_the_global_database_in_capitals(self, cli_runner, command, example):
+        result = cli_runner.invoke(cli, ['workflow', command, '--help'])
+        assert result.exit_code == 0, result.output
+        help_text = " ".join(result.output.split())
+        assert example in help_text
+        assert example.replace("GLOBAL", "global") not in help_text
+
+
 class TestSystemWorkflowSurface:
     """System workflows are surfaced read-only: the formatter marks them and every write command's
     help says the API refuses edits beyond the enabled flag."""

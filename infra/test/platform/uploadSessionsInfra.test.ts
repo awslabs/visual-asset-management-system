@@ -402,6 +402,8 @@ describe.each(TEMPLATES)("upload sessions disabled (%s)", (name) => {
         const tables = filesTables(synth);
         expect(tables).toHaveLength(1);
         expect(tables[0].logicalId).toMatch(/^UploadSessionFilesStorageTable[0-9A-F]{8}$/);
+        // Built in the second storage stack (#3122): the table shipped in no release, so it is not in Storage.
+        expect(tables[0].stack).toContain("StorageResourcesBuilder2");
         expect(tables[0].raw.DeletionPolicy).toBe("Retain");
         expect(tables[0].raw.UpdateReplacePolicy).toBe("Retain");
         expect(tables[0].properties.BillingMode).toBe("PAY_PER_REQUEST");

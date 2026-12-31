@@ -52,6 +52,7 @@ import {
     grantReadWritePermissionsToAllAssetBuckets,
     grantReadPermissionsToAllAssetBuckets,
     grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { NagSuppressions } from "cdk-nag";
@@ -1283,7 +1284,7 @@ export function buildExecuteWorkflowV2Function(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     metadataServiceFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1396,7 +1397,7 @@ export function buildProcessWorkflowExecutionOutputFunction(
         })
     );
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1479,7 +1480,7 @@ export function buildInterimPipelineTrackingFunction(
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Reads original input files + output-files folder, and writes the next pipeline's
     // resolved input manifest into the asset bucket execution input folder.
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -2304,6 +2305,10 @@ export function buildWorkflowRole(
     // workflow role can read/write objects in cross-account encrypted buckets
     // (no-op when no external keys are configured)
     grantExternalAssetBucketKmsKeys(role);
+
+    // The state machines read the asset's files and write the run area in the default bucket: read only on
+    // a bucket registered at run time.
+    tagRuntimeBucketAccess(role, "read", config);
 
     return role;
 }

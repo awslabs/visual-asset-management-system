@@ -49,6 +49,7 @@ from common.auditSearch.parsers import parse_record
 from common.auditSearch.queryBuilder import AuditSearchValidationError, SearchFilters, SearchLimits
 from common.auditSearch.recordMatcher import recheck
 from common.auditSearch.rowModel import OUTCOMES, dedupe_rows, time_ms
+from common.denialAuditBatch import DenialAuditBatch
 from common.resourceNames import ResourceKeys, get_log_group_name, get_table_name
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
@@ -678,11 +679,8 @@ def authorized_group_keys(enforcer: CasbinEnforcer, probe_endpoint: str) -> Tupl
     group: one summary denial (the hidden group keys, sorted) is written as a probe-marked record, so a
     call writes at most one probe record however many groups are hidden.
     """
-    # Imported here: the batch helper lives with the permission-check endpoints of the auth routes
-    # handler, which this handler needs only for this one probe-marked path.
-    from handlers.auth.routes import _DenialAuditBatch
     deployed = deployed_groups()
-    batch = _DenialAuditBatch(claims_and_roles, enforcer, probe_endpoint)
+    batch = DenialAuditBatch(claims_and_roles, enforcer, probe_endpoint)
     allowed: List[str] = []
     hidden: List[str] = []
     for key in deployed:
