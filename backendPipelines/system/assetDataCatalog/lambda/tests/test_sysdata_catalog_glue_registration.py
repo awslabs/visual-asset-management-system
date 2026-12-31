@@ -17,7 +17,7 @@ pytestmark = pytest.mark.unit
 DB = "vams_data_catalog_test"
 AK = "0123456789abcdef0123456789abcdef"
 DK = "fedcba9876543210fedcba9876543210"
-LOC = "s3://bucket/a1/catalog/tables/imu/bbbbbbbbbbbb/"
+LOC = "s3://bucket/a1/.vams-catalog/tables/imu/bbbbbbbbbbbb/"
 IMU = {"name": "imu", "source": "extract", "format": "mcap", "location": "bag/", "match": ["bag/*.mcap"],
        "description": "IMU samples",
        "columns": [{"name": "t_ns", "type": "bigint", "nullable": True, "description": "sample time"}]}
@@ -116,9 +116,9 @@ def test_untrusted_column_names_and_types_are_refused():
 
 def test_location_per_source():
     layout = load_local("catalogLayout")
-    assert layout.location_uri("b", "a1/", layout.run_folder("imu", "k" * 12)) == f"s3://b/a1/catalog/tables/imu/{'k' * 12}/"
+    assert layout.location_uri("b", "a1/", layout.run_folder("imu", "k" * 12)) == f"s3://b/a1/.vams-catalog/tables/imu/{'k' * 12}/"
     assert layout.location_uri("b", "a1/", "data/") == "s3://b/a1/data/"
-    assert layout.location_uri("b", "a1/", layout.byo_location("t")) == "s3://b/a1/catalog/tables/t/"
+    assert layout.location_uri("b", "a1/", layout.byo_location("t")) == "s3://b/a1/.vams-catalog/tables/t/"
 
 
 def partition(m, location):
