@@ -334,12 +334,13 @@ export function assertRecordedPinPosture(content: string): void {
  * image build, fails. The pipeline runs COLMAP's classic SIFT feature path and uses none of COLMAP's ONNX-based
  * learned features, so the sync turns the option off for the COLMAP configure step.
  *
- * Idempotent. Throws when the COLMAP build step is not found, so a changed upstream Dockerfile fails the synth
- * instead of building an image that cannot be produced.
+ * Idempotent: the configure step is matched with or without the flag this inserts, and a step that already
+ * carries it is returned unchanged. Throws when the COLMAP build step is not found, so a changed upstream
+ * Dockerfile fails the synth instead of building an image that cannot be produced.
  */
 export function disableColmapOnnxFetch(dockerfile: string): string {
     const colmapConfigure =
-        /(colmap\/colmap\/archive\/refs\/tags\/\$\{COLMAP_VERSION\}\.zip[\s\S]*?cmake \.\.)( -GNinja)/;
+        /(colmap\/colmap\/archive\/refs\/tags\/\$\{COLMAP_VERSION\}\.zip[\s\S]*?cmake \.\.)( -DONNX_ENABLED=OFF)?( -GNinja)/;
     const match = colmapConfigure.exec(dockerfile);
     if (!match) {
         throw new Error(
@@ -347,10 +348,10 @@ export function disableColmapOnnxFetch(dockerfile: string): string {
                 "to disable the ONNX Runtime download. The image build would fail on a download that no longer resolves."
         );
     }
-    if (/-DONNX_ENABLED=/.test(match[0])) {
+    if (match[2] !== undefined) {
         return dockerfile;
     }
-    return dockerfile.replace(colmapConfigure, "$1 -DONNX_ENABLED=OFF$2");
+    return dockerfile.replace(colmapConfigure, "$1 -DONNX_ENABLED=OFF$3");
 }
 
 const TORCH_ARCH_ENV = /^ENV\s+TORCH_CUDA_ARCH_LIST[=\s].*$/m;

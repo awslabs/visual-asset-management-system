@@ -396,6 +396,8 @@ describe("assertRecordedPinPosture", () => {
 });
 
 describe("the COLMAP ONNX Runtime download", () => {
+    /** The configure step of another build after the COLMAP one, which the rewrite must leave alone. */
+    const unrelatedConfigure = "RUN mkdir -p /opt/other && cd /opt/other && cmake .. -GNinja";
     const colmapRun = [
         'ENV COLMAP_VERSION="4.0.4"',
         "RUN wget https://github.com/colmap/colmap/archive/refs/tags/${COLMAP_VERSION}.zip \\",
@@ -403,19 +405,52 @@ describe("the COLMAP ONNX Runtime download", () => {
         "    && cd colmap-${COLMAP_VERSION}/ && mkdir build && cd build \\",
         '    && cmake .. -GNinja -DCMAKE_CUDA_ARCHITECTURES="${TCNN_CUDA_ARCHITECTURES}" -DMARCH_NATIVE=OFF \\',
         "    && ninja -j${NINJA_JOBS} install",
-        "RUN mkdir -p /opt/other && cd /opt/other && cmake .. -GNinja",
+        unrelatedConfigure,
+    ].join("\n");
+
+    /**
+     * Verbatim, the COLMAP block of the synced Dockerfile at the recorded upstream commit. Upstream has no
+     * `cmake .. -GNinja` after it, so a second run can match only the COLMAP line it already rewrote.
+     */
+    const UPSTREAM_COLMAP_BLOCK = [
+        "# --- Dockerfile lines 354-361 ---",
+        "# Install COLMAP from source",
+        "RUN wget https://github.com/colmap/colmap/archive/refs/tags/${COLMAP_VERSION}.zip \\",
+        "    && unzip ${COLMAP_VERSION}.zip && rm ${COLMAP_VERSION}.zip \\",
+        "    && cd colmap-${COLMAP_VERSION}/ && mkdir build && cd build \\",
+        '    && cmake .. -GNinja -DCMAKE_CUDA_ARCHITECTURES="${TCNN_CUDA_ARCHITECTURES}" -DMARCH_NATIVE=OFF -DCMAKE_PREFIX_PATH=/usr/local -Dcudss_DIR=/usr/lib/x86_64-linux-gnu/libcudss/13/cmake/cudss && ninja -j${NINJA_JOBS} install \\',
+        "    && cd ${CODE_PATH}/colmap-${COLMAP_VERSION} \\",
+        "    && python -m pip install . \\",
+        "    && cd ${CODE_PATH}",
     ].join("\n");
 
     it("turns the ONNX option off for the COLMAP configure step only", () => {
         const out = disableColmapOnnxFetch(colmapRun);
         expect(out).toContain("cmake .. -DONNX_ENABLED=OFF -GNinja -DCMAKE_CUDA_ARCHITECTURES");
         expect(out.match(/-DONNX_ENABLED=OFF/g)).toHaveLength(1);
-        expect(out).toContain("cd /opt/other && cmake .. -GNinja");
+        expect(out).toContain(unrelatedConfigure);
     });
 
-    it("is idempotent", () => {
-        const once = disableColmapOnnxFetch(colmapRun);
+    it("rewrites the upstream COLMAP configure step and nothing else", () => {
+        expect(disableColmapOnnxFetch(UPSTREAM_COLMAP_BLOCK)).toBe(
+            UPSTREAM_COLMAP_BLOCK.replace("cmake .. -GNinja", "cmake .. -DONNX_ENABLED=OFF -GNinja")
+        );
+    });
+
+    it("is idempotent on the upstream COLMAP block", () => {
+        // Control: the block's only configure step is COLMAP's, so the second run cannot pass by
+        // matching some other `cmake .. -GNinja` line instead.
+        expect(UPSTREAM_COLMAP_BLOCK.match(/cmake \.\./g)).toHaveLength(1);
+        const once = disableColmapOnnxFetch(UPSTREAM_COLMAP_BLOCK);
         expect(disableColmapOnnxFetch(once)).toBe(once);
+    });
+
+    it("is idempotent with a later configure step, and leaves that step unpatched", () => {
+        const once = disableColmapOnnxFetch(colmapRun);
+        const twice = disableColmapOnnxFetch(once);
+        expect(twice).toBe(once);
+        expect(twice.match(/-DONNX_ENABLED=OFF/g)).toHaveLength(1);
+        expect(twice).toContain(unrelatedConfigure);
     });
 
     it("fails the sync when the COLMAP build step is not found", () => {
