@@ -32,16 +32,16 @@
      * dark-mode block below resolves on the element that carries .awsui-dark-mode (<body>), where the
      * properties are defined, so dark mode follows Cloudscape's runtime value.
      *
-     * The `-ifz5bb`-style suffix is derived from the token NAME, not from the package version: the
-     * same suffixes appear identically in @cloudscape-design/design-tokens and
-     * @cloudscape-design/components even though those two are versioned separately. So a version bump
-     * does not by itself regenerate them, and aliasing the hashed name is stable rather than fragile.
+     * The `-dfjnbd`-style suffix changes between Cloudscape releases, so
+     * @cloudscape-design/components and @cloudscape-design/design-tokens must be upgraded as a
+     * matching pair, and every hashed name in this file and in tailwind.css updated with them.
      *
-     * What WOULD break silently is Cloudscape renaming or removing a token, or changing the value a
-     * literal mirrors: a reference that no longer resolves falls back to the literal with no build
-     * error and no runtime error. `src/__tests__/shellAndThemeInvariants.test.ts` checks every
-     * hashed name, and each light and dark literal, against the installed
-     * @cloudscape-design/design-tokens, so either change fails the suite. */
+     * A reference that no longer resolves (a changed suffix, or a token Cloudscape renamed or
+     * removed) falls back to the literal with no build error and no runtime error, and so does a
+     * literal that no longer mirrors the token's value.
+     * `src/__tests__/shellAndThemeInvariants.test.ts` checks each hashed name against the installed
+     * @cloudscape-design/design-tokens and components stylesheets, and each light and dark literal
+     * against the token's value, so any of these changes fails the suite. */
     --vams-bg-input: var(--color-background-input-default-dfjnbd, #ffffff);
     --vams-orch-page-bg: var(--color-background-layout-main-lursna, #ffffff);
     --vams-orch-container-bg: var(--color-background-container-content-0odjoo, #ffffff);
