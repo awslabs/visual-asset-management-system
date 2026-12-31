@@ -46,7 +46,7 @@ SCHEMA = (b'{"schemaVersion": 1, "tables": [{"name": "a", "source": "extract", "
 
 
 def test_only_the_latest_version_is_catalogued(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     versions = [pipeline.put("/bag/a.csv", f"t,v\n{n},{n}\n".encode()) for n in range(1, 21)]
     states = []
     for number, version in enumerate(versions, start=1):

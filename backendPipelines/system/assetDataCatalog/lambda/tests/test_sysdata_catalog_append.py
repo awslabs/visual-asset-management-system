@@ -13,8 +13,8 @@ from sysdata_catalog_harness import load_local
 
 pytestmark = pytest.mark.unit
 
-CURRENT = "a1/catalog/tables/t/aaaaaaaaaaaa/"
-STAGING = "a1/catalog/tables/t/bbbbbbbbbbbb/"
+CURRENT = "a1/.vams-catalog/tables/t/aaaaaaaaaaaa/"
+STAGING = "a1/.vams-catalog/tables/t/bbbbbbbbbbbb/"
 
 
 class Stub:

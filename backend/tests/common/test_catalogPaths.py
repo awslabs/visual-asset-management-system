@@ -47,16 +47,16 @@ class TestAssetRootKey:
 class TestCatalogKey:
     def test_flat_layout(self):
         assert cp.catalog_key(_row("assets/a1/"), "parquet/t1/part-0.parquet", FLAT, None) == \
-            "assets/a1/catalog/parquet/t1/part-0.parquet"
+            "assets/a1/.vams-catalog/parquet/t1/part-0.parquet"
 
     def test_by_database_layout(self):
         row = _row("team1/dbA/a9/", asset_id="a9")
         assert cp.catalog_key(row, "parquet/t1/part-0.parquet", BY_DATABASE, None) == \
-            "team1/dbA/a9/catalog/parquet/t1/part-0.parquet"
+            "team1/dbA/a9/.vams-catalog/parquet/t1/part-0.parquet"
 
     def test_an_existing_folder_root_is_used_as_stored(self):
         assert cp.catalog_key(_row("assets/projects/p7/"), "schema.json", FLAT, None) == \
-            "assets/projects/p7/catalog/schema.json"
+            "assets/projects/p7/.vams-catalog/schema.json"
 
     @pytest.mark.parametrize("relative", ["../x", "/abs", "a//b", "", "a/../b", "a/", "./x", "a/./b", ".", "..",
                                           "a\\b", "a\x00b", "a\nb", "a\x7fb"])
@@ -66,7 +66,7 @@ class TestCatalogKey:
 
     def test_a_key_over_the_s3_limit_raises_and_the_limit_itself_passes(self):
         row = _row("assets/a1/")
-        prefix = "assets/a1/catalog/"
+        prefix = "assets/a1/.vams-catalog/"
         fits = "k" * (cp.MAX_KEY_BYTES - len(prefix))
         assert len(cp.catalog_key(row, fits, FLAT, None).encode()) == cp.MAX_KEY_BYTES
         with pytest.raises(cp.CatalogPathError):
@@ -79,15 +79,15 @@ class TestCatalogKey:
         """The writer passes the asset's NestedLocations; a catalog key inside another asset's location is not
         a write target."""
         row = _row("assets/a1/")
-        entry = assetLocations.LocationEntry("dbA", "child1", "b1", "assets/a1/catalog/child/")
+        entry = assetLocations.LocationEntry("dbA", "child1", "b1", "assets/a1/.vams-catalog/child/")
         nested = assetLocations.NestedLocations("assets/a1/", [entry], source="rows")
         assert nested  # anti-vacuous: the nested location counts
         with pytest.raises(cp.CatalogPathError):
             cp.catalog_key(row, "child/part-0.parquet", FLAT, nested=nested)
         # Control: a sibling key and the same key with no nested locations are fine.
         assert cp.catalog_key(row, "other/part-0.parquet", FLAT, nested=nested) == \
-            "assets/a1/catalog/other/part-0.parquet"
-        assert cp.catalog_key(row, "child/part-0.parquet", FLAT, None) == "assets/a1/catalog/child/part-0.parquet"
+            "assets/a1/.vams-catalog/other/part-0.parquet"
+        assert cp.catalog_key(row, "child/part-0.parquet", FLAT, None) == "assets/a1/.vams-catalog/child/part-0.parquet"
         empty = assetLocations.NestedLocations("assets/a1/", [], source="rows")
         assert cp.catalog_key(row, "child/part-0.parquet", FLAT, nested=empty)
 

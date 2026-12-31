@@ -5,7 +5,7 @@
 step records as ``directWrite`` rows (``directWriteCopy`` for a carry-over copy). Standard library only: the
 backend parity test loads this file by path.
 
-Three groups, each sorted by ``relativeFileKey``: the ``catalog/schema.json`` write, the new-content objects, the
+Three groups, each sorted by ``relativeFileKey``: the ``.vams-catalog/schema.json`` write, the new-content objects, the
 carry-over copies (``unchangedCopy: true``). Every entry carries its version id and ``bytes``; keys are the
 canonical leading-``/`` form. At most ``MAX_DIRECT_WRITES`` entries; the rest are counted in
 ``directWritesOmitted``.

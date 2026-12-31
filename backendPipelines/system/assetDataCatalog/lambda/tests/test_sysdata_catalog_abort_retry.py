@@ -24,7 +24,7 @@ def pipeline(monkeypatch):
     aws_environment(monkeypatch)
     with mock_aws():
         p = Pipeline()
-        p.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+        p.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
         yield p
 
 
@@ -47,7 +47,7 @@ def test_task_retry_overwrites_in_the_unregistered_folder(pipeline):
     put_files(pipeline, "a")
     state = pipeline.gate_and_resolve("exec-1")
     pipeline.map(state)
-    folder = ROOT + f"catalog/tables/d/{state['run']['runKey']}/"
+    folder = ROOT + f".vams-catalog/tables/d/{state['run']['runKey']}/"
     first = {v["VersionId"] for v in pipeline.raw.list_object_versions(Bucket=BUCKET, Prefix=folder)["Versions"]}
     clear_results(pipeline, state)
     pipeline.map(state)  # the Map child retried: the same part keys, a second version each
@@ -105,13 +105,13 @@ def test_abort_before_commit_leaves_glue_unchanged(pipeline):
 def test_duplicate_launch_is_no_change(pipeline):
     put_files(pipeline, "a")
     pipeline.run("exec-1")
-    before = [o["Key"] for o in pipeline.latest(ROOT + "catalog/tables/d/")]
+    before = [o["Key"] for o in pipeline.latest(ROOT + ".vams-catalog/tables/d/")]
     pipeline.s3.calls.clear()
     second = pipeline.run("exec-2")
     assert second["commit"]["outcome"] == "noChange"
     assert second["counts"]["skippedAlreadyCatalogued"] == 1
-    assert not [c for name, c in pipeline.s3.calls if name == "put_object" and "/catalog/tables/" in c["Key"]]
-    assert [o["Key"] for o in pipeline.latest(ROOT + "catalog/tables/d/")] == before
+    assert not [c for name, c in pipeline.s3.calls if name == "put_object" and "/.vams-catalog/tables/" in c["Key"]]
+    assert [o["Key"] for o in pipeline.latest(ROOT + ".vams-catalog/tables/d/")] == before
 
 
 def test_rerun_after_failure_is_incremental(pipeline):

@@ -155,8 +155,8 @@ def test_a_table_row_with_a_foreign_location_is_never_dropped_or_deleted(h):  # 
     w = h.w
     w.seed_table("t", ["/a.csv"])
     w.state.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#u", "glueTableName": "x",
-                           "source": "extract", "location": "catalog/tables/other/aaaaaaaaaaaa/"})
-    w.glue_tables["u"] = w.uri("catalog/tables/other/aaaaaaaaaaaa/")
+                           "source": "extract", "location": ".vams-catalog/tables/other/aaaaaaaaaaaa/"})
+    w.glue_tables["u"] = w.uri(".vams-catalog/tables/other/aaaaaaaaaaaa/")
     w.seed_file_index(["/a.csv"])
     h.invoke(REMOVE_B)
     assert w.table_row("u") is not None and all_dropped(w) == []
@@ -214,8 +214,8 @@ def test_a_hostile_dropped_record_is_ignored(h):  # noqa: F811
     w.seed_table("t", ["/a.csv"])
     w.seed_file_index(["/a.csv"])
     victim = w.seed_run_folder("t", "cccccccccccc")
-    for key, table, location in [("DROPPED#t#cccccccccccc", "t", "catalog/tables/t/cccccccccccc/../../../"),
-                                 ("DROPPED#u#aaaaaaaaaaaa", "u", "catalog/tables/t/cccccccccccc/"),
+    for key, table, location in [("DROPPED#t#cccccccccccc", "t", ".vams-catalog/tables/t/cccccccccccc/../../../"),
+                                 ("DROPPED#u#aaaaaaaaaaaa", "u", ".vams-catalog/tables/t/cccccccccccc/"),
                                  ("DROPPED#x#bbbbbbbbbbbb", "x", "raw/")]:
         w.state.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": key, "table": table,
                                "location": location, "supersededAt": NOW - 10_000})
