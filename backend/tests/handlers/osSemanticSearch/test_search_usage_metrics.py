@@ -5,6 +5,7 @@
 search module loaded by path (the root conftest mocks the handlers and common packages)."""
 
 import json
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -118,3 +119,44 @@ class TestSort:
         assert search_module.FieldClassifier.is_core_field("num_um_dl_count", "asset")
         assert search_module.FieldClassifier.is_core_field("num_um_fav_count", "asset")
         assert not search_module.FieldClassifier.is_core_field("num_um_fav_count", "file")
+
+
+# One asset hit and one file hit through the handler, without the new fields. The body was recorded from the
+# development branch before #3103 with the same inputs; it must stay identical with the switch on and off.
+_RAW = {
+    "took": 3, "timed_out": False,
+    "_shards": {"total": 2, "successful": 2, "skipped": 0, "failed": 0},
+    "hits": {"total": {"value": 2, "relation": "eq"}, "max_score": 1.0, "hits": [
+        {"_index": "a", "_id": "db1#a1", "_score": 1.0, "_index_type": "asset",
+         "_source": {"str_rectype": "asset", "str_databaseid": "db1", "str_assetid": "a1", "str_assetname": "A",
+                     "num_um_dl_count": 4}},
+        {"_index": "f", "_id": "db1#a1#/x.glb", "_score": 0.5, "_index_type": "file",
+         "_source": {"str_rectype": "file", "str_databaseid": "db1", "str_assetid": "a1", "str_key": "/x.glb"}},
+    ]},
+    "aggregations": {}, "aggregationTotal": 2,
+}
+_GOLDEN = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "search_without_usage_fields.json")))
+
+
+@pytest.mark.unit
+class TestUnchangedWithoutTheNewFields:
+    @pytest.mark.parametrize("usage_on", [True, False])
+    @pytest.mark.parametrize("extra", [{}, {"favoritesOnly": False, "includeMetrics": False}])
+    def test_the_whole_body_is_the_pre_change_body(self, search_module, monkeypatch, usage_on, extra):
+        processed = search_module.SearchResponseModel(**json.loads(json.dumps(_RAW)))
+        processor = MagicMock()
+        processor.process_dual_search_response.return_value = processed
+        builder = MagicMock()
+        builder.build_dual_index_queries.return_value = ({}, {})
+        manager = MagicMock()
+        manager.is_available.return_value = True
+        favorites = MagicMock()
+        monkeypatch.setattr(search_module, "_search_until_page_full", lambda *a, **k: ({}, None, False))
+        monkeypatch.setattr(search_module, "_log_search", lambda *a, **k: None)
+        monkeypatch.setattr(search_module, "usage_metrics_enabled", lambda: usage_on)
+        monkeypatch.setattr(search_module, "mark_favorite_hits", favorites)
+        event = {"body": json.dumps({"query": "x", "entityTypes": ["asset", "file"], **extra}),
+                 "requestContext": {"http": {"method": "POST", "path": "/search"}}}
+        response = search_module.handle_post_request(event, manager, builder, processor, CLAIMS)
+        assert {"statusCode": response["statusCode"], "body": json.loads(response["body"])} == _GOLDEN
+        favorites.assert_not_called()

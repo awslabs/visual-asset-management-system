@@ -13,9 +13,15 @@ from backend.tests import usageMetricsHarness
 
 usageMetricsHarness.load_common()
 
-for name, value in (("OPENSEARCH_ENDPOINT_SSM_PARAM", "/t/e"), ("OPENSEARCH_ASSET_INDEX_SSM_PARAM", "/t/a"),
-                    ("OPENSEARCH_FILE_INDEX_SSM_PARAM", "/t/f")):
-    os.environ.setdefault(name, value)
+
+
+@pytest.fixture(autouse=True)
+def _parameter_names(monkeypatch):
+    """The parameter names the sync reads, set per test and restored after it, so no value leaks into
+    another test file in the same process (the osSemanticSearch tests set their own)."""
+    for name, value in (("OPENSEARCH_ENDPOINT_SSM_PARAM", "/t/e"), ("OPENSEARCH_ASSET_INDEX_SSM_PARAM", "/t/a"),
+                        ("OPENSEARCH_FILE_INDEX_SSM_PARAM", "/t/f")):
+        monkeypatch.setenv(name, value)
 
 _PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "handlers",
                                      "usageMetrics", "usageMetricsIndexSync.py"))
