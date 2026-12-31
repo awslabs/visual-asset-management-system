@@ -360,10 +360,10 @@ class TestExecutionDetails:
         with generic_command_mocks('execution') as mocks:
             result = self._details(mocks, cli_runner, {
                 'workflowExecutionId': 'e1',
-                'outputs': {'files': [{'relativeFilePath': 'catalog/schema.json', 'fileType': 'directWrite'},
+                'outputs': {'files': [{'relativeFilePath': '.vams-catalog/schema.json', 'fileType': 'directWrite'},
                                       {'relativeFilePath': 'a.glb', 'fileType': 'file'}]}})
             assert result.exit_code == 0
-            assert '  catalog/schema.json  (directWrite)\n' in result.output
+            assert '  .vams-catalog/schema.json  (directWrite)\n' in result.output
             assert '  a.glb  (file)' in result.output
 
     def test_details_not_found(self, cli_runner, generic_command_mocks):
