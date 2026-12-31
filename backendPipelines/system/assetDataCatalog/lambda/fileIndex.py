@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """The ``file_index`` table's single part: previous rows minus replaced and removed files,
-plus this run's rows, written as ``catalog/tables/file_index/{runKey}/part-all-00000.parquet``.
+plus this run's rows, written as ``.vams-catalog/tables/file_index/{runKey}/part-all-00000.parquet``.
 
 ``FILE_INDEX_COLUMNS`` is the pipeline's copy of the infra list (``fileIndexColumns.ts``, which a parity test reads),
 without the partition keys.

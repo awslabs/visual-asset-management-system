@@ -105,7 +105,7 @@ export function grantRos2JobFunction(
 
     // Asset buckets: read objects and versions (resolve the bag's version, read the outputs), and write new
     // objects anywhere under a registration's base prefix (a promoted file lands in a folder the user names). No
-    // delete. The handler confines each write to the asset's own folder outside `catalog/`.
+    // delete. The handler confines each write to the asset's own folder outside `.vams-catalog/`.
     grantCatalogAccessToAllAssetBuckets(fn, "subscriberRead", region);
     const records = catalogEligibleAssetBucketRecords(region);
     if (records.length > 0) {
@@ -199,7 +199,7 @@ export function grantRos2JobFunction(
                 "vams:pipeline and vams:stackname tags; SubmitJob names the ROS 2 job definition with any revision; " +
                 "the auxiliary-bucket grants (objects, and ListBucket by s3:prefix) are limited to the ROS 2 job prefix; and the asset-bucket write names each " +
                 "registration's base prefix because a promoted file lands in a folder the user names, which the " +
-                "handler confines to the asset's own folder outside catalog/ (no delete is granted).",
+                "handler confines to the asset's own folder outside .vams-catalog/ (no delete is granted).",
             appliesTo: [
                 "Resource::*",
                 { regex: "/^Resource::arn:<AWS::Partition>:batch:.*:job/\\*$/g" },

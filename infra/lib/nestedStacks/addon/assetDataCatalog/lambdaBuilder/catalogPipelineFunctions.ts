@@ -29,6 +29,7 @@ import {
 } from "../../../../helper/security";
 import * as s3AssetBuckets from "../../../../helper/s3AssetBuckets";
 import { CATALOG_RUNTIME_TAG_KEY } from "../catalogRuntimeBucketAccess";
+import { CATALOG_FOLDER_NAME } from "../../../../../common/addonSystemFolders";
 import {
     ASSET_LOCATION_INDEX,
     storageResources,
@@ -283,8 +284,8 @@ function grantEligibleBuckets(
 }
 
 /**
- * The stamped `catalog/schema.json` write of ResolveSchemaTask (7.4): `s3:PutObject` and
- * `s3:PutObjectAcl` (the write sets `bucket-owner-full-control`) on `*\/catalog/schema.json` of every eligible
+ * The stamped `.vams-catalog/schema.json` write of ResolveSchemaTask (7.4): `s3:PutObject` and
+ * `s3:PutObjectAcl` (the write sets `bucket-owner-full-control`) on `*\/.vams-catalog/schema.json` of every eligible
  * bucket, nothing else, and `kms:GenerateDataKey` through S3 on each key the deployment holds for them (a put of a
  * KMS object needs it; `kms:Decrypt` is already granted for the reads).
  */
@@ -306,7 +307,7 @@ function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
     addIamNagSuppressions(fn, [
         {
             id: "AwsSolutions-IAM5",
-            reason: "The schema step writes the stamped catalog/schema.json of the asset it catalogs. An asset's root is any folder of an asset bucket, so the object ARN names every asset's catalog/schema.json and no other key.",
+            reason: "The schema step writes the stamped .vams-catalog/schema.json of the asset it catalogs. An asset's root is any folder of an asset bucket, so the object ARN names every asset's .vams-catalog/schema.json and no other key.",
             // The registration's base prefix (literal: no `*` or `?`, so a wildcard prefix stays a finding) may sit
             // between the bucket and the asset-root wildcard, as in security.ts's catalog-folder grants.
             appliesTo: CATALOG_SCHEMA_NAG_APPLIES_TO,
@@ -325,20 +326,20 @@ function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
     }
 }
 
-/** The object pattern of every asset's `catalog/schema.json`. */
-export const CATALOG_SCHEMA_OBJECT_PATTERN = "*/catalog/schema.json";
+/** The object pattern of every asset's `.vams-catalog/schema.json`. */
+export const CATALOG_SCHEMA_OBJECT_PATTERN = `*/${CATALOG_FOLDER_NAME}/schema.json`;
 
 /**
- * The IAM5 findings the schema-file grant may carry: `<bucket>/[base prefix/]*\/catalog/schema.json`, for a bucket
+ * The IAM5 findings the schema-file grant may carry: `<bucket>/[base prefix/]*\/.vams-catalog/schema.json`, for a bucket
  * token or a literal ARN. The prefix is one or more literal segments; a `*` or `?` anywhere but the asset-root
  * position stays a finding.
  */
 export const CATALOG_SCHEMA_NAG_APPLIES_TO = [
     {
-        regex: "/^Resource::<(?:[^<>/\\*?]+)?Bucket(?:[^<>/\\*?]+)?\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
+        regex: "/^Resource::<(?:[^<>/\\*?]+)?Bucket(?:[^<>/\\*?]+)?\\.Arn>/(?:[^\\*?]+/)?\\*/\\.vams-catalog/schema\\.json$/g",
     },
     {
-        regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
+        regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/\\.vams-catalog/schema\\.json$/g",
     },
 ];
 
@@ -676,7 +677,7 @@ export function buildCatalogStepFunctions(
 
     // ResolveSchemaTask (resolveSchema.py, catalogResolve.py, catalogState.py).
     const resolve = image("ResolveSchemaTask", "AssetDataCatalogResolveSchema");
-    // Writes `catalog/schema.json` only; on a run-time bucket the `schema` tier of the generated policy (#3315).
+    // Writes `.vams-catalog/schema.json` only; on a run-time bucket the `schema` tier of the generated policy (#3315).
     tagRuntimeBucketAddonAccess(resolve.role, CATALOG_RUNTIME_TAG_KEY, "schema");
     grantEligibleBuckets(
         resolve,

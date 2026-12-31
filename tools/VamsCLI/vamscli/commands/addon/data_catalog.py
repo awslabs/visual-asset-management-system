@@ -261,7 +261,7 @@ def _format_status(body: Dict[str, Any]) -> str:
         lines.append(f"No data table: {files} in the asset's folders were skipped by the last catalog run (for "
                      f"example an empty or unreadable file). The catalog report{report} lists each file and why.")
     elif body.get("noTableReason") == "noLiveFiles":
-        lines.append("No data table: the asset has no live file outside catalog/ (for example every file is "
+        lines.append("No data table: the asset has no live file outside .vams-catalog/ (for example every file is "
                      "archived). Unarchive the files, then reprocess the asset.")
     return "\n".join(lines)
 
@@ -607,7 +607,7 @@ def _end_with_job_state(job: Dict[str, Any], json_output: bool) -> None:
 def ros2():
     """ROS 2 jobs on an asset's bags: camera topics to images, point clouds, conversion, split and merge.
 
-    A job runs on the add-on's isolated batch compute and writes only under the asset's catalog/ros2/<jobId>/
+    A job runs on the add-on's isolated batch compute and writes only under the asset's .vams-catalog/ros2/<jobId>/
     folder; `promote` copies its outputs into the asset as ordinary files. Shown while a ROS 2 compute
     sub-switch is on in the deployment.
     """

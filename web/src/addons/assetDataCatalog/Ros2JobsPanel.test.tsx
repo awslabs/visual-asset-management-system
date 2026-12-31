@@ -161,11 +161,13 @@ describe("the start body", () => {
         expect(startBodyOf({ ...form, bag: "RUN.DB3.ZSTD" })).not.toBe(NOT_A_BAG_HINT);
     });
 
-    test("a typed path gains its leading slash; catalog/ and empty segments are refused", () => {
+    test("a typed path gains its leading slash; .vams-catalog/ and empty segments are refused", () => {
         expect(bagPathOf("bags/run1.mcap")).toEqual({ path: "/bags/run1.mcap" });
         expect(bagPathOf("/bags/run1.mcap")).toEqual({ path: "/bags/run1.mcap" });
-        expect(bagPathOf("/catalog/ros2/x/out.mcap")).toEqual({ error: CATALOG_BAG_HINT });
-        expect(bagPathOf("CATALOG/a.mcap")).toEqual({ error: CATALOG_BAG_HINT });
+        expect(bagPathOf("/.vams-catalog/ros2/x/out.mcap")).toEqual({ error: CATALOG_BAG_HINT });
+        expect(bagPathOf(".VAMS-CATALOG/a.mcap")).toEqual({ error: CATALOG_BAG_HINT });
+        // A user folder named catalog is ordinary.
+        expect(bagPathOf("catalog/a.mcap")).toEqual({ path: "/catalog/a.mcap" });
         expect(bagPathOf("/a//b.mcap")).toEqual({ error: EMPTY_SEGMENT_HINT });
         expect(bagPathOf("  ")).toEqual({ error: "Choose the bag." });
     });
@@ -437,12 +439,12 @@ describe("actions", () => {
         expect(screen.getByPlaceholderText("/bags/run1.mcap")).toBeInTheDocument();
     });
 
-    test("a typed path under catalog/ is refused in the form", async () => {
+    test("a typed path under .vams-catalog/ is refused in the form", async () => {
         await renderPanel();
         fireEvent.click(screen.getByText("Start job"));
         await flush();
         fireEvent.change(screen.getByLabelText("Bag"), {
-            target: { value: "/catalog/ros2/x/out.mcap" },
+            target: { value: "/.vams-catalog/ros2/x/out.mcap" },
         });
         await act(async () => {
             fireEvent.submit(document.querySelector("form")!);

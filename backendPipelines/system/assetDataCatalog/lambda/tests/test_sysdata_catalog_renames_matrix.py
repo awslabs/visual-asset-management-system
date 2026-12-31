@@ -28,7 +28,7 @@ def pipeline(monkeypatch):
     aws_environment(monkeypatch)
     with mock_aws():
         p = Pipeline()
-        p.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+        p.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
         yield p
 
 
@@ -109,7 +109,7 @@ def _catalogued_source_asset(pipeline, schema_hash, body):
     version = put(pipeline, "/d/x.csv", body, root="a2/")
     identity = "SHA256:" + pipeline.raw.head_object(Bucket=BUCKET, Key="a2/d/x.csv", ChecksumMode="ENABLED")[
         "ChecksumSHA256"]
-    folder = "catalog/tables/d/cccccccccccc/"
+    folder = ".vams-catalog/tables/d/cccccccccccc/"
     sk = pipeline.keys.source_key("/d/x.csv")
     part = parts_bytes(pipeline)
     pipeline.raw.put_object(Bucket=BUCKET, Key=f"a2/{folder}part-{sk}-00000.parquet", Body=part)
@@ -171,7 +171,7 @@ def test_a_revert_to_a_catalogued_version_extracts_nothing(pipeline):
     body = b"v\n4\n"
     v1 = put(pipeline, "/d/a.csv", body)
     run_planned(pipeline, "exec-1")
-    parts_before = [o["Key"] for o in pipeline.latest(ROOT + "catalog/tables/d/")]
+    parts_before = [o["Key"] for o in pipeline.latest(ROOT + ".vams-catalog/tables/d/")]
     v3 = put(pipeline, "/d/a.csv", body, stamp=("db1", "a1", "/d/a.csv", v1))
     state = pipeline.gate_and_resolve("exec-2")
     assert state["itemCount"] == 0 and state["counts"]["skippedAlreadyCatalogued"] == 1
@@ -180,7 +180,7 @@ def test_a_revert_to_a_catalogued_version_extracts_nothing(pipeline):
     assert result["commit"]["outcome"] == "committed"
     row = current(pipeline)["/d/a.csv"]
     assert row["versionId"] == v1 and row.get("sourceETag") is not None and v3 != v1
-    assert [o["Key"] for o in pipeline.latest(ROOT + "catalog/tables/d/")] == parts_before
+    assert [o["Key"] for o in pipeline.latest(ROOT + ".vams-catalog/tables/d/")] == parts_before
 
 
 def test_a_revert_to_a_superseded_version_is_extracted_again(pipeline):
@@ -203,10 +203,10 @@ def test_a_restored_schema_without_provenance_is_the_user_s(monkeypatch):
         put(pipeline, "/d/a.csv", b"v\n1\n")
         first, _ = run_planned(pipeline, "exec-1")
         assert first["schema"]["schemaSource"] == "inferred"
-        inferred = pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json")["Body"].read()
-        restored = pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=inferred)["VersionId"]
+        inferred = pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json")["Body"].read()
+        restored = pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=inferred)["VersionId"]
         put(pipeline, "/d/b.csv", b"v\n2\n")
         second, _ = run_planned(pipeline, "exec-2")
         assert second["schema"]["schemaSource"] == "user" and second["schema"].get("schemaWrite") is None
-        latest = pipeline.raw.head_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json")["VersionId"]
+        latest = pipeline.raw.head_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json")["VersionId"]
         assert latest == restored and pipeline.record()["schemaSource"] == "user"

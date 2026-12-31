@@ -65,7 +65,7 @@ const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synon
 
 /** The schema source in words; an unknown value is shown as the API sent it. */
 const SCHEMA_SOURCE_TEXT: Record<string, string> = {
-    user: "Declared in catalog/schema.json",
+    user: "Declared in .vams-catalog/schema.json",
     inferred: "Inferred from the files",
 };
 const ALREADY_QUEUED_MESSAGE = `A reprocess is already queued for this ${Synonyms.asset}.`;
