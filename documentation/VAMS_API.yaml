@@ -8785,6 +8785,12 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/uploadSessionStateResponse'
+                "409":
+                    description: "SESSION_COMPLETING: the session's files are moving into the asset. Try again when it has finished."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: "Not authorized to call this route."
                     content:
@@ -8917,7 +8923,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /uploads/sessions/{uploadId}/files:
         post:
             summary: "Register files in a session."
-            description: "Registers up to 100 files per call (hard cap 200). Each file is checked (blocked type, the database's extension rule, reserved path segments, asset path and key length) and written with one conditional put, so a retried batch is a no-op and never regresses a file; a same-key file with a different size is a per-file conflict. No S3 call is made: the multipart upload is created at the first part-URL request. The call stops starting work at about 20 seconds and lists the files it did not attempt as notAttempted. The file and declared-byte caps are reserved with a conditional update; a file over a cap answers status limit. Requires POST on the asset."
+            description: "Registers up to 100 files per call (hard cap 200). Each file is checked (blocked type, the database's extension rule, a key that starts in a VAMS system folder, asset path and key length) and written with one conditional put, so a retried batch is a no-op and never regresses a file; a same-key file with a different size is a per-file conflict. No S3 call is made: the multipart upload is created at the first part-URL request. The call stops starting work at about 20 seconds and lists the files it did not attempt as notAttempted. The file and declared-byte caps are reserved with a conditional update; a file over a cap answers status limit. Requires POST on the asset."
             parameters:
                 - name: "uploadId"
                   in: path
@@ -9309,7 +9315,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "409":
-                    description: "Parts are missing (missingParts), the upload is gone and must be sent again (reupload), or the session or file is in another state."
+                    description: "Parts are missing (status incomplete, missingParts names how many, message says to send them and complete again), the parts changed while the file was being completed because another upload of it is still running (status partsChanged: complete it again later), the upload is gone and must be sent again (reupload), or the session or file is in another state."
                     content:
                         application/json:
                             schema:
@@ -20485,6 +20491,15 @@ components:
                     description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
                 canResume: {type: boolean, description: "Advisory: the caller may continue the session."}
                 canAbort: {type: boolean, description: "Advisory: the caller may cancel the session."}
+                failedFiles:
+                    type: array
+                    description: "GET of one session only, when it ended COMPLETED_WITH_ERRORS or FAILED: up to 20 files that failed, each with relativeKey and a generic reason code. Page the rest with GET .../files?state=FAILED."
+                    items:
+                        type: object
+                        properties:
+                            relativeKey: {type: string}
+                            reason: {type: string}
+                failedFilesMore: {type: boolean, description: "True when more files failed than failedFiles lists."}
         uploadSessionListResponse:
             type: object
             properties:
@@ -20534,6 +20549,7 @@ components:
                             fileId: {type: string}
                             status: {type: string, enum: [registered, exists, conflict, rejected, limit, notAttempted, error]}
                             reason: {type: string}
+                            segment: {type: string, description: "With reason reservedPath: the VAMS system folder (pipeline, preview, temp-uploads ...) the key starts in. Never the key or the file name."}
                             partCount: {type: integer}
                             partSizeBytes: {type: integer}
                             state: {type: string}
@@ -20581,7 +20597,7 @@ components:
             properties:
                 fileId: {type: string}
                 state: {type: string}
-                status: {type: string, description: "completed, queued, pending, incomplete, mismatch, reupload, notFound, retry or error."}
+                status: {type: string, description: "completed, queued, pending, incomplete, partsChanged, mismatch, reupload, notFound, retry or error."}
                 missingParts: {type: integer}
         uploadSessionPartUrlsRequest:
             type: object
