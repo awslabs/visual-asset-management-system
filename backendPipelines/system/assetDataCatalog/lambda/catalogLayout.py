@@ -16,16 +16,16 @@ asset may hold such a segment.
 from typing import Any, Dict, Optional
 
 FILE_INDEX_TABLE = "file_index"
-CATALOG_FOLDER = "catalog/"
-TABLES_FOLDER = "catalog/tables/"
-SCHEMA_KEY = "catalog/schema.json"
+CATALOG_FOLDER = ".vams-catalog/"
+TABLES_FOLDER = ".vams-catalog/tables/"
+SCHEMA_KEY = ".vams-catalog/schema.json"
 
 # The probe's ``locationEncoding``: the Location is the raw key, never percent-encoded.
 LOCATION_ENCODING = "raw"
 
 
 def nested_location_in_catalog_folder(root: str, locations: Any) -> bool:
-    """True when one of the nested asset ``locations`` lies inside the asset's own ``catalog/`` folder under ``root``."""
+    """True when one of the nested asset ``locations`` lies inside the asset's own ``.vams-catalog/`` folder under ``root``."""
     folder = root + CATALOG_FOLDER
     return any(isinstance(location, str) and location.startswith(folder) for location in (locations or []))
 
@@ -51,12 +51,12 @@ def catalog_object_key(asset_root_key: str, relative: str) -> str:
 
 
 def run_folder(table: str, run_key: str) -> str:
-    """``catalog/tables/{table}/{runKey}/``, the Location of a rebuilt table's run."""
+    """``.vams-catalog/tables/{table}/{runKey}/``, the Location of a rebuilt table's run."""
     return f"{TABLES_FOLDER}{table}/{run_key}/"
 
 
 def byo_location(table: str) -> str:
-    """``catalog/tables/{table}/``, the Location of a user-provided table."""
+    """``.vams-catalog/tables/{table}/``, the Location of a user-provided table."""
     return f"{TABLES_FOLDER}{table}/"
 
 

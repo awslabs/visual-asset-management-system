@@ -5,7 +5,7 @@
 
 A thin handler over ``catalogCameraExtract`` (which holds the decoders, the bounds and the tests of the hostile
 inputs). It downloads the source version, runs the extraction with the job's caps and writes through the job's
-confined writer, so every object lands under ``catalog/ros2/<run>/``::
+confined writer, so every object lands under ``.vams-catalog/ros2/<run>/``::
 
     <topic>-<hash>/frame_<time ns, 19 digits>_<ordinal>.png|jpg
     <topic>-<hash>/thumbnail.png

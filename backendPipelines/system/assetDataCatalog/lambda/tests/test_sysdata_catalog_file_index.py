@@ -48,7 +48,7 @@ def test_one_part_with_the_declared_columns(world):
     module = load_local("fileIndex")
     location = world.folder("file_index", NEW)
     record = module.write_file_index_part(world.s3, BUCKET, location, [row("/a.csv")], world.stamp, root="a1/")
-    assert record["key"] == f"a1/catalog/tables/file_index/{NEW}/part-all-00000.parquet"
+    assert record["key"] == f"a1/.vams-catalog/tables/file_index/{NEW}/part-all-00000.parquet"
     body = world.raw.get_object(Bucket=BUCKET, Key=record["key"])["Body"].read()
     table = pq.read_table(io.BytesIO(body))
     assert table.schema.names == [name for name, _ in module.FILE_INDEX_COLUMNS]
@@ -167,7 +167,7 @@ def test_a_reader_by_column_name_gets_null_from_an_old_part_under_the_new_table_
 
 def test_the_partition_input_lists_the_new_column_and_names_no_other_change():
     glue = load_local("glueRegistration")
-    columns = glue._partition_input(["a" * 32, "b" * 32], "s3://bucket/a1/catalog/tables/file_index/x/")[
+    columns = glue._partition_input(["a" * 32, "b" * 32], "s3://bucket/a1/.vams-catalog/tables/file_index/x/")[
         "StorageDescriptor"]["Columns"]
     assert [c["Name"] for c in columns][-1] == "topic_stats"
     assert [(c["Name"], c["Type"]) for c in columns][:len(COLUMNS_BEFORE_TOPIC_STATS)] == list(

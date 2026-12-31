@@ -10,7 +10,7 @@ from sysdata_catalog_entrypoint_world import BUCKET, run_entrypoint
 
 pytestmark = pytest.mark.unit
 
-PREFIX = "base/a1/catalog/ros2/run-1/"
+PREFIX = "base/a1/.vams-catalog/ros2/run-1/"
 KEY = "base/a1/bags/one.db3"
 ENV = {
     "CATALOG_ROS2_ENABLED_KINDS": "conversion",

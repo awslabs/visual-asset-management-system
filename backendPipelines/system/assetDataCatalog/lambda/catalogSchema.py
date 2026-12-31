@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The pipeline's validator for ``catalog/schema.json`` v1.
+"""The pipeline's validator for ``.vams-catalog/schema.json`` v1.
 
 It validates the same document as the backend's Pydantic model (``DataCatalogSchemaModel``), in the same rule
 order and with the same rule ids: the byte rules, then the JSON Schema (``schema/catalog-schema-v1.json``, with a
@@ -116,8 +116,8 @@ def _segments(location: str) -> List[str]:
 def _code_rule(document: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     tables = document["tables"]
     for table in tables:
-        if table["source"] == "catalog" and table["location"] != f"catalog/tables/{table['name']}/":
-            return "catalogLocation", "a catalog table's location must be catalog/tables/<its own name>/"
+        if table["source"] == "catalog" and table["location"] != f".vams-catalog/tables/{table['name']}/":
+            return "catalogLocation", "a catalog table's location must be .vams-catalog/tables/<its own name>/"
     names = [table["name"] for table in tables]
     if len(set(names)) != len(names):
         return "duplicateTable", "table names must be unique"
@@ -148,8 +148,8 @@ def _code_rule(document: Dict[str, Any]) -> Optional[Tuple[str, str]]:
             if first["location"].startswith(second["location"]) or second["location"].startswith(first["location"]):
                 return "locationOverlap", "table locations must not overlap"
     for table in tables:
-        if table["source"] == "inPlace" and "catalog" in _segments(table["location"]):
-            return "inPlaceLocation", "an inPlace location must not contain a catalog/ folder"
+        if table["source"] == "inPlace" and ".vams-catalog" in _segments(table["location"]):
+            return "inPlaceLocation", "an inPlace location must not contain a .vams-catalog/ folder"
     for table in tables:
         time_column = table.get("timeColumn")
         if time_column is None:
