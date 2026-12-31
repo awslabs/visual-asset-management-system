@@ -45,6 +45,7 @@ from common.auxBaseCollisions import (
     AUX_OVERLAP_EXISTING_KEY_MESSAGE, AUX_OVERLAP_MESSAGE, assert_no_cross_bucket_aux_overlap,
 )
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import (
     REGISTRATION_SOURCE_FIELD, SOURCE_RUNTIME, registration_source, require_connected,
@@ -460,7 +461,8 @@ def normalize_location_key(key):
 
 # Folder names a bucketExistingKey may not pass through: the reserved VAMS system folders bucket sync
 # skips (pipeline run I/O, previews, temporary uploads, workspaces) and the prepared-downloads folder.
-RESERVED_EXISTING_KEY_FOLDERS = RESERVED_S3_PREFIX_FOLDERS | {AUXILIARY_PREPARED_DOWNLOADS_PREFIX.strip('/')}
+RESERVED_EXISTING_KEY_FOLDERS = (RESERVED_S3_PREFIX_FOLDERS | SYSTEM_OWNED_FOLDERS
+                                 | {AUXILIARY_PREPARED_DOWNLOADS_PREFIX.strip('/')})
 RESERVED_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey is inside a folder VAMS reserves for system "
                                  "use. Choose another location.")
 FILE_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey names a file. It must name a folder (a key ending "
