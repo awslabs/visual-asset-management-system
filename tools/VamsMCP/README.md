@@ -388,7 +388,7 @@ each row. While usage metrics is off the metrics and favorites tools answer that
 deployment's `USAGEMETRICS` switch). A 403 on a favorites tool says the user's role came from an older
 permission template and names what the administrator must add. `list_assets` takes `favorites_only` (only the
 caller's own favorites; stopped before any request while the switch is off) and `include_metrics` (adds `metrics`,
-`isFavorite` and `favCount` to each row).
+`isFavorite` and `favCount` to each row). `search_assets`, `search_files` and `search_nlp` take `include_metrics` (`isFavorite`; on a file hit, the star of its asset), `downloads_min` and `downloads_max`; `search_assets` and `search_nlp` (assets) take `last_upload_from` and `last_upload_to`; `search_nlp` also takes `favorites_only`.
 
 Zip downloads: `list_zip_downloads`, `get_zip_download`. A zip download is a server-side job that archives part or
 all of one asset; jobs expire 7 days after they were created. Only the user who

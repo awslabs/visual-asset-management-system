@@ -1425,6 +1425,43 @@ def _escape_query_string_value(value: str) -> str:
 _UNSCOPED_DATABASE_IDS = {"GLOBAL"}
 
 
+def _usage_filter_clauses(
+    downloads_min: Optional[int],
+    downloads_max: Optional[int],
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Keyword-search filters for the Total Downloads and Last Upload Date parameters (the CLI builds the
+    same clauses). A record without downloads has no counter field and reads as zero, so a range that
+    includes zero also matches records without the field."""
+    from datetime import datetime
+
+    for name, value in (("downloads_min", downloads_min), ("downloads_max", downloads_max)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+            raise ValueError(f"{name} must be a whole number of at least 0")
+    if downloads_min is not None and downloads_max is not None and downloads_min > downloads_max:
+        raise ValueError("downloads_min must not exceed downloads_max")
+    for name, value in (("last_upload_from", last_upload_from), ("last_upload_to", last_upload_to)):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            except ValueError:
+                raise ValueError(f"{name} must be an ISO 8601 date or date-time, for example 2026-12-31")
+    clauses: List[Dict[str, Any]] = []
+    if downloads_min is not None or downloads_max is not None:
+        low = "*" if downloads_min is None else str(downloads_min)
+        high = "*" if downloads_max is None else str(downloads_max)
+        query = f"num_um_dl_count:[{low} TO {high}]"
+        if (downloads_min or 0) == 0:
+            query = f"({query} OR (*:* AND NOT _exists_:num_um_dl_count))"
+        clauses.append({"query_string": {"query": query}})
+    if last_upload_from is not None or last_upload_to is not None:
+        low = "*" if last_upload_from is None else f'"{last_upload_from.strip()}"'
+        high = "*" if last_upload_to is None else f'"{last_upload_to.strip()}"'
+        clauses.append({"query_string": {"query": f"date_um_ul_last:[{low} TO {high}]"}})
+    return clauses
+
+
 def _build_search_request(
     entity_types: List[str],
     query: Optional[str],
@@ -1495,6 +1532,10 @@ def search_assets(
     sort_desc: bool = True,
     favorites_only: bool = False,
     include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
 ) -> results.SearchResult:
     """Use to find assets by name, text, metadata or location (OpenSearch).
 
@@ -1506,6 +1547,8 @@ def search_assets(
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
       "date_asset_version_createdate" (newest), "num_um_dl_count" (most downloaded).
     - favorites_only: the caller's favorites only. include_metrics: isFavorite per hit.
+    - downloads_min / downloads_max: Total Downloads range. last_upload_from / last_upload_to: Last Upload
+      Date range (ISO date or date-time, assets only). Counts lag the table by about a minute.
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
@@ -1521,6 +1564,9 @@ def search_assets(
         request["favoritesOnly"] = True
     if include_metrics:
         request["includeMetrics"] = True
+    usage_clauses = _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
+    if usage_clauses:
+        request["filters"] = list(request.get("filters", [])) + usage_clauses
     raw = CLIENT.api.search_query(request)
     # Trimmed with the same clamp the request carries: a size of 0 or a negative asks OpenSearch for
     # one hit, so trimming to the raw value would report an empty list for a query that matched.
@@ -1540,9 +1586,14 @@ def search_files(
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
     favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
 ) -> results.SearchResult:
     """Use to find files across assets, or to test whether one file exists. Same parameters and
-    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified")."""
+    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified").
+    include_metrics adds isFavorite per hit: the star of the file's ASSET. downloads_min / downloads_max:
+    Total Downloads range of the file."""
     _require_search()
     if favorites_only:
         _require_favorites()
@@ -1552,6 +1603,11 @@ def search_files(
     )
     if favorites_only:
         request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
+    usage_clauses = _usage_filter_clauses(downloads_min, downloads_max)
+    if usage_clauses:
+        request["filters"] = list(request.get("filters", [])) + usage_clauses
     raw = CLIENT.api.search_query(request)
     return CLIENT.trim_search_results(raw, max_hits=request["size"])
 
@@ -1662,6 +1718,12 @@ def search_nlp(
     tags: Optional[List[str]] = None,
     include_segments: bool = True,
     enrich: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
 ) -> results.NlpSearchResult:
     """Use to find files or assets by meaning (vector index; needs the VECTORSEARCH switch, not
     OpenSearch). Each call embeds `query` with Amazon Bedrock and is billed.
@@ -1671,6 +1733,10 @@ def search_nlp(
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
     warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
+    favorites_only: the caller's favorites only (needs USAGEMETRICS). include_metrics: isFavorite (the
+    asset's star) and the counters per hit. downloads_min / downloads_max: Total Downloads range.
+    last_upload_from / last_upload_to: Last Upload Date range (ISO date; entity_type "asset" only).
+    These are answered from the usage tables, so they work without OpenSearch.
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
@@ -1678,11 +1744,25 @@ def search_nlp(
     truncated:targets, databases:none_accessible (no readable database, not "no match"),
     opensearch:fields_ignored, opensearch:enrichment_failed, segments:window_full. A 503: retry later."""
     _require_vector_search()
+    if favorites_only:
+        _require_favorites()
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
         enrich=enrich,
     )
+    # Validated by the keyword tools' rules, then sent as the request's own fields.
+    _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
+    if (last_upload_from or last_upload_to) and entity_type != "asset":
+        raise ValueError("last_upload_from and last_upload_to need entity_type 'asset'")
+    if favorites_only:
+        request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
+    for field, value in (("totalDownloadsMin", downloads_min), ("totalDownloadsMax", downloads_max),
+                         ("lastUploadFrom", last_upload_from), ("lastUploadTo", last_upload_to)):
+        if value is not None:
+            request[field] = value
     raw = CLIENT.api.search_nlp(request)
     trimmed = CLIENT.trim_search_results(raw, max_hits=request["size"])
     total = raw.get("hits", {}).get("total", {}) if isinstance(raw, dict) else {}
