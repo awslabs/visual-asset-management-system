@@ -89,14 +89,14 @@ def _ctx(h, root=ROOT):
     return ctx
 
 
-@pytest.mark.parametrize("folder", ["a1/catalog/", "a1/catalog/tables/", "a1/catalog/tables/t/",
-                                    "a1/catalog/tables/t/aaaaaaaaaaaa", "a1/catalog/tables/t/AAAAAAAAAAAA/",
-                                    "a1/catalog/tables/t/aaaaaaaaaaaa/sub/", "a1/other/tables/t/aaaaaaaaaaaa/",
-                                    "a2/catalog/tables/t/aaaaaaaaaaaa/", "", "a1/", "a1/catalog/tables/../x/aaaaaaaaaaaa/"])
+@pytest.mark.parametrize("folder", ["a1/.vams-catalog/", "a1/.vams-catalog/tables/", "a1/.vams-catalog/tables/t/",
+                                    "a1/.vams-catalog/tables/t/aaaaaaaaaaaa", "a1/.vams-catalog/tables/t/AAAAAAAAAAAA/",
+                                    "a1/.vams-catalog/tables/t/aaaaaaaaaaaa/sub/", "a1/other/tables/t/aaaaaaaaaaaa/",
+                                    "a2/.vams-catalog/tables/t/aaaaaaaaaaaa/", "", "a1/", "a1/.vams-catalog/tables/../x/aaaaaaaaaaaa/"])
 def test_delete_folder_refuses_everything_but_a_run_folder(h, folder):
     w = h.w
-    w.put_object(ROOT + "catalog/tables/t/user-file.csv", stamp=False)
-    w.put_object(ROOT + "catalog/tables/t/aaaaaaaaaaaa/part-all-00000.parquet")
+    w.put_object(ROOT + ".vams-catalog/tables/t/user-file.csv", stamp=False)
+    w.put_object(ROOT + ".vams-catalog/tables/t/aaaaaaaaaaaa/part-all-00000.parquet")
     with pytest.raises(ValueError, match="run folders"):
         h.prune._delete_folder(_ctx(h), folder)
     assert w.s3.all_deletes() == []
@@ -137,8 +137,8 @@ def test_remove_files_stops_before_a_table_when_little_time_is_left_and_the_next
             return next(answers, 1_000)
     out = h.invoke(REMOVE_B, Context())
     assert out["outcome"] == "committed"
-    assert w.table_row("t")["location"] != "catalog/tables/t/aaaaaaaaaaaa/"  # moved
-    assert w.table_row("u")["location"] == "catalog/tables/u/eeeeeeeeeeee/"  # left for the next prune
+    assert w.table_row("t")["location"] != ".vams-catalog/tables/t/aaaaaaaaaaaa/"  # moved
+    assert w.table_row("u")["location"] == ".vams-catalog/tables/u/eeeeeeeeeeee/"  # left for the next prune
     assert w.index_keys() == ["/a.csv", "/b.csv"]
     h.clock[0] += 1
     assert h.invoke(REMOVE_B)["outcome"] == "committed"

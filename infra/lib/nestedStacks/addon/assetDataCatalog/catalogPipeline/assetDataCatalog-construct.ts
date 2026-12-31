@@ -771,8 +771,8 @@ export class AssetDataCatalogConstruct extends Construct {
      * (`CATALOG_RUN_MODE=ros2`) on the extractor's own job queue, with the extractor's task execution role (it pulls
      * the image and writes logs and reaches no data) and its OWN job role, `Ros2JobRole`, created only while a ROS 2
      * compute sub-switch is on. The process that decodes hostile bags holds nothing the extractor's job role holds:
-     * its grants are the read of asset objects and versions, new objects only under an asset's `catalog/ros2/`
-     * folder (`catalogRos2Stage`: no `catalog/tables/`, no delete), the objects under `CATALOG_ROS2_AUX_PREFIX` of
+     * its grants are the read of asset objects and versions, new objects only under an asset's `.vams-catalog/ros2/`
+     * folder (`catalogRos2Stage`: no `.vams-catalog/tables/`, no delete), the objects under `CATALOG_ROS2_AUX_PREFIX` of
      * the auxiliary bucket (read the request, write the result) and the deployment key through Amazon S3. No
      * DynamoDB, queue, Glue or task-token action. One IAM role more than the extractor alone.
      */

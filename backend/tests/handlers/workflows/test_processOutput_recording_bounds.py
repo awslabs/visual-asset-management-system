@@ -378,8 +378,8 @@ class TestProvenanceRowsAreBatched:
             po.pipeline_execution_logs_table].all_items[0]["resultLog"]
 
     def test_a_direct_row_without_a_size_is_written_without_the_attribute(self):
-        files = [{"fileType": "directWrite", "relativeFilePath": "catalog/schema.json",
-                  "s3Key": "assets/a/catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1"}]
+        files = [{"fileType": "directWrite", "relativeFilePath": ".vams-catalog/schema.json",
+                  "s3Key": "assets/a/.vams-catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1"}]
         tables = self._record(output_files=files)
         row = tables[po.pipeline_execution_output_files_table].all_items[0]
         assert "fileSize" not in row

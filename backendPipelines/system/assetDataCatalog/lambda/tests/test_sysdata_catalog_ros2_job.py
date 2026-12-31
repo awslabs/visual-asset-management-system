@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 AUX = "aux-bucket"
 BUCKET = "asset-bucket"
 RUN = "run-1"
-PREFIX = f"base/a1/catalog/ros2/{RUN}/"
+PREFIX = f"base/a1/.vams-catalog/ros2/{RUN}/"
 SOURCE_KEY = "base/a1/bags/one.mcap"
 FOLDER = "pipelines/system-asset-data-catalog/exec-1/ros2/"
 ENV = {"ASSET_AUXILIARY_BUCKET_NAME": AUX}
@@ -76,15 +76,15 @@ class TestRequestValidation:
         assert refused.value.code == "runInvalid"
 
     @pytest.mark.parametrize("prefix", [
-        "base/a1/catalog/ros2/run-1",            # no trailing slash
-        "base/a1/catalog/tables/run-1/",         # the catalog's own folder
-        "base/a1/catalog/ros2/other/",           # another run
-        "catalog/ros2/run-1/",                   # no asset folder
-        "base/a1/catalog/ros2/run-1/../",        # dot segment
-        "/base/a1/catalog/ros2/run-1/",          # leading slash
-        "base//a1/catalog/ros2/run-1/",          # empty segment
-        "base/a1/catalog/ros2/run-1/x/",         # deeper than the run folder
-        "base/a1/catalog/ros2/run-1/\x00",
+        "base/a1/.vams-catalog/ros2/run-1",            # no trailing slash
+        "base/a1/.vams-catalog/tables/run-1/",         # the catalog's own folder
+        "base/a1/.vams-catalog/ros2/other/",           # another run
+        ".vams-catalog/ros2/run-1/",                   # no asset folder
+        "base/a1/.vams-catalog/ros2/run-1/../",        # dot segment
+        "/base/a1/.vams-catalog/ros2/run-1/",          # leading slash
+        "base//a1/.vams-catalog/ros2/run-1/",          # empty segment
+        "base/a1/.vams-catalog/ros2/run-1/x/",         # deeper than the run folder
+        "base/a1/.vams-catalog/ros2/run-1/\x00",
     ])
     def test_rejects_an_output_prefix_that_is_not_the_runs_folder(self, job, prefix):
         with pytest.raises(job.JobRefused):
@@ -222,7 +222,7 @@ class TestWriterAndEntry:
                                  CAMERA_ENV)
         assert result["status"] == "succeeded" and result["stats"] == {"written": 402}
         assert [o["key"] for o in result["outputs"]] == [PREFIX + "frames/000001.png", PREFIX + "index.json"]
-        listed = client.list_objects_v2(Bucket=BUCKET, Prefix="base/a1/catalog/")["Contents"]
+        listed = client.list_objects_v2(Bucket=BUCKET, Prefix="base/a1/.vams-catalog/")["Contents"]
         assert sorted(o["Key"] for o in listed) == sorted(o["key"] for o in result["outputs"])
 
     @pytest.mark.parametrize("name", ["../x", "a/../b", "/abs", "", ".", "..", "a//b", "a b", "a\x00b", "a/b/c/d/e",
@@ -237,7 +237,7 @@ class TestWriterAndEntry:
         result = job.run_request(client, request(source={"bucket": BUCKET, "key": SOURCE_KEY, "versionId": version}),
                                  CAMERA_ENV)
         assert (result["status"], result["reason"]) == ("failed", "outputNameInvalid")
-        assert client.list_objects_v2(Bucket=BUCKET, Prefix="base/a1/catalog/").get("KeyCount", 0) == 0
+        assert client.list_objects_v2(Bucket=BUCKET, Prefix="base/a1/.vams-catalog/").get("KeyCount", 0) == 0
 
     def test_the_byte_cap_stops_the_write_that_would_pass_it(self, job, monkeypatch):
         client, version = self.world(monkeypatch)

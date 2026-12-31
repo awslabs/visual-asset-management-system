@@ -75,9 +75,9 @@ LIVE = "LIVE"
 ARCHIVED = "ARCHIVED"
 GONE = "GONE"
 
-SCHEMA_RELATIVE_KEY = "/catalog/schema.json"
-CATALOG_RELATIVE_PREFIX = "/catalog/"
-CATALOG_TABLES_RELATIVE_PREFIX = "/catalog/tables/"
+SCHEMA_RELATIVE_KEY = "/.vams-catalog/schema.json"
+CATALOG_RELATIVE_PREFIX = "/.vams-catalog/"
+CATALOG_TABLES_RELATIVE_PREFIX = "/.vams-catalog/tables/"
 # ``part-{sourceKey}-{number}.parquet``: the source key is 12 hex, or ``all`` for the file index.
 _PART_NAME_SEGMENTS = 3
 
@@ -360,7 +360,7 @@ def _query_files_of_source(ctx: RouteContext, database_id: str, asset_id: str, s
 def _route_catalog_path(ctx: RouteContext, database_id: str, asset_id: str, generation: Optional[int],
                         relative_file_key: str, state: str, current_version_id: Optional[str],
                         event_time: str, bucket: str = "", key: str = "") -> RouteDecision:
-    """A key under the asset's ``catalog/`` folder that is not ``schema.json`` and not a catalog self-write."""
+    """A key under the asset's ``.vams-catalog/`` folder that is not ``schema.json`` and not a catalog self-write."""
     def decision(*actions: Action) -> RouteDecision:
         return RouteDecision(database_id, asset_id, generation, list(actions))
 

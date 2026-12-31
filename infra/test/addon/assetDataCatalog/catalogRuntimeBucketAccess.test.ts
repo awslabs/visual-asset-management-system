@@ -9,7 +9,7 @@
  * - tiers: a writing grant mode gets the catalog tag with its tier, the read-only modes get none, and
  *   `vams:assetBucketsWrite` (the core write tag) is never given for catalog work;
  * - the contribution reaches the access policy context only with `app.addons.useAssetDataCatalog.enabled`;
- * - no object statement reaches a key outside a `catalog/` folder, none grants `s3:DeleteObject`, the version
+ * - no object statement reaches a key outside a `.vams-catalog/` folder, none grants `s3:DeleteObject`, the version
  *   delete is for the `write` tier alone, and the ACL condition is on PutObject statements only;
  * - the committed fixture `backend/tests/fixtures/catalogRuntimeBucketContribution.json` equals the contribution,
  *   so the backend test that builds the policy statements from it cannot drift from this file.
@@ -107,7 +107,9 @@ describe("catalog run-time bucket contribution", () => {
         expect(CATALOG_RUNTIME_BUCKET_CONTRIBUTION.tagKey).toBe("vams:assetBucketsCatalog");
         for (const statement of objectStatements) {
             for (const suffix of statement.resourceSuffixes) {
-                expect(suffix).toMatch(/^\*\/catalog\/(tables\/\*|ros2\/\*|schema\.json|\*)$/);
+                expect(suffix).toMatch(
+                    /^\*\/\.vams-catalog\/(tables\/\*|ros2\/\*|schema\.json|\*)$/
+                );
             }
             expect(statement.actions).not.toContain("s3:DeleteObject");
             expect(statement.actions.some((a) => a.includes("*"))).toBe(false);
@@ -131,7 +133,7 @@ describe("catalog run-time bucket contribution", () => {
             objectStatements
                 .filter((s) => s.resourceSuffixes.includes(suffix))
                 .flatMap((s) => s.tagValues);
-        expect(new Set(tiersOf("*/catalog/schema.json"))).toEqual(new Set(["schema"]));
+        expect(new Set(tiersOf("*/.vams-catalog/schema.json"))).toEqual(new Set(["schema"]));
         const writers = new Set(objectStatements.flatMap((s) => s.tagValues));
         expect(writers.has("gate")).toBe(false);
     });
@@ -143,5 +145,47 @@ describe("catalog run-time bucket contribution", () => {
             fs.writeFileSync(FIXTURE, JSON.stringify(expected, null, 2) + "\n");
         }
         expect(JSON.parse(fs.readFileSync(FIXTURE, "utf8"))).toEqual(expected);
+    });
+});
+
+/**
+ * IAM resource matching, as S3 evaluates an object ARN pattern: `*` matches any run of characters, `/` included,
+ * and `?` one character. Each contributed suffix, joined to a registration prefix, is tested against keys.
+ */
+function iamMatches(pattern: string, key: string): boolean {
+    const source = pattern
+        .split("")
+        .map((ch) =>
+            ch === "*" ? ".*" : ch === "?" ? "." : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        )
+        .join("");
+    return new RegExp(`^${source}$`).test(key);
+}
+
+describe("the catalog grant reaches only the reserved folder name", () => {
+    const suffixes = (CATALOG_RUNTIME_BUCKET_CONTRIBUTION.objectStatements ?? []).flatMap(
+        (s) => s.resourceSuffixes
+    );
+
+    test.each([
+        "data/a1/catalog/x.parquet",
+        "data/a1/sub/catalog/tables/t/part-0.parquet",
+        "data/a1/catalog/schema.json",
+        "data/a1/my.vams-catalog/x",
+        "data/a1/.vams-catalog-old/x",
+        "data/a1/x.parquet",
+    ])("a user key %s is outside every catalog grant", (key) => {
+        for (const suffix of suffixes) expect(iamMatches(`data/${suffix}`, key)).toBe(false);
+    });
+
+    test("a catalog key is inside the grant", () => {
+        expect(
+            suffixes.some((s) =>
+                iamMatches(`data/${s}`, "data/a1/.vams-catalog/tables/t/r/part-0.parquet")
+            )
+        ).toBe(true);
+        expect(
+            suffixes.some((s) => iamMatches(`data/${s}`, "data/a1/.vams-catalog/schema.json"))
+        ).toBe(true);
     });
 });
