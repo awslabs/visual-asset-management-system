@@ -61,6 +61,9 @@ export class CosmosBuilderNestedStack extends NestedStack {
     public pipelineCosmos3Super64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName?: string;
     public pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3Edge4BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3EdgeReason4BVamsLambdaFunctionName?: string;
+    public pipelineCosmos3NanoReason16BVamsLambdaFunctionName?: string;
 
     constructor(parent: Construct, name: string, props: CosmosBuilderNestedStackProps) {
         super(parent, name);
@@ -80,11 +83,15 @@ export class CosmosBuilderNestedStack extends NestedStack {
         // opts in independently: `useNvidiaCosmos.useCodeBuild` covers Predict/Transfer/Reason and
         // `useNvidiaCosmos3.useCodeBuild` covers Cosmos3 (omni). The construct is created when
         // EITHER opts in and builds only the repos of the families that did, so a family left on
-        // the local Docker build never receives a CodeBuild-built image.
+        // the local Docker build never receives a CodeBuild-built image. The nested stack is created
+        // when either family is enabled, so each family's `enabled` switch gates its own resources here:
+        // a disabled family builds no image and deploys no pipeline, whatever its model flags say.
         const cosmosConfig = props.config.app.pipelines.useNvidiaCosmos;
         const cosmos3ConfigEarly = props.config.app.pipelines.useNvidiaCosmos3;
-        const cosmosUseCodeBuild = cosmosConfig.useCodeBuild === true;
-        const cosmos3UseCodeBuild = cosmos3ConfigEarly?.useCodeBuild === true;
+        const cosmosEnabled = cosmosConfig.enabled === true;
+        const cosmosUseCodeBuild = cosmosEnabled && cosmosConfig.useCodeBuild === true;
+        const cosmos3UseCodeBuild =
+            cosmos3ConfigEarly?.enabled === true && cosmos3ConfigEarly?.useCodeBuild === true;
         let codeBuildConstruct: CosmosCodeBuildConstruct | undefined;
         if (cosmosUseCodeBuild || cosmos3UseCodeBuild) {
             codeBuildConstruct = new CosmosCodeBuildConstruct(this, "CosmosCodeBuild", {
@@ -99,8 +106,20 @@ export class CosmosBuilderNestedStack extends NestedStack {
             });
         }
 
+        // Cosmos Predict 2.5, Transfer 2.5 and Reason 2 are deprecated in v2.8.0 (upstream maintenance
+        // mode; Cosmos 3 replaces them) and still build below. One synth warning per enabled key, for
+        // exactly the keys this stack builds (Config.enabledDeprecatedCosmos2Keys mirrors the gates).
+        for (const { key, replacement } of Config.enabledDeprecatedCosmos2Keys(
+            props.config.app.pipelines
+        )) {
+            cdk.Annotations.of(this).addWarningV2(
+                `@vams/cosmos2-deprecated-${key.split(".").pop()}`,
+                Config.cosmos2DeprecationMessage(key, replacement)
+            );
+        }
+
         // Create Predict pipeline (conditional on useNvidiaCosmos.enabled)
-        if (props.config.app.pipelines.useNvidiaCosmos.enabled) {
+        if (cosmosEnabled) {
             const cosmosPredictConstruct = new CosmosPredictConstruct(
                 this,
                 "CosmosPredictPipeline",
@@ -136,9 +155,9 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmosPredictConstruct.pipelineVideo2World14Bv2VamsLambdaFunctionName;
         }
 
-        // Create Transfer pipeline (conditional on modelsTransfer being configured)
+        // Create Transfer pipeline (conditional on useNvidiaCosmos.enabled and modelsTransfer.transfer2B)
         const transferConfig = props.config.app.pipelines.useNvidiaCosmos.modelsTransfer;
-        if (transferConfig?.transfer2B?.enabled) {
+        if (cosmosEnabled && transferConfig?.transfer2B?.enabled) {
             const cosmosTransferConstruct = new CosmosTransferConstruct(
                 this,
                 "CosmosTransferPipeline",
@@ -168,9 +187,10 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmosTransferConstruct.pipelineTransfer2BVamsLambdaFunctionName;
         }
 
-        // Create Reason pipeline (conditional on modelsReason being configured)
+        // Create Reason pipeline (conditional on useNvidiaCosmos.enabled and a modelsReason model)
         const reasonConfig = props.config.app.pipelines.useNvidiaCosmos.modelsReason;
-        const anyReasonEnabled = reasonConfig?.reason2B?.enabled || reasonConfig?.reason8B?.enabled;
+        const anyReasonEnabled =
+            cosmosEnabled && (reasonConfig?.reason2B?.enabled || reasonConfig?.reason8B?.enabled);
 
         if (anyReasonEnabled) {
             const cosmosReasonConstruct = new CosmosReasonConstruct(this, "CosmosReasonPipeline", {
@@ -207,7 +227,10 @@ export class CosmosBuilderNestedStack extends NestedStack {
             (cosmos3Config.modelsOmni?.nano16B?.enabled ||
                 cosmos3Config.modelsOmni?.super64B?.enabled ||
                 cosmos3Config.modelsOmni?.superText2Image64B?.enabled ||
-                cosmos3Config.modelsOmni?.superImage2Video64B?.enabled);
+                cosmos3Config.modelsOmni?.superImage2Video64B?.enabled ||
+                cosmos3Config.modelsOmni?.edge4B?.enabled ||
+                cosmos3Config.modelsOmni?.edgeReason4B?.enabled ||
+                cosmos3Config.modelsOmni?.nanoReason16B?.enabled);
 
         if (anyCosmos3Enabled) {
             const cosmos3Construct = new Cosmos3Construct(this, "Cosmos3Pipeline", {
@@ -235,6 +258,12 @@ export class CosmosBuilderNestedStack extends NestedStack {
                 cosmos3Construct.pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName;
             this.pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName =
                 cosmos3Construct.pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName;
+            this.pipelineCosmos3Edge4BVamsLambdaFunctionName =
+                cosmos3Construct.pipelineCosmos3Edge4BVamsLambdaFunctionName;
+            this.pipelineCosmos3EdgeReason4BVamsLambdaFunctionName =
+                cosmos3Construct.pipelineCosmos3EdgeReason4BVamsLambdaFunctionName;
+            this.pipelineCosmos3NanoReason16BVamsLambdaFunctionName =
+                cosmos3Construct.pipelineCosmos3NanoReason16BVamsLambdaFunctionName;
         }
 
         // Future: other Cosmos model types would be added here
