@@ -174,9 +174,9 @@ def metric_deployment(resource_param_prefix: Optional[str] = None) -> str:
     return (resource_param_prefix or "").strip("/").split("/")[0] or UNKNOWN_DEPLOYMENT
 
 
-def emit_bucket_sync_count(metric_name: str, reason: str) -> None:
-    """One embedded-metric log line adding 1 to a bucket-sync count (namespace `VAMS/BucketSync`,
-    dimensions `Deployment` and `Reason`)."""
+def emit_bucket_sync_count(metric_name: str, reason: str, count: int = 1) -> None:
+    """One embedded-metric log line adding `count` (1 by default) to a bucket-sync count (namespace
+    `VAMS/BucketSync`, dimensions `Deployment` and `Reason`)."""
     try:
         sys.stdout.write(json.dumps({
             "_aws": {
@@ -189,7 +189,7 @@ def emit_bucket_sync_count(metric_name: str, reason: str) -> None:
             },
             METRIC_DEPLOYMENT_DIMENSION: metric_deployment(),
             METRIC_DIMENSION: reason,
-            metric_name: 1,
+            metric_name: count,
         }) + "\n")
     except Exception:  # nosec B110 - a metric line is best-effort and must never fail the sync
         pass

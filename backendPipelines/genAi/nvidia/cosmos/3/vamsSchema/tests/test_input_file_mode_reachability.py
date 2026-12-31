@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Tests that the Cosmos 3 input-file generation modes have a launchable configuration.
+"""Tests that the Cosmos 3 input-file modes have a launchable configuration.
 
-image2video, video2video and transfer each consume one input file (openPipeline.INPUT_FILE_MODES,
+image2video, video2video, transfer and reasoner each consume one input file (openPipeline.INPUT_FILE_MODES,
 container/__main__.py). Reaching one takes agreement at BOTH levels the execute gate checks, and the
 two are authored in different files:
 
@@ -36,9 +36,10 @@ from common.workflows import executionValidation as ev
 _SCHEMA_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # Mirrors openPipeline.INPUT_FILE_MODES / container __main__.INPUT_FILE_MODES.
-_INPUT_FILE_MODES = ("image2video", "video2video", "transfer")
-# The variant whose checkpoint is itself an input-file model, whatever TASK_MODE says.
-_INPUT_FILE_VARIANTS = ("super-image2video",)
+_INPUT_FILE_MODES = ("image2video", "video2video", "transfer", "reasoner")
+# The variants whose checkpoint consumes an input file whatever TASK_MODE says (openPipeline
+# INPUT_FILE_VARIANTS): the Super image2video checkpoint and the reasoning-first registrations.
+_INPUT_FILE_VARIANTS = ("super-image2video", "nano-reason", "edge-reason")
 # container __main__.TRANSFER_CAPABLE_VARIANTS: the general-purpose omni checkpoints.
 _TRANSFER_CAPABLE_VARIANTS = ("nano", "super")
 
@@ -203,15 +204,17 @@ class TestBuiltInWorkflowStillRejectsAnInputFile:
     def test_the_arity_one_bundle_accepts_its_input_file_mode(self):
         # Positive control. Without it the rejection below is equally consistent with the validator
         # rejecting every call.
-        cases = self._input_mode_cases({"super-image2video"})
-        assert cases, "the super-image2video bundle no longer ships an input-file template"
+        cases = self._input_mode_cases({"super-image2video", "nano-reason", "edge-reason"})
+        assert {c[0] for c in cases} == {"super-image2video", "nano-reason", "edge-reason"}, (
+            "an arity-'one' bundle no longer ships an input-file template")
         for name, template_name, pipeline, workflow, template in cases:
             errors = _validate(workflow, pipeline, template, _selection_for(template))
             assert errors == [], f"{name}/{template_name}: {errors}"
 
     def test_the_arity_none_built_in_workflow_rejects_the_input_file_modes(self):
-        cases = self._input_mode_cases({"nano", "super"})
-        assert cases, "no nano/super input-file template found; the pin would be vacuous"
+        cases = self._input_mode_cases({"nano", "super", "edge"})
+        assert {c[0] for c in cases} == {"nano", "super", "edge"}, (
+            "no nano/super/edge input-file template found; the pin would be vacuous")
         for name, template_name, pipeline, workflow, template in cases:
             assert (workflow.get("systemConfig") or {}).get("inputFileArity") == "none", (
                 f"{name}/workflow.json arity changed; re-derive this pin")

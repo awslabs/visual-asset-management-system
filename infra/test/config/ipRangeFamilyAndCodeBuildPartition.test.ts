@@ -288,6 +288,7 @@ const CODEBUILD_PIPELINES = [
     "useNvidiaCosmos",
     "useNvidiaCosmos3",
     "useNvidiaGr00t",
+    "useNvidiaFoundationFlow",
     "useGenAiVideoSopBom",
     "useImageTo3d",
 ];
