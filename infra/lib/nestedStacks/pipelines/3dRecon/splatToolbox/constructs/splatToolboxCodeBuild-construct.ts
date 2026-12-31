@@ -39,6 +39,9 @@ export interface PipelineEcrRepo {
     codeBuildProjectName: string;
 }
 
+/** The image build's time limit. AWS CodeBuild allows up to 36 hours. */
+export const SPLAT_TOOLBOX_BUILD_TIMEOUT = Duration.hours(8);
+
 /**
  * SplatToolboxCodeBuildConstruct
  *
@@ -109,7 +112,8 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
                 // CUDA stack a second time, which exhausts it —
                 // `unable to make backup link of '.../libcusolver_static.a' before installing new
                 // version: No space left on device`, at layer 6 of 77. X_LARGE provides 824 GB and is
-                // the cheaper of the two tiers that do.
+                // the cheaper of the two tiers that do. Its memory sets the compile jobs: buildspec.yml
+                // runs one per VAMS_BUILD_GIB_PER_JOB GiB of it, at most one per vCPU.
                 computeType: codebuild.ComputeType.X_LARGE,
                 privileged: true,
                 environmentVariables: {
@@ -135,7 +139,10 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
                 path: sourceAsset.s3ObjectKey,
             }),
             buildSpec: codebuild.BuildSpec.fromSourceFilename("buildspec.yml"),
-            timeout: Duration.hours(3),
+            // A build with no layer cache compiles every CUDA extension with its jobs bounded by the
+            // host's memory, which takes hours on a host with less memory than X_LARGE. The deployment
+            // does not wait for the build, so the limit only ends a build that cannot finish.
+            timeout: SPLAT_TOOLBOX_BUILD_TIMEOUT,
             cache: codebuild.Cache.local(
                 codebuild.LocalCacheMode.DOCKER_LAYER,
                 codebuild.LocalCacheMode.CUSTOM

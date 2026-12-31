@@ -13,6 +13,10 @@
  *
  * The audit does not pin anything. Rewriting upstream's own clone commands and choosing revisions that
  * cannot be shown to compile without a GPU image build is separate work.
+ *
+ * The module also holds the rewrites the sync applies to that Dockerfile after the copy
+ * (`disableColmapOnnxFetch`, `narrowCudaArchitectures`, `boundCompileJobs`). Each is idempotent and
+ * throws when its anchor is missing, so a changed upstream Dockerfile fails the synth.
  */
 
 /** A source whose contents are decided at image-build time rather than by a fixed revision. */
@@ -347,4 +351,201 @@ export function disableColmapOnnxFetch(dockerfile: string): string {
         return dockerfile;
     }
     return dockerfile.replace(colmapConfigure, "$1 -DONNX_ENABLED=OFF$2");
+}
+
+const TORCH_ARCH_ENV = /^ENV\s+TORCH_CUDA_ARCH_LIST[=\s].*$/m;
+const TCNN_ARCH_ENV = /^ENV\s+TCNN_CUDA_ARCHITECTURES[=\s].*$/m;
+/** Upstream's note above the list, which names the four families it builds for. */
+const UPSTREAM_ARCH_NOTE = /^# G4dn=7\.5, P4d=8\.0, g5=8\.6, g6\/g6e=8\.9\s*$/m;
+/** A CUDA architecture named other than through the two variables. */
+const LITERAL_ARCH =
+    /-gencode|--gpu-architecture|--gpu-code|-arch[= ]sm_|\bsm_\d{2,3}\b|\bcompute_\d{2,3}\b|\bCUDAARCHS\b/;
+
+/**
+ * Compiles the image's CUDA code for `capabilities` only (such as `["8.6", "8.9"]`, from
+ * `Config.splatToolboxCudaArchitectures()`), the GPUs the pipeline's AWS Batch compute environment
+ * launches. Upstream builds for four GPU families, and nvcc compiles every CUDA file once per family.
+ *
+ * Rewrites the two ENV lines the build takes the list from: `TORCH_CUDA_ARCH_LIST` for the PyTorch
+ * extension builds (and for the extensions the image compiles when a job first loads them), and
+ * `TCNN_CUDA_ARCHITECTURES` for tiny-cuda-nn and the Ceres and COLMAP cmake flags that name it.
+ *
+ * Idempotent. Throws when either line is missing, or when any other line names a CUDA architecture,
+ * so a changed upstream Dockerfile fails the synth instead of building an image that lacks a GPU the
+ * compute environment launches.
+ */
+export function narrowCudaArchitectures(
+    dockerfile: string,
+    capabilities: readonly string[]
+): string {
+    if (capabilities.length === 0 || capabilities.some((c) => !/^\d+\.\d$/.test(c))) {
+        throw new Error(
+            `CUDA compute capabilities must be one or more values such as "8.6"; got ${JSON.stringify(
+                capabilities
+            )}`
+        );
+    }
+    for (const [name, line] of [
+        ["TORCH_CUDA_ARCH_LIST", TORCH_ARCH_ENV],
+        ["TCNN_CUDA_ARCHITECTURES", TCNN_ARCH_ENV],
+    ] as const) {
+        if (!line.test(dockerfile)) {
+            throw new Error(
+                `could not locate the 'ENV ${name}=' line in the upstream Dockerfile to compile the image ` +
+                    "for the GPUs of the pipeline's compute environment only."
+            );
+        }
+    }
+    const torchEnv = `ENV TORCH_CUDA_ARCH_LIST="${capabilities.join(" ")}"`;
+    const tcnnEnv = `ENV TCNN_CUDA_ARCHITECTURES=${capabilities
+        .map((c) => c.replace(".", ""))
+        .join(";")}`;
+    const listed = capabilities.join(", ");
+    const note = `# VAMS: compute capability ${listed} only, the GPUs of the pipeline's compute environment`;
+    const narrowed = dockerfile
+        .replace(TORCH_ARCH_ENV, () => torchEnv)
+        .replace(TCNN_ARCH_ENV, () => tcnnEnv)
+        .replace(UPSTREAM_ARCH_NOTE, () => note);
+
+    const problems: string[] = [];
+    narrowed.split(/\r?\n/).forEach((line, index) => {
+        if (/^\s*#/.test(line) || line === torchEnv || line === tcnnEnv) {
+            return;
+        }
+        const where = `line ${index + 1}`;
+        if (/TORCH_CUDA_ARCH_LIST/.test(line)) {
+            problems.push(`${where} sets TORCH_CUDA_ARCH_LIST again`);
+        }
+        if (LITERAL_ARCH.test(line)) {
+            problems.push(`${where} names a CUDA architecture directly`);
+        }
+        const flags = /\b[A-Z_]*CUDA_ARCHITECTURES=(\S+)/g;
+        let flag: RegExpExecArray | null;
+        while ((flag = flags.exec(line)) !== null) {
+            if (!/^"?\$\{TCNN_CUDA_ARCHITECTURES\}"?$/.test(flag[1])) {
+                problems.push(`${where} sets CUDA architectures to ${flag[1]}`);
+            }
+        }
+    });
+    if (problems.length > 0) {
+        throw new Error(
+            `the upstream Dockerfile names CUDA architectures outside TORCH_CUDA_ARCH_LIST and ` +
+                `TCNN_CUDA_ARCHITECTURES (${problems.join(
+                    "; "
+                )}), so narrowing those two would not decide ` +
+                "which GPUs the image runs on. Rewrite that line in the sync as well."
+        );
+    }
+    return narrowed;
+}
+
+/** The build argument that bounds every compile step; `buildspec.yml` passes it. */
+export const BUILD_JOBS_ARG = "VAMS_BUILD_JOBS";
+
+/** The bound of a build that passes no `VAMS_BUILD_JOBS`: a local `docker build`, or the CDK Docker asset. */
+export const DEFAULT_BUILD_JOBS = 4;
+
+/**
+ * What the sync puts in place of upstream's `ENV NINJA_JOBS=` line. ARG rather than ENV: a build argument
+ * is in the environment of every later `RUN` step but is not kept in the image, so the build host's bound
+ * does not become the run-time parallelism of the CUDA extensions the image compiles when a job first loads
+ * them.
+ */
+const BUILD_JOBS_BLOCK = [
+    "# VAMS: one bound on the parallel jobs of every compile step. buildspec.yml passes it from the build",
+    `# host's memory; a build that passes none uses ${DEFAULT_BUILD_JOBS}. MAX_JOBS bounds the PyTorch extension builds,`,
+    "# CMAKE_BUILD_PARALLEL_LEVEL the cmake builds pip runs, NINJA_JOBS and VAMS_BUILD_JOBS the ninja and make steps.",
+    `ARG ${BUILD_JOBS_ARG}=${DEFAULT_BUILD_JOBS}`,
+    `ARG NINJA_JOBS=\${${BUILD_JOBS_ARG}}`,
+    `ARG MAX_JOBS=\${${BUILD_JOBS_ARG}}`,
+    `ARG CMAKE_BUILD_PARALLEL_LEVEL=\${${BUILD_JOBS_ARG}}`,
+].join("\n");
+
+const NINJA_JOBS_ENV = /^ENV\s+NINJA_JOBS[=\s].*$/m;
+/** The values a `-j` of a compile step may carry once the sync has bounded it. */
+const BOUND_JOBS = /^"?\$\{?(?:VAMS_BUILD_JOBS|NINJA_JOBS)\}?"?$/;
+/** A build tool at a command position (after `RUN`, `&&`, `||` or `;`), with its arguments. */
+const BUILD_TOOL = /(?:\bRUN\s+|&&|\|\||;)\s*(make|ninja|cmake\s+--build)\b([^&|;\n]*)/;
+/** The job-count option of make, ninja and `cmake --build`, with its value (unset when it has none). */
+const JOBS_OPTION =
+    /(?:^|\s)(?:-j|--jobs|--parallel)(?:=|[ \t]*)("?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?|\$\([^)]*\)|\d+)?/;
+
+/**
+ * Bounds the parallel jobs of every compile step in the image build by one build argument,
+ * `VAMS_BUILD_JOBS`, which `buildspec.yml` derives from the build host's memory. Upstream sets no
+ * `MAX_JOBS`, so each PyTorch extension build (gsplat, tiny-cuda-nn, SAM 2, fused-ssim and the others pip
+ * builds) starts one nvcc job per vCPU, and its Python build runs `make -j $(nproc)`; memory use then
+ * follows the host's vCPU count rather than its memory, and a host with less memory per vCPU than an nvcc
+ * job needs is killed for running out of it.
+ *
+ * Replaces upstream's `ENV NINJA_JOBS=` line with the ARG block above (the ninja steps already read
+ * `NINJA_JOBS`) and points every `make -j $(nproc)` and `make -j<n>` at the bound. Idempotent. Throws
+ * when the `NINJA_JOBS` line is missing or comes after the first `RUN`, and when a compile step is left
+ * unbounded or overrides the bound, so a changed upstream Dockerfile fails the synth.
+ */
+export function boundCompileJobs(dockerfile: string): string {
+    let bounded = dockerfile;
+    if (!bounded.includes(`ARG ${BUILD_JOBS_ARG}=`)) {
+        if (!NINJA_JOBS_ENV.test(bounded)) {
+            throw new Error(
+                "could not locate the 'ENV NINJA_JOBS=' line in the upstream Dockerfile to bound the image " +
+                    "build's compile jobs. Without the bound, each CUDA extension build starts one job per vCPU " +
+                    "of the build host and can run out of memory."
+            );
+        }
+        bounded = bounded.replace(NINJA_JOBS_ENV, () => BUILD_JOBS_BLOCK);
+    }
+    bounded = bounded.replace(
+        /(&&|\bRUN)(\s*)make(\s+)-j\s*(?:\$\(nproc\)|\d+)/g,
+        (_whole, before: string, gap: string, space: string) =>
+            `${before}${gap}make${space}-j\${${BUILD_JOBS_ARG}}`
+    );
+
+    const problems: string[] = [];
+    const block = bounded.indexOf(`ARG ${BUILD_JOBS_ARG}=`);
+    const firstRun = bounded.search(/^RUN\b/m);
+    if (firstRun !== -1 && firstRun < block) {
+        problems.push("the bound is declared after the first RUN step");
+    }
+    const lines = bounded.split(/\r?\n/);
+    const logical = lines
+        .filter((line) => !/^\s*#/.test(line))
+        .join("\n")
+        .replace(/\\[ \t]*\n/g, " ");
+    const buildTools = new RegExp(BUILD_TOOL.source, "g");
+    let step: RegExpExecArray | null;
+    while ((step = buildTools.exec(logical)) !== null) {
+        const [, tool, args] = step;
+        const jobs = JOBS_OPTION.exec(args);
+        const command = `${tool}${args}`.trim();
+        if (!jobs) {
+            // A plain make is serial; a plain `cmake --build` takes CMAKE_BUILD_PARALLEL_LEVEL. A plain
+            // ninja takes neither and runs one job per vCPU plus two.
+            if (tool === "ninja") {
+                problems.push(`'${command}' runs without -j`);
+            }
+        } else if (!jobs[1] || !BOUND_JOBS.test(jobs[1])) {
+            problems.push(`'${command}' is not bounded by ${BUILD_JOBS_ARG}`);
+        }
+    }
+    lines.forEach((line, index) => {
+        if (/^\s*#/.test(line)) {
+            return;
+        }
+        if (/\bnproc\b/.test(line)) {
+            problems.push(`line ${index + 1} sizes a step by nproc`);
+        }
+        const assignment = /\b(MAX_JOBS|CMAKE_BUILD_PARALLEL_LEVEL|NINJA_JOBS)=/.exec(line);
+        if (assignment && !line.startsWith(`ARG ${assignment[1]}=\${${BUILD_JOBS_ARG}}`)) {
+            problems.push(`line ${index + 1} sets ${assignment[1]} itself`);
+        }
+    });
+    if (problems.length > 0) {
+        throw new Error(
+            `the upstream Dockerfile has compile steps outside the ${BUILD_JOBS_ARG} bound (${problems.join(
+                "; "
+            )}). Point them at the bound in the sync, or the build can run out of memory on a smaller host.`
+        );
+    }
+    return bounded;
 }
