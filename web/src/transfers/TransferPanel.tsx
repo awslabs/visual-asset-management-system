@@ -128,7 +128,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                     aria-label={PANEL_COPY.title}
                     tabIndex={-1}
                     data-testid="transfer-panel"
-                    className="orchestration-root orch-outline fixed top-[56px] left-2 right-2 z-[2000] flex max-h-[calc(100vh-72px)] flex-col overflow-hidden rounded-lg border border-border-default bg-surface-container text-text-primary shadow-xl focus:outline-none sm:left-auto sm:w-[440px]"
+                    className="orchestration-root orch-outline fixed top-[56px] left-2 right-2 z-[2000] flex max-h-[calc(100vh-72px)] flex-col overflow-hidden box-border rounded-lg border border-solid border-border-input bg-surface-container text-text-primary shadow-2xl ring-1 ring-black/5 dark:ring-white/10 focus:outline-none sm:left-auto sm:w-[440px]"
                 >
                     <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border-default">
                         <h2 className="text-xl font-semibold text-text-heading">
