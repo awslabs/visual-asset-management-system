@@ -296,6 +296,10 @@ Independently of the WAF policy, the backend limits every asset file key to 1,02
 Managed rule groups can match legitimate traffic (for example, large multipart uploads, presigned-URL flows, or file names with configuration-style extensions). Set a rule group's `block` to `false` to observe its matches in Amazon CloudWatch first, then switch to `true` once you confirm normal VAMS traffic is not caught, adding scoped rule exclusions for any false positives. When only specific rules are the source of false positives, prefer a `ruleActionOverrides` entry that sets each such rule's `action` to `count` over dropping the whole group to count mode — this is how the shipped policy handles the ten Common Rule Set rules listed above, while the rest of the Common Rule Set keeps blocking. The unit test `infra/test/waf/wafCommonRuleSetOverrides.test.ts` pins the shipped override set, so a change to it is a deliberate edit of both the policy and the test.
 :::
 
+### Jobs (core Jobs framework)
+
+The core Jobs framework has no configuration key and no feature switch. `JobsStorageTable`, the `jobsService` function and the `/jobs` routes are deployed in every deployment and every partition. The framework is inert until a job kind registers: with none, `GET /jobs` returns an empty list and `POST /jobs` answers `404`. A kind comes from core, from an enabled add-on (the kind is offered only while the add-on is on) or from a fork. See [Jobs API](../api/jobs.md).
+
 ### Audit logging (`app.auditLogging`)
 
 | Field                          | Type    | Default | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |

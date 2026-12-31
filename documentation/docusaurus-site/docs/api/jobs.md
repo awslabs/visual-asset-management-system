@@ -1,0 +1,69 @@
+# Jobs API
+
+The Jobs API is the one set of routes for long-running operations that register a job kind with the core Jobs framework. It is part of core VAMS and is deployed in every deployment, with no feature switch. It is inert until a kind registers: with no kind, `GET /jobs` returns an empty list and `POST /jobs` answers `404` for every kind. A job kind comes from core, from an add-on (offered only while the add-on is on) or from a fork. See [Customizing VAMS](../developer/customizing-vams.md).
+
+:::info[Authorization]
+The route check allows `/jobs` (GET, POST). A user's own jobs are decided by that route check and the owner binding: the owner is the authenticated user, never a request field. Creating a job runs the checks of its kind on existing permission objects (for example GET on an asset). The shared view, `GET /jobs/all-users`, also needs the `job` permission object type (`GET`, with the fields `databaseId`, `jobId`, `jobKind`, `jobAssetId` and `jobOwnerUserId`), and the checks of the kind. The API decides every one of these. A web or CLI control shown from `capabilities` is advisory, and each route checks again.
+:::
+
+## Routes
+
+| Method | Path                   | Purpose                                                        |
+| ------ | ---------------------- | -------------------------------------------------------------- |
+| GET    | `/jobs`                | The caller's own jobs, newest first, paged                     |
+| POST   | `/jobs`                | Create a job of a registered kind (`202`)                      |
+| GET    | `/jobs/kinds`          | The kinds the caller may use, with the JSON schema of `params` |
+| GET    | `/jobs/all-users`      | One asset's jobs of every user, where the caller may read them |
+| GET    | `/jobs/{jobId}`        | One of the caller's own jobs                                   |
+| POST   | `/jobs/{jobId}/cancel` | Stop one of the caller's own jobs                              |
+
+`/jobs/kinds` and `/jobs/all-users` are literal routes: a role can allow or deny each on its own, and neither is ever read as a job id.
+
+## The job
+
+| Field                                            | Meaning                                                                                                                                                  |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jobId`                                          | 26 characters, time-sortable and opaque.                                                                                                                 |
+| `kind`                                           | `core.*`, `addon.*` or `custom.*`. A stored job whose kind is no longer registered shows `unknown`, with no `params`.                                    |
+| `state`                                          | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`. A finished job never changes. A capped result is `SUCCEEDED` with a `stateReason`. |
+| `stateReason`                                    | A generic code, never error text.                                                                                                                        |
+| `createdAt`, `updatedAt`, `endedAt`, `expiresAt` | ISO 8601 UTC. The record is deleted after `expiresAt` (30 days while open, then the kind's retention of 1 to 90 days).                                   |
+| `databaseId`, `assetId`                          | The scope of the job, when it has one.                                                                                                                   |
+| `params`                                         | The kind's redacted copy of the request, shown to the owner only.                                                                                        |
+| `progress`, `outputs`                            | A small object and up to 20 references set by the kind. An output is checked again when it is fetched.                                                   |
+| `cancelRequestedAt`                              | Set when a stop was requested and the backend has not confirmed it yet.                                                                                  |
+| `capabilities.canCancel`                         | Computed by the API for the owner of an open job of a cancellable kind.                                                                                  |
+| `ownerUserId`                                    | Only in `GET /jobs/all-users`.                                                                                                                           |
+
+The backend reference of a job is never returned.
+
+## Create a job
+
+`POST /jobs` with `{ "kind": "<kind id>", "params": { ... } }`. `params` is an object of at most 8 KB that the kind validates. The response is `202` with the job.
+
+| Status | Meaning                                                                                                                           |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | The body or `params` are invalid. The message lists up to five `field: reason` pairs.                                             |
+| `403`  | `Not Authorized`: a check of the kind denied the call.                                                                            |
+| `404`  | `Job kind not found`: the kind is unknown, hidden because its add-on is off, or not offered to the caller. These are one answer.  |
+| `429`  | The caller holds the most open jobs of this kind that it may, or the backend refused the launch (a full queue). No job is stored. |
+
+## List and read
+
+`GET /jobs` takes `kind`, `state`, `databaseId` with `assetId` (the caller's jobs of one asset), `pageSize` (1 to 100, default 25) and `startingToken`. The response is `{ "Items": [...], "NextToken": "..." }`. A `NextToken` is bound to the caller, the route and the filters, and expires after 24 hours. A page can hold fewer items than `pageSize` and still carry a `NextToken`.
+
+`GET /jobs/{jobId}` returns `404 Job not found` for an unknown id, a malformed id and another user's job. An open job idle for 30 seconds is checked against its backend when it is read, and a list does this for at most 10 jobs per request.
+
+## Shared view
+
+`GET /jobs/all-users?databaseId=...&assetId=...` lists the jobs of every user for one asset. Both ids are required; there is no deployment-wide list. A caller whose roles hold no `job` constraint gets `403`. Each job is listed only when the caller may `GET` it as a `job` and passes the read checks of its kind. A job the caller may not read is left out and never counted. The `params` of another user's job are not returned.
+
+The `admin` role is seeded with the `job` constraint. The `database-admin`, `database-user`, `database-readonly` and `global-readonly` templates carry the route constraint and the shared-view constraint. See [Permissions](../concepts/permissions-model.md).
+
+## Cancel
+
+`POST /jobs/{jobId}/cancel` is for the owner only. A kind that stops at once ends the job as `CANCELLED`. Otherwise the job stays open with `cancelRequestedAt` set, and it ends when its backend confirms the stop. `409 Job cannot be cancelled` means the job already ended, its kind cannot be cancelled, or the kind refused.
+
+## Audit
+
+Create (`jobCreate`) and cancel (`jobCancel`) are write actions. List (`jobList`, `jobListAllUsers`), kind list (`jobKindList`) and get (`jobGet`) are read actions that record the request only. The entity type is `job` and the id field is `jobId`. See [Audit logging](../developer/audit-logging.md).

@@ -40,6 +40,8 @@ Recommend (do not require) `/custom/` route paths, `custom/` resource keys, `CUS
 
 ### Step 1: Gather Requirements
 
+**Is this asynchronous work?** If the endpoint starts a long-running operation, do not add a job table, status route or cancel route. Register a job kind with the core Jobs framework (`backend/CLAUDE.md`, "Jobs") or run it on the core workflow engine. A feature-specific job API needs a maintainer exception recorded on the issue.
+
 Ask the user for:
 
 -   **Domain name**: The functional domain (e.g., `assets`, `pipelines`, `workflows`, `comments`, `tags`). This determines the folder structure.

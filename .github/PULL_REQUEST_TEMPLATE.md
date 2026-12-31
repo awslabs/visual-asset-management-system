@@ -16,6 +16,7 @@ Closes #<issue number here>.
 
 ### Checklist
 
+-   [ ] New asynchronous processing runs on the core workflow engine or registers a core job kind (no new job table, status or cancel route without a recorded maintainer exception)
 -   [ ] My code adheres to the [CONTRIBUTING GUIDE](https://github.com/awslabs/visual-asset-management-system/blob/main/CONTRIBUTING.md)
 
 ---

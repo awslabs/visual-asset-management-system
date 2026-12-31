@@ -109,7 +109,7 @@ infra/
                                            # asset history, the pipeline / pipeline template / workflow /
                                            # workflow trigger / execution routes, and the compliance
                                            # routes + trigger / workflow-callback Lambdas
-        apiBuilder3-nestedStack.ts         # Third API stack (built when audit log search or run-time bucket registration is enabled): the audit log
+        apiBuilder3-nestedStack.ts         # Third API stack (always built: the core `jobsService` and its `/jobs` routes; also audit log search and run-time bucket registration when each is on): the audit log
                                            # search Lambda and its five /audit routes, and the bucket registration Lambda (lambdaBuilder/bucketFunctions.ts)
                                            # and its five /buckets/register and /buckets/{bucketId} routes, each behind its own switch (own template body budget);
                                            # with the bucket routes, the bucket validation Lambda and its canary role (buildBucketValidationFunction)
@@ -244,7 +244,7 @@ CoreVAMSStack (root)
   |     +-- AuthBuilder (Cognito, SAML, external OAuth)          -> storage, resourceNames
   |     +-- ApiBuilder (primary API routes)                      -> storage, resourceNames
   |     +-- ApiBuilder2 (secondary routes)                       -> storage, resourceNames, ApiBuilder
-  |     +-- ApiBuilder3 (audit log search, run-time bucket registration; when either is on) -> storage, resourceNames
+  |     +-- ApiBuilder3 (core jobsService always; audit log search, run-time bucket registration when each is on) -> storage, resourceNames
   |     +-- SearchBuilder (OpenSearch, vector indexing)          -> storage, resourceNames, ApiBuilder2,
   |     |                                                           PipelineBuilder (when the system-workflow reindexer exists)
   |     |                                                           (its system-workflow launcher invokes
@@ -841,7 +841,7 @@ The custom stack holds a `CfnWaitConditionHandle` placeholder so it is valid whi
 
 ### 4. Adding a New DynamoDB Table
 
-1. Add to the `storageResources` interface and create the table in **`StorageResourcesBuilder2`** (`storageBuilder2-nestedStack.ts`, with `...dynamodbDefaultProps` from `dynamodbTableDefaultProps()`; add the key to `Storage2DynamoTables` and the table to the returned `dynamo` object, which `core-stack.ts` merges into `storageResources`, so consumers read it unchanged). **Where new storage resources go:** new tables go to Storage2, never to `storageResourcesBuilder()`. Storage is stateful, so moving an existing table or bucket between stacks replaces it (RETAIN orphans the data); `test/storage/storageStackSplit.test.ts` fails if a stateful logical id of a released version leaves `StorageResourcesBuilder`. Storage2 may read Storage, never the reverse, so nothing built in `storageResourcesBuilder()` may use a Storage2 table. Register its name with `resourceNameRegistry.register()` inside Storage2 (it is built before ResourceNames)
+1. Add to the `storageResources` interface and create the table in **`StorageResourcesBuilder2`** (`storageBuilder2-nestedStack.ts`, with `...dynamodbDefaultProps` from `dynamodbTableDefaultProps()`; add the key to `Storage2DynamoTables` and the table to the returned `dynamo` object, which `core-stack.ts` merges into `storageResources`, so consumers read it unchanged). **Where new storage resources go:** new tables go to Storage2, never to `storageResourcesBuilder()`. Storage is stateful, so moving an existing table or bucket between stacks replaces it (RETAIN orphans the data); `test/storage/storageStackSplit.test.ts` fails if a stateful logical id of a released version leaves `StorageResourcesBuilder`. Storage2 may read Storage, never the reverse, so nothing built in `storageResourcesBuilder()` may use a Storage2 table. Register its name with `resourceNameRegistry.register()` inside Storage2 (it is built before ResourceNames) The first Storage2 table is the core `JobsStorageTable` (PK `jobId`, GSIs `ByOwnerIndex` and `ByScopeIndex`, TTL `expiresAt`, SSM key `dynamoTables/jobsStorage`), built in every deployment; `jobsService` (`lambdaBuilder/jobsFunctions.ts`) holds GetItem, PutItem, UpdateItem and Query on it and its two indexes only. `storageResources.dynamo.jobsStorageTable` is optional in the interface because Storage2 fills it after Storage builds.
 2. Apply KMS encryption if `config.app.useKmsCmkEncryption.enabled`; the shared `dynamodbDefaultProps` sets `RemovalPolicy.RETAIN` (current pattern — retained tables survive teardown; all tables are auto-named so retained orphans never collide on redeploy)
 3. Add constant to `RESOURCE_PARAM_KEYS.dynamoTables` in `infra/common/resourceParamKeys.ts`
 4. Add matching `ResourceParamKey` entry to `ResourceKeys` in `backend/backend/common/resourceNames.py`
