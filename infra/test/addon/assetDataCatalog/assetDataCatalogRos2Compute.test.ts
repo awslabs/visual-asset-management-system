@@ -13,8 +13,8 @@
  *   * a sub-switch on: one more job definition on the extractor's own queue and compute environment, with the
  *     kinds that are on and their caps in its environment, the wall-clock limit of the largest cap, the
  *     ephemeral storage cap and the compute environment's vCPU ceiling, and no new IAM role;
- *   * the job role's only new write is an object under an asset's `catalog/ros2/` folder, with no delete, and
- *     its write under `catalog/tables/` is unchanged;
+ *   * the job role's only new write is an object under an asset's `.vams-catalog/ros2/` folder, with no delete, and
+ *     its write under `.vams-catalog/tables/` is unchanged;
  *   * each sub-switch alone, the commercial and GovCloud templates, and the image built in CodeBuild.
  */
 
@@ -171,7 +171,7 @@ describe("a compute sub-switch on", () => {
         expect(norm(camera)).toEqual(norm(flagOnly));
     });
 
-    test("the ROS 2 job role holds only the asset read, the catalog/ros2 write, its auxiliary prefix and the key", () => {
+    test("the ROS 2 job role holds only the asset read, the .vams-catalog/ros2 write, its auxiliary prefix and the key", () => {
         const statements = statementsOfRole(camera, /Ros2JobRole/);
         const tuples = statements.flatMap((st) =>
             asArray(st.Action).flatMap((action: string) =>
@@ -184,16 +184,16 @@ describe("a compute sub-switch on", () => {
             )
         );
         expect(tuples.every((t) => t.effect === "Allow")).toBe(true);
-        // Writes: only under an asset's catalog/ros2 folder, with the one ACL, and the auxiliary prefix.
+        // Writes: only under an asset's .vams-catalog/ros2 folder, with the one ACL, and the auxiliary prefix.
         const writes = tuples.filter((t) => /^s3:Put|AbortMultipart/.test(t.action));
         expect(writes.length).toBeGreaterThan(0);
         for (const w of writes) {
             expect(w.resource).toMatch(
-                /\/catalog\/ros2\/\*|pipelines\/system-asset-data-catalog\/ros2\/\*/
+                /\/\.vams-catalog\/ros2\/\*|pipelines\/system-asset-data-catalog\/ros2\/\*/
             );
-            expect(w.resource).not.toMatch(/catalog\/tables|catalog\/\*"/);
+            expect(w.resource).not.toMatch(/\.vams-catalog\/tables|\.vams-catalog\/\*"/);
         }
-        const assetWrites = writes.filter((w) => /\*\/catalog\/ros2\/\*/.test(w.resource));
+        const assetWrites = writes.filter((w) => /\*\/\.vams-catalog\/ros2\/\*/.test(w.resource));
         for (const w of assetWrites.filter((x) => /^s3:Put/.test(x.action))) {
             expect(w.condition).toEqual({
                 StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" },

@@ -317,7 +317,7 @@ def test_a_start_writes_the_job_request_submits_one_job_and_records_it(world):
     request = json.loads(world.aux.get_object(Bucket=AUX, Key=request_key)["Body"].read())
     assert request == {"kind": "camera", "run": job["jobId"], "databaseId": D, "assetId": A,
                        "source": {"bucket": BUCKET, "key": f"{A}/bags/run_0.mcap", "versionId": "v1"},
-                       "outputBucket": BUCKET, "outputPrefix": f"{A}/catalog/ros2/{job['jobId']}/",
+                       "outputBucket": BUCKET, "outputPrefix": f"{A}/.vams-catalog/ros2/{job['jobId']}/",
                        "caps": {"maxFramesPerRun": 10}, "params": {"topics": ["/cam"]}}
     assert world.row(job["jobId"])["batchJobId"] == "batch-1"
     action = world.audit.call_args_list[-1]
@@ -342,7 +342,7 @@ def test_a_kind_that_is_off_is_refused_before_any_write(world):
     {"kind": "camera", "relativeFileKey": "bags/run_0.mcap"},
     {"kind": "camera", "relativeFileKey": "/bags//run_0.mcap"},
     {"kind": "camera", "relativeFileKey": "/../a2/bags/run_0.mcap"},
-    {"kind": "camera", "relativeFileKey": "/catalog/ros2/x/a.mcap"},
+    {"kind": "camera", "relativeFileKey": "/.vams-catalog/ros2/x/a.mcap"},
     {"kind": "camera", "relativeFileKey": BAG, "versionId": "../x"},
     {"kind": "shell", "relativeFileKey": BAG},
     {"kind": "camera", "relativeFileKey": BAG, "extra": 1},
@@ -504,7 +504,7 @@ def test_promote_copies_outputs_beside_the_bag_as_ordinary_file_copies(world):
     assert copy["Key"] == f"{A}{folder}cam-0011aabb/frame_1.png" and copy["ACL"] == "bucket-owner-full-control"
     assert copy["Metadata"]["vams-changesource"] == "fileCopy" and copy["Metadata"]["vams-changeuserid"] == "u1"
     assert copy["Metadata"]["assetid"] == A and copy["Metadata"]["databaseid"] == D
-    assert copy["Metadata"]["vams-changeassetfilepathfrom"].startswith(f"/catalog/ros2/{job['jobId']}/")
+    assert copy["Metadata"]["vams-changeassetfilepathfrom"].startswith(f"/.vams-catalog/ros2/{job['jobId']}/")
     assert copy["ContentType"] == "image/png" and copy["CopySource"]["VersionId"] == "v1"
     assert world.row(job["jobId"])["promotions"][0]["destinationFolder"] == folder
 
@@ -527,8 +527,8 @@ def test_promote_into_a_folder_that_holds_files_is_refused_and_copies_nothing(wo
     assert response["statusCode"] == 409 and world.s3.copies == []
 
 
-@pytest.mark.parametrize("folder", ["out/", "/out", "/../a2/", "/catalog/", "/catalog/tables/", "/a//b/", "/a/./",
-                                    "/a\x01/", "/", "/CATALOG/x/"])
+@pytest.mark.parametrize("folder", ["out/", "/out", "/../a2/", "/.vams-catalog/", "/.vams-catalog/tables/", "/a//b/", "/a/./",
+                                    "/a\x01/", "/", "/.VAMS-CATALOG/x/"])
 def test_promote_refuses_a_destination_outside_the_asset_or_in_the_catalog_folder(world, folder):
     world.asset()
     job = started(world)
@@ -725,7 +725,7 @@ def test_the_creator_or_a_caller_with_update_permission_may_cancel_and_promote(w
 @pytest.mark.parametrize("bag,folder", [("/run_root.mcap", None), (BAG, None), (BAG, "/x/"), (BAG, "/a/b/c/")])
 def test_every_copy_lands_under_the_asset_root_and_outside_catalog(world, bag, folder):
     """The launcher role may write anywhere under a registration's base prefix; the handler is the containment, so
-    every CopyObject destination must start at the asset's own root and never fall under its catalog/ folder."""
+    every CopyObject destination must start at the asset's own root and never fall under its .vams-catalog/ folder."""
     world.asset()
     world.s3.put(f"{A}{bag}", b"bag", "v1")
     job = started(world, {"kind": "camera", "relativeFileKey": bag})
@@ -742,7 +742,7 @@ def test_every_copy_lands_under_the_asset_root_and_outside_catalog(world, bag, f
     for copy in world.s3.copies:
         assert copy["Key"].startswith(f"{A}/"), copy["Key"]
         relative = copy["Key"][len(A):]
-        assert not relative.lower().startswith("/catalog/"), copy["Key"]
+        assert not relative.lower().startswith("/.vams-catalog/"), copy["Key"]
         assert "//" not in relative and "/../" not in relative, copy["Key"]
     assert {s["key"]: s["reason"] for s in body["skipped"]}.get("/abs.png") == "destinationInvalid"
     assert {s["key"]: s["reason"] for s in body["skipped"]}.get("a//b.png") == "destinationInvalid"

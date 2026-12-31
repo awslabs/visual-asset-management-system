@@ -74,7 +74,7 @@ class ExtractWorld:
                                          limits or self.extract.LAMBDA_LIMITS, document=document, context=context)
 
     def part_keys(self, table: str, root: str = ROOT) -> List[str]:
-        prefix = root + f"catalog/tables/{table}/" + "k" * 12 + "/"
+        prefix = root + f".vams-catalog/tables/{table}/" + "k" * 12 + "/"
         return sorted(o["Key"] for o in self.raw.list_objects_v2(Bucket=BUCKET, Prefix=prefix).get("Contents") or [])
 
     def read_part(self, key: str):

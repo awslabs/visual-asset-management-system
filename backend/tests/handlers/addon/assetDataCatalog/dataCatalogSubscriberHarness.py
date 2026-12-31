@@ -211,7 +211,7 @@ def seed_table_record(table, run_key, source="extract", db="db1", asset="a1") ->
     """The ``TABLE#{table}`` row. ``location`` is relative to the asset root, as the commit step stores it.
     Returns the folder's key prefix in the bucket."""
     st = _mod("dataCatalogState")
-    relative = f"catalog/tables/{table}/{run_key}/" if run_key else f"catalog/tables/{table}/"
+    relative = f".vams-catalog/tables/{table}/{run_key}/" if run_key else f".vams-catalog/tables/{table}/"
     ENV.state_table.put_item(Item={**st.catalog_state_key(db, asset, st.table_record_key(table)),
                                    "glueTableName": f"g_{table}", "source": source, "location": relative})
     return f"{asset}/{relative}"

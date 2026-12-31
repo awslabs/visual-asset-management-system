@@ -9,7 +9,7 @@ from sysdata_catalog_harness import load_local
 
 pytestmark = pytest.mark.unit
 
-RECORD = {"location": "catalog/tables/t/aaaaaaaaaaaa/", "partCount": 3}
+RECORD = {"location": ".vams-catalog/tables/t/aaaaaaaaaaaa/", "partCount": 3}
 
 
 def decide(change, record=RECORD, supported=True):

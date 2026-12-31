@@ -108,8 +108,8 @@ def _bag_path_rules(name: str, value: str) -> str:
     path: the bag already exists, so ``new_object`` is False)."""
     if not value.startswith("/") or "//" in value:
         raise ValueError(f"{name} must be a path in the asset that starts with / and has no empty segment")
-    if value.lower().startswith("/catalog/"):
-        raise ValueError(f"{name} must not be under the asset's catalog/ folder")
+    if value.lower().startswith("/.vams-catalog/"):
+        raise ValueError(f"{name} must not be under the asset's .vams-catalog/ folder")
     return value
 
 
@@ -204,8 +204,8 @@ class Ros2JobPromoteRequestModel(BaseModel, extra="forbid"):
             raise ValueError("destinationFolder must be a folder path that starts and ends with /")
         if any(part in (".", "..") for part in value.strip("/").split("/")):
             raise ValueError("destinationFolder must not have a . or .. segment")
-        if value.lower().startswith("/catalog/"):
-            raise ValueError("destinationFolder must not be under the asset's catalog/ folder")
+        if value.lower().startswith("/.vams-catalog/"):
+            raise ValueError("destinationFolder must not be under the asset's .vams-catalog/ folder")
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
             raise ValueError("destinationFolder must not hold a control character")
         return value

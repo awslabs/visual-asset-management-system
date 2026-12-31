@@ -5,7 +5,7 @@
 
 The handler reads an MCAP or ROS 2 ``.db3`` bag with the catalog's bounded readers, decodes each
 ``sensor_msgs/msg/PointCloud2`` message (CDR) and writes a LAS 1.2 file per message, or per interval of
-``params.intervalSeconds`` of one run, under ``catalog/ros2/<run>/`` of the asset. The existing point-cloud pipeline
+``params.intervalSeconds`` of one run, under ``.vams-catalog/ros2/<run>/`` of the asset. The existing point-cloud pipeline
 (``*.las``) and the Potree viewer take those files. LAS is written uncompressed, in pure Python, so the image gains no
 library and no native decoder reaches untrusted bytes.
 
