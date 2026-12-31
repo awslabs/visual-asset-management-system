@@ -30,7 +30,7 @@ def test_the_merged_lists_hold_the_catalog_entries():
     assert sf.system_owned_key_refusal("a1/data/" + NAME + "/x", "a1/") == sf.SYSTEM_OWNED_FOLDER_REFUSAL
     assert sf.system_owned_key_refusal("a1/" + NAME + "/schema.json", "a1/", allow_user_paths=True) is None
     # The old name is an ordinary folder.
-    assert sf.system_owned_key_refusal("a1/catalog/x", "a1/") is None
+    assert sf.system_owned_key_refusal("a1/catalog/x.csv", "a1/") is None
 
 
 def test_every_runtime_copy_of_the_name_matches():
