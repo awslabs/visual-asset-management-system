@@ -186,10 +186,17 @@ test.describe("Usage metrics: answers the page must handle", () => {
         await expect(page.getByTestId("favorite-retry")).toBeVisible({ timeout: 30_000 });
         await expect(star(page)).toBeDisabled();
         await expect(star(page)).toHaveAttribute("aria-label", /not known/i);
+        // The page reads the metrics more than once (the star, and the File Manager root node's usage
+        // row); Retry reads them exactly once more.
+        await expect(page.getByTestId("asset-usage-panel").first()).toBeAttached({
+            timeout: 30_000,
+        });
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        const before = calls;
         await page.getByTestId("favorite-retry").click();
         await expect(star(page)).toBeEnabled();
         await expect(page.getByTestId("favorite-retry")).toHaveCount(0);
-        expect(calls).toBe(2);
+        expect(calls).toBe(before + 1);
     });
 
     test("null metrics show a dash with an accessible label, never zero", async ({
@@ -401,11 +408,18 @@ test.describe("Usage metrics: archived asset", () => {
 for (const theme of ["dark", "light"]) {
     test.describe(`Usage metrics: accessibility (axe, serious and critical, ${theme})`, () => {
         test.beforeEach(async ({ page }) => {
+            // Set before any app script runs: a value written after the app loaded was back to the
+            // app's own after a reload, so the light cases scanned the dark theme.
+            await page.addInitScript(
+                (t) => localStorage.setItem("vams-theme-preference", t),
+                theme
+            );
             await page.goto("/", { waitUntil: "domcontentloaded" });
-            await page.evaluate((t) => localStorage.setItem("vams-theme-preference", t), theme);
-            await page.reload({ waitUntil: "domcontentloaded" });
             await page.waitForLoadState("networkidle").catch(() => undefined);
             test.skip(!(await usageOn(page)), "USAGEMETRICS is off on this deployment");
+            expect(
+                await page.evaluate(() => document.body.classList.contains("awsui-dark-mode"))
+            ).toBe(theme === "dark");
         });
 
         test("databases list", async ({ page }) => {
