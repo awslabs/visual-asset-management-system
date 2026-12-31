@@ -86,7 +86,7 @@ class TestFilter:
 
 @pytest.mark.unit
 class TestMarkHits:
-    def test_asset_hits_get_the_callers_star_and_files_none(self, monkeypatch):
+    def test_asset_hits_and_file_hits_get_the_assets_star(self, monkeypatch):
         calls = []
 
         def flags(user, pairs):
@@ -98,8 +98,16 @@ class TestMarkHits:
                 {"_index_type": "file", "_source": {"str_databaseid": "db1", "str_assetid": "a", "str_key": "/f"}}]
         su.mark_favorite_hits(hits, "u1")
         assert hits[0]["isFavorite"] is True and hits[1]["isFavorite"] is False
-        assert "isFavorite" not in hits[2]
+        assert hits[2]["isFavorite"] is True  # the file's parent asset, from the same read
         assert calls == [("u1", [("db1", "a"), ("db1", "b")])]
+
+    def test_file_hit_of_unreadable_favorites_is_none(self, monkeypatch):
+        def boom(user, pairs):
+            raise RuntimeError("down")
+        monkeypatch.setattr(su, "get_favorite_flags", boom)
+        hits = [{"_index_type": "file", "_source": {"str_databaseid": "db1", "str_assetid": "a", "str_key": "/f"}}]
+        su.mark_favorite_hits(hits, "u1")
+        assert hits[0]["isFavorite"] is None
 
     def test_a_failed_read_is_none_never_false(self, monkeypatch):
         def boom(user, pairs):
