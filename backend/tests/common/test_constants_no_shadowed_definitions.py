@@ -139,6 +139,10 @@ class TestConstraintMatrixValuesUnchanged:
             'bucketName',
             'bucketRegion',
             'source',
+            'jobId',
+            'jobKind',
+            'jobAssetId',
+            'jobOwnerUserId',
             'object__type',
             'route__path',
         ]

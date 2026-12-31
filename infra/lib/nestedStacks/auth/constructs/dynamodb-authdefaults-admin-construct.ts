@@ -2222,6 +2222,68 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     S: "bucket",
                 },
             },
+            // Jobs of the core Jobs framework: the shared view (GET /jobs/all-users) for admin only,
+            // GET only. Appended after the bucket item so no earlier seed resource moves.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_all_jobs",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_all_jobs",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "jobId",
+                                },
+                                id: {
+                                    S: "admin_all_jobs",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET on all jobs (the shared view) for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-jobs",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-jobs",
+                },
+                objectType: {
+                    S: "job",
+                },
+            },
             ...addonAdminDefaultConstraints(props.config, roleNameAdmin),
         ];
 
