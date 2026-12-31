@@ -40,7 +40,7 @@ class CommitWorld:
         return self.keys.source_key(relative_key)
 
     def folder(self, table: str, run_key: str) -> str:
-        return f"{ROOT}catalog/tables/{table}/{run_key}/"
+        return f"{ROOT}.vams-catalog/tables/{table}/{run_key}/"
 
     def put_part(self, folder: str, relative_key: str, number: int = 0, body: bytes = None,
                  metadata: Dict[str, str] = None, source_key: str = None) -> Dict[str, Any]:

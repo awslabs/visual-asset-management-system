@@ -428,10 +428,10 @@ def test_a1_status_derivation(world, record, expected):
 def test_a1_status_returns_the_failure_detail_as_plain_text_only_with_a_reason(world):
     world.asset()
     world.record(state="enabling", failureReason="DataCatalogFolderConflict",
-                 failureDetail="3 objects in the asset's catalog/ folder are not catalog files.\x1b[31m\u202e " + "x" * 2000)
+                 failureDetail="3 objects in the asset's .vams-catalog/ folder are not catalog files.\x1b[31m\u202e " + "x" * 2000)
     body = _body(_run(_a1()))
     assert body["catalogStatus"] == "failed" and body["failureReason"] == "DataCatalogFolderConflict"
-    assert body["failureDetail"].startswith("3 objects in the asset's catalog/ folder are not catalog files.?[31m?")
+    assert body["failureDetail"].startswith("3 objects in the asset's .vams-catalog/ folder are not catalog files.?[31m?")
     assert len(body["failureDetail"]) == 1000
     # A detail left on a record that holds no reason is not shown.
     world.record(state="enabled", failureDetail="stale text")
@@ -528,8 +528,8 @@ def test_a1_names_root_data_files_when_no_table_formed(world):
 
 
 def test_a1_a_large_catalog_folder_does_not_hide_root_files(world):
-    # catalog/ sorts before x.csv: 1,500 objects under it must not fill the page and lose the root hint.
-    _ready_file_index_only(world, {f"{A}/catalog/part-{n:05d}.parquet": b"1" for n in range(1500)})
+    # .vams-catalog/ sorts before x.csv: 1,500 objects under it must not fill the page and lose the root hint.
+    _ready_file_index_only(world, {f"{A}/.vams-catalog/part-{n:05d}.parquet": b"1" for n in range(1500)})
     body = _body(_run(_a1()))
     assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 1  # x.csv
     listing = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
@@ -538,7 +538,7 @@ def test_a1_a_large_catalog_folder_does_not_hide_root_files(world):
 
 def test_a1_a_large_catalog_folder_does_not_fake_live_or_skipped_files(world):
     # Only catalog files plus a folder of non-data files: no reason, and never noLiveFiles (a live file exists).
-    _ready_file_index_only(world, {f"{A}/catalog/part-{n:05d}.parquet": b"1" for n in range(1500)})
+    _ready_file_index_only(world, {f"{A}/.vams-catalog/part-{n:05d}.parquet": b"1" for n in range(1500)})
     del world.s3.objects[f"{A}/x.csv"]
     world.s3.objects[f"{A}/sub/w.glb"] = b"1"
     body = _body(_run(_a1()))
@@ -548,7 +548,7 @@ def test_a1_a_large_catalog_folder_does_not_fake_live_or_skipped_files(world):
 
 
 def test_a1_a_large_catalog_folder_still_finds_skipped_folder_files(world):
-    _ready_file_index_only(world, {f"{A}/catalog/part-{n:05d}.parquet": b"1" for n in range(1200)})
+    _ready_file_index_only(world, {f"{A}/.vams-catalog/part-{n:05d}.parquet": b"1" for n in range(1200)})
     del world.s3.objects[f"{A}/x.csv"]
     world.s3.objects[f"{A}/run1/bag.mcap"] = b""
     body = _body(_run(_a1()))
@@ -568,7 +568,7 @@ def test_a1_says_data_files_in_folders_were_skipped(world):
     # An empty or unreadable bag in a folder forms no table: the status says the last run skipped the folder's data
     # files instead of reporting a bare ready.
     _ready_file_index_only(world, {f"{A}/run1/bag.mcap": b"", f"{A}/run1/notes.txt": b"1",
-                                   f"{A}/catalog/schema.json": b"{}", f"{A}/_scratch/x.parquet": b"1"})
+                                   f"{A}/.vams-catalog/schema.json": b"{}", f"{A}/_scratch/x.parquet": b"1"})
     del world.s3.objects[f"{A}/x.csv"]
     body = _body(_run(_a1()))
     assert body["noTableReason"] == "dataFilesSkipped"
@@ -577,7 +577,7 @@ def test_a1_says_data_files_in_folders_were_skipped(world):
 
 def test_a1_says_no_live_files_when_every_file_is_archived(world):
     # Archived files are not listed; only the catalog's own files remain.
-    _ready_file_index_only(world, {f"{A}/catalog/schema.json": b"{}"})
+    _ready_file_index_only(world, {f"{A}/.vams-catalog/schema.json": b"{}"})
     del world.s3.objects[f"{A}/x.csv"]
     body = _body(_run(_a1()))
     assert body["noTableReason"] == "noLiveFiles"
@@ -593,7 +593,7 @@ def test_a1_gives_no_reason_without_data_files(world):
 
 
 def test_a1_does_not_claim_no_live_files_from_a_partial_listing(world):
-    _ready_file_index_only(world, {f"{A}/catalog/t{i:04d}.parquet": b"1" for i in range(svc.ROOT_DATA_FILE_COUNT_CAP)})
+    _ready_file_index_only(world, {f"{A}/.vams-catalog/t{i:04d}.parquet": b"1" for i in range(svc.ROOT_DATA_FILE_COUNT_CAP)})
     world.s3.objects[f"{A}/zz/model.glb"] = b"1"
     del world.s3.objects[f"{A}/x.csv"]
     assert _body(_run(_a1()))["noTableReason"] is None
@@ -668,7 +668,7 @@ def test_a1_and_a5_do_not_read_the_bucket_row(world):
 
 def _schema_json(description="Event rows", nullable=False):
     return json.dumps({"schemaVersion": 1, "tables": [{
-        "name": "events", "source": "catalog", "format": "parquet", "location": "catalog/tables/events/",
+        "name": "events", "source": "catalog", "format": "parquet", "location": ".vams-catalog/tables/events/",
         "columns": [{"name": "ts", "type": "bigint", "nullable": nullable, "description": description}]}]}).encode()
 
 
@@ -682,7 +682,7 @@ def _a2_world(world, schema=None):
         "g_events": glue_table("g_events", [("ts", "bigint"), ("name", "string")]),
     }
     if schema is not None:
-        world.s3.objects[f"{A}/catalog/schema.json"] = schema
+        world.s3.objects[f"{A}/.vams-catalog/schema.json"] = schema
 
 
 def test_a2_capability_absent_400_not_enabled(world):
@@ -895,7 +895,7 @@ def test_a3_single_file_held_by_a_nested_asset_404(world):
 def test_a3_preflight_conflict_400(world):
     world.asset()
     world.record()
-    world.s3.objects.update({"a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    world.s3.objects.update({"a1/.vams-catalog/schema.json": VALID_SCHEMA, "a1/.vams-catalog/notes.txt": b"x"})
     response = _run(_a3())
     assert response["statusCode"] == 400
     assert _body(response) == {"message": models.DATA_CATALOG_ERROR_MESSAGES["DATA_CATALOG_CATALOG_FOLDER_CONFLICT"],
@@ -907,20 +907,20 @@ def test_a3_preflight_conflict_400(world):
 def test_a3_preflight_validates_schema_with_the_backend_parser(world):
     world.asset()
     world.record()
-    world.s3.objects["a1/catalog/schema.json"] = b'{"schemaVersion": 2, "tables": []}'
+    world.s3.objects["a1/.vams-catalog/schema.json"] = b'{"schemaVersion": 2, "tables": []}'
     assert _run(_a3())["statusCode"] == 400
-    world.s3.objects["a1/catalog/schema.json"] = VALID_SCHEMA
-    world.s3.objects["a1/catalog/tables/t/part-0.parquet"] = b"x"
-    assert _run(_a3())["statusCode"] == 200  # control: a valid schema with objects only under catalog/tables/
+    world.s3.objects["a1/.vams-catalog/schema.json"] = VALID_SCHEMA
+    world.s3.objects["a1/.vams-catalog/tables/t/part-0.parquet"] = b"x"
+    assert _run(_a3())["statusCode"] == 200  # control: a valid schema with objects only under .vams-catalog/tables/
 
 
 def test_a3_preflight_counts_an_object_a_nested_asset_holds_under_catalog_as_foreign(world):
     """The pre-flight module is shared with the pipeline and takes no nested-location filter: an object another
-    asset holds under this asset's catalog/ folder is foreign, which is the safe side."""
+    asset holds under this asset's .vams-catalog/ folder is foreign, which is the safe side."""
     world.asset()
     world.record()
-    world.s3.objects.update({"a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
-    world.nested_holder = lambda key: "a1/catalog/" if key.endswith("notes.txt") else None
+    world.s3.objects.update({"a1/.vams-catalog/schema.json": VALID_SCHEMA, "a1/.vams-catalog/notes.txt": b"x"})
+    world.nested_holder = lambda key: "a1/.vams-catalog/" if key.endswith("notes.txt") else None
     response = _run(_a3())
     assert response["statusCode"] == 400 and _body(response)["code"] == "DATA_CATALOG_CATALOG_FOLDER_CONFLICT"
 
@@ -928,11 +928,11 @@ def test_a3_preflight_counts_an_object_a_nested_asset_holds_under_catalog_as_for
 def test_a3_a_long_tables_listing_does_not_hide_a_foreign_child_or_block_a_clean_catalog(world):
     world.asset()
     world.record()
-    world.s3.objects["a1/catalog/schema.json"] = VALID_SCHEMA
-    world.s3.objects.update({f"a1/catalog/tables/t/part-{i:05d}.parquet": b"x" for i in range(2500)})
+    world.s3.objects["a1/.vams-catalog/schema.json"] = VALID_SCHEMA
+    world.s3.objects.update({f"a1/.vams-catalog/tables/t/part-{i:05d}.parquet": b"x" for i in range(2500)})
     assert _body(_run(_a3()))["status"] == "queued"
     world.catalog.update_item(Key=st.catalog_state_key(D, A, "ASSET"), UpdateExpression="REMOVE pendingReprocessRunId, pendingReprocessSince")
-    world.s3.objects["a1/catalog/zzz-foreign.txt"] = b"x"  # sorts after every table file
+    world.s3.objects["a1/.vams-catalog/zzz-foreign.txt"] = b"x"  # sorts after every table file
     assert _run(_a3())["statusCode"] == 400
 
 
@@ -942,7 +942,7 @@ def test_a3_an_unknown_listing_is_refused_as_a_folder_conflict_and_claims_nothin
     catalogFolderConflict 400, sends nothing and writes no marker."""
     world.asset()
     world.record()
-    world.s3.objects.update({f"a1/catalog/tables/m{i:05d}/": b"" for i in range(10001)})
+    world.s3.objects.update({f"a1/.vams-catalog/tables/m{i:05d}/": b"" for i in range(10001)})
     response = _run(_a3())
     assert response["statusCode"] == 400
     assert _body(response)["code"] == "DATA_CATALOG_CATALOG_FOLDER_CONFLICT"
@@ -950,9 +950,9 @@ def test_a3_an_unknown_listing_is_refused_as_a_folder_conflict_and_claims_nothin
     assert "pendingReprocessRunId" not in world.pending()
     # Control: the same folder with a real table file is a conflict too (files without a schema.json), and an
     # empty tables/ folder of a few markers is not.
-    for key in [k for k in world.s3.objects if k.startswith("a1/catalog/tables/m")]:
+    for key in [k for k in world.s3.objects if k.startswith("a1/.vams-catalog/tables/m")]:
         del world.s3.objects[key]
-    world.s3.objects["a1/catalog/tables/m00000/"] = b""
+    world.s3.objects["a1/.vams-catalog/tables/m00000/"] = b""
     assert _body(_run(_a3()))["status"] == "queued"
 
 
@@ -1243,7 +1243,7 @@ def test_the_function_environment_names_the_handler_reads_are_seeded():
 # The schema.json read, stale markers, single-file coalescing
 # --------------------------------------------------------------------------------------------------------------
 
-SCHEMA_KEY = f"{A}/catalog/schema.json"
+SCHEMA_KEY = f"{A}/.vams-catalog/schema.json"
 
 
 def test_a2_reads_schema_json_with_the_preflight_limit(world):
@@ -1309,10 +1309,10 @@ def test_a3_a_live_marker_just_inside_the_window_still_coalesces(world):
 def test_a3_a_conflict_or_a_missing_file_releases_the_claim(world):
     world.asset()
     world.record()
-    world.s3.objects.update({"a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    world.s3.objects.update({"a1/.vams-catalog/schema.json": VALID_SCHEMA, "a1/.vams-catalog/notes.txt": b"x"})
     assert _run(_a3())["statusCode"] == 400
     assert "pendingReprocessRunId" not in world.pending()
-    del world.s3.objects["a1/catalog/notes.txt"]
+    del world.s3.objects["a1/.vams-catalog/notes.txt"]
     assert _run(_a3({"relativeFileKey": "/absent.csv"}))["statusCode"] == 404
     assert _run(_a3({"relativeFileKey": "/x.csv"}))["statusCode"] == 200  # the 404 left no marker behind
     assert _body(_run(_a3()))["status"] == "queued"
@@ -1465,7 +1465,7 @@ def _assert_nothing_claimed(world):
 def test_d1_concurrent_whole_asset_with_an_invalid_schema_json_is_all_refused(world):
     world.asset()
     world.record()
-    world.s3.objects["a1/catalog/schema.json"] = b'{"schemaVersion": 2, "tables": []}'
+    world.s3.objects["a1/.vams-catalog/schema.json"] = b'{"schemaVersion": 2, "tables": []}'
     _slow(world)
     answers = _concurrent(world, None)
     assert [a["statusCode"] for a in answers] == [400] * 8
@@ -1476,7 +1476,7 @@ def test_d1_concurrent_whole_asset_with_an_invalid_schema_json_is_all_refused(wo
 def test_d1_concurrent_single_file_with_a_folder_conflict_is_all_refused(world):
     world.asset()
     world.record()
-    world.s3.objects.update({"a1/x.csv": b"1", "a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    world.s3.objects.update({"a1/x.csv": b"1", "a1/.vams-catalog/schema.json": VALID_SCHEMA, "a1/.vams-catalog/notes.txt": b"x"})
     _slow(world)
     answers = _concurrent(world, {"relativeFileKey": "/x.csv"})
     assert [a["statusCode"] for a in answers] == [400] * 8

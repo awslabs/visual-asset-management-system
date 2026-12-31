@@ -6,7 +6,7 @@ sidebar_label: Enable
 
 This page documents the configuration block and the bucket setup that turn the Asset Data Catalog add-on on.
 
-Catalog access to external asset buckets: an external bucket is granted by name together with its customer managed key. A bucket in another Region from the deployment is not catalogued, because Athena and Glue read table locations in the deployment Region. An asset whose location is a single file, and a file whose path has an empty folder name (`//`), are not cataloged. For an external bucket this means the catalog role can write and delete versions at any key under the registration's base prefix that has a `catalog/` folder segment, for example a folder you named `catalog` for other data. Keep unrelated data out of a folder named `catalog` under a registered prefix, or do not register that prefix for cataloging.
+Catalog access to external asset buckets: an external bucket is granted by name together with its customer managed key. A bucket in another Region from the deployment is not catalogued, because Athena and Glue read table locations in the deployment Region. An asset whose location is a single file, and a file whose path has an empty folder name (`//`), are not cataloged. For an external bucket this means the catalog role can write and delete versions at any key under the registration's base prefix that has a `.vams-catalog/` folder segment, for example a folder you named `catalog` for other data. Keep unrelated data out of a folder named `catalog` under a registered prefix, or do not register that prefix for cataloging.
 
 ## Configuration
 
@@ -22,11 +22,11 @@ A configuration with no block for the add-on, or with no `enabled` key, deploys 
 
 ## Buckets registered at run time
 
-With `app.assetBuckets.runtimeRegistration.enabled`, a bucket an administrator registers at run time is catalogued like a configured one. Every catalog role reads it through the read tag of the run-time bucket access (see the external bucket setup guide). The roles that write also carry the `vams:assetBucketsCatalog` tag, and the bucket policy VAMS generates for the registration holds one statement per tier, so the catalog writes only inside the `catalog/` folders of the registered prefix:
+With `app.assetBuckets.runtimeRegistration.enabled`, a bucket an administrator registers at run time is catalogued like a configured one. Every catalog role reads it through the read tag of the run-time bucket access (see the external bucket setup guide). The roles that write also carry the `vams:assetBucketsCatalog` tag, and the bucket policy VAMS generates for the registration holds one statement per tier, so the catalog writes only inside the `.vams-catalog/` folders of the registered prefix:
 
--   The extract function and the Fargate extractor (tier `stage`) write under `catalog/tables/`.
--   The commit step and the prune function (tier `write`) write anywhere under `catalog/` and remove object versions there. Nothing in the catalog may delete an object (no delete markers).
--   The schema step (tier `schema`) writes `catalog/schema.json` only, and the ROS 2 job role (tier `ros2`) writes under `catalog/ros2/`.
+-   The extract function and the Fargate extractor (tier `stage`) write under `.vams-catalog/tables/`.
+-   The commit step and the prune function (tier `write`) write anywhere under `.vams-catalog/` and remove object versions there. Nothing in the catalog may delete an object (no delete markers).
+-   The schema step (tier `schema`) writes `.vams-catalog/schema.json` only, and the ROS 2 job role (tier `ros2`) writes under `.vams-catalog/ros2/`.
 -   The gate step (tier `gate`) and the writing roles may read the bucket's versioning and default encryption.
 -   For a bucket with a customer managed key, the generated key policy also lets the writing tiers generate data keys through Amazon S3.
 

@@ -150,9 +150,9 @@ describe("Asset Data Catalog external producers page matches the code", () => {
         }
     });
 
-    it("says a whole-asset zip includes catalog/", () => {
+    it("says a whole-asset zip includes .vams-catalog/", () => {
         const found = paragraphsWith(page(USER_GUIDE), "Download as Zip").filter((p) =>
-            p.includes("catalog/")
+            p.includes(".vams-catalog/")
         );
         expect(found.length).toBeGreaterThan(0);
     });
