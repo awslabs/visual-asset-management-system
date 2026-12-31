@@ -217,6 +217,49 @@ class TestTheDatabaseRules:
         m.create_new_database.assert_not_called()
         assert _requests(create_asset) == []
 
+    @pytest.mark.parametrize("folder", ["asset one", "Pi\u00e8ce 1", "it's, v2"])
+    def test_a_folder_name_the_asset_id_rule_admits_is_created_in_the_fallback(
+            self, folder, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # #3064: the request model's bucketExistingKey pattern (ASCII letters, digits, `._-/`) refused these.
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=["fallback"])
+        _handle(m, f"teamNew/{folder}/model.glb")
+        assert _requests(create_asset) == [("fallback", folder, f"teamNew/{folder}/")]
+        assert _bindings(m) == [("fallback", folder)] and _rejections(m) == []
+
+    @pytest.mark.parametrize("folder", ["tab\there", "a%2Bb"])
+    def test_a_folder_that_cannot_be_an_asset_id_creates_no_fallback_database(
+            self, folder, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=["teamA"])
+        _handle(m, f"teamNew/{folder}/model.glb")
+        m.create_new_database.assert_not_called()
+        assert _requests(create_asset) == []
+
+    @pytest.mark.parametrize("key", ["teamNew/asset9/model.glb", "teamA/asset9/model.glb"])
+    def test_a_create_that_fails_is_rejected_with_a_reason(self, key, monkeypatch,
+                                                           _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=["fallback"])
+        create_asset.side_effect = RuntimeError("create failed")
+        response = _handle(m, key)
+        assert response["batchItemFailures"] == []
+        assert [(r["reason"], r["key"]) for r in _rejections(m)] == [("assetCreateFailed", key)]
+
+    def test_a_create_lost_to_a_concurrent_record_is_redriven_not_rejected(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        stored = iter([[], [asset_row("teamA", "asset9", "bucket-1", "teamA/asset9/", BUCKET)]])
+        monkeypatch.setattr(m, "database_asset_id_rows", lambda database_id, asset_id: next(stored))
+        create_asset.side_effect = RuntimeError("Asset already exists")
+        response = _handle(m, "teamA/asset9/model.glb")
+        assert response["batchItemFailures"] == [{"itemIdentifier": "msg-1"}]
+        assert _rejections(m) == []
+
     def test_the_fallback_is_cached_apart_from_the_asset_id_rule(
             self, monkeypatch, _restore_module_attrs):  # noqa: F811
         # A {assetId} lookup for the same registration (one database assigned) cached first does not answer it.

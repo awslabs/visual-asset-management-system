@@ -321,6 +321,8 @@ REJECTED_REASON_INVALID_DATABASE_ID = "invalidDatabaseId"
 REJECTED_REASON_RESERVED_DATABASE_ID = "reservedDatabaseId"
 # The first folder names an archived database: nothing is created in it or recreated over it.
 REJECTED_REASON_ARCHIVED_DATABASE = "archivedDatabase"
+# The asset for a new folder could not be created (asset create refused it or failed; the log has the error).
+REJECTED_REASON_ASSET_CREATE_FAILED = "assetCreateFailed"
 
 # A first-level auto-create whose folder already holds other objects is deferred once by this many
 # seconds, so an asset created through the API a moment earlier reaches the location index first.
@@ -1861,8 +1863,12 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
             description=description,
             isDistributable=True,
             tags=[],
-            **({'bucketExistingKey': location} if location else {})
         )
+        if location:
+            # Set after validation: the field's pattern is the API's rule for a key a caller types, and refuses a
+            # space or a non-ASCII letter that the folder rules above accept (#3064). The location is a stored
+            # key's own `{databaseId}/{assetId}/` folder, whose two names those rules have checked.
+            request_model = request_model.copy(update={'bucketExistingKey': location})
         
         # Create the asset
         # Note: We're passing an empty dict for claims_and_roles since this is a system operation.
@@ -3396,6 +3402,12 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         "skipping processing but forwarding to indexers"
                     )
                     return False, True, f"Asset ID {asset_id} is longer than {NEW_ASSET_ID_MAX_UTF8_BYTES} bytes"
+                # create_new_asset refuses a character that cannot be printed (#2152): skipped here, before a
+                # database is created for an asset that cannot be.
+                if not asset_id.isprintable():
+                    logger.warning(f"Asset ID {asset_id!r} has a character that cannot be printed, skipping "
+                                   "processing but forwarding to indexers")
+                    return False, True, f"Asset ID {asset_id!r} has a character that cannot be printed"
                 # A file directly under the base prefix is in no folder, so it names no asset: a folder is
                 # an asset's location, and an asset created for the file would hold nothing (#1986). Counted
                 # and forwarded to the indexers, never redriven.
@@ -3494,8 +3506,12 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                     emit_bucket_sync_count(AUTO_CREATE_REFUSED_METRIC, e.reason)
                     return False, True, f"Auto-create of asset {asset_id} refused"
                 if not created_asset_id:
+                    # A concurrent record of the same new folder may have created the asset after the id check.
+                    if database_asset_id_rows(database_id_to_use, asset_id):
+                        raise RecordRedrive(f"Asset {asset_id} was created concurrently; looking it up again",
+                                            DEFERRED_AUTO_CREATE_VISIBILITY_SECONDS)
                     logger.error(f"Failed to create asset {asset_id} in database {database_id_to_use}")
-                    return False, True, f"Failed to create asset {asset_id} in database {database_id_to_use}"
+                    return reject_record(record, bucket_name, object_key, REJECTED_REASON_ASSET_CREATE_FAILED, [])
                 _log_sync("assetSync", "create", database_id=database_id_to_use, asset_id=asset_id)
                 created_location = derived_location
 
