@@ -134,13 +134,13 @@ def writers(monkeypatch):
 
 def test_the_six_shapes_in_one_message_route_every_record_not_proven_a_self_write(data_catalog_env, writers, mocker):
     route = mocker.spy(writers, "route_s3")
-    self_write = _with_principal(s3_event("ObjectCreated:Put", "a1/catalog/tables/t/r1/part-x-00000.parquet", "v1"),
+    self_write = _with_principal(s3_event("ObjectCreated:Put", "a1/.vams-catalog/tables/t/r1/part-x-00000.parquet", "v1"),
                                  WRITER)
     user_write = _with_principal(s3_event("ObjectCreated:Put", "a1/data/x.csv",
                                           put_object("a1/data/x.csv", b"x", UPLOAD_STAMP)), "AWS:AROAUSER:alice")
-    removal = _with_principal(s3_event("ObjectRemoved:Delete", "a1/catalog/tables/t/r0/part-x-00000.parquet", "v0"),
+    removal = _with_principal(s3_event("ObjectRemoved:Delete", "a1/.vams-catalog/tables/t/r0/part-x-00000.parquet", "v0"),
                               "AWS:AROAPRUNE:prune-fn")
-    schema = _with_principal(s3_event("ObjectCreated:Put", "a1/catalog/schema.json", "v2"), WRITER)
+    schema = _with_principal(s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", "v2"), WRITER)
     no_principal = s3_event("ObjectCreated:Put", "a1/data/y.csv", put_object("a1/data/y.csv", b"y", UPLOAD_STAMP))
     invoke_file_sync([self_write, user_write, removal, schema, no_principal], records_per_message=5)
     routed = sorted(call.args[0]["s3"]["object"]["key"] for call in route.call_args_list)
@@ -148,10 +148,10 @@ def test_the_six_shapes_in_one_message_route_every_record_not_proven_a_self_writ
 
 
 def test_a_user_write_under_the_catalog_tables_folder_is_routed_not_skipped(data_catalog_env, writers, mocker):
-    """A principal that is not one of the writer roles, writing under catalog/tables/, is not a self-write:
+    """A principal that is not one of the writer roles, writing under .vams-catalog/tables/, is not a self-write:
     the same key a writer would have written is routed when anyone else wrote it."""
     route = mocker.spy(writers, "route_s3")
-    key = "a1/catalog/tables/t/r1/part-x-00000.parquet"
+    key = "a1/.vams-catalog/tables/t/r1/part-x-00000.parquet"
     user_write = _with_principal(s3_event("ObjectCreated:Put", key, "v1"), "AWS:AROAUSER:alice")
     other_role_same_shape = _with_principal(s3_event("ObjectCreated:Put", key, "v2"), "AWS:AROAPRUNE:prune-fn-other")
     invoke_file_sync([user_write, other_role_same_shape], records_per_message=2)
@@ -165,7 +165,7 @@ def test_a_user_write_under_the_catalog_tables_folder_is_routed_not_skipped(data
 def test_a_message_of_self_writes_alone_reads_nothing(data_catalog_env, writers, mocker):
     route = mocker.spy(writers, "route_s3")
     head = mocker.spy(launch_ctx().state_table, "get_item")
-    invoke_file_sync([_with_principal(s3_event("ObjectCreated:Put", f"a1/catalog/tables/t/r1/part-{i}.parquet", "v"),
+    invoke_file_sync([_with_principal(s3_event("ObjectCreated:Put", f"a1/.vams-catalog/tables/t/r1/part-{i}.parquet", "v"),
                                       WRITER) for i in range(3)], records_per_message=3)
     assert route.call_count == 0 and head.call_count == 0 and sent_messages() == []
 
@@ -174,5 +174,5 @@ def test_without_principals_nothing_is_skipped_early(data_catalog_env, mocker):
     from backend.backend.handlers.addon.assetDataCatalog import assetDataCatalogFileSync as fs
     mocker.patch.object(fs, "SELF_WRITER_PRINCIPALS", frozenset())
     route = mocker.spy(fs, "route_s3")
-    invoke_file_sync([_with_principal(s3_event("ObjectCreated:Put", "a1/catalog/tables/t/r1/p.parquet", "v"), WRITER)])
+    invoke_file_sync([_with_principal(s3_event("ObjectCreated:Put", "a1/.vams-catalog/tables/t/r1/p.parquet", "v"), WRITER)])
     assert route.call_count == 1

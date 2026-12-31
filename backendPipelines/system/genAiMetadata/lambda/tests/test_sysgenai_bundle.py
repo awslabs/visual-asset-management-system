@@ -37,7 +37,7 @@ ANY_FILE_ALLOW = ["*"]
 # The preview thumbnails the preview pipelines write beside a file.
 PREVIEW_EXCLUDE = ["*.previewFile.*"]
 # A dataset catalog's own files at the asset root (reserved catalog paths).
-CATALOG_EXCLUDE = ["/catalog/schema.json", "/catalog/tables/*", "/catalog/ros2/*"]
+CATALOG_EXCLUDE = ["/.vams-catalog/schema.json", "/.vams-catalog/tables/*", "/.vams-catalog/ros2/*"]
 BUNDLE_EXCLUDE = PREVIEW_EXCLUDE + CATALOG_EXCLUDE
 EXTENSION_RE = re.compile(r"^\.[a-z0-9_]+$")
 ID_RE = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")

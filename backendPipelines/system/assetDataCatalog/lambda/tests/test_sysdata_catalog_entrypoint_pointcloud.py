@@ -11,7 +11,7 @@ from sysdata_catalog_pointcloud_fixtures import XYZ_F32, cloud_cdr, xyz_f32
 
 pytestmark = pytest.mark.unit
 
-PREFIX = "base/a1/catalog/ros2/run-1/"
+PREFIX = "base/a1/.vams-catalog/ros2/run-1/"
 KEY = "base/a1/bags/one.mcap"
 ENV = {
     "CATALOG_ROS2_ENABLED_KINDS": "pointCloud",

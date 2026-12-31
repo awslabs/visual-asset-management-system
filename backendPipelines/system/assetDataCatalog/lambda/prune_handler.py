@@ -3,7 +3,7 @@
 
 """The catalog prune function (RI-19).
 
-One Lambda, four operations on one asset, all inside the asset's ``catalog/`` folder:
+One Lambda, four operations on one asset, all inside the asset's ``.vams-catalog/`` folder:
 
 * ``removeFiles``: rebuild every pipeline-owned table (and ``file_index``) into a new run folder without the parts of
   files that have no ``current`` ``FILE#`` row, swap Glue, commit under the generation guard, record the replaced
@@ -23,7 +23,7 @@ One Lambda, four operations on one asset, all inside the asset's ``catalog/`` fo
 Deletion rules. Every delete names a ``VersionId`` (``catalogWrites.delete_version``). A version is deleted only when
 its own metadata carries the catalog workflow stamp of this asset; any other version is left and counted. A delete
 marker is removed only when no foreign version sits under its key. Only a folder of the form
-``catalog/tables/{table}/{12 hex}/`` is ever deleted, so a user-provided table folder is never touched.
+``.vams-catalog/tables/{table}/{12 hex}/`` is ever deleted, so a user-provided table folder is never touched.
 
 Crash safety. The order is: write the new folder, swap Glue, commit the guarded ``ASSET`` update, write the rows,
 send the message. A failure before the commit swaps Glue back to the row's Location and deletes the versions this
@@ -95,7 +95,7 @@ ENTRIES_LIMIT = 10_000
 TABLE_FOLDERS_LIMIT = 1_000
 _RUN_KEY = re.compile(r"^[0-9a-f]{12}$")
 # The only folders a prune deletes, relative to the asset root.
-_DELETABLE_FOLDER = re.compile(r"^catalog/tables/[a-z][a-z0-9_]{0,62}/[0-9a-f]{12}/$")
+_DELETABLE_FOLDER = re.compile(r"^\.vams-catalog/tables/[a-z][a-z0-9_]{0,62}/[0-9a-f]{12}/$")
 _TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _ID_MAX = 256
 
@@ -258,7 +258,7 @@ def _read_table_rows(ctx: _Ctx) -> Dict[str, Dict[str, Any]]:
 
 
 def _run_folder_pattern(table: str) -> "re.Pattern[str]":
-    return re.compile(r"^catalog/tables/" + re.escape(table) + r"/[0-9a-f]{12}/$")
+    return re.compile(r"^\.vams-catalog/tables/" + re.escape(table) + r"/[0-9a-f]{12}/$")
 
 
 def _owned_location(row: Optional[Dict[str, Any]], table: str) -> Optional[str]:
@@ -313,7 +313,7 @@ def _delete_folder(ctx: _Ctx, folder_key: str) -> Tuple[int, int]:
     keeps it."""
     if not ctx.root or not folder_key.startswith(ctx.root) or not _DELETABLE_FOLDER.fullmatch(
             folder_key[len(ctx.root):]):
-        raise ValueError("a prune deletes only run folders: catalog/tables/{table}/{12 hex}/ of the asset")
+        raise ValueError("a prune deletes only run folders: .vams-catalog/tables/{table}/{12 hex}/ of the asset")
     versions = compaction.list_versions(ctx.s3, ctx.bucket, folder_key)
 
     def classify(version: Dict[str, Any]):
@@ -823,7 +823,7 @@ def _delete_dropped(ctx: _Ctx, due_before: int, rows: Dict[str, Dict[str, Any]])
 # ---------------------------------------------------------------------------------------------------------------
 
 def _table_folders(ctx: _Ctx, rows: Dict[str, Dict[str, Any]]) -> List[str]:
-    """Table names that have a folder under ``catalog/tables/`` or a ``TABLE#`` row."""
+    """Table names that have a folder under ``.vams-catalog/tables/`` or a ``TABLE#`` row."""
     names: Set[str] = set(rows)
     prefix = ctx.root + catalogLayout.TABLES_FOLDER
     arguments: Dict[str, Any] = {"Bucket": ctx.bucket, "Prefix": prefix, "Delimiter": "/"}
