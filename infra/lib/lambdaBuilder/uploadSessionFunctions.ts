@@ -296,6 +296,8 @@ export function grantFinaliserAssetBucketAccess(fun: lambda.Function): void {
         );
     }
     grantExternalAssetBucketKmsKeys(fun);
+    // A bucket registered at run time admits the role by its access tags (#1735): the finaliser writes assets.
+    tagRuntimeBucketAccess(fun.role, "readWrite");
     suppressFinaliserBucketGrants(fun);
 }
 
