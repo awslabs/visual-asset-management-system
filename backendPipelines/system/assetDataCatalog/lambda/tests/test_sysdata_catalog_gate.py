@@ -298,30 +298,30 @@ def test_deregistering_and_deregistered(world, state):
 
 
 def test_preflight_conflict(world):
-    world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=b"not json")
+    world.raw.put_object(Bucket=BUCKET, Key="a1/.vams-catalog/schema.json", Body=b"not json")
     outcome = refused(world.run(), "DataCatalogFolderConflict")
-    assert "catalog/schema.json is not a valid schema" in outcome["cause"]
-    assert "Fix or remove catalog/schema.json" in outcome["cause"]
-    world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=VALID_SCHEMA)
+    assert ".vams-catalog/schema.json is not a valid schema" in outcome["cause"]
+    assert "Fix or remove .vams-catalog/schema.json" in outcome["cause"]
+    world.raw.put_object(Bucket=BUCKET, Key="a1/.vams-catalog/schema.json", Body=VALID_SCHEMA)
     assert "run" in world.run()
 
 
 def test_a_foreign_file_in_catalog_is_counted_not_named_and_removing_it_recovers(world):
-    world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=VALID_SCHEMA)
-    version = world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/notes/readme.txt", Body=b"x")["VersionId"]
+    world.raw.put_object(Bucket=BUCKET, Key="a1/.vams-catalog/schema.json", Body=VALID_SCHEMA)
+    version = world.raw.put_object(Bucket=BUCKET, Key="a1/.vams-catalog/notes/readme.txt", Body=b"x")["VersionId"]
     outcome = refused(world.run(), "DataCatalogFolderConflict")
-    assert outcome["cause"].startswith("1 object in the asset's catalog/ folder is not a catalog file. Remove it;")
+    assert outcome["cause"].startswith("1 object in the asset's .vams-catalog/ folder is not a catalog file. Remove it;")
     assert "notes" not in outcome["cause"] and "readme" not in outcome["cause"]
     assert "next run or a reprocess recovers" in outcome["cause"]
-    world.raw.delete_object(Bucket=BUCKET, Key="a1/catalog/notes/readme.txt", VersionId=version)
+    world.raw.delete_object(Bucket=BUCKET, Key="a1/.vams-catalog/notes/readme.txt", VersionId=version)
     assert "run" in world.run()
 
 
-@pytest.mark.parametrize("location", ["a1/catalog/", "a1/catalog/tables/b2/"])
+@pytest.mark.parametrize("location", ["a1/.vams-catalog/", "a1/.vams-catalog/tables/b2/"])
 def test_nested_asset_in_the_catalog_folder(world, location):
     result = world.run(world.state(excludeLocations=[location]))
     outcome = refused(result, "DataCatalogFolderConflict")
-    assert outcome["cause"] == "Another asset is stored inside this asset's catalog/ folder."
+    assert outcome["cause"] == "Another asset is stored inside this asset's .vams-catalog/ folder."
     assert "list_objects_v2" not in world.s3.calls
 
 
@@ -491,9 +491,9 @@ def test_gate_order(world):
     world.asset(assetCapabilities=[], assetLocation={"Key": "moved/a1/"}, locationBucket=BUCKET,
                 locationKey="moved/a1/")
     world.assets.put_item(Item=shared_row(locationKey="moved/a1/"))
-    world.raw.put_object(Bucket=BUCKET, Key="moved/a1/catalog/schema.json", Body=b"bad")
+    world.raw.put_object(Bucket=BUCKET, Key="moved/a1/.vams-catalog/schema.json", Body=b"bad")
     world.encrypt("aws:kms", KEY_ARN)
-    state = world.state(assetRootS3Key="a1/", excludeLocations=["moved/a1/catalog/"],
+    state = world.state(assetRootS3Key="a1/", excludeLocations=["moved/a1/.vams-catalog/"],
                         systemExecutionContext={"v": 1, "reason": "direct", "runId": "r"})
     expected = []
 
@@ -511,7 +511,7 @@ def test_gate_order(world):
     step("AssetNotSetForDataCatalog", lambda: world.put_asset_record(state="enabled"))
     step("DataCatalogFolderConflict", lambda: None)
     state["excludeLocations"] = []
-    step("DataCatalogFolderConflict", lambda: world.raw.put_object(Bucket=BUCKET, Key="moved/a1/catalog/schema.json",
+    step("DataCatalogFolderConflict", lambda: world.raw.put_object(Bucket=BUCKET, Key="moved/a1/.vams-catalog/schema.json",
                                                                    Body=VALID_SCHEMA))
     step("DataCatalogBucketKeyNotConfigured", lambda: world.encrypt("AES256"))
     step("DataCatalogAssetLocationNotSupported", lambda: state.update(assetRootS3Key="moved/a1/"))

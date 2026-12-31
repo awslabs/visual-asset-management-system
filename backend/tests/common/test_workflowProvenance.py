@@ -100,7 +100,7 @@ class TestWorkflowProvenance:
             # A response is queued so that, were the call accepted, it would answer from the stub.
             stub.add_response("put_object", {"VersionId": "v1"})
             with pytest.raises(ParamValidationError, match="Non ascii"):
-                s3.put_object(Bucket="b", Key="assets/资产-1/catalog/schema.json", Body=b"{}",
+                s3.put_object(Bucket="b", Key="assets/资产-1/.vams-catalog/schema.json", Body=b"{}",
                               Metadata=meta, ACL="bucket-owner-full-control")
 
     def test_an_ascii_asset_id_passes_a_botocore_stub(self):
@@ -110,9 +110,9 @@ class TestWorkflowProvenance:
         with Stubber(s3) as stub:
             stub.add_response(
                 "put_object", {"VersionId": "v1"},
-                {"Bucket": "b", "Key": "assets/asset-1/catalog/schema.json", "Body": b"{}",
+                {"Bucket": "b", "Key": "assets/asset-1/.vams-catalog/schema.json", "Body": b"{}",
                  "Metadata": meta, "ACL": "bucket-owner-full-control"})
-            response = s3.put_object(Bucket="b", Key="assets/asset-1/catalog/schema.json", Body=b"{}",
+            response = s3.put_object(Bucket="b", Key="assets/asset-1/.vams-catalog/schema.json", Body=b"{}",
                                      Metadata=meta, ACL="bucket-owner-full-control")
         assert response["VersionId"] == "v1"
 
