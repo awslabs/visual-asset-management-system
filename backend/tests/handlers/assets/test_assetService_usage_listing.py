@@ -349,10 +349,14 @@ def _event(path_parameters, path, query):
             "pathParameters": path_parameters, "queryStringParameters": query}
 
 
-def _run(path_parameters, path, query, enabled=True, favorites_page=None):
+_GOLDEN_LIST = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures",
+                                         "asset_list_without_usage_fields.json")))
+
+
+def _run(path_parameters, path, query, enabled=True, favorites_page=None, next_token=None):
     m = _load()
     m.claims_and_roles = {"tokens": [USER]}
-    page = {"Items": [dict(PAGE_ITEM)]}
+    page = {"Items": [dict(PAGE_ITEM)], **({"NextToken": next_token} if next_token else {})}
     attached = MagicMock(side_effect=lambda items, sources: items[0].update(
         {"metrics": {"fav": {"count": 1}}, "isFavorite": True, "favCount": 1}))
     favorites = MagicMock(return_value=favorites_page or page)
@@ -383,6 +387,17 @@ class TestListRoutes:
         run.favorites.assert_not_called()
         run.attached.assert_not_called()
         run.plain.assert_called_once()
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    @pytest.mark.parametrize("query", [{"maxItems": "10"},
+                                       {"maxItems": "10", "favoritesOnly": "false", "includeMetrics": "false"}])
+    def test_the_whole_body_is_the_pre_change_body(self, path_parameters, path, enabled, query):
+        """Recorded from the development branch before #3103 with the same page and doubles."""
+        run = _run(path_parameters, path, query, enabled=enabled, next_token="tok")
+
+        assert {"statusCode": run.response["statusCode"], "body": run.body} == _GOLDEN_LIST[path]
+        run.attached.assert_not_called()
+        run.favorites.assert_not_called()
 
     @pytest.mark.parametrize("value", ["maybe", "yes", "2", "TRUE1"])
     @pytest.mark.parametrize("name", ["favoritesOnly", "includeMetrics"])

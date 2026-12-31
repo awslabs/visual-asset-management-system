@@ -4,6 +4,8 @@
 """POST /search/nlp usage parity (#3103): favoritesOnly, includeMetrics and the Total Downloads and Last
 Upload Date filters, answered from the favorites and usage tables (the service runs without OpenSearch)."""
 
+import json
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -51,12 +53,29 @@ def _assets(svc):
     rows(svc, ("db1", "a1"), ("db1", "a2"))
 
 
+# The whole answer without the new fields, recorded from the development branch before #3103 (the same
+# requests against the pre-change handler gave this exact body; only `took`, a timing, is left out).
+_GOLDEN = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "nlp_search_without_usage_fields.json")))
+
+
 class TestUnchangedWithoutTheNewFields:
     def test_no_usage_keys_and_no_usage_reads(self, svc, usage):
         _assets(svc)
         status, body = call(svc, _store(), {"query": "x"})
         assert status == 200 and usage["reads"] == []
         assert all("isFavorite" not in h and "num_um_dl_count" not in h["_source"] for h in body["hits"]["hits"])
+
+    @pytest.mark.parametrize("usage_on", [True, False])
+    @pytest.mark.parametrize("name,body", [("file", {"query": "x"}),
+                                           ("asset", {"query": "x", "entityTypes": ["asset"]})])
+    def test_the_whole_body_is_the_pre_change_body(self, svc, usage, monkeypatch, usage_on, name, body):
+        monkeypatch.setattr(svc, "usage_metrics_enabled", lambda: usage_on)
+        _assets(svc)
+        store = FakeStore([item(asset="a1", path="/x.glb", distance=0.1), item(asset="a2", path="/y.glb", distance=0.2)])
+        status, answer = call(svc, store, body)
+        answer.pop("took", None)
+        assert {"statusCode": status, "body": answer} == _GOLDEN[name]
+        assert usage["reads"] == []
 
 
 class TestFavoritesOnly:

@@ -1,0 +1,54 @@
+{
+    "body": {
+        "_shards": {
+            "failed": 0,
+            "skipped": 0,
+            "successful": 2,
+            "total": 2
+        },
+        "aggregationTotal": 2,
+        "aggregations": {},
+        "hits": {
+            "hits": [
+                {
+                    "_id": "db1#a1",
+                    "_index": "a",
+                    "_index_type": "asset",
+                    "_score": 1.0,
+                    "_source": {
+                        "num_um_dl_count": 4,
+                        "str_assetid": "a1",
+                        "str_assetname": "A",
+                        "str_databaseid": "db1",
+                        "str_rectype": "asset"
+                    },
+                    "explanation": null,
+                    "highlight": null
+                },
+                {
+                    "_id": "db1#a1#/x.glb",
+                    "_index": "f",
+                    "_index_type": "file",
+                    "_score": 0.5,
+                    "_source": {
+                        "str_assetid": "a1",
+                        "str_databaseid": "db1",
+                        "str_key": "/x.glb",
+                        "str_rectype": "file"
+                    },
+                    "explanation": null,
+                    "highlight": null
+                }
+            ],
+            "max_score": 1.0,
+            "total": {
+                "relation": "eq",
+                "value": 2
+            }
+        },
+        "timed_out": false,
+        "took": 3,
+        "warnings": []
+    },
+    "statusCode": 200
+}
