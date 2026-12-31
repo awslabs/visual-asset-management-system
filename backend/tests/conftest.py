@@ -523,6 +523,15 @@ _addon_constants_spec = _s3mk_importlib_util.spec_from_file_location(
 _addon_constants_module = _s3mk_importlib_util.module_from_spec(_addon_constants_spec)
 _addon_constants_spec.loader.exec_module(_addon_constants_module)
 sys.modules['common.addonConstants'] = _addon_constants_module
+# systemFolders merges the system-owned folder lanes (the add-on lane above and custom/customConstants.py,
+# both pure data); load the REAL module so the write-path refusals and the indexer skips are exercised.
+_system_folders_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.systemFolders',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'systemFolders.py')
+)
+_system_folders_module = _s3mk_importlib_util.module_from_spec(_system_folders_spec)
+_system_folders_spec.loader.exec_module(_system_folders_module)
+sys.modules['common.systemFolders'] = _system_folders_module
 # The two log redactors (customLogging/logger.py, common/logRedaction.py) import their merged key
 # lists from common.constants at import. Under the MagicMock above that import reads a mock attribute,
 # which iterates as empty, so a test of the real redactor would redact nothing. Load constants.py

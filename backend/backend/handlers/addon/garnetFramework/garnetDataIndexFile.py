@@ -50,6 +50,7 @@ from common.s3MetadataKeys import (
 )
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from common.assetLocations import layout_fields, normalize_base_prefix, object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
@@ -133,7 +134,7 @@ def _record_sync(object_type, action, success, database_id, asset_id=None,
 
 
 # Excluded patterns or prefixes from file paths to exclude
-excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
+excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS | SYSTEM_OWNED_FOLDERS
 excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
 
 # HeadObject error codes for a key or version that does not exist. A HeadObject error
