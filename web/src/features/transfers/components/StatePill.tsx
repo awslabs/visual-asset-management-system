@@ -17,7 +17,10 @@ const BLUE = "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300";
 const YELLOW = "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300";
 
 /** Tone and mark per state; the colours are the ones of the orchestration `StatusBadge`. */
-export const PILL_STYLES: Record<TransferState, PillStyle> = {
+/** The states of a transfer row: an upload's, plus a download's "interrupted" (#2938). */
+export type PillState = TransferState | "interrupted" | "handedOff";
+
+export const PILL_STYLES: Record<PillState, PillStyle> = {
     queued: {
         tone: "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300",
         mark: "pulse",
@@ -41,6 +44,14 @@ export const PILL_STYLES: Record<TransferState, PillStyle> = {
     cancelled: {
         tone: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300",
         mark: "slash",
+    },
+    handedOff: {
+        tone: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300",
+        mark: "dot",
+    },
+    interrupted: {
+        tone: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300",
+        mark: "alert",
     },
     expired: {
         tone: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300",
@@ -100,7 +111,7 @@ function MarkView({ mark }: { mark: Mark }) {
 }
 
 interface StatePillProps {
-    state: TransferState;
+    state: PillState;
     /** The state's label, from the transfers copy module. */
     label: string;
     /** The full sentence for the state, shown as the tooltip. */

@@ -7,11 +7,17 @@ import React, { useEffect, useMemo, useRef } from "react";
 import ReloadResumeBanner from "../features/transfers/components/ReloadResumeBanner";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../features/transfers";
-import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
+import {
+    useAggregateProgress,
+    useDownloadToasts,
+    useTransferToasts,
+} from "../features/transfers/hooks";
+import DownloadsList from "../features/transfers/components/DownloadsList";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
 import { StorageBlockedNotice } from "./StorageNotice";
 import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
+import { DOWNLOAD_STATE_COPY, useDownloadSnapshot, type DownloadSnapshot } from "./downloads";
 import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
 import { TRANSFER_PANEL_MAX_ROWS } from "../common/constants/transfers";
 import { refreshRemoteSessions, useTransferSnapshot, useTransfersLoadState } from "./index";
@@ -70,23 +76,40 @@ export function panelItems(
     return [...running, ...finished].slice(0, max);
 }
 
+/** The combined percent of unfinished uploads and downloads, weighed by bytes. */
+export function combinedPercent(snapshot: TransferSnapshot, downloads?: DownloadSnapshot): number {
+    if (!downloads || downloads.activeCount === 0) return snapshot.aggregatePercent;
+    if (snapshot.activeCount === 0) return downloads.aggregatePercent;
+    const total = (snapshot.openBytesTotal ?? 0) + downloads.openBytesTotal;
+    const done = (snapshot.openBytesDone ?? 0) + downloads.openBytesDone;
+    return total === 0 ? 0 : Math.floor((done / total) * 100);
+}
+
 /**
  * The Cloudscape TopNavigation utility that opens the panel. It is always there while upload sessions are on
  * (owner 2026-12-31): the panel, empty or not, is the way to the Transfers page, which has no profile-menu
  * entry.
+ * `downloads` adds the browser downloads the queue tracks (#2938) to the count and the percent.
  */
-export function transferUtility(snapshot: TransferSnapshot, open: boolean, onToggle: () => void) {
-    const busy = snapshot.activeCount > 0;
-    const text = busy ? `Transfers ${snapshot.aggregatePercent}%` : "Transfers";
+export function transferUtility(
+    snapshot: TransferSnapshot,
+    open: boolean,
+    onToggle: () => void,
+    downloads?: DownloadSnapshot
+) {
+    const activeCount = snapshot.activeCount + (downloads?.activeCount ?? 0);
+    const percent = combinedPercent(snapshot, downloads);
+    const busy = activeCount > 0;
+    const text = busy ? `Transfers ${percent}%` : "Transfers";
     return {
         type: "button" as const,
         iconName: "upload" as const,
         text,
         title: "Transfers",
         ariaLabel: busy
-            ? `Transfers, ${snapshot.activeCount} in progress, ${
-                  snapshot.aggregatePercent
-              } percent sent. ${open ? "Close" : "Open"} the transfer list`
+            ? `Transfers, ${activeCount} in progress, ${percent} percent done. ${
+                  open ? "Close" : "Open"
+              } the transfer list`
             : `Transfers. ${open ? "Close" : "Open"} the transfer list`,
         badge: snapshot.needsAttention,
         onClick: onToggle,
@@ -102,8 +125,10 @@ export function transferUtility(snapshot: TransferSnapshot, open: boolean, onTog
 export function TransferPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
     const snapshot = useTransferSnapshot();
     const loadState = useTransfersLoadState();
-    const aggregate = useAggregateProgress(snapshot);
+    const downloads = useDownloadSnapshot();
+    const aggregate = useAggregateProgress(snapshot, downloads);
     useTransferToasts(snapshot);
+    useDownloadToasts(downloads);
     const lastAnnounced = useRef("");
     const ref = useRef<HTMLDivElement>(null);
 
@@ -146,11 +171,17 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
             (item) =>
                 `${assetDisplayName(item)}: ${STATE_COPY[item.state].label}. ${detailFor(item)}`
         )
+        .concat(
+            downloads.items.map(
+                (item) => `${item.fileName}: ${DOWNLOAD_STATE_COPY[item.state].label}.`
+            )
+        )
         .join(" ");
     const announce = summary !== lastAnnounced.current ? summary : lastAnnounced.current;
     lastAnnounced.current = summary;
 
-    const busy = snapshot.activeCount > 0;
+    const activeCount = snapshot.activeCount + downloads.activeCount;
+    const busy = activeCount > 0;
     const rateLine = [
         `${aggregate.percent}%`,
         `${formatBytes(aggregate.done)} of ${formatBytes(aggregate.total)}`,
@@ -181,7 +212,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                             {PANEL_COPY.title}
                             {busy && (
                                 <span className="ml-2 text-sm font-normal text-text-secondary">
-                                    {PANEL_COPY.inProgress(snapshot.activeCount)}
+                                    {PANEL_COPY.inProgress(activeCount)}
                                 </span>
                             )}
                         </h2>
@@ -228,12 +259,20 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                             >
                                 {PANEL_COPY.errorBody}
                             </EmptyState>
-                        ) : snapshot.items.length === 0 ? (
+                        ) : snapshot.items.length === 0 && downloads.items.length === 0 ? (
                             <EmptyState kind="empty" title={PANEL_COPY.emptyTitle}>
                                 {PANEL_COPY.emptyBody}
                             </EmptyState>
                         ) : (
-                            <UploadsList items={shown} />
+                            <>
+                                {snapshot.items.length > 0 && <UploadsList items={shown} />}
+                                {downloads.items.length > 0 && (
+                                    <DownloadsList
+                                        items={downloads.items}
+                                        separated={snapshot.items.length > 0}
+                                    />
+                                )}
+                            </>
                         )}
                     </div>
                     <OpenTransfersPageLink

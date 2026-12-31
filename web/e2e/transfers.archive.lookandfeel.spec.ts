@@ -17,6 +17,7 @@ import { expect, Locator, Page, test } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
 import {
+    expectNoBackgroundSeam,
     expectHeightBetween,
     expectNoHorizontalOverflow,
     expectNoSeriousA11yViolations,
@@ -104,36 +105,7 @@ async function shot(page: Page, name: string) {
     await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), fullPage: true });
 }
 
-/**
- * The page background reaches the bottom of the window: the first element with a painted background
- * at the bottom edge, walking up from the element under that point, paints the page shell's colour.
- * A darker body colour showing below a short page would fail this.
- */
-async function expectNoSeam(page: Page) {
-    const result = await page.evaluate(() => {
-        const paint = (el: Element | null) => {
-            for (let node = el; node; node = node.parentElement) {
-                const bg = getComputedStyle(node).backgroundColor;
-                if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
-            }
-            return "none";
-        };
-        const shell = document.querySelector('[data-testid="transfers-page"]')!;
-        const y = window.innerHeight - 2;
-        const edge = document.elementFromPoint(window.innerWidth - 8, y);
-        const middle = document.elementFromPoint(window.innerWidth / 2, y);
-        return {
-            shell: paint(shell),
-            edge: paint(edge),
-            middle: paint(middle),
-            scrolls: document.documentElement.scrollHeight > window.innerHeight + 1,
-            shellBottom: Math.round(shell.getBoundingClientRect().bottom),
-            height: window.innerHeight,
-        };
-    });
-    expect(result.edge).toBe(result.shell);
-    expect(result.middle).toBe(result.shell);
-}
+const expectNoSeam = (page: Page) => expectNoBackgroundSeam(page, "transfers-page");
 
 const rows = (page: Page) => page.getByTestId("archive-row");
 const rowFor = (page: Page, name: string): Locator => rows(page).filter({ hasText: name }).first();
@@ -248,6 +220,44 @@ test.describe("Processed Download Queue look and feel", () => {
                 await expectNoSeam(page);
             });
         }
+    }
+});
+
+test.describe("Processed Download Queue archives in Active downloads (owner 2026-12-31)", () => {
+    for (const theme of THEMES) {
+        test(`downloading a ready archive lists it in Active downloads and in the panel, ${theme}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 1440, height: 900 });
+            // No save dialog in a headless run: the browser downloads the archive itself, which the
+            // queue lists as a row handed to the browser (the same path as a file in Firefox).
+            await page.addInitScript(() => {
+                (window as any).showSaveFilePicker = undefined;
+            });
+            await openArchive(page, theme);
+            const active = page.getByTestId("transfers-active-downloads");
+            await expect(active.getByTestId("download-row")).toHaveCount(0);
+            await page.getByRole("button", { name: "Download archive-3.zip" }).click();
+            const row = active.getByTestId("download-row");
+            await expect(row).toHaveCount(1);
+            await expect(row).toContainText("archive-3.zip");
+            await expect(row).toContainText("Processed download · Boom Box");
+            // The link came from the existing download-URL call for that job.
+            const calls = await page.evaluate(() => (window as any).__harness.apiCalls ?? []);
+            expect(
+                calls.some(
+                    (c: any) =>
+                        c.method === "POST" && /download\/zip\/3\/url$/.test(c.path as string)
+                )
+            ).toBe(true);
+            // The top-bar panel lists it too.
+            await page.evaluate(() => (window as any).__harness.setPanelOpen(true));
+            const panel = page.getByTestId("transfer-panel");
+            await expect(panel.getByTestId("download-row")).toHaveCount(1);
+            await expect(panel.getByTestId("download-row")).toContainText("archive-3.zip");
+            await expectNoHorizontalOverflow(page);
+            await shot(page, `active-archive-${theme}`);
+        });
     }
 });
 

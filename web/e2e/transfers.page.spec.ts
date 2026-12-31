@@ -87,7 +87,7 @@ test.describe("Transfers page", () => {
         await openTransfers(page);
         await tab(page, "Downloads").click();
         await expect(page.getByTestId("transfers-downloads-empty")).toBeVisible();
-        await expect(page.getByText(/not tracked here yet/)).toBeVisible();
+        await expect(page.getByText(/shows as Interrupted/)).toBeVisible();
     });
 
     test("the Processed Download Queue sits under Downloads exactly when Download as Zip is on and the API lists the job route", async ({

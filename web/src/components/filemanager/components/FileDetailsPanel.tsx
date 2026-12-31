@@ -1021,7 +1021,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
             state.databaseId,
             selectedItem.relativePath,
             selectedItem.versionId || "",
-            state.assetVersionId
+            state.assetVersionId,
+            selectedItem.size ?? 0
         );
         if (!result.ok) {
             setDownloadError(

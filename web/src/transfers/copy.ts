@@ -177,11 +177,13 @@ export const TRANSFERS_PAGE_COPY = {
     uploadsEmptyTitle: "No uploads",
     downloadsEmptyTitle: "No downloads",
     uploadsEmpty: `Files you upload to the ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
-    downloadsEmpty:
-        "Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are in the Processed Download Queue below.",
+    downloadsEmpty: `Files you download from the ${Synonyms.asset}'s file manager, one at a time or as a folder, appear here while they save and after they finish, until you dismiss them. Prepared archives are in the Processed Download Queue below.`,
     downloadsLimited:
-        "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
+        "Downloads pick up after a dropped connection or an expired link in Chrome and Edge. Reloading or closing this tab ends a download that is still running: it then shows as Interrupted, and you download the file again.",
 } as const;
+
+/** The kind shown on a download row for an archive from the Processed Download Queue. */
+export const PROCESSED_DOWNLOAD_LABEL = "Processed download";
 
 /** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
 export const PANEL_COPY = {
@@ -213,6 +215,11 @@ export const PANEL_COPY = {
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",
     noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
+    downloadToast: {
+        succeeded: "Download complete",
+        failed: "Download failed",
+        cancelled: "Download cancelled",
+    },
     remote: {
         label: "Started on another device",
         detail: "This upload was started in the command line or in another browser. Choose the same files or folder to continue it; only the files the server is missing are sent.",

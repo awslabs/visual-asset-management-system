@@ -95,6 +95,12 @@ export interface Scratch {
         name: string,
         options?: { files?: ScratchFile[]; isDistributable?: boolean }
     ) => Promise<string>;
+    /**
+     * Creates an asset and puts its files there through an upload session (the path the web queue and
+     * the CLI use), so the stored version of each file is the one the session finalised. Needs a
+     * deployment with upload sessions; the spec checks `UPLOADSESSIONS` first.
+     */
+    createAssetViaSession: (name: string, options: { files: ScratchFile[] }) => Promise<string>;
     /** Uploads (or re-uploads, which makes a new file version) one small text file. */
     uploadFile: (assetId: string, file: ScratchFile) => Promise<void>;
     /** Registers a cleanup that runs, in reverse order, before the database is removed. */
@@ -141,6 +147,83 @@ async function uploadSmallFile(
         files: [{ relativeKey: file.key, uploadIdS3: entry.uploadIdS3, parts }],
     });
     expectOk("complete upload", done);
+}
+
+/**
+ * Puts small text files into an existing asset through one upload session: create the session, register
+ * the files (keys start with "/"), sign and PUT each file's part, complete the files and the session,
+ * then wait until the session has finished moving the files into the asset.
+ */
+async function uploadViaSession(
+    api: Api,
+    page: Page,
+    databaseId: string,
+    assetId: string,
+    files: ScratchFile[]
+): Promise<void> {
+    const created = await api.post("/uploads/sessions", {
+        databaseId,
+        assetId,
+        completionMode: "autoMove",
+        clientRequestId: `e2e-${uniqueSuffix()}`,
+    });
+    expectOk("create upload session", created);
+    const session = created.body?.message?.sessionId ? created.body.message : created.body;
+    const sessionId: string = session.sessionId;
+    const base = `/uploads/sessions/${encodeURIComponent(sessionId)}`;
+
+    const keyed = files.map((file) => ({
+        ...file,
+        relativeKey: file.key.startsWith("/") ? file.key : `/${file.key}`,
+        bytes: Buffer.from(file.content, "utf8"),
+    }));
+    const registered = await api.post(`${base}/files`, {
+        files: keyed.map((file) => ({
+            relativeKey: file.relativeKey,
+            sizeBytes: file.bytes.length,
+        })),
+    });
+    expectOk("register session files", registered);
+    const results = (registered.body?.message ?? registered.body)?.files ?? [];
+
+    const fileIds: string[] = [];
+    for (const file of keyed) {
+        const entry = results.find((r: any) => r.relativeKey === file.relativeKey);
+        if (!entry?.fileId || !["registered", "exists"].includes(entry.status)) {
+            throw new Error(`register ${file.relativeKey} failed: ${JSON.stringify(entry)}`);
+        }
+        fileIds.push(entry.fileId);
+        const partCount: number = entry.partCount ?? 1;
+        const partSize: number = entry.partSizeBytes ?? file.bytes.length;
+        const signed = await api.post(
+            `${base}/files/${encodeURIComponent(entry.fileId)}/parts/urls`,
+            { partNumbers: Array.from({ length: partCount }, (_v, i) => i + 1) }
+        );
+        expectOk("sign session parts", signed);
+        const urls = (signed.body?.message ?? signed.body)?.urls ?? [];
+        for (const part of urls) {
+            const start = (part.partNumber - 1) * partSize;
+            const res = await page.request.put(part.url, {
+                data: file.bytes.subarray(start, start + (part.contentLength ?? partSize)),
+            });
+            if (!res.ok()) throw new Error(`session part upload failed: ${res.status()}`);
+        }
+    }
+    expectOk("complete session files", await api.post(`${base}/files/complete`, { fileIds }));
+    expectOk("complete upload session", await api.post(`${base}/complete`, { skipFailed: false }));
+
+    // The finaliser moves the files into the asset; wait for it to end.
+    const deadline = Date.now() + 120_000;
+    for (;;) {
+        const view = await api.get(base);
+        const status = (view.body?.message ?? view.body)?.status;
+        if (status === "COMPLETED") return;
+        if (["COMPLETED_WITH_ERRORS", "FAILED", "CANCELLED", "EXPIRED"].includes(status)) {
+            throw new Error(`upload session ended ${status}`);
+        }
+        if (Date.now() > deadline) throw new Error(`upload session still ${status} after 120 s`);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
 }
 
 /**
@@ -333,6 +416,19 @@ export const test = base.extend<{ scratch: Scratch; limited: LimitedRole | null 
             databaseId,
             onCleanup: (label, run) => cleanups.push({ label, run }),
             uploadFile: (assetId, file) => uploadSmallFile(api!, page, databaseId, assetId, file),
+            createAssetViaSession: async (name, options) => {
+                const res = await api!.post("/assets", {
+                    databaseId,
+                    assetId: name,
+                    assetName: name,
+                    description: "Playwright scratch asset",
+                    isDistributable: true,
+                });
+                expectOk(`create asset ${name}`, res);
+                const assetId = res.body?.assetId ?? res.body?.message?.assetId ?? name;
+                await uploadViaSession(api!, page, databaseId, assetId, options.files);
+                return assetId;
+            },
             createAsset: async (name, options = {}) => {
                 const res = await api!.post("/assets", {
                     databaseId,
