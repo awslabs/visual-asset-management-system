@@ -70,6 +70,10 @@ TOOLS = {
     "get_zip_download_url": ("get_zip_download_url",),
     "cancel_zip_download": ("cancel_zip_download",),
     "delete_zip_download": ("delete_zip_download",),
+    "list_upload_sessions": ("list_upload_sessions",),
+    "get_upload_session": ("get_upload_session",),
+    "list_upload_session_files": ("get_upload_session",),
+    "cancel_upload_session": ("cancel_upload_session",),
     "download_asset_files_bulk": ("generate_download_urls_bulk",),
     # --- Asset versions ---
     "get_asset_versions": ("find_and_summarize", "list_asset_versions"),
@@ -236,6 +240,7 @@ TOOLS = {
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"
+_UPLOAD_SESSION = "uploading is CLI-only: the upload session call is part of the part-by-part transfer from local files (#2929)"
 _ADMIN = "user, role and constraint administration is CLI-only"
 
 # Decided: no tool, and the reason.
@@ -255,6 +260,14 @@ EXCLUDED = {
     "initialize_upload": _UPLOAD,
     "complete_upload": _UPLOAD,
     "get_upload_status": "the status of a CLI upload's files over 1 GiB; vamscli file upload reports it",
+    "create_upload_session": _UPLOAD_SESSION,
+    "register_upload_session_files": _UPLOAD_SESSION,
+    "get_upload_session_part_urls": _UPLOAD_SESSION,
+    "get_upload_session_files_part_urls": _UPLOAD_SESSION,
+    "complete_upload_session_file": _UPLOAD_SESSION,
+    "complete_upload_session_files": _UPLOAD_SESSION,
+    "complete_upload_session": _UPLOAD_SESSION,
+    "skip_upload_session_file": _UPLOAD_SESSION,
     # --- Administration ---
     "list_cognito_users": _ADMIN,
     "create_cognito_user": _ADMIN,

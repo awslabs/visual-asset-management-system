@@ -116,6 +116,9 @@ tools/VamsMCP/
     test_zip_download_tools.py
                              # the Download as Zip tools: gate tiers, the body create builds (the CLI's
                              # own selection helpers), errors as data, the URL tool out of autoApprove
+    test_upload_session_tools.py
+                             # the upload session tools (#2929): list/get/cancel requests, token paging
+                             # (`nextToken` onto `NextToken`), tiers, toolsets, the CLI-only exclusions
     test_compliance_tools.py # the compliance tools: the maxItems-keyed pages (schemas, cascades,
                              # evaluations, audit, quarantine), the
                              # page-returning overview/bindings reads, the write/destructive
@@ -271,6 +274,12 @@ asymmetry other callers rely on):
    and `get_bucket_access_policy` (the generated bucket policy, key policy, EventBridge and CORS settings)
    may be auto-approved. `list_buckets(show_inactive=True)` sends `showInactive` and `showDisconnected`, so a
    deployment before 2.8.0 still lists the disconnected registrations.
+
+    `cancel_upload_session` (`DESTRUCTIVE`) cancels one of the caller's resumable upload sessions and
+    removes its staged parts; `list_upload_sessions` and `get_upload_session` are reads that may be
+    auto-approved (own sessions only, no URL or credential). Uploading stays CLI-only (Rule 15). The
+    session routes name their token `nextToken` and their rows `sessions` / `files`, so those tools map
+    it onto `NextToken` inside `fetch_page`.
 
     **A required-true request field is not a confirmation to re-expose.**
     `delete_asset` sends `confirmPermanentDelete=True` because
