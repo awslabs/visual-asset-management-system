@@ -385,7 +385,7 @@ describe("resource names", () => {
         // for the full generated names of their own tables; a new table's name only collides when its
         // construct id extends one of those tables' ids.
         const source = fs.readFileSync(
-            path.join(__dirname, "../../lib/nestedStacks/storage/storageBuilder-nestedStack.ts"),
+            path.join(__dirname, "../../lib/nestedStacks/storage/storageBuilder2-nestedStack.ts"),
             "utf8"
         );
         for (const id of ["UsageMetricsStorageTable", "UserFavoritesStorageTable"]) {
@@ -400,6 +400,21 @@ describe("resource names", () => {
             ]) {
                 expect(id.includes(routed)).toBe(false);
             }
+        }
+    });
+});
+
+describe("the usage metrics storage lives in the second storage stack (#3122)", () => {
+    test("both tables, the queue and the dead-letter queue are built in StorageResourcesBuilder2", () => {
+        // None of them shipped in a release, so none is in StorageResourcesBuilder.
+        const s = synthTemplate("commercial");
+        for (const r of [
+            metricsTable(s),
+            favoritesTable(s),
+            ...queues(s, "UsageMetricsQueue"),
+            ...queues(s, "UsageMetricsDLQ"),
+        ]) {
+            expect(r.stack).toContain("StorageResourcesBuilder2");
         }
     });
 });
