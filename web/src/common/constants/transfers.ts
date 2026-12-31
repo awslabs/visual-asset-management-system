@@ -34,6 +34,21 @@ export const UPLOAD_COMPLETION_MODE_KEY = "vams.uploadCompletionMode";
  */
 export const SESSION_CREATE_BOUND = { maxAttempts: 3, maxWaitMs: 10_000 } as const;
 
+/**
+ * Rows the top-bar Transfers panel lists at most (owner UAT 2026-12-31): the uploads still running first,
+ * then the most recently finished. The Transfers page lists every upload.
+ */
+export const TRANSFER_PANEL_MAX_ROWS = 50;
+
+/** Web route of the Transfers page. */
+export const TRANSFERS_PAGE_PATH = "/transfers";
+/**
+ * Query parameter of the Transfers page that opens a part of it (`#/transfers/?view=processed`): the
+ * Processed Download Queue under Downloads. The old `#/zipdownloads/` page sends its visitors here.
+ */
+export const TRANSFERS_VIEW_PARAM = "view";
+export const TRANSFERS_VIEW_PROCESSED = "processed";
+
 /** Failed files a Transfers row names before it says "and N more". */
 export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
 

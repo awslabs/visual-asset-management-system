@@ -345,9 +345,9 @@ export const CreateZipDownloadModal: React.FC<CreateZipDownloadModalProps> = ({
 
                 <Alert type="info" statusIconAriaLabel="Info">
                     The archive is prepared in the background and appears in this {Synonyms.asset}
-                    &apos;s Download Queue tab and in My Download Queue. You can download it for 7
-                    days; it is then removed from the list and the archive file is removed
-                    automatically.
+                    &apos;s Processed Download Queue tab and in Processed Download Queue. You can
+                    download it for 7 days; it is then removed from the list and the archive file is
+                    removed automatically.
                 </Alert>
 
                 {submitError &&

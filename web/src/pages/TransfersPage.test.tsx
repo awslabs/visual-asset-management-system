@@ -7,7 +7,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { appCache } from "../services/appCache";
-import TransfersPage, { uploadsSummary } from "./TransfersPage";
+import TransfersPage, { uploadsSummary, wantsProcessedQueue } from "./TransfersPage";
 
 let mockLoadState: "loading" | "ready" | "error" = "ready";
 let mockAllowed = true;
@@ -147,29 +147,71 @@ describe("TransfersPage", () => {
         expect(screen.getByText(/not tracked here yet/)).toBeInTheDocument();
     });
 
-    it("offers Archive only with Download as Zip on and the API allowing the job list", async () => {
+    it("has two segments, Uploads and Downloads, and no separate Archive segment", () => {
+        config(["UPLOADSESSIONS", "ZIPDOWNLOADS"]);
+        render(<TransfersPage />);
+        expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+            "Uploads",
+            "Downloads",
+        ]);
+    });
+
+    it("puts the Processed Download Queue under Downloads only with Download as Zip on and the API allowing the job list", async () => {
         config(["UPLOADSESSIONS", "ZIPDOWNLOADS"]);
         const { unmount } = render(<TransfersPage />);
-        await userEvent.click(screen.getByRole("tab", { name: "Archive" }));
-        expect(screen.getByTestId("archive-view")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        expect(
+            screen.getByRole("heading", { level: 2, name: "Active downloads" })
+        ).toBeInTheDocument();
+        const queue = screen.getByTestId("transfers-processed-queue");
+        expect(
+            screen.getByRole("heading", { level: 2, name: "Processed Download Queue" })
+        ).toBeInTheDocument();
+        expect(queue).toContainElement(screen.getByTestId("archive-view"));
         unmount();
 
         mockAllowed = false;
         const second = render(<TransfersPage />);
-        expect(screen.queryByRole("tab", { name: "Archive" })).toBeNull();
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        expect(screen.queryByTestId("transfers-processed-queue")).toBeNull();
+        expect(screen.getByTestId("transfers-active-downloads")).toBeInTheDocument();
         second.unmount();
 
         mockAllowed = true;
         config(["UPLOADSESSIONS"]);
         render(<TransfersPage />);
-        expect(screen.queryByRole("tab", { name: "Archive" })).toBeNull();
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        expect(screen.queryByTestId("transfers-processed-queue")).toBeNull();
     });
 
-    it("hides Archive while the route listing loads", () => {
+    it("hides the queue while the route listing loads", async () => {
         config(["UPLOADSESSIONS", "ZIPDOWNLOADS"]);
         mockRoutesLoading = true;
         render(<TransfersPage />);
-        expect(screen.queryByRole("tab", { name: "Archive" })).toBeNull();
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        expect(screen.queryByTestId("transfers-processed-queue")).toBeNull();
+    });
+
+    it("opens on Downloads at the queue for ?view=processed (the old page's redirect)", () => {
+        config(["UPLOADSESSIONS", "ZIPDOWNLOADS"]);
+        window.location.hash = "#/transfers?view=processed";
+        render(<TransfersPage />);
+        expect(screen.getByRole("tab", { name: "Downloads" })).toHaveAttribute(
+            "aria-selected",
+            "true"
+        );
+        expect(screen.getByTestId("transfers-processed-queue")).toBeInTheDocument();
+        window.location.hash = "";
+    });
+});
+
+describe("wantsProcessedQueue", () => {
+    it("reads the view parameter of the hash route", () => {
+        expect(wantsProcessedQueue("#/transfers?view=processed")).toBe(true);
+        expect(wantsProcessedQueue("#/transfers/?view=processed&x=1")).toBe(true);
+        expect(wantsProcessedQueue("#/transfers")).toBe(false);
+        expect(wantsProcessedQueue("#/transfers?view=other")).toBe(false);
+        expect(wantsProcessedQueue("")).toBe(false);
     });
 });
 

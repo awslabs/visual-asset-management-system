@@ -20,7 +20,7 @@ import {
 import { isArchivedTopLevelFile, isLiveTopLevelFile } from "./support/treePaths";
 
 /**
- * Download as Zip: the global "My Download Queue" page, the asset's "Download Queue" tab, and the file manager's
+ * Download as Zip: the global "Processed Download Queue" page, the asset's "Processed Download Queue" tab, and the file manager's
  * Export > Download as Zip entry, for a deployment with the ZIPDOWNLOADS switch on or off (the spec
  * reads which one it is from the app and asserts that side).
  *
@@ -161,7 +161,7 @@ async function findAssetWithArchivedFile(page: Page): Promise<{
 }
 
 test.describe("Download as Zip", () => {
-    test("the global My Download Queue page renders, or is absent with the feature off", async ({
+    test("the global Processed Download Queue page renders, or is absent with the feature off", async ({
         page,
     }) => {
         const errors = collectPageErrors(page);
@@ -171,12 +171,35 @@ test.describe("Download as Zip", () => {
         if (enabled) {
             // A role the web route check does not allow /zipdownloads sees the access page instead,
             // whatever the feature switch says; nothing else on the page can be checked then.
-            const heading = page.getByRole("heading", { level: 1, name: "My Download Queue" });
+            const heading = page.getByRole("heading", {
+                level: 1,
+                name: "Processed Download Queue",
+            });
+            const moved = page.getByTestId("transfers-processed-queue");
             const noAccess = page.getByText("You do not have access to this page");
-            await expect(heading.or(noAccess).first()).toBeVisible({ timeout: 45_000 });
+            await expect(heading.or(moved).or(noAccess).first()).toBeVisible({ timeout: 45_000 });
+            if (await moved.isVisible()) {
+                // The queue lives on the Transfers page (owner 2026-12-31): the old address sends
+                // a role that may open /transfers there, to Downloads, at the queue.
+                await expect(page).toHaveURL(/#\/transfers\?view=processed/);
+                await expect(page.getByRole("tab", { name: "Downloads" })).toHaveAttribute(
+                    "aria-selected",
+                    "true"
+                );
+                await expect(
+                    moved.getByRole("heading", { level: 2, name: "Processed Download Queue" })
+                ).toBeVisible();
+                expect(errors).toEqual([]);
+                return;
+            }
             if (await noAccess.isVisible()) {
-                await expect(page.getByRole("link", { name: "My Download Queue" })).toHaveCount(0);
-                test.skip(true, "This login's role does not allow the My Download Queue page");
+                await expect(
+                    page.getByRole("link", { name: "Processed Download Queue" })
+                ).toHaveCount(0);
+                test.skip(
+                    true,
+                    "This login's role does not allow the Processed Download Queue page"
+                );
             }
             await expect(heading).toBeVisible();
             // Rows or the empty state: both are valid in any environment. The empty state is
@@ -187,12 +210,14 @@ test.describe("Download as Zip", () => {
             await expect(rows.first().or(empty).first()).toBeVisible({ timeout: 45_000 });
             // The page's link is in the top-bar profile menu (the navigation registry's profile
             // entry), not the side navigation.
-            await expect(page.getByRole("link", { name: "My Download Queue" })).toHaveCount(0);
+            await expect(page.getByRole("link", { name: "Processed Download Queue" })).toHaveCount(
+                0
+            );
             await openProfileMenu(page);
             // On its own page the entry stays a menu item link, marked as the current page in its
             // accessible name and by a "Current page" tag.
             const current = page
-                .getByRole("menuitem", { name: "My Download Queue, current page" })
+                .getByRole("menuitem", { name: "Processed Download Queue, current page" })
                 .filter({ visible: true });
             await expect(current).toBeVisible();
             await expect(current).toHaveAttribute("href", /#\/zipdownloads/);
@@ -214,10 +239,12 @@ test.describe("Download as Zip", () => {
             // and the side navigation does not offer it.
             await expect(
                 page
-                    .getByText("The Download Queue is not available")
+                    .getByText("The Processed Download Queue is not available")
                     .or(page.getByText("You do not have access to this page"))
             ).toBeVisible({ timeout: 45_000 });
-            await expect(page.getByRole("link", { name: "My Download Queue" })).toHaveCount(0);
+            await expect(page.getByRole("link", { name: "Processed Download Queue" })).toHaveCount(
+                0
+            );
             await openProfileMenu(page);
             await expect(profileMenuLink(page, "#/zipdownloads/")).toHaveCount(0);
             await page.keyboard.press("Escape");
@@ -248,7 +275,9 @@ test.describe("Download as Zip", () => {
         if (!enabled) {
             await expect(page.getByRole("menuitem", { name: /Download File/ })).toBeVisible();
             await expect(zipItem).toHaveCount(0);
-            await expect(page.getByRole("tab", { name: "Download Queue" })).toHaveCount(0);
+            await expect(page.getByRole("tab", { name: "Processed Download Queue" })).toHaveCount(
+                0
+            );
             return;
         }
 
@@ -274,7 +303,7 @@ test.describe("Download as Zip", () => {
         }
 
         // The asset's own tab renders rows or its empty state.
-        await page.getByRole("tab", { name: "Download Queue" }).click();
+        await page.getByRole("tab", { name: "Processed Download Queue" }).click();
         await expect(
             page
                 .locator("table tbody tr")
@@ -311,7 +340,7 @@ test.describe("Download as Zip", () => {
         expect(errors, `page errors: ${errors.join(" | ")}`).toHaveLength(0);
     });
 
-    test("the asset page opens on its Download Queue tab from a ?tab=zipDownloads link", async ({
+    test("the asset page opens on its Processed Download Queue tab from a ?tab=zipDownloads link", async ({
         page,
     }) => {
         // The link a new zip job's success message follows (Mutates nothing).
@@ -324,7 +353,7 @@ test.describe("Download as Zip", () => {
             page,
             `/databases/${ref.databaseId}/assets/${ref.assetId}?tab=zipDownloads`
         );
-        await expect(page.getByRole("tab", { name: "Download Queue" })).toHaveAttribute(
+        await expect(page.getByRole("tab", { name: "Processed Download Queue" })).toHaveAttribute(
             "aria-selected",
             "true",
             { timeout: 45_000 }
@@ -341,7 +370,7 @@ test.describe("Download as Zip", () => {
         expect(errors, `page errors: ${errors.join(" | ")}`).toHaveLength(0);
     });
 
-    test("a created zip job links to this asset's Download Queue tab, not My Download Queue", async ({
+    test("a created zip job links to this asset's Processed Download Queue tab, not Processed Download Queue", async ({
         page,
     }) => {
         test.skip(!(await zipEnabled(page)), "The deployment has Download as Zip off");
@@ -369,19 +398,20 @@ test.describe("Download as Zip", () => {
             timeout: 30_000,
         });
         try {
-            await expect(page.getByRole("button", { name: /My Download Queue/ })).toHaveCount(0);
-            await page.getByRole("button", { name: "View Download Queue" }).click();
-            // Same asset page, now on its Download Queue tab, with the new job listed.
+            await expect(page.locator('a[href*="zipdownloads"], a[href*="transfers"]')).toHaveCount(
+                0
+            );
+            await page.getByRole("button", { name: "View Processed Download Queue" }).click();
+            // Same asset page, now on its Processed Download Queue tab, with the new job listed.
             await expect(page).toHaveURL(
                 new RegExp(
                     `#/databases/${ref.databaseId}/assets/${ref.assetId}\\?.*tab=zipDownloads`
                 )
             );
             await expect(page).not.toHaveURL(/#\/zipdownloads/);
-            await expect(page.getByRole("tab", { name: "Download Queue" })).toHaveAttribute(
-                "aria-selected",
-                "true"
-            );
+            await expect(
+                page.getByRole("tab", { name: "Processed Download Queue" })
+            ).toHaveAttribute("aria-selected", "true");
             await expect(page.getByText(archiveName, { exact: true })).toBeVisible({
                 timeout: 45_000,
             });
@@ -584,11 +614,12 @@ test.describe("Download as Zip (second user)", () => {
             const ids = (list.body?.Items ?? []).map((j: any) => j.requestId);
             expect(ids).not.toContain(job.requestId);
 
-            // My Download Queue does not show it either.
+            // Processed Download Queue does not show it either.
             await openDeepLink(otherPage, "/zipdownloads");
             await expect(
                 otherPage
-                    .getByRole("heading", { level: 1, name: "My Download Queue" })
+                    .getByRole("heading", { level: 1, name: "Processed Download Queue" })
+                    .or(otherPage.getByTestId("transfers-processed-queue"))
                     .or(otherPage.getByText("You do not have access to this page"))
                     .first()
             ).toBeVisible({ timeout: 45_000 });
