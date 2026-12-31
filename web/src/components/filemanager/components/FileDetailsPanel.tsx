@@ -1383,7 +1383,11 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         {selectedItem.isArchived && (
                             <div className="archived-file-label">ARCHIVED</div>
                         )}
-                        <Header variant="h3">{selectedItem.displayName}</Header>
+                        <Header variant="h3">
+                            <span className="file-info-name" title={selectedItem.displayName}>
+                                {selectedItem.displayName}
+                            </span>
+                        </Header>
                     </div>
                     <div className="file-actions">
                         {isFolder ? (

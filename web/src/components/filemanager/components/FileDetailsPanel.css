@@ -3,6 +3,9 @@
     display: flex;
     flex-direction: column;
     overflow-y: auto;
+    /* The rules for a narrow pane below test this width: the splitter gives the pane about half of
+       the window, so the window's width does not tell whether the pane is narrow (#2912). */
+    container-type: inline-size;
 }
 
 .file-info-header {
@@ -33,6 +36,14 @@
     max-width: 50%;
 }
 
+/* One line, so a long name never sets the height of the row. The Name row shows it in full. */
+.file-info-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .file-actions {
     display: flex;
     flex-direction: row;
@@ -53,11 +64,12 @@
 }
 
 /*
- * Phone widths (below Cloudscape's xs breakpoint, where ResizableSplitter stacks the panes): the
- * toolbar no longer fits beside the title, and a nowrap row pushes its last buttons off screen. Put
- * the toolbar on its own line and let its buttons wrap so every control stays fully visible.
+ * Narrow pane (a laptop-width window, or a phone where ResizableSplitter stacks the panes): the
+ * toolbar's buttons take about 575px, which leaves the title a few pixels or pushes the last buttons
+ * off screen. Put the toolbar on its own line and let its buttons wrap so every control stays fully
+ * visible.
  */
-@media (max-width: 687px) {
+@container (max-width: 900px) {
     .file-info-header {
         flex-wrap: wrap;
         row-gap: 8px;
@@ -202,8 +214,8 @@
     overflow-y: auto;
 }
 
-/* Responsive: stack vertically on narrow panels */
-@media (max-width: 900px) {
+/* Responsive: stack vertically in a narrow pane */
+@container (max-width: 900px) {
     .file-info-body--with-metadata {
         flex-direction: column;
     }
