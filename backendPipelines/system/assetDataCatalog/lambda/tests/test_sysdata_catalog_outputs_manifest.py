@@ -28,14 +28,14 @@ def write(key, copy=False, version="v", size=3):
 
 def test_three_groups_each_sorted():
     manifest, omitted = module().build_outputs_manifest(
-        {"key": ROOT + "catalog/schema.json", "versionId": "s", "bytes": 9},
-        [write("catalog/tables/t/k/part-b-00000.parquet", copy=True), write("catalog/tables/t/k/part-z-00000.parquet"),
-         write("catalog/tables/t/k/part-a-00000.parquet", copy=True), write("catalog/tables/file_index/k/part-all-00000.parquet")],
+        {"key": ROOT + ".vams-catalog/schema.json", "versionId": "s", "bytes": 9},
+        [write(".vams-catalog/tables/t/k/part-b-00000.parquet", copy=True), write(".vams-catalog/tables/t/k/part-z-00000.parquet"),
+         write(".vams-catalog/tables/t/k/part-a-00000.parquet", copy=True), write(".vams-catalog/tables/file_index/k/part-all-00000.parquet")],
         ROOT)
     keys = [e["relativeFileKey"] for e in manifest["directWrites"]]
-    assert keys == ["/catalog/schema.json", "/catalog/tables/file_index/k/part-all-00000.parquet",
-                    "/catalog/tables/t/k/part-z-00000.parquet", "/catalog/tables/t/k/part-a-00000.parquet",
-                    "/catalog/tables/t/k/part-b-00000.parquet"]
+    assert keys == ["/.vams-catalog/schema.json", "/.vams-catalog/tables/file_index/k/part-all-00000.parquet",
+                    "/.vams-catalog/tables/t/k/part-z-00000.parquet", "/.vams-catalog/tables/t/k/part-a-00000.parquet",
+                    "/.vams-catalog/tables/t/k/part-b-00000.parquet"]
     assert [e.get("unchangedCopy", False) for e in manifest["directWrites"]] == [False, False, False, True, True]
     assert all(k.startswith("/") and not k.startswith("//") for k in keys)
     assert all("bytes" in e for e in manifest["directWrites"]) and omitted == 0
@@ -43,7 +43,7 @@ def test_three_groups_each_sorted():
 
 def test_the_cap_and_its_count():
     m = module()
-    writes = [write(f"catalog/tables/t/k/part-{n:012x}-00000.parquet") for n in range(m.MAX_DIRECT_WRITES + 1)]
+    writes = [write(f".vams-catalog/tables/t/k/part-{n:012x}-00000.parquet") for n in range(m.MAX_DIRECT_WRITES + 1)]
     manifest, omitted = m.build_outputs_manifest(None, writes, ROOT)
     assert len(manifest["directWrites"]) == 10000 and manifest["directWritesOmitted"] == 1 and omitted == 1
     report = load_local("catalogReport").build_report(
@@ -96,7 +96,7 @@ def test_staging_keys_and_merged_away_parts_are_never_listed(world):
     lambda m: m["directWrites"][0].pop("bytes")])
 def test_validation_refuses(mutate):
     m = module()
-    manifest, _ = m.build_outputs_manifest(None, [write("catalog/tables/t/k/part-a-00000.parquet")], ROOT)
+    manifest, _ = m.build_outputs_manifest(None, [write(".vams-catalog/tables/t/k/part-a-00000.parquet")], ROOT)
     m.validate_outputs_manifest(manifest)
     mutate(manifest)
     with pytest.raises(ValueError):

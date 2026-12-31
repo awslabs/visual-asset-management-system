@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-flight for an existing catalog/ folder: the listing rules, the page and key bounds, the
+"""Pre-flight for an existing .vams-catalog/ folder: the listing rules, the page and key bounds, the
 foreign object behind a long list of table files, and the module's purity (standard library only)."""
 
 import ast
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.unit
 
 BUCKET = "assets-bucket"
 ROOT = "db/asset1/"
-PREFIX = ROOT + "catalog/"
+PREFIX = ROOT + ".vams-catalog/"
 TABLES = PREFIX + "tables/"
 SCHEMA_KEY = PREFIX + "schema.json"
 VALID = b'{"schemaVersion": 1, "tables": []}'
@@ -43,7 +43,7 @@ def client():
 
 
 def children_page(keys, truncated=False, token=None):
-    """The answer S3 gives for Prefix=catalog/ and Delimiter=/: direct children and rolled-up folders."""
+    """The answer S3 gives for Prefix=.vams-catalog/ and Delimiter=/: direct children and rolled-up folders."""
     contents, prefixes = [], []
     for key in keys:
         relative = key[len(PREFIX):]
@@ -70,7 +70,7 @@ def tables_page(keys, truncated=False, token=None):
 
 
 def run(keys, schema_bytes=VALID, validator=None, reads=None, table_keys=None):
-    """``keys`` are the objects of catalog/ as S3 holds them; the stubs answer the calls the module should make."""
+    """``keys`` are the objects of .vams-catalog/ as S3 holds them; the stubs answer the calls the module should make."""
     s3 = client()
     validator = validator or Spy()
     with Stubber(s3) as stub:
@@ -186,7 +186,7 @@ def test_other_read_errors_propagate():
 
 
 def test_a_foreign_object_behind_ten_thousand_table_keys_is_found():
-    """The old listing stopped at 10,000 keys of catalog/ and never reached a key after catalog/tables/."""
+    """The old listing stopped at 10,000 keys of .vams-catalog/ and never reached a key after .vams-catalog/tables/."""
     s3 = client()
     with Stubber(s3) as stub:
         stub.add_response("list_objects_v2", children_page([SCHEMA_KEY, TABLES + "x/a.parquet", PREFIX + "zzz.bin"]),
