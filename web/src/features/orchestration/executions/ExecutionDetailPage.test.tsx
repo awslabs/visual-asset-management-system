@@ -543,7 +543,7 @@ describe("ExecutionDetailPage", () => {
             outputs: {
                 files: [
                     {
-                        relativeFilePath: "catalog/schema.json",
+                        relativeFilePath: ".vams-catalog/schema.json",
                         fileType: "directWrite",
                         assetFileVersionId: "v-direct",
                     },

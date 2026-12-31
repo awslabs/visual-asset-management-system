@@ -389,13 +389,13 @@ def test_a4_time_range_uses_schema_json_time_column(world):
                                               "timeUnit": "ms",
                                               "columns": [{"name": "i", "type": "bigint"},
                                                           {"name": "s", "type": "string"}]}]}
-    world.s3.objects[f"{A}/catalog/schema.json"] = json.dumps(schema).encode()
+    world.s3.objects[f"{A}/.vams-catalog/schema.json"] = json.dumps(schema).encode()
     assert world.run(a4(body))["statusCode"] == 200
 
 
 def test_a4_schema_read_error_other_than_missing_is_503(world):
     world.table(A, "sensor")
-    world.s3.objects[f"{A}/catalog/schema.json"] = "AccessDenied"
+    world.s3.objects[f"{A}/.vams-catalog/schema.json"] = "AccessDenied"
     body = {"table": "sensor", "select": [{"kind": "column", "ref": {"column": "i"}}]}
     response = world.run(a4(body))
     assert response["statusCode"] == 503 and body_of(response) == UNAVAILABLE and world.rows("SLOT#") == []
@@ -403,7 +403,7 @@ def test_a4_schema_read_error_other_than_missing_is_503(world):
 
 def test_a4_an_invalid_schema_file_gives_no_time_column_and_no_error(world):
     world.table(A, "sensor")
-    world.s3.objects[f"{A}/catalog/schema.json"] = b"{not json"
+    world.s3.objects[f"{A}/.vams-catalog/schema.json"] = b"{not json"
     body = {"table": "sensor", "select": [{"kind": "column", "ref": {"column": "i"}}]}
     assert world.run(a4(body))["statusCode"] == 200
 

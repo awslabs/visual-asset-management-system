@@ -94,7 +94,7 @@ def _s3_error(world):
             target = getattr(world.s3, name)
             if name == "list_object_versions":
                 def listing(**kwargs):
-                    if "/catalog/tables/" in kwargs.get("Prefix", ""):
+                    if "/.vams-catalog/tables/" in kwargs.get("Prefix", ""):
                         raise client_error("InternalError")
                     return target(**kwargs)
                 return listing
@@ -139,7 +139,7 @@ def test_the_write_list_is_under_the_run_prefix(make):
     key = AUX_KEY + "catalog-commit/writes.json"
     assert result["commit"]["writesS3Key"] == f"s3://aux-bucket/{key}"
     writes = world.aux_json(key)
-    assert any(w["key"].startswith(f"{ROOT}catalog/tables/imu/{RUN_KEY}/") for w in writes)
+    assert any(w["key"].startswith(f"{ROOT}.vams-catalog/tables/imu/{RUN_KEY}/") for w in writes)
     assert any(w["key"].endswith("file_index/" + RUN_KEY + "/part-all-00000.parquet") for w in writes)
 
 
@@ -147,7 +147,7 @@ def test_superseded_or_failed_run_lists_no_run_folder(make):
     world = make()
     world.item("/imu/a.csv")
     world.asset_record(state="deregistering")
-    state = world.state(schema={"schemaWrite": {"key": ROOT + "catalog/schema.json", "versionId": "s1", "bytes": 3}})
+    state = world.state(schema={"schemaWrite": {"key": ROOT + ".vams-catalog/schema.json", "versionId": "s1", "bytes": 3}})
     result = world.commit(state)
     assert result["commit"]["outcome"] == "superseded"
     writes = world.aux_json(AUX_KEY + "catalog-commit/writes.json")

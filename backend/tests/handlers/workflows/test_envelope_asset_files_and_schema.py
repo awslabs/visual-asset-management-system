@@ -83,14 +83,14 @@ LISTINGS = {
 }
 
 
-CATALOG_EXCLUDE = ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
+CATALOG_EXCLUDE = ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"]
 
 # LISTINGS with a dataset catalog's own objects under a2.
 CATALOG_LISTINGS = {
     **LISTINGS,
     "assets/a2/": LISTINGS["assets/a2/"] + [
-        "assets/a2/catalog/", "assets/a2/catalog/schema.json",
-        "assets/a2/catalog/tables/t/r/part-00000.parquet",
+        "assets/a2/.vams-catalog/", "assets/a2/.vams-catalog/schema.json",
+        "assets/a2/.vams-catalog/tables/t/r/part-00000.parquet",
     ],
 }
 
@@ -281,30 +281,30 @@ class TestWholeAssetAndFolderExpansion:
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
                           listings=CATALOG_LISTINGS)
         keys = _keys(_group(envelope, "db1", "a2"))
-        assert "/catalog/schema.json" in keys
-        assert "/catalog/tables/t/r/part-00000.parquet" in keys
+        assert "/.vams-catalog/schema.json" in keys
+        assert "/.vams-catalog/tables/t/r/part-00000.parquet" in keys
 
     def test_a_folder_named_catalog_below_the_asset_root_is_still_expanded(self):
         listings = {**LISTINGS, "assets/a2/": LISTINGS["assets/a2/"] + [
-            "assets/a2/data/catalog/schema.json", "assets/a2/data/catalog/tables/x.parquet"]}
+            "assets/a2/data/.vams-catalog/schema.json", "assets/a2/data/.vams-catalog/tables/x.parquet"]}
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
                           listings=listings, exclude_patterns=CATALOG_EXCLUDE)
         keys = _keys(_group(envelope, "db1", "a2"))
-        assert "/data/catalog/schema.json" in keys
-        assert "/data/catalog/tables/x.parquet" in keys
+        assert "/data/.vams-catalog/schema.json" in keys
+        assert "/data/.vams-catalog/tables/x.parquet" in keys
 
     def test_the_exclude_list_applies_in_the_location_branch(self, monkeypatch):
         monkeypatch.setattr(ew, "in_folder", lambda *args: True)
         monkeypatch.setattr(ew, "relative_path_in",
-                            lambda location, key: {"k1": "/catalog/schema.json", "k2": "/b.glb"}[key])
+                            lambda location, key: {"k1": "/.vams-catalog/schema.json", "k2": "/b.glb"}[key])
         s3 = MagicMock()
         s3.list_objects_v2.return_value = {"Contents": [{"Key": "k1"}, {"Key": "k2"}], "IsTruncated": False}
         monkeypatch.setattr(ew, "s3c", s3)
         assert ew._list_selection_files("bkt", "p/", "p/", 10, location="p/f", folder="/f/",
-                                        exclude_patterns=["/catalog/schema.json"]) == (["/b.glb"], 0, True)
+                                        exclude_patterns=["/.vams-catalog/schema.json"]) == (["/b.glb"], 0, True)
         files, _omitted, _exact = ew._list_selection_files("bkt", "p/", "p/", 10, location="p/f",
                                                            folder="/f/")
-        assert files == ["/catalog/schema.json", "/b.glb"]
+        assert files == ["/.vams-catalog/schema.json", "/b.glb"]
 
     def test_an_explicitly_selected_file_keeps_its_own_record_once(self):
         inputs = [{"databaseId": "db1", "assetId": "a2", "relativeFileKey": "/", "versionId": ""},
@@ -373,7 +373,7 @@ class TestExpansionBounds:
 
     def test_an_excluded_key_uses_no_budget(self):
         cap = ew.MAX_ASSET_FILE_EXPANSION_PER_SELECTION
-        listings = {"assets/a2/": [f"assets/a2/catalog/tables/t/r/p{i:05d}.parquet" for i in range(10)]
+        listings = {"assets/a2/": [f"assets/a2/.vams-catalog/tables/t/r/p{i:05d}.parquet" for i in range(10)]
                     + [f"assets/a2/f{i:05d}.glb" for i in range(cap)]}
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), listings=listings,
                           exclude_patterns=CATALOG_EXCLUDE)
@@ -409,7 +409,7 @@ class TestExpansionBounds:
 
     @pytest.mark.parametrize("count", [5000, 12000, 30000])
     def test_excluded_keys_do_not_use_the_scan_cap(self, count):
-        keys = [f"assets/a2/catalog/tables/t/r/part-{i:06d}.parquet" for i in range(count)] + self.SOURCE_KEYS
+        keys = [f"assets/a2/.vams-catalog/tables/t/r/part-{i:06d}.parquet" for i in range(count)] + self.SOURCE_KEYS
         s3 = self._paged_s3(keys)
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=s3,
                           exclude_patterns=CATALOG_EXCLUDE)
@@ -421,7 +421,7 @@ class TestExpansionBounds:
         assert s3.list_objects_v2.call_count <= 4
 
     def test_control_without_the_exclude_list_the_catalog_parts_fill_the_listing(self):
-        keys = [f"assets/a2/catalog/tables/t/r/part-{i:06d}.parquet" for i in range(12000)] + self.SOURCE_KEYS
+        keys = [f"assets/a2/.vams-catalog/tables/t/r/part-{i:06d}.parquet" for i in range(12000)] + self.SOURCE_KEYS
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=self._paged_s3(keys))
         expansion = _group(envelope, "db1", "a2")["fileExpansion"]
         assert expansion["expandedFileCount"] == ew.MAX_ASSET_FILE_EXPANSION_PER_SELECTION
@@ -438,7 +438,7 @@ class TestExpansionBounds:
         assert s3.list_objects_v2.call_count == 31
 
     def test_excluded_keys_in_another_letter_case_are_excluded_without_the_scan_cap(self):
-        keys = [f"assets/a2/Catalog/Tables/t/r/part-{i:06d}.parquet" for i in range(12000)] + self.SOURCE_KEYS
+        keys = [f"assets/a2/.Vams-Catalog/Tables/t/r/part-{i:06d}.parquet" for i in range(12000)] + self.SOURCE_KEYS
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=self._paged_s3(keys),
                           exclude_patterns=CATALOG_EXCLUDE)
         group = _group(envelope, "db1", "a2")
@@ -446,13 +446,13 @@ class TestExpansionBounds:
         assert group["fileExpansion"]["omittedFileCountExact"] is True
 
     def test_a_prefix_skip_resumes_at_the_keys_after_the_prefix(self):
-        keys = (["assets/a2/a.txt", "assets/a2/catalog/schema.json"]
-                + [f"assets/a2/catalog/tables/t/r/part-{i:05d}.parquet" for i in range(2500)]
-                + ["assets/a2/catalog/tables0/x.csv", "assets/a2/catalog/zz.md", "assets/a2/d.txt"])
+        keys = (["assets/a2/a.txt", "assets/a2/.vams-catalog/schema.json"]
+                + [f"assets/a2/.vams-catalog/tables/t/r/part-{i:05d}.parquet" for i in range(2500)]
+                + ["assets/a2/.vams-catalog/tables0/x.csv", "assets/a2/catalog/zz.md", "assets/a2/d.txt"])
         envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
                           s3=self._paged_s3(keys, page=1000), exclude_patterns=CATALOG_EXCLUDE)
         assert _keys(_group(envelope, "db1", "a2")) == [
-            "/", "/a.txt", "/catalog/tables0/x.csv", "/catalog/zz.md", "/d.txt"]
+            "/", "/.vams-catalog/tables0/x.csv", "/a.txt", "/catalog/zz.md", "/d.txt"]
 
     def test_an_endless_run_of_unskippable_excluded_keys_stops_at_its_own_bound_with_an_accurate_warning(self):
         keys = [f"assets/a2/tmp/p{i:06d}.tmp" for i in range(5000)] + self.SOURCE_KEYS

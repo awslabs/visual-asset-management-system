@@ -104,18 +104,18 @@ describe("prefixed external asset bucket registrations", () => {
         const writes = functionStatements(s, "resolveSchema.lambda_handler").filter(
             (st) =>
                 actionsOf(st).includes("s3:PutObject") &&
-                resourcesOf(st).some((r) => r.endsWith("/catalog/schema.json"))
+                resourcesOf(st).some((r) => r.endsWith("/.vams-catalog/schema.json"))
         );
         expect(writes).toHaveLength(1);
         const resources = resourcesOf(writes[0]);
         for (const r of REGISTRATIONS) {
             expect(resources).toContain(
-                `arn:aws:s3:::${r.bucket}/${r.expected}*/catalog/schema.json`
+                `arn:aws:s3:::${r.bucket}/${r.expected}*/.vams-catalog/schema.json`
             );
         }
         // The prefixed buckets are never reached at their root.
         for (const r of REGISTRATIONS.filter((x) => x.expected)) {
-            expect(resources).not.toContain(`arn:aws:s3:::${r.bucket}/*/catalog/schema.json`);
+            expect(resources).not.toContain(`arn:aws:s3:::${r.bucket}/*/.vams-catalog/schema.json`);
         }
         expect(writes[0].Condition).toEqual({
             StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" },
@@ -149,21 +149,21 @@ describe("prefixed external asset bucket registrations", () => {
         });
         const matches = (finding: string) => regexes.some((r) => r.test(finding));
         for (const ok of [
-            "Resource::arn:aws:s3:::b/*/catalog/schema.json",
-            "Resource::arn:aws:s3:::b/assets/team-a/*/catalog/schema.json",
-            "Resource::arn:aws-us-gov:s3:::b/data.v1+(x)/*/catalog/schema.json",
-            "Resource::<AssetBucket1D025086.Arn>/*/catalog/schema.json",
-            "Resource::<AssetBucket1D025086.Arn>/raw/2024/*/catalog/schema.json",
+            "Resource::arn:aws:s3:::b/*/.vams-catalog/schema.json",
+            "Resource::arn:aws:s3:::b/assets/team-a/*/.vams-catalog/schema.json",
+            "Resource::arn:aws-us-gov:s3:::b/data.v1+(x)/*/.vams-catalog/schema.json",
+            "Resource::<AssetBucket1D025086.Arn>/*/.vams-catalog/schema.json",
+            "Resource::<AssetBucket1D025086.Arn>/raw/2024/*/.vams-catalog/schema.json",
         ]) {
             expect([ok, matches(ok)]).toEqual([ok, true]);
         }
         for (const wide of [
             "Resource::arn:aws:s3:::b/*",
-            "Resource::arn:aws:s3:::b/*/*/catalog/schema.json",
-            "Resource::arn:aws:s3:::b/a?/*/catalog/schema.json",
-            "Resource::arn:aws:s3:::*/catalog/schema.json",
-            "Resource::arn:aws:s3:::b/*/catalog/*",
-            "Resource::arn:aws:s3:::b/assets/*/x/*/catalog/schema.json",
+            "Resource::arn:aws:s3:::b/*/*/.vams-catalog/schema.json",
+            "Resource::arn:aws:s3:::b/a?/*/.vams-catalog/schema.json",
+            "Resource::arn:aws:s3:::*/.vams-catalog/schema.json",
+            "Resource::arn:aws:s3:::b/*/.vams-catalog/*",
+            "Resource::arn:aws:s3:::b/assets/*/x/*/.vams-catalog/schema.json",
         ]) {
             expect([wide, matches(wide)]).toEqual([wide, false]);
         }
@@ -178,26 +178,26 @@ describe("the schema-file Nag suppression patterns", () => {
     const covered = (finding: string): boolean => patterns.some((p) => p.test(finding));
 
     test.each([
-        "Resource::<AssetBucketE94B8138.Arn>/*/catalog/schema.json",
-        "Resource::<referencetoStackAssetBucketE94B8138Arn.Arn>/assets/team-a/*/catalog/schema.json",
-        "Resource::arn:aws:s3:::my-bucket/*/catalog/schema.json",
-        "Resource::arn:aws-us-gov:s3:::my-bucket/raw/2024/*/catalog/schema.json",
-        "Resource::arn:aws-eusc:s3:::my-bucket/data.v1+(x)/*/catalog/schema.json",
+        "Resource::<AssetBucketE94B8138.Arn>/*/.vams-catalog/schema.json",
+        "Resource::<referencetoStackAssetBucketE94B8138Arn.Arn>/assets/team-a/*/.vams-catalog/schema.json",
+        "Resource::arn:aws:s3:::my-bucket/*/.vams-catalog/schema.json",
+        "Resource::arn:aws-us-gov:s3:::my-bucket/raw/2024/*/.vams-catalog/schema.json",
+        "Resource::arn:aws-eusc:s3:::my-bucket/data.v1+(x)/*/.vams-catalog/schema.json",
     ])("covers %s", (finding) => {
         expect(covered(finding)).toBe(true);
     });
 
     test.each([
-        "Resource::<x*/Bucket.Arn>/*/catalog/schema.json",
-        "Resource::<Asset?Bucket.Arn>/*/catalog/schema.json",
-        "Resource::<AssetBucket.Arn>/assets/*/*/catalog/schema.json",
-        "Resource::<AssetBucket.Arn>/a?b/*/catalog/schema.json",
+        "Resource::<x*/Bucket.Arn>/*/.vams-catalog/schema.json",
+        "Resource::<Asset?Bucket.Arn>/*/.vams-catalog/schema.json",
+        "Resource::<AssetBucket.Arn>/assets/*/*/.vams-catalog/schema.json",
+        "Resource::<AssetBucket.Arn>/a?b/*/.vams-catalog/schema.json",
         "Resource::<AssetBucket.Arn>/*",
-        "Resource::<AssetBucket.Arn>/*/catalog/*",
-        "Resource::<AssetBucket.Arn>/*/catalog/schema.json/extra",
-        "Resource::<Key.Arn>/*/catalog/schema.json",
-        "Resource::arn:aws:s3:::*/*/catalog/schema.json",
-        "Resource::arn:aws:s3:::my-bucket/assets/*/*/catalog/schema.json",
+        "Resource::<AssetBucket.Arn>/*/.vams-catalog/*",
+        "Resource::<AssetBucket.Arn>/*/.vams-catalog/schema.json/extra",
+        "Resource::<Key.Arn>/*/.vams-catalog/schema.json",
+        "Resource::arn:aws:s3:::*/*/.vams-catalog/schema.json",
+        "Resource::arn:aws:s3:::my-bucket/assets/*/*/.vams-catalog/schema.json",
         "Resource::*",
     ])("does not cover %s", (finding) => {
         expect(covered(finding)).toBe(false);

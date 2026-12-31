@@ -35,14 +35,14 @@ def _module():
 
 
 WRITES = [
-    {"key": ROOT + "catalog/tables/imu/aaaaaaaaaaaa/part-0123456789ab-00000.parquet", "versionId": "v1",
+    {"key": ROOT + ".vams-catalog/tables/imu/aaaaaaaaaaaa/part-0123456789ab-00000.parquet", "versionId": "v1",
      "bytes": 100, "unchangedCopy": False},
-    {"key": ROOT + "catalog/tables/imu/aaaaaaaaaaaa/part-ba9876543210-00000.parquet", "versionId": "v2",
+    {"key": ROOT + ".vams-catalog/tables/imu/aaaaaaaaaaaa/part-ba9876543210-00000.parquet", "versionId": "v2",
      "bytes": 50, "unchangedCopy": True},
-    {"key": ROOT + "catalog/tables/file_index/aaaaaaaaaaaa/part-all-00000.parquet", "versionId": "v3",
+    {"key": ROOT + ".vams-catalog/tables/file_index/aaaaaaaaaaaa/part-all-00000.parquet", "versionId": "v3",
      "bytes": 7, "unchangedCopy": False},
 ]
-SCHEMA = {"key": ROOT + "catalog/schema.json", "versionId": "v0", "bytes": 33}
+SCHEMA = {"key": ROOT + ".vams-catalog/schema.json", "versionId": "v0", "bytes": 33}
 
 
 def _rows(manifest):

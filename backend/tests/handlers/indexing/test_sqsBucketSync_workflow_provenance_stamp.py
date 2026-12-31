@@ -21,7 +21,7 @@ from tests.handlers.indexing.test_sqsBucketSync_no_copy_tags import _object_writ
 from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load
 
 STAMP = build_workflow_provenance_metadata("db1", "a1", "SYSTEM_USER", "wf-cat", "E1")
-KEY = "a1/catalog/schema.json"
+KEY = "a1/derived/result.json"
 
 
 @pytest.fixture(autouse=True)
@@ -67,11 +67,11 @@ class TestBucketSyncKeepsTheStamp:
 
     def test_the_history_row_names_the_workflow(self):
         m = _load()
-        row = m.build_history_record("db1", "a1", "/catalog/schema.json", "v1", dict(STAMP), "")
+        row = m.build_history_record("db1", "a1", "/derived/result.json", "v1", dict(STAMP), "")
         assert row["changeSource"] == "workflowExecution"
         assert row["changeWorkflowId"] == "wf-cat"
         assert row["changeWorkflowExecutionId"] == "E1"
         assert row["changeUserId"] == "SYSTEM_USER"
-        plain = m.build_history_record("db1", "a1", "/catalog/schema.json", "v1", {}, "")
+        plain = m.build_history_record("db1", "a1", "/derived/result.json", "v1", {}, "")
         assert plain["changeSource"] == "direct"
         assert "changeWorkflowId" not in plain
