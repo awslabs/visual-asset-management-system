@@ -27,6 +27,13 @@ export const USAGE_LABELS = {
     lastWorkflowRun: "Last workflow run",
 } as const;
 
+/** Headings of the columns in the usage popovers. */
+export const USAGE_GROUPS = {
+    favoritesWorkflows: "Favorites and workflow runs",
+    downloads: "Downloads and views",
+    uploads: "Upload activity",
+} as const;
+
 /** Column headers of the databases list: counts read "Total ...", dates keep "Last ...". */
 export const USAGE_COLUMN_LABELS = {
     downloads: "Total Downloads",

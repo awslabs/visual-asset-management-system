@@ -6,12 +6,17 @@
 import React from "react";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
-import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import Popover from "@cloudscape-design/components/popover";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import { USAGE_LABELS, USAGE_TEXT, usageOfFile } from "../../common/constants/usageMetricsLabels";
+import {
+    USAGE_GROUPS,
+    USAGE_LABELS,
+    USAGE_TEXT,
+    usageOfFile,
+} from "../../common/constants/usageMetricsLabels";
 import { SpokenValue } from "./ScreenReaderText";
-import ActorLine, { UsageFileName } from "./ActorLine";
+import { UsageFileName } from "./ActorLine";
+import UsageColumns, { type UsageRow } from "./UsageColumns";
 import {
     EM_DASH,
     formatMetricCount,
@@ -24,11 +29,7 @@ import {
 } from "./usageMetricsView";
 import type { MetricsById } from "../../services/UsageMetricsService";
 
-export interface FileUsageRow {
-    label: string;
-    value: string;
-    by?: string | null;
-}
+export type FileUsageRow = UsageRow;
 
 /**
  * The per-file rows: downloads, viewer downloads, last download and last viewed (the last viewer
@@ -39,10 +40,12 @@ export function fileUsageRows(metrics: MetricsById): FileUsageRow[] {
         {
             label: USAGE_LABELS.downloads,
             value: formatMetricCount(metricCount(metrics, METRIC_DOWNLOADS)),
+            count: metricCount(metrics, METRIC_DOWNLOADS),
         },
         {
             label: USAGE_LABELS.viewerDownloads,
             value: formatMetricCount(metricCount(metrics, METRIC_VIEWER_DOWNLOADS)),
+            count: metricCount(metrics, METRIC_VIEWER_DOWNLOADS),
         },
         {
             label: USAGE_LABELS.lastDownload,
@@ -57,19 +60,12 @@ export function fileUsageRows(metrics: MetricsById): FileUsageRow[] {
     ];
 }
 
-/** The rows as Cloudscape key-value pairs: two columns, wrapping with the container. */
+/** The file's figures as one column under a heading (a file has downloads and views only). */
 export const FileUsageList: React.FC<{ metrics: MetricsById }> = ({ metrics }) => (
-    <KeyValuePairs
-        columns={2}
-        items={fileUsageRows(metrics).map((row) => ({
-            label: row.label,
-            value: (
-                <>
-                    {row.value}
-                    {row.by && <ActorLine actor={row.by} />}
-                </>
-            ),
-        }))}
+    <UsageColumns
+        groups={[
+            { id: "downloads", heading: USAGE_GROUPS.downloads, rows: fileUsageRows(metrics) },
+        ]}
     />
 );
 
@@ -130,12 +126,13 @@ export const UsageIconPopover: React.FC<{
     testId: string;
     wrapperTestId: string;
     children: React.ReactNode;
-}> = ({ ariaLabel, testId, wrapperTestId, children }) => (
+    size?: "medium" | "large";
+}> = ({ ariaLabel, testId, wrapperTestId, children, size = "medium" }) => (
     <span data-testid={wrapperTestId}>
         <Popover
             header={USAGE_TEXT.usage}
             position="right"
-            size="medium"
+            size={size}
             renderWithPortal
             triggerType="custom"
             dismissAriaLabel={USAGE_TEXT.closeUsage}

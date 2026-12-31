@@ -199,6 +199,40 @@ test.describe("Usage metrics: answers the page must handle", () => {
         expect(calls).toBe(before + 1);
     });
 
+    test("the asset usage popover lays figures in columns and shortens large counts", async ({
+        page,
+        scratch,
+    }) => {
+        const id = await scratch.createAsset(`e2e-um-${uniqueSuffix()}`);
+        await page.route(/\/assets\/[^/]+\/metrics(\?.*)?$/, async (route: any) => {
+            const response = await route.fetch();
+            const body = await response.json();
+            await route.fulfill({
+                response,
+                json: {
+                    ...body,
+                    metrics: {
+                        dl: { count: 5500, fileCount: 12000 },
+                        dlViewer: { count: 2500000 },
+                        ul: { count: 12 },
+                        wf: { count: 3 },
+                        fav: { count: 2 },
+                    },
+                },
+            });
+        });
+        await openAsset(page, scratch.databaseId, id);
+        const button = page.getByTestId("asset-usage-button").first();
+        await expect(button).toBeVisible({ timeout: 30_000 });
+        await button.click();
+        await expect(page.getByTestId("usage-columns")).toBeVisible();
+        await expect(page.getByTestId("usage-group-heading")).toHaveCount(3);
+        const short = page.getByTestId("usage-columns").getByText("5.5k");
+        await expect(short).toBeVisible();
+        await page.getByTestId("compact-count").first().focus();
+        await expect(page.getByTestId("compact-count-full").first()).toContainText("5,500");
+    });
+
     test("null metrics show a dash with an accessible label, never zero", async ({
         page,
         scratch,

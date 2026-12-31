@@ -5,20 +5,18 @@
 
 import React from "react";
 import Box from "@cloudscape-design/components/box";
-import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import Spinner from "@cloudscape-design/components/spinner";
 import {
+    USAGE_GROUPS,
     USAGE_LABELS,
     USAGE_TEXT,
     filesDelivered,
     usageSectionLabel,
     usageUnavailableForAsset,
 } from "../../common/constants/usageMetricsLabels";
-import { SpokenValue } from "./ScreenReaderText";
 import { UsageIconPopover } from "./FileUsage";
-import ActorLine from "./ActorLine";
+import UsageColumns, { type UsageGroup, type UsageRow } from "./UsageColumns";
 import {
-    EM_DASH,
     formatMetricCount,
     formatMetricDate,
     metricCount,
@@ -33,12 +31,7 @@ import {
 } from "./usageMetricsView";
 import type { AssetUsageState } from "./useAssetUsage";
 
-interface Row {
-    label: string;
-    value: string;
-    /** The actor of the last event, only when the API returned it for this caller. */
-    by?: string | null;
-}
+type Row = UsageRow;
 
 /** The rows of the panel, from the metrics the API returned. A missing metric reads as a dash. */
 export function usageRows(metrics: AssetUsageState["metrics"]): Row[] {
@@ -48,22 +41,28 @@ export function usageRows(metrics: AssetUsageState["metrics"]): Row[] {
         {
             label: USAGE_LABELS.downloads,
             value: files === null ? dl : `${dl} (${filesDelivered(files)})`,
+            count: metricCount(metrics, METRIC_DOWNLOADS),
+            fileCount: files,
         },
         {
             label: USAGE_LABELS.viewerDownloads,
             value: formatMetricCount(metricCount(metrics, METRIC_VIEWER_DOWNLOADS)),
+            count: metricCount(metrics, METRIC_VIEWER_DOWNLOADS),
         },
         {
             label: USAGE_LABELS.uploads,
             value: formatMetricCount(metricCount(metrics, METRIC_UPLOADS)),
+            count: metricCount(metrics, METRIC_UPLOADS),
         },
         {
             label: USAGE_LABELS.workflowRuns,
             value: formatMetricCount(metricCount(metrics, METRIC_WORKFLOWS)),
+            count: metricCount(metrics, METRIC_WORKFLOWS),
         },
         {
             label: USAGE_LABELS.favorites,
             value: formatMetricCount(metricCount(metrics, METRIC_FAVORITES)),
+            count: metricCount(metrics, METRIC_FAVORITES),
         },
         {
             label: USAGE_LABELS.lastDownload,
@@ -88,10 +87,46 @@ export function usageRows(metrics: AssetUsageState["metrics"]): Row[] {
 }
 
 /**
+ * The rows in columns by kind: favorites and workflow runs, downloads and views, uploads. The
+ * current popover has no file-type figure, so there is no type column.
+ */
+export function usageGroups(metrics: AssetUsageState["metrics"]): UsageGroup[] {
+    const rows = usageRows(metrics);
+    const pick = (...labels: string[]) =>
+        labels.map((label) => rows.find((row) => row.label === label) as Row);
+    return [
+        {
+            id: "favorites-workflows",
+            heading: USAGE_GROUPS.favoritesWorkflows,
+            rows: pick(
+                USAGE_LABELS.favorites,
+                USAGE_LABELS.workflowRuns,
+                USAGE_LABELS.lastWorkflowRun
+            ),
+        },
+        {
+            id: "downloads",
+            heading: USAGE_GROUPS.downloads,
+            rows: pick(
+                USAGE_LABELS.downloads,
+                USAGE_LABELS.viewerDownloads,
+                USAGE_LABELS.lastDownload,
+                USAGE_LABELS.lastViewed
+            ),
+        },
+        {
+            id: "uploads",
+            heading: USAGE_GROUPS.uploads,
+            rows: pick(USAGE_LABELS.uploads, USAGE_LABELS.lastUpload),
+        },
+    ];
+}
+
+/**
  * Overall usage of one asset as a single icon with a popover (the asset's Usage row in the File
  * Manager, shown when the asset's root node is selected). The popover lists the counts, the last
- * dates and, only when the API sent it, who acted last. A failed read says so inside the popover;
- * it is never shown as zeros.
+ * dates and, only when the API sent it, who acted last, in columns by kind. A failed read says so
+ * inside the popover; it is never shown as zeros.
  */
 export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage }) => {
     if (usage.loading) {
@@ -117,23 +152,9 @@ export const AssetUsagePanel: React.FC<{ usage: AssetUsageState }> = ({ usage })
             ariaLabel={usageSectionLabel()}
             testId="asset-usage-button"
             wrapperTestId="asset-usage-panel"
+            size="large"
         >
-            <KeyValuePairs
-                columns={2}
-                items={usageRows(usage.metrics).map((row) => ({
-                    label: row.label,
-                    value: (
-                        <span data-testid="asset-usage-field">
-                            {row.value === EM_DASH ? (
-                                <SpokenValue visible={row.value} spoken={USAGE_TEXT.noneRecorded} />
-                            ) : (
-                                row.value
-                            )}
-                            {row.by && <ActorLine actor={row.by} />}
-                        </span>
-                    ),
-                }))}
-            />
+            <UsageColumns groups={usageGroups(usage.metrics)} />
         </UsageIconPopover>
     );
 };
