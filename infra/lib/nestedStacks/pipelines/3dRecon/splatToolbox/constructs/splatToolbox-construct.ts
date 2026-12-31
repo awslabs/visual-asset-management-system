@@ -44,7 +44,11 @@ import {
     TaggedBatchSubmitJob,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
-import { assertRecordedPinPosture, disableColmapOnnxFetch } from "./dockerfilePinAudit";
+import {
+    assertRecordedPinPosture,
+    disableColmapOnnxFetch,
+    pinAttentiveEraserSource,
+} from "./dockerfilePinAudit";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
@@ -909,6 +913,15 @@ export class SplatToolboxConstruct extends Construct {
                 if (fs.existsSync(dockerfilePath)) {
                     const patched = disableColmapOnnxFetch(fs.readFileSync(dockerfilePath, "utf8"));
                     fs.writeFileSync(dockerfilePath, patched);
+                }
+
+                // Fetch AttentiveEraser from its current repository at a recorded commit: the clone is reset to
+                // that commit and the two pipeline files the build downloads are read at the same commit.
+                if (fs.existsSync(dockerfilePath)) {
+                    const pinned = pinAttentiveEraserSource(
+                        fs.readFileSync(dockerfilePath, "utf8")
+                    );
+                    fs.writeFileSync(dockerfilePath, pinned);
                 }
 
                 // The Batch job runs `python __main__.py`, which imports `from vams_utils import
