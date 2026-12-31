@@ -119,6 +119,35 @@ test.describe("Add Files form function", () => {
         await page.setViewportSize({ width: 1440, height: 900 });
     });
 
+    test("asset details and the destination folder are boxes of their own, above the file selection", async ({
+        page,
+    }) => {
+        await open(page, FORM);
+        const details = page.getByTestId("add-files-asset-details");
+        const destination = page.getByTestId("add-files-destination");
+        const selection = page.getByTestId("file-selection");
+        await expect(details).toBeVisible();
+        const [d, f, s] = [
+            (await details.boundingBox())!,
+            (await destination.boundingBox())!,
+            (await selection.boundingBox())!,
+        ];
+        expect(d.y + d.height).toBeLessThanOrEqual(f.y + 1);
+        expect(f.y + f.height).toBeLessThanOrEqual(s.y + 1);
+        // Directly under: a gap of one section spacing, not a page's worth.
+        expect(f.y - (d.y + d.height)).toBeLessThan(40);
+        // The box has a visible border, like the wizard's sections.
+        const border = await details
+            .locator("section")
+            .evaluate((el) => getComputedStyle(el).borderTopWidth);
+        expect(border).toBe("1px");
+        // "How files are added" sits beside the picker at this width.
+        const picker = (await page.getByTestId("file-picker-panel").boundingBox())!;
+        const how = (await page.getByTestId("how-added-panel").boundingBox())!;
+        expect(how.x).toBeGreaterThan(picker.x + picker.width - 1);
+        await shot(page, "add-files-1440-light-round2");
+    });
+
     test("the choice is kept for the user", async ({ page }) => {
         await open(page, FORM);
         await page.getByRole("radio", { name: /as it finishes/ }).check();

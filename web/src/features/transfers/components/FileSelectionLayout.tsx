@@ -44,11 +44,21 @@ const FileSelectionLayout: React.FC<{
             {actionBar}
             {callouts}
             {lead}
-            <div className="orch-outline rounded-lg border border-border-default bg-surface-container p-4">
-                <div className="flex flex-col gap-4">
+            {/* From 1024 px "How files are added" is a side panel beside the picker; below that it stacks
+                under the picker. A panel with nothing in it (no upload sessions) takes no room. */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+                <div
+                    className="orch-outline min-w-0 rounded-lg border border-border-default bg-surface-container p-4 lg:flex-1"
+                    data-testid="file-picker-panel"
+                >
                     {picker}
-                    {howAdded}
                 </div>
+                <aside
+                    className="orch-outline flex min-w-0 flex-col gap-4 rounded-lg border border-border-default bg-surface-container p-4 [&:not(:has(*))]:hidden lg:w-[22rem] lg:shrink-0"
+                    data-testid="how-added-panel"
+                >
+                    {howAdded}
+                </aside>
             </div>
             {/* Mounted when the first file is chosen, so the default (open or collapsed) follows that selection. */}
             {list.count > 0 && (

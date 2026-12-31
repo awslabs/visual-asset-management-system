@@ -160,7 +160,7 @@ When the deployment uses upload sessions, the step also asks how the files reach
 
 **The action row.** **Cancel**, **Previous** and **Next** (on Create Asset) or **Cancel** and **Finalize and Upload** (on Add Files) sit in one row above the file list, with the number and total size of the selected files, so they stay in the same place however many files you add. The buttons look like the ones in the wizard's footer. Steps 1 to 4 of Create Asset all use this row at the top of the step (Cancel, Previous from step 2 on, **Skip to Review and Upload** where it is offered, and Next); on a narrow screen Next moves to its own full-width line at the end. The Review and Upload step keeps the wizard's footer. While the main button is disabled, the reason is shown in that row.
 
-**The layout.** Both pages follow the same order: the action row, one notice area (the database's extension restrictions, files that cannot be uploaded with a **Show errors** action, and notes about the selection), the place to add files or a folder, **How files are added** (two options with a one-line description and **Learn more**), the **Selected files** list and a **More options** section that holds the overall preview image and the preview-file rules. The list opens by default for up to 20 files and starts collapsed above that; its header keeps showing the count and size. Sections with nothing to show are left out.
+**The layout.** Both pages follow the same order: the action row, one notice area (the database's extension restrictions, files that cannot be uploaded with a **Show errors** action, and notes about the selection), the place to add files or a folder, **How files are added** (two options with a one-line description and **Learn more**, in a side panel beside the place to add files on screens 1024 px wide or more, and under it on narrower ones), the **Selected files** list and a **More options** section that holds the overall preview image and the preview-file rules. The list opens by default for up to 20 files and starts collapsed above that; its header keeps showing the count and size. Sections with nothing to show are left out.
 
 ### File Extension Restrictions
 
@@ -189,12 +189,12 @@ The **Review and Upload** step displays a summary of everything you have configu
 
 -   **Asset details** -- Name, database, description, distributable status, tags, the storage location and file-extension restrictions of the database, and the compliance schema in force (chosen for this asset or inherited from the database) with the rules it requires, when your role may read schemas.
 -   **Files** -- The number and size of the files, the target folder, the preview image, how the files are added, and the list of all files with their paths, sizes, and types (asset file or preview file). The list starts collapsed above 20 files.
--   **Metadata** -- All key-value metadata pairs. Left out when you entered none.
--   **Linked assets** -- Parent, child, and related asset relationships. Left out when you linked none.
+-   **Metadata** -- All key-value metadata pairs in a table with a count and paging. Left out when you entered none.
+-   **Linked assets** -- A table with a count and paging: the link type (related, child or parent), then the linked asset. Left out when you linked none.
 
 1. Review all information carefully. To make changes, select **Edit** on a section or use **Previous** to go back one step.
 2. Each section can be collapsed, and **Edit** on a section returns to the step that holds it. The **Files** section lists the number and size of the files, the target folder, the preview image and how the files are added (an upload session or each file as it finishes). Sections for metadata and linked assets appear only when you entered some.
-3. When satisfied, select **Create and Upload Asset** to begin the upload.
+3. When satisfied, select **Create and Upload Asset** to begin the upload. The button is in the action row at the top of the step, beside **Cancel** and **Previous**.
 
 ![The Review and Upload step with collapsible sections](/img/upload_create_asset_review_20261230_v2.8.png)
 

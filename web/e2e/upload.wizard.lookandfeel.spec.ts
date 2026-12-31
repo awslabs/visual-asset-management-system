@@ -209,11 +209,14 @@ test.describe("Create Asset file step function", () => {
         await expect(choice).toContainText("as soon as it has uploaded");
         await page.getByTestId("completion-mode-learn-more").click();
         await expect(page.getByTestId("completion-mode-details")).toBeVisible();
-        // Compact: both options sit in one row at this width.
-        const boxes = await choice
+        // Compact: both options stay inside the side panel (they wrap there instead of overflowing).
+        const panel = (await page.getByTestId("how-added-panel").boundingBox())!;
+        const rights = await choice
             .getByRole("radio")
-            .evaluateAll((els) => els.map((e) => e.closest("label")!.getBoundingClientRect().top));
-        expect(Math.abs(boxes[0] - boxes[1])).toBeLessThan(2);
+            .evaluateAll((els) =>
+                els.map((e) => e.closest("label")!.getBoundingClientRect().right)
+            );
+        for (const right of rights) expect(right).toBeLessThanOrEqual(panel.x + panel.width);
     });
 
     test("without upload sessions the choice is not shown", async ({ page }) => {

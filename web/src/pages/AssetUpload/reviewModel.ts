@@ -45,6 +45,12 @@ export interface ReviewInput {
     schemaLoading?: boolean;
 }
 
+export interface ReviewLinkRow {
+    /** "Related", "Child" or "Parent". */
+    type: string;
+    assetName: string;
+}
+
 export interface ReviewModel {
     details: ReviewRow[];
     /** Null when no file or preview image was chosen. */
@@ -55,14 +61,14 @@ export interface ReviewModel {
     } | null;
     /** Null when no metadata was entered. */
     metadata: ReviewRow[] | null;
-    /** Null when no linked asset was chosen. */
-    links: ReviewRow[] | null;
+    /** One row per linked asset (link type, then asset); null when no linked asset was chosen. */
+    links: ReviewLinkRow[] | null;
 }
 
 const LINK_LABELS: Record<string, string> = {
-    parents: `Parent ${Synonyms.Assets}`,
-    child: `Child ${Synonyms.Assets}`,
-    related: `Related ${Synonyms.Assets}`,
+    parents: "Parent",
+    child: "Child",
+    related: "Related",
 };
 
 export function metadataDisplayValue(value: unknown): string {
@@ -210,18 +216,18 @@ export function buildReviewModel(input: ReviewInput): ReviewModel {
         }))
         .filter((row) => row.value.trim() !== "");
 
-    const linkRows: ReviewRow[] = [];
+    const linkRows: ReviewLinkRow[] = [];
     const fe = assetDetail.assetLinksFe;
     if (fe) {
         for (const type of Object.keys(fe)) {
             const list = (fe as Record<string, any[] | undefined>)[type];
             if (!Array.isArray(list) || list.length === 0) continue;
-            const names = list.map((a) => String(a.assetName ?? a.assetId));
-            linkRows.push({
-                label: LINK_LABELS[type] || type,
-                value: names.join(", "),
-                values: names,
-            });
+            for (const a of list) {
+                linkRows.push({
+                    type: LINK_LABELS[type] || type,
+                    assetName: String(a.assetName ?? a.assetId),
+                });
+            }
         }
     }
 

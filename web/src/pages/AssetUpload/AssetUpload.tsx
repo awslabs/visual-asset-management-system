@@ -93,6 +93,7 @@ import type { SelectProps } from "@cloudscape-design/components";
 import { TagType } from "../Tag/TagType.interface";
 import { AssetLinksTab } from "../../components/asset/tabs/AssetLinksTab";
 import Alert from "@cloudscape-design/components/alert";
+import type { NonCancelableCustomEvent } from "@cloudscape-design/components/interfaces";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import {
     getPreviewFileExtension,
@@ -111,10 +112,10 @@ const FILE_STEP_INDEX = 3;
  * wizard's own footer (undefined).
  */
 export const wizardFooterActions = (activeStepIndex: number): React.ReactNode =>
-    // Cancel, Previous, Skip and Next are in the action row at the top of every step before the
-    // review (#1528, owner UAT 2026-12-30), so the wizard's own footer is empty there. The review
-    // step keeps the footer, whose Create and Upload button submits the wizard.
-    activeStepIndex < REVIEW_STEP_INDEX ? <></> : undefined;
+    // Cancel, Previous, Skip, Next and the final Create and Upload are in the action row at the top of
+    // every step (#1528, owner UAT 2026-12-30 and 2026-12-31), so the wizard's own footer is empty.
+    // `activeStepIndex` stays a parameter so a step that needs the footer can bring it back.
+    activeStepIndex <= REVIEW_STEP_INDEX ? <></> : undefined;
 
 /** The review step: the wizard's last. */
 export const REVIEW_STEP_INDEX = 4;
@@ -1355,7 +1356,7 @@ export const AssetFileInfo = ({
                 />
             }
             howAdded={
-                <div className="flex flex-col gap-4">
+                <>
                     <CompletionModeChoice />
                     <FolderModeChoice
                         flow="createAsset"
@@ -1364,7 +1365,7 @@ export const AssetFileInfo = ({
                         folderNameMode={folderNameMode}
                         onFolderNameModeChange={(mode) => applySelection(roots, mode)}
                     />
-                </div>
+                </>
             }
             list={{
                 count: planned.length,
@@ -1455,9 +1456,12 @@ export const PreviewFileGuidance = ({ hasPreviewFiles }: { hasPreviewFiles: bool
 const AssetUploadReview = ({
     metadata,
     setActiveStepIndex,
+    actionBar,
 }: {
     metadata: Metadata;
     setActiveStepIndex: (step: number) => void;
+    /** The action row of the step: Cancel, Previous and Create and Upload, like the steps before it. */
+    actionBar?: React.ReactNode;
 }) => {
     const assetDetailContext = useContext(AssetDetailContext) as AssetDetailContextType;
     const { assetDetailState } = assetDetailContext;
@@ -1551,6 +1555,7 @@ const AssetUploadReview = ({
     return (
         <UploadReview
             model={model}
+            actionBar={actionBar}
             onEdit={(step) =>
                 setActiveStepIndex(
                     { details: 0, metadata: 1, links: 2, files: FILE_STEP_INDEX }[step]
@@ -1707,7 +1712,7 @@ const UploadForm = () => {
         `${Synonyms.Asset} Details`,
         `${Synonyms.Asset} Metadata`,
         `${Synonyms.Asset} Relationships`,
-        "Select Files to upload",
+        UPLOAD_FORM_COPY.selectFilesStep,
         "Review and Upload",
     ];
 
@@ -1730,6 +1735,46 @@ const UploadForm = () => {
                 />
             </Box>
         );
+    };
+
+    /**
+     * Submits the wizard: the one path for the footer's own submit and the Create and Upload button in the
+     * action row at the top of the review step (#1528, owner UAT 2026-12-31). Same validation, same request.
+     */
+    const submitWizard = (submitEvent: NonCancelableCustomEvent<{}>) => {
+        // A non-optional step that was SKIPPED PAST must still block the upload.
+        //
+        // `allowSkipTo` is deliberately kept (a Playwright spec and other flows rely on
+        // it), and `onNavigate` above can only validate the step being left -- so from a
+        // valid step 0, "Skip to Select Files to Upload" jumps over the metadata step
+        // even though it is declared `isOptional: false`. Gating navigation cannot close
+        // that; gating SUBMIT can, which is the shape chosen for it.
+        //
+        // Indices are the `isOptional: false` steps in the `steps` array below —
+        // 0 (Asset Details) and 1 (Asset Metadata). Kept as an explicit list rather than
+        // derived, because `steps` is defined inline further down and is not in scope here.
+        const firstInvalid = firstIncompleteRequiredStep(validSteps);
+        if (firstInvalid !== undefined) {
+            // Send the user to the offending step with its errors shown, rather than
+            // failing the upload at the API and reporting it as a server rejection.
+            setShowErrorsForPage(firstInvalid);
+            setActiveStepIndex(firstInvalid);
+            return;
+        }
+        return onSubmit({
+            assetDetail: assetDetailState,
+            setFreezeWizardButtons,
+            metadata,
+            execStatus,
+            setExecStatus,
+            setShowUploadAndExecProgress,
+            moveToQueued,
+            updateProgressForFileUploadItem,
+            fileUploadComplete,
+            fileUploadError,
+            setPreviewUploadProgress,
+            setUploadExecutionProps,
+        })(submitEvent);
     };
 
     return (
@@ -1791,41 +1836,7 @@ const UploadForm = () => {
                     }}
                     onNavigate={({ detail }) => goToStep(detail.requestedStepIndex)}
                     activeStepIndex={activeStepIndex}
-                    onSubmit={(submitEvent) => {
-                        // A non-optional step that was SKIPPED PAST must still block the upload.
-                        //
-                        // `allowSkipTo` is deliberately kept (a Playwright spec and other flows rely on
-                        // it), and `onNavigate` above can only validate the step being left -- so from a
-                        // valid step 0, "Skip to Select Files to upload" jumps over the metadata step
-                        // even though it is declared `isOptional: false`. Gating navigation cannot close
-                        // that; gating SUBMIT can, which is the shape chosen for it.
-                        //
-                        // Indices are the `isOptional: false` steps in the `steps` array below —
-                        // 0 (Asset Details) and 1 (Asset Metadata). Kept as an explicit list rather than
-                        // derived, because `steps` is defined inline further down and is not in scope here.
-                        const firstInvalid = firstIncompleteRequiredStep(validSteps);
-                        if (firstInvalid !== undefined) {
-                            // Send the user to the offending step with its errors shown, rather than
-                            // failing the upload at the API and reporting it as a server rejection.
-                            setShowErrorsForPage(firstInvalid);
-                            setActiveStepIndex(firstInvalid);
-                            return;
-                        }
-                        return onSubmit({
-                            assetDetail: assetDetailState,
-                            setFreezeWizardButtons,
-                            metadata,
-                            execStatus,
-                            setExecStatus,
-                            setShowUploadAndExecProgress,
-                            moveToQueued,
-                            updateProgressForFileUploadItem,
-                            fileUploadComplete,
-                            fileUploadError,
-                            setPreviewUploadProgress,
-                            setUploadExecutionProps,
-                        })(submitEvent);
-                    }}
+                    onSubmit={submitWizard}
                     allowSkipTo
                     steps={[
                         {
@@ -1882,7 +1893,7 @@ const UploadForm = () => {
                             isOptional: true,
                         },
                         {
-                            title: "Select Files to upload",
+                            title: UPLOAD_FORM_COPY.selectFilesStep,
                             content: (
                                 <AssetFileInfo
                                     setFileUploadTableItems={setFileUploadTableItems}
@@ -1909,6 +1920,24 @@ const UploadForm = () => {
                                 <AssetUploadReview
                                     metadata={metadata}
                                     setActiveStepIndex={setActiveStepIndex}
+                                    actionBar={
+                                        <Box padding={{ bottom: "m" }}>
+                                            <UploadActionBar
+                                                summary={`Step ${REVIEW_STEP_INDEX + 1} of ${
+                                                    stepTitles.length
+                                                }`}
+                                                onCancel={() => setCancelVisible(true)}
+                                                onPrevious={() => goToStep(REVIEW_STEP_INDEX - 1)}
+                                                primaryLabel={UPLOAD_FORM_COPY.createAndUpload}
+                                                onPrimary={() =>
+                                                    void submitWizard({
+                                                        detail: {},
+                                                    } as NonCancelableCustomEvent<{}>)
+                                                }
+                                                primaryDisabled={freezeWizardButtons}
+                                            />
+                                        </Box>
+                                    }
                                 />
                             ),
                         },

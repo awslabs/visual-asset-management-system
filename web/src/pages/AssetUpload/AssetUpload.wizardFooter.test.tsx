@@ -22,11 +22,7 @@ jest.mock("./onSubmit", () => ({
 jest.mock("localforage", () => ({ setItem: jest.fn(), getItem: jest.fn() }));
 
 describe("wizardFooterActions", () => {
-    it("leaves the wizard's own footer on the review step", () => {
-        expect(wizardFooterActions(4)).toBeUndefined();
-    });
-
-    it.each([0, 1, 2, 3])(
+    it.each([0, 1, 2, 3, 4])(
         "empties the footer on step %i: the action row has the buttons",
         (step) => {
             const { container } = render(<>{wizardFooterActions(step)}</>);

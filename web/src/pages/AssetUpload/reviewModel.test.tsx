@@ -256,8 +256,11 @@ describe("buildReviewModel", () => {
                 },
             })
         );
-        expect(model.links?.map((r) => r.label)).toEqual(["Parent Assets", "Related Assets"]);
-        expect(model.links?.[1].values).toEqual(["Rel one", "Rel two"]);
+        expect(model.links).toEqual([
+            { type: "Parent", assetName: "Parent one" },
+            { type: "Related", assetName: "Rel one" },
+            { type: "Related", assetName: "Rel two" },
+        ]);
     });
 });
 
@@ -302,6 +305,37 @@ describe("UploadReview", () => {
         expect(onEdit).toHaveBeenLastCalledWith("files");
         fireEvent.click(within(screen.getByTestId("review-details")).getByText("Edit"));
         expect(onEdit).toHaveBeenLastCalledWith("details");
+    });
+
+    it("pages a long metadata list and a long linked-assets list, with the count", () => {
+        const metadata: Record<string, unknown> = {};
+        for (let i = 0; i < 250; i++) {
+            metadata[`field${i}`] = { metadataValue: `v${i}`, metadataValueType: "string" };
+        }
+        mount(
+            {
+                assetLinksFe: {
+                    related: Array.from({ length: 25 }, (_, i) => ({
+                        assetId: `r${i}`,
+                        assetName: `Rel ${i}`,
+                    })),
+                    child: [{ assetId: "c1", assetName: "Child one" }],
+                },
+            },
+            { metadata: metadata as any }
+        );
+        expect(screen.getByTestId("review-metadata-rows-count")).toHaveTextContent("250 items");
+        const metaTable = within(screen.getByTestId("review-metadata-rows"));
+        expect(metaTable.getAllByRole("row")).toHaveLength(11); // header + one page of 10
+        expect(metaTable.getByText("field0")).toBeInTheDocument();
+        expect(metaTable.queryByText("field10")).toBeNull();
+        const links = within(screen.getByTestId("review-links-rows"));
+        expect(screen.getByTestId("review-links-rows-count")).toHaveTextContent("26 items");
+        expect(links.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+            "Link type",
+            "Asset",
+        ]);
+        expect(links.getAllByRole("row")).toHaveLength(11);
     });
 
     it("marks a row that is still being read as busy", () => {

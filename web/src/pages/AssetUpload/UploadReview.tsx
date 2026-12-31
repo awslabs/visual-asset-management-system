@@ -7,7 +7,8 @@ import React from "react";
 import UploadSection from "../../features/transfers/components/UploadSection";
 import { UPLOAD_FORM_COPY } from "../../transfers/copy";
 import Synonyms from "../../synonyms";
-import type { ReviewModel, ReviewRow } from "./reviewModel";
+import ReviewTable from "./ReviewTable";
+import type { ReviewLinkRow, ReviewModel, ReviewRow } from "./reviewModel";
 
 /** The rows of one review section: label above value on a narrow screen, side by side on a wide one. */
 const Rows: React.FC<{ rows: ReviewRow[]; testId: string }> = ({ rows, testId }) => (
@@ -45,8 +46,11 @@ const UploadReview: React.FC<{
     model: ReviewModel;
     fileList: React.ReactNode;
     onEdit: (step: "details" | "metadata" | "links" | "files") => void;
-}> = ({ model, fileList, onEdit }) => (
+    /** The step's action row, above the sections. */
+    actionBar?: React.ReactNode;
+}> = ({ model, fileList, onEdit, actionBar }) => (
     <div className="orchestration-root" data-testid="upload-review">
+        {actionBar}
         <div className="flex flex-col gap-3">
             <p className="m-0 text-sm text-text-secondary">{UPLOAD_FORM_COPY.reviewHelp}</p>
             <UploadSection
@@ -76,21 +80,52 @@ const UploadReview: React.FC<{
             <UploadSection
                 title="Metadata"
                 testId="review-metadata"
-                summary={model.metadata ? `${model.metadata.length} fields` : undefined}
+                summary={
+                    model.metadata
+                        ? `${model.metadata.length} ${
+                              model.metadata.length === 1 ? "field" : "fields"
+                          }`
+                        : undefined
+                }
                 hidden={!model.metadata}
                 onEdit={() => onEdit("metadata")}
                 editLabel={UPLOAD_FORM_COPY.edit}
             >
-                {model.metadata && <Rows rows={model.metadata} testId="review-metadata-rows" />}
+                {model.metadata && (
+                    <ReviewTable<ReviewRow>
+                        rows={model.metadata}
+                        testId="review-metadata-rows"
+                        ariaLabel="Metadata"
+                        columns={[
+                            { id: "field", header: "Field", cell: (r) => r.label },
+                            { id: "value", header: "Value", cell: (r) => r.value || "-" },
+                        ]}
+                    />
+                )}
             </UploadSection>
             <UploadSection
                 title={`Linked ${Synonyms.Assets}`}
                 testId="review-links"
+                summary={
+                    model.links
+                        ? `${model.links.length} ${model.links.length === 1 ? "link" : "links"}`
+                        : undefined
+                }
                 hidden={!model.links}
                 onEdit={() => onEdit("links")}
                 editLabel={UPLOAD_FORM_COPY.edit}
             >
-                {model.links && <Rows rows={model.links} testId="review-links-rows" />}
+                {model.links && (
+                    <ReviewTable<ReviewLinkRow>
+                        rows={model.links}
+                        testId="review-links-rows"
+                        ariaLabel={`Linked ${Synonyms.Assets}`}
+                        columns={[
+                            { id: "type", header: "Link type", cell: (r) => r.type },
+                            { id: "asset", header: Synonyms.Asset, cell: (r) => r.assetName },
+                        ]}
+                    />
+                )}
             </UploadSection>
         </div>
     </div>

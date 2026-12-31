@@ -195,7 +195,7 @@ export const COMPLETION_MODE_COPY = {
 
 /** Words of the redesigned file-selection step and the review step (#1528, owner UAT 2026-12-30). */
 export const UPLOAD_FORM_COPY = {
-    stepTitle: "Select files to upload",
+    selectFilesStep: "Select Files to Upload",
     stepHelp: "Optional. Add files or a folder, or continue without files.",
     dropAreaTitle: "Choose what to upload",
     learnMore: "Learn more",
@@ -213,6 +213,9 @@ export const UPLOAD_FORM_COPY = {
     edit: "Edit",
     /** The file list opens collapsed above this many files. */
     listCollapsedAbove: 20,
+    /** Rows of a review table per page (metadata fields, linked assets). */
+    reviewPageSize: 10,
+    reviewCount: (count: number) => `${count} ${count === 1 ? "item" : "items"}`,
 } as const;
 
 /** The action row above an upload form's file list: the count and size of the selection. */
