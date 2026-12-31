@@ -31,7 +31,7 @@ def pipeline(monkeypatch):
 
 
 def test_degenerate_files_run_commits_and_reports_skips(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     pipeline.put("/data/good.csv", csv_bytes(["id", "value"], [["1", "2"]]))
     pipeline.put("/data/empty.csv", b"")
     pipeline.put("/data/ragged.csv", b"id,value\n1,2\n3\n")

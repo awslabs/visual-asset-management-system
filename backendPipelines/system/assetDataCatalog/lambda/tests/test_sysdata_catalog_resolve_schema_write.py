@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""ResolveSchemaTask's stamped ``catalog/schema.json`` write (7.4)."""
+"""ResolveSchemaTask's stamped ``.vams-catalog/schema.json`` write (7.4)."""
 
 import json
 
@@ -12,7 +12,7 @@ from test_sysdata_catalog_resolve_schema_task import BUCKET, CSV, world  # noqa:
 
 pytestmark = pytest.mark.unit
 
-SCHEMA_KEY = "a1/catalog/schema.json"
+SCHEMA_KEY = "a1/.vams-catalog/schema.json"
 STAMP = {"vams-changesource": "workflowExecution", "vams-changeworkflowid": "system-asset-data-catalog",
          "vams-changeworkflowexecutionid": "exec-0", "databaseid": "db1", "assetid": "a1",
          "vams-changeuserid": "SYSTEM_USER"}

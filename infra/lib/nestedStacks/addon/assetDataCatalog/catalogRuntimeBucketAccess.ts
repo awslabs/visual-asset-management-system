@@ -5,23 +5,24 @@
 
 import type { ConfigPublic } from "../../../../config/config";
 import type { RuntimeBucketAddonContribution } from "../../../../common/addonRuntimeBucketAccess";
+import { CATALOG_FOLDER_NAME } from "../../../../common/addonSystemFolders";
 
 /**
  * The Asset Data Catalog's contribution to the access of buckets registered at run time (#3315).
  *
  * Every catalog role carries only the core read tag on a run-time bucket. The catalog also writes under the
- * `catalog/` folders of an asset (staged parts, the commit, the schema file, the ROS 2 job's files) and prunes
+ * `.vams-catalog/` folders of an asset (staged parts, the commit, the schema file, the ROS 2 job's files) and prunes
  * versions there, so a role that writes carries `vams:assetBucketsCatalog` with the tier it needs, and the
  * generated bucket policy and key policy hold one statement per tier (the add-on lane, see
- * `common/addonRuntimeBucketAccess.ts`). The grant never reaches a key outside a `catalog/` folder, never
+ * `common/addonRuntimeBucketAccess.ts`). The grant never reaches a key outside a `.vams-catalog/` folder, never
  * includes `s3:DeleteObject` (no delete markers), and gives the version delete to the `write` tier only.
  *
  * | tier | roles | object statements (`<bucket>/<registration prefix>` + suffix) |
  * | --- | --- | --- |
- * | `stage` | extract function, Fargate extractor | `*` + `/catalog/tables/*`: PutObject (bucket-owner-full-control), AbortMultipartUpload |
- * | `write` | commit step, prune function | `*` + `/catalog/*`: PutObject (bucket-owner-full-control), AbortMultipartUpload, DeleteObjectVersion (the `catalog/tables/` folder is inside it) |
- * | `ros2` | ROS 2 job role | `*` + `/catalog/ros2/*`: PutObject (bucket-owner-full-control), AbortMultipartUpload |
- * | `schema` | resolve-schema step | `*` + `/catalog/schema.json`: PutObject (bucket-owner-full-control) |
+ * | `stage` | extract function, Fargate extractor | `*` + `/.vams-catalog/tables/*`: PutObject (bucket-owner-full-control), AbortMultipartUpload |
+ * | `write` | commit step, prune function | `*` + `/.vams-catalog/*`: PutObject (bucket-owner-full-control), AbortMultipartUpload, DeleteObjectVersion (the `.vams-catalog/tables/` folder is inside it) |
+ * | `ros2` | ROS 2 job role | `*` + `/.vams-catalog/ros2/*`: PutObject (bucket-owner-full-control), AbortMultipartUpload |
+ * | `schema` | resolve-schema step | `*` + `/.vams-catalog/schema.json`: PutObject (bucket-owner-full-control) |
  * | `gate` | gate step | none (bucket statement only) |
  *
  * `s3:GetBucketVersioning` and `s3:GetEncryptionConfiguration` on the bucket go to `stage`, `write` and `gate`
@@ -63,52 +64,52 @@ export const CATALOG_RUNTIME_BUCKET_CONTRIBUTION: RuntimeBucketAddonContribution
             name: "Stage",
             tagValues: ["stage"],
             actions: ["s3:PutObject"],
-            resourceSuffixes: ["*/catalog/tables/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/tables/*`],
             requireBucketOwnerFullControl: true,
         },
         {
             name: "StageAbort",
             tagValues: ["stage"],
             actions: ["s3:AbortMultipartUpload"],
-            resourceSuffixes: ["*/catalog/tables/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/tables/*`],
         },
         {
             name: "Write",
             tagValues: ["write"],
             actions: ["s3:PutObject"],
-            resourceSuffixes: ["*/catalog/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/*`],
             requireBucketOwnerFullControl: true,
         },
         {
             name: "WriteAbort",
             tagValues: ["write"],
             actions: ["s3:AbortMultipartUpload"],
-            resourceSuffixes: ["*/catalog/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/*`],
         },
         {
             name: "PurgeVersions",
             tagValues: ["write"],
             actions: ["s3:DeleteObjectVersion"],
-            resourceSuffixes: ["*/catalog/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/*`],
         },
         {
             name: "Ros2",
             tagValues: ["ros2"],
             actions: ["s3:PutObject"],
-            resourceSuffixes: ["*/catalog/ros2/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/ros2/*`],
             requireBucketOwnerFullControl: true,
         },
         {
             name: "Ros2Abort",
             tagValues: ["ros2"],
             actions: ["s3:AbortMultipartUpload"],
-            resourceSuffixes: ["*/catalog/ros2/*"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/ros2/*`],
         },
         {
             name: "Schema",
             tagValues: ["schema"],
             actions: ["s3:PutObject"],
-            resourceSuffixes: ["*/catalog/schema.json"],
+            resourceSuffixes: [`*/${CATALOG_FOLDER_NAME}/schema.json`],
             requireBucketOwnerFullControl: true,
         },
     ],

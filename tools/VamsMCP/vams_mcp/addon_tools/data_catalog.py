@@ -56,7 +56,7 @@ def register(
         `lastCatalogCompletedAt` and the asset's `tables`. When the catalog is ready but only `file_index` exists,
         `noTableReason` says why: `dataFilesAtAssetRoot` (with `rootDataFileCount`; a root file never forms a
         table, so move the files to a folder under the asset), `dataFilesSkipped` (with `folderDataFileCount`; the
-        last run skipped them, and its catalog report says why) or `noLiveFiles` (no live file outside catalog/,
+        last run skipped them, and its catalog report says why) or `noLiveFiles` (no live file outside .vams-catalog/,
         for example every file archived). Read it before querying the asset and after
         reprocess_asset_data_catalog to see whether the rebuild finished."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
