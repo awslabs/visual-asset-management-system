@@ -97,26 +97,26 @@ def test_pc08_deletion_removes_without_a_whole_asset_run(data_catalog_env, prune
 
 
 def test_pc09_user_schema_edit_replans_and_run_folder_write_is_repaired(data_catalog_env):
-    v = put_object("a1/catalog/schema.json", json.dumps({"schemaVersion": 1, "tables": []}).encode(), UPLOAD_STAMP)
+    v = put_object("a1/.vams-catalog/schema.json", json.dumps({"schemaVersion": 1, "tables": []}).encode(), UPLOAD_STAMP)
     folder = seed_table_record("t", "aaaaaaaaaaaa")
     seed_file_record("/x.csv", "v1", ("t",))
     part = f"{folder}part-{source_key('/x.csv')}-00000.parquet"
     invoke_file_sync([s3_event("ObjectCreated:Put", part, put_object(part, b"p", UPLOAD_STAMP)),   # before the
-                      s3_event("ObjectCreated:Put", "a1/catalog/schema.json", v)])  # pending run absorbs launches
+                      s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", v)])  # pending run absorbs launches
     assert sorted((m["relativeFileKey"], m["reason"]) for m in sent_messages()) == [
         ("/", "schemaChange"), ("/x.csv", "catalogEdit")]
 
 
 def test_pc09_other_catalog_paths_are_ignored(data_catalog_env):
-    v = put_object("a1/catalog/readme.md", b"r", UPLOAD_STAMP)
-    assert route(s3_event("ObjectCreated:Put", "a1/catalog/readme.md", v)).actions == [Ignore("otherCatalogPathEvent")]
+    v = put_object("a1/.vams-catalog/readme.md", b"r", UPLOAD_STAMP)
+    assert route(s3_event("ObjectCreated:Put", "a1/.vams-catalog/readme.md", v)).actions == [Ignore("otherCatalogPathEvent")]
 
 
 def test_pc11_catalog_runs_carry_the_add_on_system_trigger(data_catalog_env):
     v = put_object("a1/x.csv", b"x", UPLOAD_STAMP)
-    s = put_object("a1/catalog/schema.json", b"{not json", UPLOAD_STAMP)
+    s = put_object("a1/.vams-catalog/schema.json", b"{not json", UPLOAD_STAMP)
     invoke_file_sync([s3_event("ObjectCreated:Put", "a1/x.csv", v),
-                      s3_event("ObjectCreated:Put", "a1/catalog/schema.json", s)])
+                      s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", s)])
     sent = sent_messages()
     # The upload records the asset's waiting run; the schema change joins it (the run plans with the current schema).
     assert sorted((m["relativeFileKey"], m["reason"]) for m in sent) == [("/", "coalesced")]
