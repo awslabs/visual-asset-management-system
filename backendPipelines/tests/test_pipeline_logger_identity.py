@@ -42,6 +42,7 @@ LOGGER_COPIES = (
     "backendPipelines/conversion/3dBasic/lambda/customLogging/logger.py",
     "backendPipelines/genAi/nvidia/cosmos/predict/lambda/customLogging/logger.py",
     "backendPipelines/genAi/nvidia/cosmos/reason/lambda/customLogging/logger.py",
+    "backendPipelines/genAi/nvidia/foundationflow/lambda/customLogging/logger.py",
     "backendPipelines/genAi/nvidia/cosmos/transfer/lambda/customLogging/logger.py",
     "backendPipelines/genAi/nvidia/gr00t/lambda/customLogging/logger.py",
     "backendPipelines/genAi/videoSopBom/lambda/customLogging/logger.py",

@@ -29,6 +29,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -337,6 +338,7 @@ export class CadStepAgentConstruct extends Construct {
                 inlinePolicies,
             });
             grantExternalAssetBucketKmsKeys(runtimeRole);
+            tagRuntimeBucketAccess(runtimeRole, "read");
 
             if (!codeBuildConstruct) {
                 throw new Error(
@@ -402,6 +404,7 @@ export class CadStepAgentConstruct extends Construct {
                 ],
             });
             grantExternalAssetBucketKmsKeys(containerJobRole);
+            tagRuntimeBucketAccess(containerJobRole, "read");
 
             // The container's stdout/stderr: a named vended group under the /aws/vendedlogs/Pipelines/
             // prefix the execution-service role is granted to read.

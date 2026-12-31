@@ -106,12 +106,16 @@ describe("estimateSubnetAddresses: documented example profiles", () => {
                     super64B: model(),
                     superText2Image64B: model(),
                     superImage2Video64B: model(),
+                    edge4B: model({ maxVCpus: 64 }),
+                    edgeReason4B: model({ maxVCpus: 64 }),
+                    nanoReason16B: model(),
                 },
             },
             useNvidiaGr00t: {
                 enabled: true,
-                modelsFinetune: { gr00tN1_5_3B: model() },
+                modelsFinetune: { gr00tN1_7_3B: model() },
             },
+            useNvidiaFoundationFlow: { enabled: true, maxVCpus: 32 },
             useImageTo3d: {
                 enabled: true,
                 maxVCpus: 48,
@@ -123,8 +127,11 @@ describe("estimateSubnetAddresses: documented example profiles", () => {
         const c = config({ useForAllLambdas: true }, privateServerless, pipelines);
         c.app.addons = { useGarnetFramework: E, usePhysnaSync: E };
         expect(totals(c, "isolated")).toEqual([282, 559]);
-        expect(totals(c, "private")).toEqual([206, 407]);
+        expect(totals(c, "private")).toEqual([231, 457]);
         expect(totals(c, "public")).toEqual([5, 5]);
+        // "Without Amazon EKS the private figure is ..."
+        delete c.app.pipelines.useRapidPipeline.useEks;
+        expect(totals(c, "private")).toEqual([205, 405]);
     });
 
     it("an internet-facing Application Load Balancer adds 9 / 18 to the public subnets", () => {
@@ -211,6 +218,88 @@ describe("estimateSubnetAddresses: single options and switches", () => {
         expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 3);
     });
 
+    it("counts the Cosmos 3 Edge environment once for edge4B and edgeReason4B", () => {
+        const cosmos3 = (modelsOmni: object) =>
+            config({}, {}, { useNvidiaCosmos3: { enabled: true, modelsOmni } });
+        // 128 vCPU environment, 8 vCPU smallest: 8 per zone, + EFS mount target + Amazon ECS endpoint
+        const edge = cosmos3({ edge4B: { enabled: true, maxVCpus: 64 } });
+        expect(estimateSubnetAddresses(edge).private).toEqual({ low: 8 + 2, high: 20 });
+        // 9 common + 3 shared Batch endpoints + the Amazon EFS endpoint
+        expect(estimateSubnetAddresses(edge).isolated.low).toBe(9 + 3 + 1);
+        const reason = cosmos3({ edgeReason4B: { enabled: true, maxVCpus: 64 } });
+        expect(estimateSubnetAddresses(reason).private.low).toBe(8 + 2);
+        // one shared environment sized by the larger maxVCpus
+        const both = cosmos3({
+            edge4B: { enabled: true, maxVCpus: 64 },
+            edgeReason4B: { enabled: true, maxVCpus: 128 },
+        });
+        expect(estimateSubnetAddresses(both).private.low).toBe(16 + 2);
+        const off = cosmos3({ edge4B: { enabled: false, maxVCpus: 64 } });
+        expect(estimateSubnetAddresses(off).private.low).toBe(2);
+    });
+
+    it("counts the Cosmos 3 Nano environment once for nano16B and nanoReason16B", () => {
+        const cosmos3 = (modelsOmni: object) =>
+            config({}, {}, { useNvidiaCosmos3: { enabled: true, modelsOmni } });
+        // 384 vCPU environment, 48 vCPU smallest: 4 per zone, + EFS mount target + Amazon ECS endpoint
+        const reason = cosmos3({ nanoReason16B: { enabled: true, maxVCpus: 192 } });
+        expect(estimateSubnetAddresses(reason).private.low).toBe(4 + 2);
+        const both = cosmos3({
+            nano16B: { enabled: true, maxVCpus: 96 },
+            nanoReason16B: { enabled: true, maxVCpus: 192 },
+        });
+        expect(estimateSubnetAddresses(both).private.low).toBe(4 + 2);
+    });
+
+    it("pairs two functions with each Cosmos 3 model under useForAllLambdas", () => {
+        const c = config(
+            { useForAllLambdas: true },
+            {},
+            {
+                useNvidiaCosmos3: {
+                    enabled: true,
+                    modelsOmni: {
+                        edge4B: { enabled: true, maxVCpus: 64 },
+                        edgeReason4B: { enabled: true, maxVCpus: 64 },
+                        nanoReason16B: { enabled: true, maxVCpus: 192 },
+                    },
+                },
+            }
+        );
+        // Edge 8 + Nano 4 + EFS 1 + Amazon ECS endpoint 1 + shared pairing 1 + 2 for each of 3 models
+        expect(estimateSubnetAddresses(c).private.low).toBe(8 + 4 + 1 + 1 + 1 + 6);
+    });
+
+    it("counts the FoundationFlow environment and its functions in the private subnets", () => {
+        const ff = (maxVCpus: number) => ({
+            useNvidiaFoundationFlow: { enabled: true, maxVCpus },
+        });
+        // 8 instances per zone, 1 EFS mount target, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).private.low).toBe(8 + 1 + 1);
+        expect(estimateSubnetAddresses(config({}, {}, ff(64))).private.low).toBe(16 + 1 + 1);
+        // AWS Batch, Amazon ECR API, Amazon ECR Docker and Amazon EFS endpoints in the isolated subnets
+        expect(estimateSubnetAddresses(config({}, {}, ff(32))).isolated.low).toBe(9 + 3 + 1);
+        // with useForAllLambdas: the shared pairing and 2 for the pipeline
+        const all = config({ useForAllLambdas: true }, {}, ff(32));
+        expect(estimateSubnetAddresses(all).private.low).toBe(8 + 1 + 1 + 1 + 2);
+    });
+
+    it("counts FoundationFlow's own file system next to the Cosmos one", () => {
+        const both = config(
+            {},
+            {},
+            {
+                useNvidiaFoundationFlow: { enabled: true, maxVCpus: 32 },
+                useNvidiaCosmos: {
+                    enabled: true,
+                    modelsReason: { reason2B: { enabled: true, maxVCpus: 192 } },
+                },
+            }
+        );
+        // FoundationFlow 8 + Cosmos Reason 4 instances, 2 EFS mount targets, the Amazon ECS endpoint
+        expect(estimateSubnetAddresses(both).private.low).toBe(8 + 4 + 2 + 1);
+    });
+
     it("always gives the high-end as twice the low-end", () => {
         const c = config({ useForAllLambdas: true }, privateServerless, fargatePipelines);
         for (const g of Object.values(estimateSubnetAddresses(c))) expect(g.high).toBe(g.low * 2);
@@ -250,7 +339,15 @@ describe("the documented example profiles", () => {
             ),
             "utf8"
         );
-        for (const text of ["14 / 23", "103 / 201", "27 / 49", "266 / 527", "282 / 559"]) {
+        for (const text of [
+            "14 / 23",
+            "103 / 201",
+            "27 / 49",
+            "266 / 527",
+            "282 / 559",
+            "231 / 457",
+            "205 / 405",
+        ]) {
             expect(page).toContain(text);
         }
     });
