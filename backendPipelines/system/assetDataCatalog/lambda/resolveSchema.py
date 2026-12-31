@@ -4,12 +4,12 @@
 """ResolveSchemaTask: resolve or infer the schema, list the files, and the run.
 
 The run's files are the asset's own: a key that a nested asset's location holds, a key whose path has an empty
-segment, ``catalog/``, previews, reserved folders and folder markers are not files of the run. Keys come from
+segment, ``.vams-catalog/``, previews, reserved folders and folder markers are not files of the run. Keys come from
 ``dataCatalogKeys`` and ``catalogPlan``; nothing here builds a key or a ``relativeFileKey`` by hand.
 
 The step writes four objects under the run's auxiliary prefix, ``catalog-plan/``: the plan items, the hint
 refreshes, the empty-segment skips and the planning schema document. The returned state is small whatever the asset
-holds. The asset's ``catalog/schema.json`` is not written here: the step reports ``writeRequired`` and a later task
+holds. The asset's ``.vams-catalog/schema.json`` is not written here: the step reports ``writeRequired`` and a later task
 writes the stamped bytes.
 """
 
@@ -57,7 +57,7 @@ CAUSE_PLAN_FAILED = "The catalog plan could not be built."
 SCHEMA_NAME = "schema.json"
 MAP_RESULTS_FOLDER = "map-results/"
 WHOLE_ASSET_KEY = "/"
-CAUSE_FOLDER_CONFLICT = "The asset has a catalog/ folder without a valid catalog/schema.json."
+CAUSE_FOLDER_CONFLICT = "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json."
 # The stamp keys of a copy, move, rename or revert that name the source version (backend s3MetadataKeys.py).
 STAMP_DATABASE_KEY = "vams-changedatabaseidfrom"
 STAMP_ASSET_KEY = "vams-changeassetidfrom"
@@ -272,7 +272,7 @@ def _query_file_rows(database_id: str, asset_id: str):
 
 def _previous_document(asset_record: Optional[Dict[str, Any]], schema_file: Optional[Any], bucket: str,
                        asset_root: str) -> Optional[Dict[str, Any]]:
-    """The document the last commit registered: ``catalog/schema.json`` at the ``ASSET`` record's
+    """The document the last commit registered: ``.vams-catalog/schema.json`` at the ``ASSET`` record's
     ``schemaVersionId`` (the current file when that is its version). ``None`` when it cannot be read or is invalid."""
     version_id = (asset_record or {}).get("schemaVersionId")
     if not version_id:

@@ -31,7 +31,7 @@ REVIEWED = {
     "multi/rapidPipelineEKS/lambda/consolidated_handler.py":
         "lists the execution's run-job records in the auxiliary bucket, not an asset's location",
     "system/assetDataCatalog/lambda/dataCatalogPreflight.py":
-        "lists only the asset's own catalog/ folder for the pre-flight, never the asset's data files; the "
+        "lists only the asset's own .vams-catalog/ folder for the pre-flight, never the asset's data files; the "
         "data-file listing of the catalog pipeline is the site that must handle nested locations",
 }
 

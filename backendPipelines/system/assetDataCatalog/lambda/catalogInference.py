@@ -182,7 +182,7 @@ def serialise_schema(document: Dict[str, Any]) -> bytes:
 
 def validated_schema_bytes(document: Dict[str, Any], execution_id: Optional[str] = None,
                            generated_at: Optional[str] = None) -> bytes:
-    """The exact bytes to write to ``catalog/schema.json`` for an inferred document, validated by
+    """The exact bytes to write to ``.vams-catalog/schema.json`` for an inferred document, validated by
     ``parse_catalog_schema`` in the form they are written (with the ``writtenBy`` stamp when ``execution_id`` and
     ``generated_at`` are given). The schema writer must put these bytes, and no others, in the file: a document
     this module returns is within ``DOCUMENT_BYTES_BUDGET`` unstamped, so the stamped bytes always fit the
@@ -1599,7 +1599,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
                  read_object: Callable[..., bytes], base_document: Optional[Dict[str, Any]] = None
                  ) -> InferenceResult:
     """Infer a ``schema.json`` v1 document for the files of one asset (every key under the asset root outside
-    ``catalog/``, folder markers dropped). Returns the document, the files no table matches and the files
+    ``.vams-catalog/``, folder markers dropped). Returns the document, the files no table matches and the files
     skipped with a reason. Raises ``InferenceLimitExceeded`` when the time budget of the whole inference is spent.
 
     Every data condition ends as a skip with a reason, never as an exception: a parse error of a file is
@@ -1636,7 +1636,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
         except UnicodeEncodeError:
             skipped.add(key.encode("utf-8", "replace").decode("utf-8"), REASON_UNREADABLE)
             continue
-        if key.startswith("/catalog/"):
+        if key.startswith("/.vams-catalog/"):
             continue
         all_keys.append(key)
         if has_empty_segment(key):
@@ -1751,7 +1751,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
         if table["source"] == "inPlace" and any(other is not table and _overlaps(table, other) for other in tables):
             table["source"] = "extract"
     for table in tables:
-        if table["source"] == "inPlace" and "catalog" in table["location"][:-1].split("/"):
+        if table["source"] == "inPlace" and ".vams-catalog" in table["location"][:-1].split("/"):
             table["source"] = "extract"
 
     document: Dict[str, Any] = {"schemaVersion": 1, "tables": tables}

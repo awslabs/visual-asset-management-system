@@ -198,10 +198,10 @@ NO_TABLE_REASON_ROOT_FILES = "dataFilesAtAssetRoot"
 # Data files sit in folders the catalog reads, yet no table formed: the last run skipped them (an empty, truncated,
 # unreadable or unsupported file); the run's catalog report names each file and its reason.
 NO_TABLE_REASON_FILES_SKIPPED = "dataFilesSkipped"
-# The asset has no live file outside its catalog/ folder (every file archived or deleted).
+# The asset has no live file outside its .vams-catalog/ folder (every file archived or deleted).
 NO_TABLE_REASON_NO_LIVE_FILES = "noLiveFiles"
 ROOT_DATA_FILE_COUNT_CAP = 1000
-# Listing requests per status read: enough to step over a large catalog/ folder, never a walk of the asset.
+# Listing requests per status read: enough to step over a large .vams-catalog/ folder, never a walk of the asset.
 ROOT_LISTING_CALL_CAP = 3
 
 
@@ -210,21 +210,24 @@ def _is_data_file(name: str) -> bool:
     return bool(name) and dot > 0 and name[dot:].lower() in ROOT_DATA_FILE_EXTENSIONS
 
 
+CATALOG_FOLDER_NAME = ".vams-catalog"  # registered in common/addonConstants.py (ADDON_SYSTEM_OWNED_FOLDERS)
+
+
 def _in_read_folder(folders: List[str]) -> bool:
     """Whether a file under these folders (relative to the asset root) is one the catalog reads: not under the
-    asset's own ``catalog/`` folder and not under a folder whose name starts with ``_`` or ``.``."""
-    if folders and folders[0] == "catalog":
+    asset's own ``.vams-catalog/`` folder and not under a folder whose name starts with ``_`` or ``.``."""
+    if folders and folders[0] == CATALOG_FOLDER_NAME:
         return False
     return not any(folder.startswith(("_", ".")) for folder in folders)
 
 
 def _list_outside_catalog(client: Any, bucket: str, prefix: str) -> Tuple[List[str], bool]:
-    """Keys under ``prefix`` outside the asset's own ``catalog/`` folder, at most ``ROOT_DATA_FILE_COUNT_CAP`` of
-    them, and whether the listing is complete. Keys list in byte order, so once a page reaches ``catalog/`` the next
+    """Keys under ``prefix`` outside the asset's own ``.vams-catalog/`` folder, at most ``ROOT_DATA_FILE_COUNT_CAP`` of
+    them, and whether the listing is complete. Keys list in byte order, so once a page reaches ``.vams-catalog/`` the next
     request starts after the whole folder (``StartAfter`` the key ``catalog0``, the character after ``/``): a
-    ``catalog/`` folder of any size neither fills the page nor hides the root files that sort after it."""
+    ``.vams-catalog/`` folder of any size neither fills the page nor hides the root files that sort after it."""
     skip_to = f"{prefix}catalog0"
-    folder = f"{prefix}catalog/"
+    folder = f"{prefix}.vams-catalog/"
     keys: List[str] = []
     start_after = ""
     for _ in range(ROOT_LISTING_CALL_CAP):
@@ -245,10 +248,10 @@ def _list_outside_catalog(client: Any, bucket: str, prefix: str) -> Tuple[List[s
 
 def _no_table_reason(row: Dict[str, Any]) -> Tuple[Optional[str], int, int]:
     """``(reason, root data file count, folder data file count)`` for a ready catalog with no table beyond
-    ``file_index``, from a bounded listing of the asset's folder that leaves out its own ``catalog/`` folder (at most
+    ``file_index``, from a bounded listing of the asset's folder that leaves out its own ``.vams-catalog/`` folder (at most
     ``ROOT_DATA_FILE_COUNT_CAP`` other objects, so a large asset is never walked). Data files at the root come first
     (``dataFilesAtAssetRoot``), then data files in folders the catalog reads (``dataFilesSkipped``), then an asset with
-    no live file outside ``catalog/`` (``noLiveFiles``, only when the listing is complete). Files of another asset
+    no live file outside ``.vams-catalog/`` (``noLiveFiles``, only when the listing is complete). Files of another asset
     stored in a folder of this one count as this asset's files. ``(None, 0, 0)`` when the asset's location is not a
     folder, none applies, or the listing fails: the hint is advisory, so a failure never fails the status read."""
     try:
@@ -267,7 +270,7 @@ def _no_table_reason(row: Dict[str, Any]) -> Tuple[Optional[str], int, int]:
         if not relative or relative.endswith("/"):
             continue
         *folders, name = relative.split("/")
-        if folders and folders[0] == "catalog":
+        if folders and folders[0] == CATALOG_FOLDER_NAME:
             continue
         live += 1
         if not _is_data_file(name):

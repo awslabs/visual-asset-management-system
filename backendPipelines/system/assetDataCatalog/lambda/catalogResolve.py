@@ -4,7 +4,7 @@
 """Which schema a run uses (resolution order 1 to 4). No AWS call is made here except the one
 ``get_object`` of ``read_schema_file``, which takes the S3 client as an argument.
 
-1. A valid ``catalog/schema.json`` without catalog-workflow provenance is used as is (``schemaSource`` user).
+1. A valid ``.vams-catalog/schema.json`` without catalog-workflow provenance is used as is (``schemaSource`` user).
 2. An invalid one is a folder conflict (``DataCatalogFolderConflict``).
 3. An absent one after a user schema keeps the last registration (``schemaMissing``); an explicit Reprocess infers.
 4. Otherwise the schema is inferred. A valid file that carries the provenance is re-inferred on every run and is
@@ -19,7 +19,7 @@ from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F
 from catalogSchema import MAX_SCHEMA_BYTES, CatalogSchemaInvalid, parse_catalog_schema
 from dataCatalogKeys import schema_hash
 
-SCHEMA_RELATIVE_KEY = "catalog/schema.json"
+SCHEMA_RELATIVE_KEY = ".vams-catalog/schema.json"
 CATALOG_WORKFLOW_ID = "system-asset-data-catalog"
 CHANGE_SOURCE_KEY = "vams-changesource"
 CHANGE_WORKFLOW_ID_KEY = "vams-changeworkflowid"
@@ -38,7 +38,7 @@ REASON_REPROCESS = "reprocess"
 
 @dataclass(frozen=True)
 class SchemaFile:
-    """The current version of ``catalog/schema.json``: its bytes, S3 version id and user metadata."""
+    """The current version of ``.vams-catalog/schema.json``: its bytes, S3 version id and user metadata."""
 
     raw: bytes
     version_id: str
@@ -60,7 +60,7 @@ class Resolution:
 
 
 def read_schema_file(s3, bucket: str, asset_root: str) -> Optional[SchemaFile]:
-    """The current ``catalog/schema.json`` of the asset, or ``None`` when it is absent. Reads at most one byte
+    """The current ``.vams-catalog/schema.json`` of the asset, or ``None`` when it is absent. Reads at most one byte
     more than the schema size limit; an oversized file comes back with its prefix and fails validation."""
     try:
         response = s3.get_object(Bucket=bucket, Key=asset_root + SCHEMA_RELATIVE_KEY,
@@ -92,7 +92,7 @@ def is_catalog_provenanced(metadata: Optional[Dict[str, str]]) -> bool:
 
 
 def schema_file_bytes(document: Dict[str, Any]) -> bytes:
-    """The bytes the catalog writes to ``catalog/schema.json``: ``catalogInference.serialise_schema``, the same
+    """The bytes the catalog writes to ``.vams-catalog/schema.json``: ``catalogInference.serialise_schema``, the same
     serialisation the inference size budget measures. For an inferred document use ``validated_schema_bytes``."""
     return serialise_schema(document)
 

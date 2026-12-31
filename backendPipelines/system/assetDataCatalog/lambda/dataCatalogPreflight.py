@@ -1,18 +1,18 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-flight for an existing ``catalog/`` folder. Pure: standard library only, no AWS SDK import and
+"""Pre-flight for an existing ``.vams-catalog/`` folder. Pure: standard library only, no AWS SDK import and
 no schema parser, so the catalog pipeline vendors this file byte for byte (``backendPipelines/system/
 assetDataCatalog/lambda/dataCatalogPreflight.py``) and a parity test keeps the two equal. Each caller passes its
 S3 client and a validator for the bytes of ``schema.json``: the pipeline one over its own schema parser, the
 backend one over the Pydantic model.
 
-A ``catalog/`` folder is a data catalog folder when ``schema.json`` is valid, whoever wrote it. The check passes
+A ``.vams-catalog/`` folder is a data catalog folder when ``schema.json`` is valid, whoever wrote it. The check passes
 when the folder holds no object, or when ``schema.json`` is valid and every other object is under
-``catalog/tables/``.
+``.vams-catalog/tables/``.
 
-The listing uses the ``/`` delimiter, so it counts the direct children of ``catalog/`` and never walks
-``catalog/tables/``, which may hold any number of table files. Anything that is not ``schema.json``, the folder
+The listing uses the ``/`` delimiter, so it counts the direct children of ``.vams-catalog/`` and never walks
+``.vams-catalog/tables/``, which may hold any number of table files. Anything that is not ``schema.json``, the folder
 marker or the ``tables/`` folder is foreign, wherever it sorts, and the first foreign child ends the check, so no
 length of table listing can hide one. ``PREFLIGHT_KEY_LIMIT`` bounds only the probe for objects under ``tables/``.
 """
@@ -25,7 +25,7 @@ PREFLIGHT_PAGE_SIZE = 1000
 PREFLIGHT_KEY_LIMIT = 10000
 CATALOG_FOLDER_CONFLICT_REASON = "catalogFolderConflict"
 
-CATALOG_FOLDER = "catalog/"
+CATALOG_FOLDER = ".vams-catalog/"
 SCHEMA_NAME = "schema.json"
 TABLES_FOLDER = "tables/"
 # The one file the catalog writes under tables/ besides its schema's own tables: the file index part of a run,
@@ -80,7 +80,7 @@ def _pages(s3, bucket: str, prefix: str, delimiter: Optional[str]):
 
 
 def _tables_folder_holds_foreign_objects(s3, bucket: str, prefix: str) -> Optional[bool]:
-    """True when ``catalog/tables/`` holds an object that is neither a folder marker nor the catalog's own file
+    """True when ``.vams-catalog/tables/`` holds an object that is neither a folder marker nor the catalog's own file
     index part, False when it holds none, and ``None`` when ``PREFLIGHT_KEY_LIMIT`` keys were all of those (not
     known)."""
     examined = 0
@@ -97,7 +97,7 @@ def _tables_folder_holds_foreign_objects(s3, bucket: str, prefix: str) -> Option
 
 def run_preflight(s3, bucket: str, asset_root: str,
                   schema_is_valid: Callable[[bytes], bool]) -> PreflightResult:
-    """List the children of ``{asset_root}catalog/`` and return ``ok`` or reason ``catalogFolderConflict``."""
+    """List the children of ``{asset_root}.vams-catalog/`` and return ``ok`` or reason ``catalogFolderConflict``."""
     prefix = asset_root + CATALOG_FOLDER
     schema_present = False
     tables_present = False

@@ -901,7 +901,7 @@ def _bounded(call: Callable[[], Any], seconds: float) -> Any:
 
 
 def _live_time_columns(row: Dict[str, Any], details: Dict[str, Any], logical_table: str) -> frozenset:
-    """The ``timeColumn`` of the table in the asset's live ``catalog/schema.json``, which a ``timeRange`` predicate
+    """The ``timeColumn`` of the table in the asset's live ``.vams-catalog/schema.json``, which a ``timeRange`` predicate
     may use. A missing, oversize or invalid file gives none (the compiler then refuses ``timeRange``); any other
     S3 error is a dependency outage."""
     try:

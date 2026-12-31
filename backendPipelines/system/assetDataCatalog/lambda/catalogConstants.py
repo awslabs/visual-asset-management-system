@@ -30,7 +30,7 @@ TASK_FAILURE_ERROR = "AssetDataCatalogPipelineError"
 # The thirteen catalog pipeline codes.
 ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG = "AssetNotSetForDataCatalog"
 ERROR_CATALOG_FOLDER_CONFLICT = "DataCatalogFolderConflict"
-CAUSE_NESTED_IN_CATALOG = "Another asset is stored inside this asset's catalog/ folder."
+CAUSE_NESTED_IN_CATALOG = "Another asset is stored inside this asset's .vams-catalog/ folder."
 ERROR_SCHEMA_INCOMPATIBLE = "DataCatalogSchemaIncompatible"
 ERROR_BUCKET_KEY_NOT_CONFIGURED = "DataCatalogBucketKeyNotConfigured"
 ERROR_ASSET_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"

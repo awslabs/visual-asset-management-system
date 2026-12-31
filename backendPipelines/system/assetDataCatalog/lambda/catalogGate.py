@@ -63,7 +63,7 @@ CAPABILITY_ATTRIBUTE = "assetCapabilities"
 CAUSE_NOT_VERSIONED = ("This asset's bucket does not have S3 versioning enabled, which Data Catalog requires. "
                      "Contact your administrator.")
 CAUSE_TEMPLATE_VALUE = "The Data Catalog system template holds an invalid value. Contact your administrator."
-CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schema.json."
+CAUSE_PREFLIGHT = "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json."
 CAUSE_BUCKET_KEY = "The asset's bucket is not configured for Data Catalog. Contact your administrator."
 CAUSE_ID_NOT_SUPPORTED = "This asset's id cannot be used by Data Catalog."
 CAUSE_NO_FOLDER_LOCATION = "The asset has no folder location."

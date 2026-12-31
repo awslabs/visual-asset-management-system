@@ -228,7 +228,7 @@ def test_an_aux_prefix_in_another_bucket_raises(world):
 
 
 def test_folder_conflict_is_recorded(world):
-    world.put("a1/catalog/schema.json", b"not json")
+    world.put("a1/.vams-catalog/schema.json", b"not json")
     result = world.run()
     assert result["outcome"]["error"] == "DataCatalogFolderConflict"
     assert "itemCount" not in result and not [c for c in world.events if c[1] == "put_object"]
@@ -250,14 +250,14 @@ def test_write_required_is_reported_not_written(world):
     result = world.run()
     assert result["schema"]["writeRequired"] is True
     assert not [c for c in world.events if c[1] == "put_object" and c[2].get("Bucket") == BUCKET]
-    assert world.raw.list_objects_v2(Bucket=BUCKET, Prefix="a1/catalog/").get("KeyCount", 0) == 0
+    assert world.raw.list_objects_v2(Bucket=BUCKET, Prefix="a1/.vams-catalog/").get("KeyCount", 0) == 0
 
 
 def test_a_user_schema_is_used_and_not_rewritten(world):
     user = {"schemaVersion": 1, "tables": [{
         "name": "imu", "source": "extract", "format": "csv", "location": "data/", "match": ["data/*.csv"],
         "columns": [{"name": "a", "type": "string"}, {"name": "b", "type": "string"}]}]}
-    version = world.put("a1/catalog/schema.json", json.dumps(user).encode())
+    version = world.put("a1/.vams-catalog/schema.json", json.dumps(user).encode())
     world.put("a1/data/x.csv", CSV)
     result = world.run()
     assert result["schema"]["schemaSource"] == "user" and result["schema"]["writeRequired"] is False
@@ -269,7 +269,7 @@ def test_single_file_inference_keeps_other_tables(world):
     stamped = {"schemaVersion": 1, "tables": [{
         "name": "imu", "source": "extract", "format": "csv", "location": "bag/", "match": ["bag/*.csv"],
         "columns": [{"name": "t", "type": "bigint"}]}]}
-    world.raw.put_object(Bucket=BUCKET, Key="a1/catalog/schema.json", Body=json.dumps(stamped).encode(),
+    world.raw.put_object(Bucket=BUCKET, Key="a1/.vams-catalog/schema.json", Body=json.dumps(stamped).encode(),
                          Metadata={"vams-changesource": "workflowExecution",
                                    "vams-changeworkflowid": "system-asset-data-catalog"})
     world.put("a1/bag/a.csv", csv_bytes(["t"], [["1"]]))
@@ -287,13 +287,13 @@ def test_exclusivity_and_column_changes_reach_the_state(world):
     user = {"schemaVersion": 1, "tables": [{
         "name": "data", "source": "inPlace", "format": "csv", "location": "data/", "match": ["data/*.csv"],
         "columns": [{"name": "a", "type": "string"}, {"name": "b", "type": "string"}]}]}
-    world.put("a1/catalog/schema.json", json.dumps(user).encode())
+    world.put("a1/.vams-catalog/schema.json", json.dumps(user).encode())
     world.put("a1/data/a.csv", CSV)
     world.put("a1/data/a.csv.previewFile.png", b"png")
     result = world.run()
     assert result["schema"]["tablesToDeregister"] == [{"table": "data", "reason": "inPlaceLocationNotExclusive"}]
     assert world.read_json(PLAN + "schema.json")["tables"] == []
-    on_disk = json.loads(world.raw.get_object(Bucket=BUCKET, Key="a1/catalog/schema.json")["Body"].read())
+    on_disk = json.loads(world.raw.get_object(Bucket=BUCKET, Key="a1/.vams-catalog/schema.json")["Body"].read())
     assert [t["name"] for t in on_disk["tables"]] == ["data"]
     assert keys is not None
 
@@ -308,8 +308,8 @@ def test_an_added_column_reaches_the_state_and_skips_extraction(world):
 
     old_columns = [{"name": "a", "type": "string"}]
     new_columns = old_columns + [{"name": "b", "type": "string"}]
-    old_version = world.put("a1/catalog/schema.json", schema(old_columns))
-    world.put("a1/catalog/schema.json", schema(new_columns))
+    old_version = world.put("a1/.vams-catalog/schema.json", schema(old_columns))
+    world.put("a1/.vams-catalog/schema.json", schema(new_columns))
     csv_version = world.put("a1/data/a.csv", CSV)
     old_hash = keys.schema_hash(json.loads(schema(old_columns)))
     world.asset_record(schemaVersionId=old_version, schemaHash=old_hash, schemaSource="user")
@@ -353,11 +353,11 @@ def test_the_reuse_lookup_reads_stamps_rows_and_parts(world):
     world.assets.put_item(Item={"databaseId": "db0", "assetId": "a0", "assetLocation": {"Key": "a0/"},
                                 "locationBucket": BUCKET})
     source_key = keys.source_key("/bag/src.mcap")
-    world.raw.put_object(Bucket=BUCKET, Key=f"a0/catalog/tables/imu/run0/part-{source_key}-00000.parquet", Body=b"p")
+    world.raw.put_object(Bucket=BUCKET, Key=f"a0/.vams-catalog/tables/imu/run0/part-{source_key}-00000.parquet", Body=b"p")
     world.states.put_item(Item={"databaseId:assetId": "db0:a0", "recordKey": "TABLE#imu", "source": "extract",
-                                "location": "catalog/tables/imu/run0/"})
+                                "location": ".vams-catalog/tables/imu/run0/"})
     world.states.put_item(Item={"databaseId:assetId": "db0:a0", "recordKey": "TABLE#ref", "source": "catalog",
-                                "location": "catalog/tables/ref/"})
+                                "location": ".vams-catalog/tables/ref/"})
     row = {"databaseId:assetId": "db0:a0", "recordKey": keys.file_record_key("/bag/src.mcap", "vs"),
            "relativeFileKey": "/bag/src.mcap", "versionId": "vs", "tableNames": ["imu", "ref"]}
     world.states.put_item(Item=row)
@@ -367,18 +367,18 @@ def test_the_reuse_lookup_reads_stamps_rows_and_parts(world):
     assert stamp == {"databaseId": "db0", "assetId": "a0", "relativeFileKey": "/bag/src.mcap", "versionId": "vs"}
     found = lookup.source_row("db0", "a0", "/bag/src.mcap", "vs")
     assert found["tableNames"] == ["imu", "ref"]
-    assert lookup.part_locations(found, stamp) == {"imu": "a0/catalog/tables/imu/run0/"}
+    assert lookup.part_locations(found, stamp) == {"imu": "a0/.vams-catalog/tables/imu/run0/"}
     listing = [c for c in world.events if c[1] == "list_objects_v2"]
-    assert listing[0][2]["Prefix"] == f"a0/catalog/tables/imu/run0/part-{source_key}-" and listing[0][2]["MaxKeys"] == 1
+    assert listing[0][2]["Prefix"] == f"a0/.vams-catalog/tables/imu/run0/part-{source_key}-" and listing[0][2]["MaxKeys"] == 1
     # the parts are gone: not readable, so not reusable
-    world.raw.delete_object(Bucket=BUCKET, Key=f"a0/catalog/tables/imu/run0/part-{source_key}-00000.parquet",
-                            VersionId=world.raw.list_object_versions(Bucket=BUCKET, Prefix="a0/catalog/")[
+    world.raw.delete_object(Bucket=BUCKET, Key=f"a0/.vams-catalog/tables/imu/run0/part-{source_key}-00000.parquet",
+                            VersionId=world.raw.list_object_versions(Bucket=BUCKET, Prefix="a0/.vams-catalog/")[
                                 "Versions"][0]["VersionId"])
     assert lookup.part_locations(found, stamp) is None
     # retained locations answer when the current Location holds nothing
-    world.raw.put_object(Bucket=BUCKET, Key=f"a0/catalog/tables/imu/old/part-{source_key}-00000.parquet", Body=b"p")
-    retained = dict(found, retainedLocations={"imu": "catalog/tables/imu/old/"})
-    assert lookup.part_locations(retained, stamp) == {"imu": "a0/catalog/tables/imu/old/"}
+    world.raw.put_object(Bucket=BUCKET, Key=f"a0/.vams-catalog/tables/imu/old/part-{source_key}-00000.parquet", Body=b"p")
+    retained = dict(found, retainedLocations={"imu": ".vams-catalog/tables/imu/old/"})
+    assert lookup.part_locations(retained, stamp) == {"imu": "a0/.vams-catalog/tables/imu/old/"}
     # a source asset in another bucket is not reusable
     world.assets.put_item(Item={"databaseId": "db0", "assetId": "a0", "assetLocation": {"Key": "a0/"},
                                 "locationBucket": "another-bucket"})

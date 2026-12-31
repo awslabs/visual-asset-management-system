@@ -29,7 +29,7 @@ from schemaEvolution import ADDITIVE, classify_column_change
 PLAN_MODES = ("skip", "reuse", "extract", "inPlaceCheck", "indexOnly")
 MODE_SKIP, MODE_REUSE, MODE_EXTRACT, MODE_IN_PLACE_CHECK, MODE_INDEX_ONLY = PLAN_MODES
 
-CATALOG_PREFIX = "/catalog/"
+CATALOG_PREFIX = "/.vams-catalog/"
 PREVIEW_MARKER = ".previewFile."
 # The folder names VAMS keeps for its own data (backend common/s3PathPatterns.RESERVED_S3_PREFIX_FOLDERS; a drift
 # test compares the two). A key with one of them as a path segment is system data and never a file of the asset.
@@ -134,14 +134,14 @@ def is_system_or_marker(relative_key: str) -> bool:
 
 
 def candidate_keys(relative_keys: Iterable[str]) -> List[str]:
-    """The keys the run considers: outside ``catalog/``, and not a marker, a preview or system data."""
+    """The keys the run considers: outside ``.vams-catalog/``, and not a marker, a preview or system data."""
     return [key for key in relative_keys
             if not key.startswith(CATALOG_PREFIX) and not is_system_or_marker(key) and not is_uncatalogable_path(key)
             and is_canonical_relative_key(key)]
 
 
 def exclusivity_keys(relative_keys: Iterable[str]) -> List[str]:
-    """The keys folder exclusivity is judged on: every key under the root outside ``catalog/``, folder markers
+    """The keys folder exclusivity is judged on: every key under the root outside ``.vams-catalog/``, folder markers
     dropped and nothing else excluded (a ``.previewFile.`` object counts)."""
     return [key for key in relative_keys if not key.startswith(CATALOG_PREFIX) and not key.endswith("/")]
 

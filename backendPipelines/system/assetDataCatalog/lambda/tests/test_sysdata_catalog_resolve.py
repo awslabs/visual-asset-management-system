@@ -152,7 +152,7 @@ def test_read_schema_file_reads_one_byte_past_the_limit_and_lower_cases_metadata
     s3 = FakeS3({"Body": Body(b"{}"), "VersionId": "v9", "Metadata": {"Vams-ChangeSource": "x"}})
     result = resolve.read_schema_file(s3, "bucket", "root/")
     assert result.raw == b"{}" and result.version_id == "v9" and result.metadata == {"vams-changesource": "x"}
-    assert s3.calls[0]["Key"] == "root/catalog/schema.json"
+    assert s3.calls[0]["Key"] == "root/.vams-catalog/schema.json"
     assert s3.calls[0]["Range"] == f"bytes=0-{schema.MAX_SCHEMA_BYTES}"
 
 
