@@ -66,7 +66,7 @@ export function onUploadRetry(uploadExecutionProps: UploadExecutionProps) {
 
 /**
  * Wizard submit handler
- * This function is called when the user clicks "Upload Object" in the wizard.
+ * This function is called when the user clicks "Create and Upload Asset" in the wizard.
  * It triggers the AssetUploadWorkflow component which uses the refactored UploadManager.
  */
 export default function onSubmit({

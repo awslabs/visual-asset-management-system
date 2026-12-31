@@ -264,3 +264,23 @@
     vertical-align: middle;
     font-size: 14px;
 }
+
+/* Dropping files from the computer to upload them (#1528): the folder row or the whole tree (root). */
+.tree-item-content.drop-target {
+    background-color: var(--vams-bg-hover);
+    outline: 2px dashed var(--vams-color-info);
+    outline-offset: -2px;
+}
+
+.directory-tree.drop-root {
+    outline: 2px dashed var(--vams-color-info);
+    outline-offset: -2px;
+    border-radius: 4px;
+}
+
+.drop-status {
+    min-height: 18px;
+    padding: 2px 4px;
+    font-size: 12px;
+    color: var(--vams-text-secondary);
+}

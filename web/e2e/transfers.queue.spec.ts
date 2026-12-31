@@ -106,7 +106,7 @@ async function submitWizard(
         page.getByText(new RegExp(`Total Files to Upload: ${files.length}`))
     ).toBeVisible();
     await next.click();
-    await page.getByRole("button", { name: "Upload Object" }).click();
+    await page.getByRole("button", { name: "Create and Upload Asset" }).click();
 }
 
 const transfersButton = (page: Page) => page.getByRole("button", { name: /^Transfers/ });

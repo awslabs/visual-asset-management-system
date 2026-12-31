@@ -11,6 +11,7 @@ jest.mock("./index", () => ({
     uploadSessionsEnabled: jest.fn(() => false),
     getTransferEngine: jest.fn(),
     getHandleStore: jest.fn(),
+    currentUserKey: jest.fn(() => "user-1"),
 }));
 
 const index = jest.requireMock("./index");
@@ -49,6 +50,23 @@ describe("handOverToQueue", () => {
             lastModified: 77,
         });
         expect(await request.files[0].getFile()).toBe(file);
+        // Without a stored choice the session holds its files until it completes (#1528, owner UAT).
+        expect(request.completionMode).toBe("holdUntilComplete");
+    });
+
+    it("uses the user's last choice of how files are added", async () => {
+        index.uploadSessionsEnabled.mockReturnValue(true);
+        const enqueue = jest.fn(async () => ({ kind: "queued", id: "i" }));
+        index.getTransferEngine.mockReturnValue({ enqueue });
+        window.localStorage.setItem("vams.uploadCompletionMode.user-1", "autoMove");
+        try {
+            await handOverToQueue({ databaseId: "d", assetId: "a" }, [
+                { relativePath: "x", size: 1, name: "x", handle: new File(["a"], "x") },
+            ]);
+            expect((enqueue.mock.calls[0] as any[])[0].completionMode).toBe("autoMove");
+        } finally {
+            window.localStorage.removeItem("vams.uploadCompletionMode.user-1");
+        }
     });
 });
 

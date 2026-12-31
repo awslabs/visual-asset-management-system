@@ -4,6 +4,7 @@
  */
 
 import {
+    ApiError,
     apiClient,
     isNetworkFailure,
     isRequestBlocked,
@@ -19,8 +20,8 @@ import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
 
-// Components tell a blocked request from a permission denial through the service layer.
-export { isRequestBlocked };
+// Components tell a blocked request from a permission denial, and read an answer's status, through the service layer.
+export { ApiError, isRequestBlocked };
 
 export const getAmplifyConfig = async () => {
     console.log("getAmplifyConfig");

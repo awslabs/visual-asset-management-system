@@ -45,6 +45,7 @@ import { PREVIEW_FILE_PATTERN } from "../../common/constants/fileFormats";
 import Synonyms from "../../synonyms";
 import { handOverToQueue } from "../../transfers/handover";
 import QueuedTransferStep from "./QueuedTransferStep";
+import { uploadSessionsEnabled } from "../../transfers";
 import { ASSET_PREVIEW_INDEX } from "./uploadSelection";
 
 /**
@@ -159,6 +160,16 @@ export default function UploadManager({
     const queuedTransferRef = useRef<{ id: string; fileCount: number } | null>(null);
     // The same, as state, when the queue holds the whole upload: the page then shows the queue's step.
     const [queuedOnly, setQueuedOnly] = useState<{ id: string; fileCount: number } | null>(null);
+    // Set when the page runs its own upload after all (the queue answered legacy or failed, or the asset
+    // preview image goes the direct way): only then are the direct upload's rows shown.
+    const [directRows, setDirectRows] = useState(false);
+    // The queue is expected to take the whole upload: the queue's step shows from the first frame, so the
+    // direct upload's "0/0 parts completed" never flashes before the hand-over (D9).
+    const queueExpected =
+        !directRows &&
+        uploadSessionsEnabled() &&
+        fileItems.length > 0 &&
+        fileItems.every((item) => item.index !== ASSET_PREVIEW_INDEX);
 
     /**
      * The transfer step. Hands the files to the transfer queue (resumable upload sessions) and returns
@@ -178,10 +189,14 @@ export default function UploadManager({
                 },
                 candidates
             );
-            if (result.kind !== "queued") return fileItems;
+            if (result.kind !== "queued") {
+                setDirectRows(true);
+                return fileItems;
+            }
             queuedTransferRef.current = { id: result.id, fileCount: candidates.length };
             const rest = fileItems.filter((item) => item.index === ASSET_PREVIEW_INDEX);
             setFileUploadItems((prev) => prev.filter((item) => item.index === ASSET_PREVIEW_INDEX));
+            if (rest.length > 0) setDirectRows(true);
             if (rest.length === 0) {
                 setQueuedOnly({ id: result.id, fileCount: candidates.length });
                 setUploadState((prev) => ({
@@ -206,6 +221,7 @@ export default function UploadManager({
                 "The transfer queue did not take the files; using the direct upload",
                 error
             );
+            setDirectRows(true);
             return fileItems;
         }
     };
@@ -1872,10 +1888,11 @@ export default function UploadManager({
                         </Box>
                     )}
 
-                    {queuedOnly ? (
+                    {queuedOnly || queueExpected ? (
                         <QueuedTransferStep
-                            transferId={queuedOnly.id}
-                            fileCount={queuedOnly.fileCount}
+                            transferId={queuedOnly?.id ?? ""}
+                            fileCount={queuedOnly?.fileCount ?? fileItems.length}
+                            handingOver={!queuedOnly}
                         />
                     ) : (
                         <>
@@ -2001,7 +2018,7 @@ export default function UploadManager({
                     </SpaceBetween>
                 )}
 
-                {!queuedOnly && (
+                {!queuedOnly && !queueExpected && (
                     <FileUploadTable
                         allItems={fileUploadItems}
                         resume={false}

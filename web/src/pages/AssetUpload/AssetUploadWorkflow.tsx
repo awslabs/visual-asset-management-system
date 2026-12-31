@@ -14,6 +14,7 @@ import { AssetDetail } from "./AssetUpload";
 import { Metadata } from "../../components/single/Metadata";
 import { FileUploadTableItem } from "./FileUploadTable";
 import UploadManager from "./UploadManager";
+import QueuedTransferNotice from "./QueuedTransferNotice";
 import { CompleteUploadResponse } from "../../services/AssetUploadService";
 import type { UploadOutcome } from "./uploadOutcome";
 import { useNavigate } from "react-router";
@@ -132,14 +133,11 @@ export default function AssetUploadWorkflow({
                     <Box>
                         <SpaceBetween direction="vertical" size="m">
                             {uploadResponse?.queuedTransfer ? (
-                                <Alert type="info" header="Upload continues in the transfer queue">
-                                    {uploadResponse.queuedTransfer.fileCount === 1
-                                        ? "1 file is"
-                                        : `${uploadResponse.queuedTransfer.fileCount} files are`}{" "}
-                                    being sent to {Synonyms.asset} {assetLabel}. You can leave this
-                                    page. Follow progress, pause or cancel from Transfers in the top
-                                    bar, and keep this browser tab open until it finishes.
-                                </Alert>
+                                <QueuedTransferNotice
+                                    transferId={uploadResponse.queuedTransfer.id}
+                                    fileCount={uploadResponse.queuedTransfer.fileCount}
+                                    assetLabel={assetLabel ?? ""}
+                                />
                             ) : isExistingAsset ? (
                                 // Message for existing assets
                                 uploadResponse?.message?.includes("Preview file upload failed") ? (

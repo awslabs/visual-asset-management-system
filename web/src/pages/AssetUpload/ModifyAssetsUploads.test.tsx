@@ -217,23 +217,25 @@ describe("Add Files page", () => {
         ).toBe(true);
     });
 
-    it("expands the preview-file guidance by default and reopens it for preview files", async () => {
+    it("keeps the preview-file guidance under More options and notes preview files in the selection", async () => {
         mount();
-        const toggle = screen.getByRole("button", { name: "About preview files" });
-        expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
+        const toggle = screen.getByTestId("more-options-toggle");
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
         fireEvent.click(toggle);
-        await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
+        expect(toggle.getAttribute("aria-expanded")).toBe("true");
+        expect(screen.getByTestId("preview-file-guidance")).toBeTruthy();
+        expect(screen.queryByText(/will be treated as preview files/)).toBeNull();
 
         addFiles([makeFile("model.gltf.previewFile.png")]);
-        await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
-        expect(screen.getByText(/will be treated as preview files/)).toBeTruthy();
+        await waitFor(() =>
+            expect(screen.getByText(/will be treated as preview files/)).toBeTruthy()
+        );
     });
 
-    it("keeps the guidance in the second column for a non-root destination", () => {
+    it("keeps the guidance under More options for a non-root destination", () => {
         mount({ folder: "/scene/" });
         expect(screen.queryByTestId("preview-file")).toBeNull();
-        expect(screen.getByRole("button", { name: "About preview files" })).toBeTruthy();
+        expect(screen.getByTestId("preview-file-guidance")).toBeTruthy();
     });
 
     it("shows the database's upload restrictions as a compact notice", async () => {
@@ -264,7 +266,7 @@ describe("Add Files page", () => {
         }
     );
 
-    it("names the asset, database and destination under the page header, with Cancel beside Finalize and Upload", async () => {
+    it("names the asset and database under the page header, the destination once in its own box, with Cancel beside Finalize and Upload", async () => {
         mount({ folder: "/scene/" });
         expect(screen.getByRole("heading", { level: 1, name: "Modify Asset Files" })).toBeTruthy();
         // The breadcrumb links the asset too; the key-value row adds the second link.
@@ -272,7 +274,10 @@ describe("Add Files page", () => {
             expect(screen.getAllByRole("link", { name: "Asset One" })).toHaveLength(2)
         );
         expect(screen.getAllByText("db1").length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByText("Destination")).toBeTruthy();
+        // The destination shows once, in its own box (owner UAT round 8), not in the asset details.
+        expect(screen.queryByText("Destination", { exact: true })).toBeNull();
+        expect(screen.getAllByLabelText("Destination folder")).toHaveLength(1);
+        expect(screen.getAllByText("Destination folder", { exact: true })).toHaveLength(1);
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         const upload = screen.getByRole("button", { name: "Finalize and Upload" });
         expect((upload as HTMLButtonElement).disabled).toBe(true);
@@ -293,14 +298,14 @@ describe("Add Files page", () => {
         expect(screen.getByText(/1 with errors/)).toBeTruthy();
         expect(screen.queryByText("Invalid Files Selected")).toBeNull();
         const reasons = screen.getAllByText(/1 file can.t be uploaded \(extension not allowed\)/);
-        // The preview banner and the inline reason beside Finalize and Upload.
+        // The notice and the inline reason beside Finalize and Upload.
         expect(reasons).toHaveLength(2);
         expect(
             (screen.getByRole("button", { name: "Finalize and Upload" }) as HTMLButtonElement)
                 .disabled
         ).toBe(true);
 
-        fireEvent.click(screen.getByRole("button", { name: "Show errors only" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show errors" }));
         expect(screen.getByText("/scene/model.gltf")).toBeTruthy();
         expect(screen.queryByText("/scene/notes.txt")).toBeNull();
         fetchDatabase.mockResolvedValue({ databaseId: "db1" });

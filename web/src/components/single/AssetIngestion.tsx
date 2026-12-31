@@ -13,6 +13,9 @@ import {
 } from "@cloudscape-design/components";
 import { ingestAsset } from "../../services/APIService";
 import AssetUploadService from "../../services/AssetUploadService";
+import { uploadSessionsEnabled } from "../../transfers";
+import { handOverToQueue } from "../../transfers/handover";
+import OrphanAssetAlert from "./OrphanAssetAlert";
 import { useState } from "react";
 import { generateUUID } from "../../common/utils/utils";
 import { usePageTitle } from "../../hooks/usePageTitle";
@@ -60,6 +63,8 @@ interface UploadedAsset {
 type UploadStatus =
     | { kind: "progress"; text: string }
     | { kind: "error"; text: string }
+    | { kind: "orphan"; databaseId: string; assetId: string; assetName: string; reason: string }
+    | { kind: "queued"; databaseId: string; assetId: string; assetName: string }
     | { kind: "success"; asset: UploadedAsset };
 
 /** The prefix the API puts before a general error's text; each layer of the ingest adds one. */
@@ -163,6 +168,63 @@ export default function AssetIngestion() {
         return parts;
     };
 
+    /** Create the asset, then queue its file as an upload session. */
+    const createThenQueue = async (
+        file: File,
+        assetId: string,
+        assetFields: {
+            databaseId: string;
+            assetName: string;
+            description: string;
+            isDistributable: boolean;
+            tags: string[];
+        }
+    ) => {
+        try {
+            showProgress(`Creating ${Synonyms.asset}...`);
+            await AssetUploadService.createAsset({ ...assetFields, assetId });
+        } catch (error) {
+            setStatus({
+                kind: "error",
+                text: `The ${Synonyms.asset} could not be created: ${describeError(error)}`,
+            });
+            return;
+        }
+        try {
+            const result = await handOverToQueue(
+                {
+                    databaseId: assetFields.databaseId,
+                    assetId,
+                    assetLabel: assetFields.assetName,
+                },
+                [{ relativePath: file.name, size: file.size, name: file.name, handle: file }]
+            );
+            if (result.kind === "queued") {
+                setStatus({
+                    kind: "queued",
+                    databaseId: assetFields.databaseId,
+                    assetId,
+                    assetName: assetFields.assetName,
+                });
+                return;
+            }
+            throw new Error(
+                result.reason === "disabled"
+                    ? "upload sessions are not available."
+                    : "the server did not accept an upload session."
+            );
+        } catch (error) {
+            // The asset exists and has no file: name it, link it, offer upload now or delete.
+            setStatus({
+                kind: "orphan",
+                databaseId: assetFields.databaseId,
+                assetId,
+                assetName: assetFields.assetName,
+                reason: describeError(error),
+            });
+        }
+    };
+
     /** Initialize the ingest, upload the file's parts, then complete the ingest. */
     const ingestFile = async () => {
         if (!file) {
@@ -210,6 +272,16 @@ export default function AssetIngestion() {
         };
 
         setUploading(true);
+        // With upload sessions on, the page creates the asset, then hands the file to the transfer
+        // queue (resume, progress panel). /ingest-asset itself is unchanged for other callers.
+        if (uploadSessionsEnabled()) {
+            try {
+                await createThenQueue(file, assetId, assetFields);
+            } finally {
+                setUploading(false);
+            }
+            return;
+        }
         try {
             // Stage 1: initialize. The response names the upload and each file's part URLs.
             showProgress("Initializing upload...");
@@ -349,6 +421,32 @@ export default function AssetIngestion() {
                                 <span style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
                                     {status.text}
                                 </span>
+                            </Alert>
+                        )}
+                        {status?.kind === "orphan" && (
+                            <OrphanAssetAlert
+                                databaseId={status.databaseId}
+                                assetId={status.assetId}
+                                assetName={status.assetName}
+                                reason={status.reason}
+                            />
+                        )}
+                        {status?.kind === "queued" && (
+                            <Alert type="info" header={`${Synonyms.Asset} created, upload queued`}>
+                                <SpaceBetween size="xxs">
+                                    <Box>
+                                        <strong>{Synonyms.Asset} Id:</strong> {status.assetId}
+                                    </Box>
+                                    <Box>
+                                        <strong>{Synonyms.Asset} Name:</strong> {status.assetName}
+                                    </Box>
+                                    <Box>
+                                        The file uploads in the background and resumes after a page
+                                        reload. Follow it in the transfers panel. If the upload is
+                                        cancelled or expires, the {Synonyms.asset} shows Upload
+                                        incomplete.
+                                    </Box>
+                                </SpaceBetween>
                             </Alert>
                         )}
                         {status?.kind === "success" && (

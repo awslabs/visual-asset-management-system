@@ -136,9 +136,9 @@ The **Select Files to Upload** step lets you attach files to your asset. This st
     - **Every other selection** keeps each folder's name as its top-level folder: several folders, or folders mixed with loose files. If you add a loose file after a single folder, the folder switches to keeping its name (`/pack/scene.usda`), and an info line says why.
     - **Loose files** keep their file name only, at the asset root.
 
-3. For a single folder, choose **Upload folder contents** (the default here, name dropped) or **Upload folder** (name kept). The preview updates as you switch.
+3. For a single folder, choose **Upload folder contents** (the default here, name dropped) or **Upload folder** (name kept) under **How to add this folder**. This choice appears in its own box beside the drop area when there is room, and under it otherwise; without a single folder it is not shown and the drop area takes the whole width. The preview updates as you switch.
 
-    ![Create Asset file step with a single folder added: the Upload folder contents / Upload folder choice and the preview of each file's final path](/img/upload_create_asset_single_folder_20261117_v2.7.png)
+    ![Create Asset file step with a single folder added: the How to add this folder box beside the drop area, How files are added on the right, and the preview of each file's final path](/img/upload_create_asset_single_folder_20261231_v2.8.png)
 
 4. Review the preview table below the upload zone. It lists the final asset path of every file, sorted by path, with its status and size underneath, and the total file count and size. You can filter by path, remove single files, selected files, or all files, and switch the view:
 
@@ -151,6 +151,16 @@ The **Select Files to Upload** step lets you attach files to your asset. This st
     - **Multi-file formats.** When a loose file can reference other files by relative path (`.usd*`, `.gltf`, `.obj`, `.fbx`, `.dae`, STEP, IFC, IGES and CAD assemblies, or `tileset.json`), an info alert suggests adding the whole folder with **Add folder** instead, so those references keep working. The alert does not block the upload.
 
     ![Create Asset file step with two folders added: each folder keeps its name as a top-level folder](/img/upload_create_asset_two_folders_20261117_v2.7.png)
+
+### How Files Are Added
+
+When the deployment uses upload sessions, the step also asks how the files reach the asset. **Use an upload session (recommended)**, the default, adds every file to the asset together once all of them have uploaded, so the asset does not change until then. **Add each file to the asset as it finishes** adds each file as soon as it has uploaded while the rest are still sending. Your last choice is remembered for you in this browser. Deployments without upload sessions do not show the choice.
+
+![The Add Files form: the asset details box, the action row, then the files box with the destination folder above the drop area and the How to add this folder box beside it, and How files are added on the right](/img/upload_add_files_choice_action_row_20261231_v2.8.png)
+
+**The action row.** **Cancel**, **Previous** and **Next** (on Create Asset) or **Cancel** and **Finalize and Upload** (on Add Files) sit in one row above the file list, with the number and total size of the selected files, so they stay in the same place however many files you add. The buttons look like the ones in the wizard's footer. Steps 1 to 4 of Create Asset all use this row at the top of the step (Cancel, Previous from step 2 on, **Skip to Review and Upload** where it is offered, and Next); on a narrow screen Next moves to its own full-width line at the end. The Review and Upload step has the same row, with **Create and Upload Asset** as its main button. While the main button is disabled, the reason is shown in that row.
+
+**The layout.** Both pages follow the same order: the action row, one notice area (the database's extension restrictions, files that cannot be uploaded with a **Show errors** action, and notes about the selection), a files box with the drop area, which fills the box (on Add Files the **Destination folder** sits in this box, above the drop area), **How files are added** (two options with a one-line description and **Learn more**, in a side panel beside the files box on screens 1024 px wide or more, and under it on narrower ones), the **Selected files** list and a **More options** section that holds the overall preview image and the preview-file rules. The list opens by default for up to 20 files and starts collapsed above that; its header keeps showing the count and size. Sections with nothing to show are left out.
 
 ### File Extension Restrictions
 
@@ -169,19 +179,24 @@ VAMS supports two types of preview files:
 
 5. Select **Next** to proceed to the review step, which lists the same final paths.
 
+![The Select Files step with the action row, How files are added and the collapsible list](/img/upload_create_asset_files_step_20261231_v2.8.png)
+
 ---
 
 ## Step 7: Review and Submit
 
 The **Review and Upload** step displays a summary of everything you have configured:
 
--   **Asset Detail** -- Name, database, description, distributable status, and tags.
--   **Linked Assets** -- Parent, child, and related asset relationships.
--   **Asset Metadata** -- All key-value metadata pairs.
--   **File list** -- All files to be uploaded, including their paths, sizes, and types (asset file or preview file).
+-   **Asset details** -- Name, database, description, distributable status, tags, the storage location and file-extension restrictions of the database, and the compliance schema in force (chosen for this asset or inherited from the database) with the rules it requires, when your role may read schemas.
+-   **Files** -- The number and size of the files, the target folder, the preview image, how the files are added, and the list of all files with their paths, sizes, and types (asset file or preview file). The list starts collapsed above 20 files.
+-   **Metadata** -- All key-value metadata pairs in a table with a count and paging. Left out when you entered none.
+-   **Linked assets** -- A table with a count and paging: the link type (related, child or parent), then the linked asset. Left out when you linked none.
 
-1. Review all information carefully. To make changes, select the **Edit** button next to any section or use the **Previous** button to go back to a specific step.
-2. When satisfied, select **Upload Object** to begin the upload.
+1. Review all information carefully. To make changes, select **Edit** on a section or use **Previous** to go back one step.
+2. Each section can be collapsed, and **Edit** on a section returns to the step that holds it. The **Files** section lists the number and size of the files, the target folder, the preview image and how the files are added (an upload session or each file as it finishes). Sections for metadata and linked assets appear only when you entered some.
+3. When satisfied, select **Create and Upload Asset** to begin the upload. The button is in the action row at the top of the step, beside **Cancel** and **Previous**.
+
+![The Review and Upload step with collapsible sections](/img/upload_create_asset_review_20261231_v2.8.png)
 
 ![Upload progress showing file upload status](/img/upload_asset_finalprogress_20261109_v2.7.png)
 
@@ -274,8 +289,8 @@ Uploads resume on every browser; what differs is whether the browser can remembe
 
 **Resume** and **Cancel** are available only when the server allows them for your role and the upload; a disabled button or menu item shows why. An upload keeps its place for the session's lifetime (7 days by default). If your role cannot use upload sessions, or the deployment does not have them, the wizard uploads as before and the files appear in the progress view of the page.
 
-:::note[Asset Ingestion stays on the direct upload]
-The Asset Ingestion page (create an asset and upload its file in one call, `/ingest-asset`) does not use the transfer queue in v2.8.0. It uploads directly and shows its own progress on the page, so keep that page open until it finishes. Resumable uploads for it are planned in [#2998](https://github.com/awslabs/visual-asset-management-system/issues/2998).
+:::note[Asset Ingestion uses the transfer queue]
+When upload sessions are on, the Asset Ingestion page (create an asset and upload its file in one step) first creates the asset, then hands the file to the transfer queue, so the upload resumes after a reload and shows in the transfers panel. If the queue cannot take the file, or the server stays unavailable for about ten seconds (the page asks at most three times and honours the server's wait time), the page says the new asset exists with no files, links to it, and offers **Upload files now** or **Delete empty asset** (shown only when your role may delete the asset). If an upload is cancelled or expires, the asset page shows an **Upload incomplete** warning; add the missing files from the File Manager. Dismiss the warning with its close button; it also disappears once newer files have landed in the asset. Without upload sessions the page uploads directly and shows its own progress, so keep it open until it finishes. The `/ingest-asset` API route is unchanged for API, CLI and connector callers.
 :::
 
 ---

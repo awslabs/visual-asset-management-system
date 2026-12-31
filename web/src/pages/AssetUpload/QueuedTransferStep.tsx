@@ -47,15 +47,19 @@ function describe(item: TransferItem | undefined): { type: Indicator; text: stri
  * and Completed marks belong to the page's own direct upload and read 0/0 and Completed while the
  * queue is still sending. The live numbers come from the queue's item for this upload.
  */
-const QueuedTransferStep: React.FC<{ transferId: string; fileCount: number }> = ({
-    transferId,
-    fileCount,
-}) => {
+const QueuedTransferStep: React.FC<{
+    transferId: string;
+    fileCount: number;
+    /** The page is still creating the asset or handing the files over: the queue has no item yet. */
+    handingOver?: boolean;
+}> = ({ transferId, fileCount, handingOver = false }) => {
     const snapshot = useTransferSnapshot();
-    const item = snapshot.items.find((entry) => entry.id === transferId);
+    const item = handingOver ? undefined : snapshot.items.find((entry) => entry.id === transferId);
     // The page link shows only after the API's decision allows the /transfers web route.
     const pageAllowed = useWebRouteAllowed("/transfers");
-    const { type, text } = describe(item);
+    const { type, text } = handingOver
+        ? { type: "loading" as Indicator, text: "Handing the files to the Transfers queue" }
+        : describe(item);
     const total = item?.files.length ?? fileCount;
     const finished = item
         ? item.files.filter((file) => ["done", "uploaded", "skipped"].includes(file.state)).length

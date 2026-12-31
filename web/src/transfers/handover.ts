@@ -6,7 +6,8 @@
 import { safeGetFile } from "../utils/fileHandleCompat";
 import { getHandleStore, getTransferEngine, uploadSessionsEnabled } from "./index";
 import { handlesSupported, originOf } from "./handleStore";
-import type { EnqueueResult, FileSource, TransferItem } from "./types";
+import type { CompletionMode, EnqueueResult, FileSource, TransferItem } from "./types";
+import { readCompletionMode } from "./completionPreference";
 
 /** A file as the upload surfaces hold it: a name, a relative path, a size and a handle or File. */
 export interface SurfaceFile {
@@ -22,7 +23,8 @@ export interface SurfaceFile {
  */
 export async function handOverToQueue(
     target: { databaseId: string; assetId: string; assetLabel?: string },
-    files: SurfaceFile[]
+    files: SurfaceFile[],
+    completionMode?: CompletionMode
 ): Promise<EnqueueResult> {
     // Decided before any file is read: a deployment without upload sessions keeps the direct upload.
     if (!uploadSessionsEnabled()) return { kind: "legacy", reason: "disabled" };
@@ -37,7 +39,13 @@ export async function handOverToQueue(
             getFile: () => safeGetFile(file.handle),
         });
     }
-    const result = await getTransferEngine().enqueue({ ...target, files: sources });
+    // The form's choice, else the user's last one (see completionPreference.ts).
+    const mode = completionMode ?? readCompletionMode();
+    const result = await getTransferEngine().enqueue({
+        ...target,
+        files: sources,
+        completionMode: mode,
+    });
     // Chromium only: keep the folder or file handles so a reload can resume without choosing again.
     if (result.kind === "queued" && handlesSupported()) {
         await getHandleStore().save(

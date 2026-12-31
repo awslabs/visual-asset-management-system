@@ -73,7 +73,7 @@ async function createThroughWizard(
     });
     await expect(page.getByText(/Total Files to Upload: 1/)).toBeVisible();
     await next.click();
-    await page.getByRole("button", { name: "Upload Object" }).click();
+    await page.getByRole("button", { name: "Create and Upload Asset" }).click();
 }
 
 async function listedKeys(api: any, databaseId: string, assetId: string): Promise<string[]> {

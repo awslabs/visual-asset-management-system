@@ -9,6 +9,14 @@ import {
 import Synonyms from "../../../synonyms";
 import { useAssetArchived } from "../../../context/ArchivedAssetContext";
 import "./FileTreeView.css";
+import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
+import FolderUploadMenu from "../../../features/transfers/components/FolderUploadMenu";
+import {
+    UploadDropContext,
+    dropFolderOf,
+    useUploadDrop,
+    useUploadDropValue,
+} from "../utils/uploadDrop";
 
 // Create a context that will be overridden by the main component
 export const FileManagerContext = React.createContext<FileManagerContextType | undefined>(
@@ -44,78 +52,90 @@ function TreeItem({ item }: TreeItemProps) {
         });
     };
 
+    const drop = useUploadDrop();
+    const dropFolder = dropFolderOf(item, isFolder);
+    const isDropTarget = drop.enabled && drop.target === dropFolder && isFolder;
+
     return (
         <div className="tree-item">
-            <div
-                className={`tree-item-content ${isSelected ? "selected" : ""} ${
-                    isMultiSelected && state.multiSelectMode ? "multi-selected" : ""
-                }`}
-                style={{ paddingLeft: `${item.level * 16}px` }}
-                onClick={handleClick}
+            <FolderUploadMenu
+                enabled={drop.enabled && isFolder}
+                label="Upload to this folder"
+                onUpload={() => drop.openFor(dropFolder)}
             >
-                {isFolder && (
-                    <span
-                        className="tree-item-caret"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            dispatch({
-                                type: "TOGGLE_EXPANDED",
-                                payload: { relativePath: item.relativePath },
-                            });
-                        }}
-                    >
-                        {item.expanded ? (
-                            <Icon name="caret-down-filled" />
+                <div
+                    className={`tree-item-content ${isSelected ? "selected" : ""} ${
+                        isMultiSelected && state.multiSelectMode ? "multi-selected" : ""
+                    } ${isDropTarget ? "drop-target" : ""}`}
+                    style={{ paddingLeft: `${item.level * 16}px` }}
+                    onClick={handleClick}
+                    data-drop-folder={drop.enabled ? dropFolder : undefined}
+                    {...drop.rowHandlers(dropFolder)}
+                >
+                    {isFolder && (
+                        <span
+                            className="tree-item-caret"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                dispatch({
+                                    type: "TOGGLE_EXPANDED",
+                                    payload: { relativePath: item.relativePath },
+                                });
+                            }}
+                        >
+                            {item.expanded ? (
+                                <Icon name="caret-down-filled" />
+                            ) : (
+                                <Icon name="caret-right-filled" />
+                            )}
+                        </span>
+                    )}
+
+                    <span className="tree-item-icon">
+                        {isFolder ? (
+                            item.expanded ? (
+                                <Icon name="folder-open" />
+                            ) : (
+                                <Icon name="folder" />
+                            )
                         ) : (
-                            <Icon name="caret-right-filled" />
+                            <Icon name="file" />
                         )}
                     </span>
-                )}
 
-                <span className="tree-item-icon">
-                    {isFolder ? (
-                        item.expanded ? (
-                            <Icon name="folder-open" />
-                        ) : (
-                            <Icon name="folder" />
-                        )
-                    ) : (
-                        <Icon name="file" />
-                    )}
-                </span>
-
-                <span className="tree-item-name">
-                    {item.displayName}
-                    {isFolder && item.subTree.length > 0 && (
-                        <span className="folder-count">({item.subTree.length})</span>
-                    )}
-                    {!isFolder && item.primaryType && (
-                        <span className="folder-count">({item.primaryType})</span>
-                    )}
-                    {item.isPermanentlyDeleted && (
-                        <span className="deleted-icon" title="Permanently Deleted">
-                            <Icon name="status-negative" variant="error" />
-                        </span>
-                    )}
-                    {!item.isPermanentlyDeleted && item.isArchived && (
-                        <span className="archived-icon" title="Archived">
-                            <Icon name="status-negative" />
-                        </span>
-                    )}
-                    {/* Only show warning icon for files (not folders or top node) */}
-                    {!item.isPermanentlyDeleted &&
-                        item.currentAssetVersionFileVersionMismatch &&
-                        !isFolder &&
-                        item.level > 0 && (
-                            <span
-                                className="not-included-icon"
-                                title={`Not included in Current ${Synonyms.Asset} Version`}
-                            >
-                                <Icon name="status-warning" />
+                    <span className="tree-item-name">
+                        {item.displayName}
+                        {isFolder && item.subTree.length > 0 && (
+                            <span className="folder-count">({item.subTree.length})</span>
+                        )}
+                        {!isFolder && item.primaryType && (
+                            <span className="folder-count">({item.primaryType})</span>
+                        )}
+                        {item.isPermanentlyDeleted && (
+                            <span className="deleted-icon" title="Permanently Deleted">
+                                <Icon name="status-negative" variant="error" />
                             </span>
                         )}
-                </span>
-            </div>
+                        {!item.isPermanentlyDeleted && item.isArchived && (
+                            <span className="archived-icon" title="Archived">
+                                <Icon name="status-negative" />
+                            </span>
+                        )}
+                        {/* Only show warning icon for files (not folders or top node) */}
+                        {!item.isPermanentlyDeleted &&
+                            item.currentAssetVersionFileVersionMismatch &&
+                            !isFolder &&
+                            item.level > 0 && (
+                                <span
+                                    className="not-included-icon"
+                                    title={`Not included in Current ${Synonyms.Asset} Version`}
+                                >
+                                    <Icon name="status-warning" />
+                                </span>
+                            )}
+                    </span>
+                </div>
+            </FolderUploadMenu>
 
             {isFolder && item.expanded && (
                 <div className="tree-item-children">
@@ -226,6 +246,16 @@ export function DirectoryTree({}: DirectoryTreeProps) {
     const { state, dispatch } = context;
     // Every file of an archived asset is archived, so its listing always shows them
     const assetArchived = useAssetArchived();
+    // Dropping files to upload follows the API's answer for the upload route, as Upload Files does.
+    const { can: canCallRoute, loading: routesLoading } = useAllowedRoutes({
+        databaseId: state.databaseId,
+        assetId: state.assetId,
+    });
+    const drop = useUploadDropValue(
+        state.databaseId,
+        state.assetId,
+        !state.readOnly && !assetArchived && !routesLoading && canCallRoute("POST", "/uploads")
+    );
 
     // Show loading progress for streaming phases
     // Only show spinner during active loading phases, not during transition phases
@@ -291,13 +321,32 @@ export function DirectoryTree({}: DirectoryTreeProps) {
                 )}
             </div>
 
-            {state.isSearching ? (
-                <SearchResults />
-            ) : (
-                <div className="directory-tree">
-                    <TreeItem item={state.fileTree} />
-                </div>
-            )}
+            <UploadDropContext.Provider value={drop}>
+                {state.isSearching ? (
+                    <SearchResults />
+                ) : (
+                    <div
+                        className={`directory-tree ${
+                            drop.enabled && drop.target === "/" ? "drop-root" : ""
+                        }`}
+                        data-testid="file-tree-drop-area"
+                        {...drop.rowHandlers("/")}
+                    >
+                        <TreeItem item={state.fileTree} />
+                    </div>
+                )}
+                {drop.enabled && (
+                    <div className="drop-status" role="status" aria-live="polite">
+                        {drop.reading
+                            ? "Reading the dropped files..."
+                            : drop.error
+                            ? drop.error
+                            : drop.target
+                            ? `Drop to upload to ${drop.target}`
+                            : ""}
+                    </div>
+                )}
+            </UploadDropContext.Provider>
 
             <div className="selection-controls">
                 <div className="selection-note">Hold Ctrl or Shift to select multiple files</div>

@@ -56,6 +56,15 @@ export interface UploadPreviewProps {
     onRemoveAll: () => void;
     /** Add Files only: state of the existing-path check. */
     existingCheck?: ExistingCheckState;
+    /**
+     * The page states the single-folder choice, the notes and the blocking-error message itself (the
+     * redesigned forms group them in one callout area, #1528), so the list shows only the table. Default
+     * true: everything inside the list.
+     */
+    listOnly?: boolean;
+    /** Controlled list view, so a callout's "Show errors" can switch the list. */
+    view?: ViewFilter;
+    onViewChange?: (view: ViewFilter) => void;
 }
 
 export function formatBytes(n: number): string {
@@ -97,7 +106,85 @@ function statusCell(item: PlannedFile) {
     return <StatusIndicator type="success">Ready</StatusIndicator>;
 }
 
-type ViewFilter = "all" | "errors" | "existing";
+export type ViewFilter = "all" | "errors" | "existing";
+
+export const FOLDER_KEEPS_NAME_NOTE =
+    "Each folder keeps its name as a top-level folder because the selection holds more than one item. Only a single folder added on its own becomes the asset's contents.";
+
+/** The note for loose files whose format references other files. */
+export function referencingNote(referencing: string[]): string {
+    return `${referencing.slice(0, 3).join(", ")}${
+        referencing.length > 3 ? ` and ${referencing.length - 3} more` : ""
+    } can reference other files. To keep those references working, add the whole folder with Add folder.`;
+}
+
+/** The notes about the selection a form states beside the list: what the info alerts of the list said. */
+export function selectionNotes(
+    flow: UploadFlow,
+    roots: UploadRoot[]
+): { id: string; text: string }[] {
+    const notes: { id: string; text: string }[] = [];
+    const hasFolder = roots.some((r) => r.kind === "folder");
+    if (flow === "createAsset" && hasFolder && !isSingleFolderSelection(roots)) {
+        notes.push({ id: "folder-keeps-name", text: FOLDER_KEEPS_NAME_NOTE });
+    }
+    const referencing = looseReferencingFiles(roots);
+    if (referencing.length > 0) {
+        notes.push({
+            id: `referencing:${referencing.join("|")}`,
+            text: referencingNote(referencing),
+        });
+    }
+    return notes;
+}
+
+/** "How to add this folder": shown while the selection is a single folder. */
+export function FolderModeChoice({
+    flow,
+    destination,
+    roots,
+    folderNameMode,
+    onFolderNameModeChange,
+}: {
+    flow: UploadFlow;
+    destination: string;
+    roots: UploadRoot[];
+    folderNameMode: FolderNameMode;
+    onFolderNameModeChange: (mode: FolderNameMode) => void;
+}) {
+    if (!isSingleFolderSelection(roots)) return null;
+    const effectiveMode = folderNameMode === "auto" ? defaultFolderNameMode(flow) : folderNameMode;
+    const sample = (keep: boolean) => {
+        const root = roots[0];
+        if (!root || root.kind !== "folder" || root.files.length === 0) return "";
+        return `${destination}${keep ? `${root.name}/` : ""}${root.files[0].path}`;
+    };
+    return (
+        <FormField
+            label="How to add this folder"
+            description={`Applies while the selection is the single folder "${roots[0].name}".`}
+        >
+            <RadioGroup
+                value={effectiveMode}
+                onChange={({ detail }) => onFolderNameModeChange(detail.value as FolderNameMode)}
+                items={[
+                    {
+                        value: "dropName",
+                        label: "Upload folder contents",
+                        description: `The folder's files go directly into ${destination}, for example ${sample(
+                            false
+                        )}`,
+                    },
+                    {
+                        value: "keepName",
+                        label: "Upload folder",
+                        description: `The folder keeps its name, for example ${sample(true)}`,
+                    },
+                ]}
+            />
+        </FormField>
+    );
+}
 
 export default function UploadPreview({
     flow,
@@ -109,12 +196,19 @@ export default function UploadPreview({
     onRemove,
     onRemoveAll,
     existingCheck = "none",
+    listOnly = false,
+    view: controlledView,
+    onViewChange,
 }: UploadPreviewProps) {
-    const [view, setView] = useState<ViewFilter>("all");
+    const [ownView, setOwnView] = useState<ViewFilter>("all");
+    const view = controlledView ?? ownView;
+    const setView = (next: ViewFilter) => {
+        setOwnView(next);
+        onViewChange?.(next);
+    };
     const [hintDismissed, setHintDismissed] = useState<string>("");
 
     const singleFolder = isSingleFolderSelection(roots);
-    const effectiveMode = folderNameMode === "auto" ? defaultFolderNameMode(flow) : folderNameMode;
     const hasFolder = roots.some((r) => r.kind === "folder");
     const referencing = useMemo(() => looseReferencingFiles(roots), [roots]);
     const hintKey = referencing.join("|");
@@ -175,62 +269,29 @@ export default function UploadPreview({
 
     if (planned.length === 0) return null;
 
-    const sample = (keep: boolean) => {
-        const root = roots[0];
-        if (!root || root.kind !== "folder" || root.files.length === 0) return "";
-        return `${destination}${keep ? `${root.name}/` : ""}${root.files[0].path}`;
-    };
-
     return (
         <SpaceBetween direction="vertical" size="m">
-            {singleFolder && (
-                <FormField
-                    label="How to add this folder"
-                    description={`Applies while the selection is the single folder "${roots[0].name}".`}
-                >
-                    <RadioGroup
-                        value={effectiveMode}
-                        onChange={({ detail }) =>
-                            onFolderNameModeChange(detail.value as FolderNameMode)
-                        }
-                        items={[
-                            {
-                                value: "dropName",
-                                label: "Upload folder contents",
-                                description: `The folder's files go directly into ${destination}, for example ${sample(
-                                    false
-                                )}`,
-                            },
-                            {
-                                value: "keepName",
-                                label: "Upload folder",
-                                description: `The folder keeps its name, for example ${sample(
-                                    true
-                                )}`,
-                            },
-                        ]}
+            {!listOnly && (
+                <>
+                    <FolderModeChoice
+                        flow={flow}
+                        destination={destination}
+                        roots={roots}
+                        folderNameMode={folderNameMode}
+                        onFolderNameModeChange={onFolderNameModeChange}
                     />
-                </FormField>
+                    {flow === "createAsset" && hasFolder && !singleFolder && (
+                        <Alert type="info">{FOLDER_KEEPS_NAME_NOTE}</Alert>
+                    )}
+                    {referencing.length > 0 && hintDismissed !== hintKey && (
+                        <Alert type="info" dismissible onDismiss={() => setHintDismissed(hintKey)}>
+                            {referencingNote(referencing)}
+                        </Alert>
+                    )}
+                </>
             )}
 
-            {flow === "createAsset" && hasFolder && !singleFolder && (
-                <Alert type="info">
-                    Each folder keeps its name as a top-level folder because the selection holds
-                    more than one item. Only a single folder added on its own becomes the
-                    asset&apos;s contents.
-                </Alert>
-            )}
-
-            {referencing.length > 0 && hintDismissed !== hintKey && (
-                <Alert type="info" dismissible onDismiss={() => setHintDismissed(hintKey)}>
-                    {referencing.slice(0, 3).join(", ")}
-                    {referencing.length > 3 ? ` and ${referencing.length - 3} more` : ""} can
-                    reference other files. To keep those references working, add the whole folder
-                    with Add folder.
-                </Alert>
-            )}
-
-            {existingCheck === "incomplete" && (
+            {existingCheck === "incomplete" && !listOnly && (
                 <Alert type="info">
                     Could not check all existing files. A file uploaded to a path that already
                     exists gets a new version.
@@ -238,7 +299,7 @@ export default function UploadPreview({
             )}
 
             {/* Stated above the table so an error is seen even when a row is off screen. */}
-            {reason && (
+            {reason && !listOnly && (
                 <Alert
                     type="error"
                     action={

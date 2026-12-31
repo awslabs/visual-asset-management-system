@@ -114,6 +114,7 @@ describe("create-asset form route database", () => {
                 databaseId: "db-r",
                 restrictMetadataOutsideSchemas: true,
                 restrictFileUploadsToExtensions: ".glb,.gltf",
+                databaseInfo: expect.any(Object),
             },
         });
     });

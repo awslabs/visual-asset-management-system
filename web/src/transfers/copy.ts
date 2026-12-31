@@ -183,6 +183,49 @@ export const TRANSFERS_PAGE_COPY = {
         "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
 } as const;
 
+/** The upload forms' "how files are added" option group (#1528, owner UAT). */
+export const COMPLETION_MODE_COPY = {
+    legend: "How files are added",
+    holdUntilComplete: {
+        label: "Use an upload session (recommended)",
+        help: `Files are added to the ${Synonyms.asset} together when every file has uploaded. Nothing changes in the ${Synonyms.asset} until then.`,
+    },
+    autoMove: {
+        label: `Add each file to the ${Synonyms.asset} as it finishes`,
+        help: `Each file appears in the ${Synonyms.asset} as soon as it has uploaded, while the rest are still sending.`,
+    },
+} as const;
+
+/** Words of the redesigned file-selection step and the review step (#1528, owner UAT 2026-12-30). */
+export const UPLOAD_FORM_COPY = {
+    selectFilesStep: "Select Files to Upload",
+    stepHelp: "Optional. Add files or a folder, or continue without files.",
+    dropAreaTitle: "Choose what to upload",
+    learnMore: "Learn more",
+    learnMoreHide: "Hide details",
+    filesSection: "Selected files",
+    moreOptions: "More options",
+    moreOptionsSummary: "Overall preview image and preview file rules",
+    showErrors: "Show errors",
+    previous: "Previous",
+    cancel: "Cancel",
+    next: "Next",
+    createAndUpload: `Create and Upload ${Synonyms.Asset}`,
+    reviewTitle: "Review and upload",
+    reviewHelp: "Check everything below. Choose Edit on a section to change it.",
+    edit: "Edit",
+    /** The file list opens collapsed above this many files. */
+    listCollapsedAbove: 20,
+    /** Rows of a review table per page (metadata fields, linked assets). */
+    reviewPageSize: 10,
+    reviewCount: (count: number) => `${count} ${count === 1 ? "item" : "items"}`,
+} as const;
+
+/** The action row above an upload form's file list: the count and size of the selection. */
+export function selectionSummary(count: number, bytes: string): string {
+    return `${count} ${count === 1 ? "file" : "files"}, ${bytes}`;
+}
+
 /** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
 export const PANEL_COPY = {
     title: "Transfers",

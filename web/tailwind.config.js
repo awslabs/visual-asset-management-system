@@ -31,6 +31,8 @@ module.exports = {
         "./src/features/transfers/**/*.{ts,tsx}",
         "./src/transfers/TransferPanel.tsx",
         "./src/pages/TransfersPage.tsx",
+        // The Create Asset review step (#1528): named alone, the page itself stays Cloudscape.
+        "./src/pages/AssetUpload/UploadReview.tsx",
         "./src/transfers/StorageNotice.tsx",
     ],
     corePlugins: { preflight: false },

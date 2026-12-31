@@ -146,24 +146,42 @@ async function write<T>(fallback: string, call: () => Promise<T>): Promise<Uploa
     }
 }
 
-export const createUploadSession = (body: {
-    databaseId: string;
-    assetId: string;
-    completionMode: UploadCompletionMode;
-    clientRequestId: string;
-}) =>
+export const createUploadSession = (
+    body: {
+        databaseId: string;
+        assetId: string;
+        completionMode: UploadCompletionMode;
+        clientRequestId: string;
+    },
+    /** `retryUnavailable: 0` leaves every retry to the caller's own bound (the queue's create). */
+    options: { retryUnavailable?: number } = {}
+) =>
     write<CreateSessionResponse>("The upload session could not be created", () =>
-        apiClient.post("uploads/sessions", { body, ...OPTIONS })
+        apiClient.post("uploads/sessions", { body, ...OPTIONS, ...options })
     );
 
-/** One page of the caller's own sessions, newest first. The caller follows `nextToken` until it is absent. */
-export const listUploadSessions = (query: { status?: string; nextToken?: string } = {}) =>
-    read<{ sessions: SessionView[]; nextToken?: string }>(
+/**
+ * One page of the caller's own upload sessions, newest first, optionally for one asset or one status.
+ * The caller follows `nextToken` until it is absent.
+ */
+export const listUploadSessions = (
+    query: {
+        databaseId?: string;
+        assetId?: string;
+        pageSize?: number;
+        status?: string;
+        nextToken?: string;
+    } = {}
+) =>
+    read<{ sessions: (SessionView & Record<string, any>)[]; nextToken?: string }>(
         "The upload sessions could not be listed",
         () =>
             apiClient.get("uploads/sessions", {
                 ...OPTIONS,
                 queryStringParameters: {
+                    ...(query.databaseId ? { databaseId: query.databaseId } : {}),
+                    ...(query.assetId ? { assetId: query.assetId } : {}),
+                    ...(query.pageSize ? { pageSize: String(query.pageSize) } : {}),
                     ...(query.status ? { status: query.status } : {}),
                     ...(query.nextToken ? { nextToken: query.nextToken } : {}),
                 },

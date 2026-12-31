@@ -241,7 +241,8 @@ export default function DragDropFileUpload({
     };
 
     return (
-        <FormField label={label} description={description} errorText={errorText || error}>
+        // `stretch`: the drop area takes the full width of the box it sits in (owner UAT 2026-12-31).
+        <FormField label={label} description={description} errorText={errorText || error} stretch>
             <div
                 role="group"
                 aria-label="Upload drop zone: drop files or folders here"
