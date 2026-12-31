@@ -22074,7 +22074,7 @@ components:
                 includeMetrics:
                     type: boolean
                     default: false
-                    description: "true adds `isFavorite` (the caller's star; null when it could not be read) to each asset hit. Ignored when usage metrics are turned off. The usage counters themselves are in each hit's `_source` (`num_um_*`, `date_um_*`) whether or not this is set. The counters of a file whose path is too long for the usage table's sort key (over about 1,000 bytes) reach the index only at the next reindex."
+                    description: "true adds `isFavorite` (the caller's star; null when it could not be read) to each asset hit, and to each file hit as the star of the file's parent asset (read from the same per-page favorites read as the asset hits, no extra read per hit). Ignored when usage metrics are turned off. The usage counters themselves are in each hit's `_source` (`num_um_*`, `date_um_*`) whether or not this is set. The counters of a file whose path is too long for the usage table's sort key (over about 1,000 bytes) reach the index only at the next reindex."
                 from:
                     type: integer
                     minimum: 0
@@ -22384,6 +22384,28 @@ components:
                     type: boolean
                     default: true
                     description: "When an OpenSearch mode is enabled, merge the file index document into a file hit's _source. In asset mode each hit also gets its asset's location from the asset index: geo_MD_location and the location, latitude, lat, longitude, lon and long keys of MD_."
+                favoritesOnly:
+                    type: boolean
+                    default: false
+                    description: "true keeps only hits of the caller's own favorite assets, read from the caller's favorites table (at most the per-user favorites limit, 5000 by default) after the per-hit permission check. Works without OpenSearch. Answers 404 when usage metrics are turned off, and 500 when the favorites could not be read. A JSON boolean; any other value is a 400."
+                includeMetrics:
+                    type: boolean
+                    default: false
+                    description: "true adds `isFavorite` (the caller's star on the asset; null when it could not be read) and the usage counters (`num_um_*`, `date_um_*`, from the usage metrics table; null when it could not be read) to each hit of the returned page. One batched counter read per 100 hits and one favorites read per 100 distinct assets of the page. Ignored when usage metrics are turned off. A JSON boolean."
+                totalDownloadsMin:
+                    type: integer
+                    minimum: 0
+                    description: "Keep hits with at least this many downloads (a record with no downloads reads as 0). Answered from the usage metrics table, with one batched read per 100 hits of the whole ranked answer (bounded by the search window). With usage metrics turned off no record has downloads, so a minimum above 0 keeps nothing."
+                totalDownloadsMax:
+                    type: integer
+                    minimum: 0
+                    description: "Keep hits with at most this many downloads. Same answer rules as totalDownloadsMin."
+                lastUploadFrom:
+                    type: string
+                    description: "Assets only (entityTypes [\"asset\"], else 400): keep assets last uploaded on or after this ISO 8601 date or date-time. An asset with no upload is left out."
+                lastUploadTo:
+                    type: string
+                    description: "Assets only: keep assets last uploaded on or before this ISO 8601 date or date-time; a date alone runs to the end of that day."
         nlpSegmentRef:
             type: object
             nullable: true
@@ -22573,7 +22595,7 @@ components:
                 isFavorite:
                     type: boolean
                     nullable: true
-                    description: "Asset hits only, with includeMetrics=true: whether the caller starred the asset; null when the caller's favorites could not be read."
+                    description: "With includeMetrics=true: whether the caller starred the asset (on a file hit, the file's parent asset); null when the caller's favorites could not be read."
             required:
                 - _index
                 - _id
