@@ -4,7 +4,7 @@
 """The Ubuntu GPU images upgrade named packages to pinned versions, read from dated Ubuntu snapshots only.
 
 The Isaac Lab training image, the GR00T image and the Cosmos images build on digest-pinned NVIDIA bases (Ubuntu
-24.04; GR00T 22.04). Their security update (glibc in all, shadow in the Ubuntu 24.04 ones) is one ``RUN`` that writes
+24.04). Their security update (glibc and shadow) is one ``RUN`` that writes
 a sources file holding one ``snapshot.ubuntu.com/ubuntu/<YYYYMMDDTHHMMSSZ> <codename>-security main`` entry per
 dated snapshot and points both ``apt-get`` commands at it alone
 (``-o Dir::Etc::SourceList=<file> -o Dir::Etc::SourceParts=-``), so the step contacts no other apt host. For each
@@ -39,7 +39,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # Dockerfile -> (Ubuntu codename of its base, the dated snapshots the step reads, in sources order, and the pins:
 # source package, the shell variable its installed binary packages are selected into, the version each is
 # upgraded to). apt takes a version from the first entry that lists it.
-# The Ubuntu 24.04 images (Isaac Lab, and the Cosmos images on their CUDA base) take the same two updates.
+# The Ubuntu 24.04 images (Isaac Lab, GR00T, the Cosmos images on their CUDA base and FoundationFlow's
+# runtime stage) take the same two updates.
 NOBLE_GLIBC_AND_SHADOW = (
     "noble",
     ("20261224T000000Z", "20261218T000000Z"),
@@ -47,15 +48,13 @@ NOBLE_GLIBC_AND_SHADOW = (
 )
 PINNED = {
     "backendPipelines/simulation/isaacLabTraining/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
-    "backendPipelines/genAi/nvidia/gr00t/container/Dockerfile": (
-        "jammy",
-        ("20261218T000000Z",),
-        (("glibc", "pkgs", "2.35-0ubuntu3.19"),),
-    ),
+    "backendPipelines/genAi/nvidia/gr00t/containerN1.7/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/3/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/predict/containerv2.5/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/reason/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/cosmos/transfer/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    # The FoundationFlow image's runtime stage (its CUDA base image); the builder stage is discarded.
+    "backendPipelines/genAi/nvidia/foundationflow/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
 }
 
 SOURCES_FILE = "/tmp/vams-glibc-snapshot.list"
@@ -66,7 +65,7 @@ SNAPSHOT_HOST = re.compile(r"https?://snapshot\.ubuntu\.com/")
 
 NAMES_BEFORE = "before=\"$(dpkg-query -W -f='${binary:Package}\\n')\" && "
 UPDATE_CALL = f"apt-get {ONLY_THE_SNAPSHOT} update && "
-# The only prefix an apt-get call may carry (the GR00T image sets it with ENV instead).
+# The only prefix an apt-get call may carry (the GR00T and Cosmos images set it with ENV instead).
 INSTALL_ENV = "DEBIAN_FRONTEND=noninteractive "
 CLEAN = f"rm -rf /var/lib/apt/lists/* {SOURCES_FILE} && "
 

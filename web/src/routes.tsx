@@ -46,6 +46,7 @@ const ModifyAssetsUploadsPage = lazyWithRetry(
     () => import("./pages/AssetUpload/ModifyAssetsUploads")
 );
 const MetadataSchema = lazyWithRetry(() => import("./pages/MetadataSchema"));
+const BucketManagement = lazyWithRetry(() => import("./pages/BucketManagement"));
 const ViewFile = lazyWithRetry(() => import("./components/single/ViewFile"));
 const AssetIngestion = lazyWithRetry(() => import("./components/single/AssetIngestion"));
 const AssetDownloadsPage = lazyWithRetry(() => import("./pages/AssetDownload"));
@@ -227,6 +228,13 @@ const coreRouteTable: RouteOption[] = [
         path: "/metadataschema",
         Page: MetadataSchema,
         active: "#/metadataschema/",
+    },
+    // Listed on every deployment, read-only without the RUNTIMEBUCKETS switch (its actions carry the
+    // switch), so the route carries no featuresEnabledRestriction.
+    {
+        path: "/buckets",
+        Page: BucketManagement,
+        active: "#/buckets/",
     },
     {
         path: "/databases/:databaseId/compliance",
