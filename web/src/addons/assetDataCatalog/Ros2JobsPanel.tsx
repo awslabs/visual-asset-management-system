@@ -85,7 +85,7 @@ const OPERATIONS: SelectProps.Option[] = [
 
 export const NOT_A_BAG_HINT = "A job reads an MCAP or ROS 2 bag: .mcap, .db3 or .db3.zstd.";
 export const CATALOG_BAG_HINT =
-    "A file under catalog/ is a job output or a catalog file. Choose a bag of the asset.";
+    "A file under .vams-catalog/ is a job output or a catalog file. Choose a bag of the asset.";
 export const EMPTY_SEGMENT_HINT = "The path has an empty segment (//). Check the bag's path.";
 /** Shown for a cancel or a copy the API answers 404 for a job the list shows: the job is another user's. */
 export const NOT_YOUR_JOB_TEXT =
@@ -144,7 +144,7 @@ export function reportValueText(value: unknown): string {
 
 /**
  * A copy folder as the promote route takes it: one leading and one trailing "/" ("a/b" and "/a/b" become "/a/b/"),
- * or "" for none (the folder beside the bag). The route checks the rest (no "..", not under catalog/).
+ * or "" for none (the folder beside the bag). The route checks the rest (no "..", not under .vams-catalog/).
  */
 export function folderPathOf(raw: string): string {
     const trimmed = raw.trim();
@@ -192,7 +192,7 @@ export function bagPathOf(raw: string): { path: string } | { error: string } {
     if (!trimmed) return { error: "Choose the bag." };
     const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
     if (path.includes("//")) return { error: EMPTY_SEGMENT_HINT };
-    if (path.toLowerCase().startsWith("/catalog/")) return { error: CATALOG_BAG_HINT };
+    if (path.toLowerCase().startsWith("/.vams-catalog/")) return { error: CATALOG_BAG_HINT };
     if (!isRos2BagPath(path)) return { error: NOT_A_BAG_HINT };
     return { path };
 }
@@ -562,7 +562,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                     <SpaceBetween size="s">
                         <FormField
                             label="Kind"
-                            description="The job runs on billed batch compute and writes under the asset's catalog/ros2/ folder."
+                            description="The job runs on billed batch compute and writes under the asset's .vams-catalog/ros2/ folder."
                         >
                             <Select
                                 selectedOption={
@@ -1010,7 +1010,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                                 Folder <i>- optional</i>
                             </span>
                         }
-                        description="A folder path of this asset, such as /recordings/run1-images/. A name without a leading or trailing / gets them. Leave empty for a folder beside the bag. It cannot be under catalog/."
+                        description="A folder path of this asset, such as /recordings/run1-images/. A name without a leading or trailing / gets them. Leave empty for a folder beside the bag. It cannot be under .vams-catalog/."
                     >
                         <Input
                             value={destination}

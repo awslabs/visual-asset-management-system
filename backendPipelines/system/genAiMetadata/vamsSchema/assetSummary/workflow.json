@@ -23,9 +23,9 @@
             "allow": ["*"],
             "exclude": [
                 "*.previewFile.*",
-                "/catalog/schema.json",
-                "/catalog/tables/*",
-                "/catalog/ros2/*"
+                "/.vams-catalog/schema.json",
+                "/.vams-catalog/tables/*",
+                "/.vams-catalog/ros2/*"
             ]
         },
         "concurrencyRestriction": "perAsset",

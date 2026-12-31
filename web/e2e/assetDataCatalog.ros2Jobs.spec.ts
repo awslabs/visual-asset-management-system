@@ -377,7 +377,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
                 { timeout: 5 * 60 * 1000, intervals: [10_000] }
             )
             .toBe(true);
-        // Nothing was copied under catalog/: the job folder stays the job's own.
-        expect(paths.filter((path) => path.startsWith(`${folder}catalog/`))).toEqual([]);
+        // Nothing was copied under .vams-catalog/: the job folder stays the job's own.
+        expect(paths.filter((path) => path.startsWith(`${folder}.vams-catalog/`))).toEqual([]);
     });
 });

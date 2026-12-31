@@ -17,7 +17,7 @@ pytestmark = pytest.mark.unit
 
 AUX = "aux-bucket"
 BUCKET = "asset-bucket"
-PREFIX = "base/a1/catalog/ros2/run-1/"
+PREFIX = "base/a1/.vams-catalog/ros2/run-1/"
 KEY = "base/a1/bags/one.mcap"
 ENV = {"CATALOG_ROS2_ENABLED_KINDS": "conversion", "CATALOG_ROS2_CONVERSION_MAX_BYTES": "1000",
        "CATALOG_ROS2_CONVERSION_MAX_SECONDS": "60"}

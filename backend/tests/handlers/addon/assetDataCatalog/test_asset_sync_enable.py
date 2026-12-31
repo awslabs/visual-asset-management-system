@@ -188,14 +188,14 @@ def test_a_conflict_records_the_count_of_items_and_no_name_as_the_failure_detail
     enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict", None, 8)
     assert enable.module.reconcile_asset("db1", "a1") == "preflightFailed"
     detail = enable.record()["failureDetail"]
-    assert detail.startswith("8 objects in the asset's catalog/ folder are not catalog files.")
+    assert detail.startswith("8 objects in the asset's .vams-catalog/ folder are not catalog files.")
     assert "f0.txt" not in detail and ".txt" not in detail
     # The same refusal again leaves the record as it is; another refusal replaces the text.
     enable.module.reconcile_asset("db1", "a1")
     assert enable.record()["failureDetail"] == detail
     enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict", None, 1)
     enable.module.reconcile_asset("db1", "a1")
-    assert enable.record()["failureDetail"].startswith("1 object in the asset's catalog/ folder is not a catalog file.")
+    assert enable.record()["failureDetail"].startswith("1 object in the asset's .vams-catalog/ folder is not a catalog file.")
     enable.module.run_preflight.return_value = PreflightResult(True, None)
     enable.script.listing = [page(ROOT + "raw/x.csv")]
     enable.module.reconcile_asset("db1", "a1")
@@ -239,10 +239,10 @@ class _Nested:
 
 
 def test_probe_skips_excluded_and_catalog_keys(enable):
-    enable.script.listing = [page(ROOT + "raw/x.previewFile.png", ROOT + "catalog/schema.json")]
+    enable.script.listing = [page(ROOT + "raw/x.previewFile.png", ROOT + ".vams-catalog/schema.json")]
     assert enable.module._asset_has_files(enable.s3, "bkt", ROOT, _Nested()) is False
     enable.script._pages = None
-    enable.script.listing = [page(ROOT + "raw/x.previewFile.png", ROOT + "catalog/schema.json", ROOT + "raw/x.csv")]
+    enable.script.listing = [page(ROOT + "raw/x.previewFile.png", ROOT + ".vams-catalog/schema.json", ROOT + "raw/x.csv")]
     assert enable.module._asset_has_files(enable.s3, "bkt", ROOT, _Nested()) is True
 
 
@@ -387,7 +387,7 @@ def test_unchanged_catalog_reregisters_the_tables_and_the_partition(enable):
     entry = partition["PartitionInputList"][0]
     assert entry["Values"] == [enable.db_key(), enable.asset_key()]
     descriptor = entry["StorageDescriptor"]
-    assert descriptor["Location"] == "s3://bkt/assets/a1/catalog/tables/file_index/0123456789ab/"
+    assert descriptor["Location"] == "s3://bkt/assets/a1/.vams-catalog/tables/file_index/0123456789ab/"
     assert descriptor["InputFormat"] == "in" and descriptor["Columns"] == [{"Name": "c", "Type": "string"}]
     record = enable.record()
     assert "commitLeaseOwner" not in record, "the lease is released"
@@ -697,9 +697,9 @@ def test_row_without_glue_table_input_launches_reconcile(enable):
 
 
 @pytest.mark.parametrize("bad", [
-    {"Name": "a_other_imu", "StorageDescriptor": {"Location": "s3://bkt/assets/a1/catalog/tables/imu/x/"}},
-    {"Name": "NAME", "StorageDescriptor": {"Location": "s3://other-bucket/assets/a1/catalog/tables/imu/x/"}},
-    {"Name": "NAME", "StorageDescriptor": {"Location": "s3://bkt/assets/a2/catalog/tables/imu/x/"}},
+    {"Name": "a_other_imu", "StorageDescriptor": {"Location": "s3://bkt/assets/a1/.vams-catalog/tables/imu/x/"}},
+    {"Name": "NAME", "StorageDescriptor": {"Location": "s3://other-bucket/assets/a1/.vams-catalog/tables/imu/x/"}},
+    {"Name": "NAME", "StorageDescriptor": {"Location": "s3://bkt/assets/a2/.vams-catalog/tables/imu/x/"}},
 ])
 def test_a_stored_input_naming_another_table_or_location_is_not_sent_to_glue(enable, bad):
     bad = copy.deepcopy(bad)
@@ -712,11 +712,11 @@ def test_a_stored_input_naming_another_table_or_location_is_not_sent_to_glue(ena
     assert not enable.glue.create_table.called
 
 
-def _seed_with_input(enable, table_input, location="catalog/tables/imu/0123456789ab/", index=None):
+def _seed_with_input(enable, table_input, location=".vams-catalog/tables/imu/0123456789ab/", index=None):
     enable.seed_record(state="deregistered", generation=5, schemaHash=dataCatalogKeys.schema_hash(SCHEMA))
     enable.state_table.put_item(Item={**dataCatalogState.catalog_state_key("db1", "a1", "TABLE#file_index"),
                                       "source": "extract",
-                                      "location": index or "catalog/tables/file_index/0123456789ab/"})
+                                      "location": index or ".vams-catalog/tables/file_index/0123456789ab/"})
     enable.state_table.put_item(Item={**dataCatalogState.catalog_state_key("db1", "a1", "TABLE#imu"),
                                       "source": "extract", "location": location, "glueTableInput": table_input})
 
@@ -726,7 +726,7 @@ def _input(enable, location, **extra):
 
 
 @pytest.mark.parametrize("location", ["s3://bkt/assets/a1/raw/", "s3://bkt/assets/a1/", "s3://bkt/assets/a1/bag/",
-                                      "s3://bkt/assets/a1/catalog/../raw/", "s3://bkt/assets/a1/catalog"])
+                                      "s3://bkt/assets/a1/.vams-catalog/../raw/", "s3://bkt/assets/a1/catalog"])
 def test_a_stored_input_outside_the_catalog_folder_and_the_rows_own_folder_is_not_sent(enable, location):
     """An earlier version sent any Location under the asset folder (a table over the user's raw files)."""
     _seed_with_input(enable, _input(enable, location))
@@ -736,7 +736,7 @@ def test_a_stored_input_outside_the_catalog_folder_and_the_rows_own_folder_is_no
 
 @pytest.mark.parametrize("extra", [{"TargetTable": {"CatalogId": "1"}}, {"ViewOriginalText": "x"}, {"Other": 1}])
 def test_a_stored_input_with_a_field_a_commit_does_not_send_is_not_sent(enable, extra):
-    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/catalog/tables/imu/0123456789ab/", **extra))
+    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/.vams-catalog/tables/imu/0123456789ab/", **extra))
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     assert not enable.glue.create_table.called
 
@@ -755,10 +755,10 @@ def test_an_in_place_table_whose_input_names_another_folder_than_its_row_is_not_
     assert not enable.glue.create_table.called
 
 
-@pytest.mark.parametrize("index", ["raw/", "catalog/tables/imu/0123456789ab/", "catalog/tables/file_index/../x/",
-                                   "/catalog/tables/file_index/0123456789ab/", "catalog/tables/file_index/zz/"])
+@pytest.mark.parametrize("index", ["raw/", ".vams-catalog/tables/imu/0123456789ab/", ".vams-catalog/tables/file_index/../x/",
+                                   "/.vams-catalog/tables/file_index/0123456789ab/", ".vams-catalog/tables/file_index/zz/"])
 def test_a_file_index_location_that_is_not_a_run_folder_of_the_index_is_refused(enable, index):
-    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/catalog/tables/imu/0123456789ab/"), index=index)
+    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/.vams-catalog/tables/imu/0123456789ab/"), index=index)
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     assert not enable.glue.create_table.called and not enable.glue.batch_create_partition.called
 
@@ -794,7 +794,7 @@ def test_a_delete_marked_file_index_part_is_restored_by_prune(enable, prune_stub
     assert prune_stub.payloads == [{"operation": "restoreFileIndex", "databaseId": "db1", "assetId": "a1",
                                     "generationSeen": None}]
     head = enable.s3.head_object.call_args.kwargs
-    assert head["Key"] == ROOT + "catalog/tables/file_index/0123456789ab/part-all-00000.parquet"
+    assert head["Key"] == ROOT + ".vams-catalog/tables/file_index/0123456789ab/part-all-00000.parquet"
     assert launches(enable) == [] and enable.module.run_coverage_diff.call_count == 1
     assert enable.record()["state"] == "enabled"
 

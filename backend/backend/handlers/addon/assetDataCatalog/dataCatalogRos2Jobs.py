@@ -138,7 +138,7 @@ MAX_ACTIVE_JOBS_PER_ASSET = 4
 LIST_ROWS_LIMIT = 200
 LIST_RECONCILE_LIMIT = 10
 # A job row expires 30 days after it ends (the catalog-state table's ``expiresAt`` TTL); the outputs stay in the
-# asset's ``catalog/ros2/<jobId>/`` folder until the asset's owner removes them.
+# asset's ``.vams-catalog/ros2/<jobId>/`` folder until the asset's owner removes them.
 JOB_RETENTION_SECONDS = 30 * 86400
 RESULT_READ_LIMIT = 32 * 1024 * 1024
 OUTPUTS_PAGE_DEFAULT = 100
@@ -504,7 +504,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
     job_id = uuid.uuid4().hex
     now = _now()
     user = (claims_and_roles.get("tokens") or ["unknown"])[0]
-    output_prefix = f"{asset_root}catalog/ros2/{job_id}/"
+    output_prefix = f"{asset_root}.vams-catalog/ros2/{job_id}/"
     aux_bucket = _env("ASSET_AUXILIARY_BUCKET_NAME")
     request_key = f"{AUX_PREFIX}{job_id}/request.json"
     result_key = f"{AUX_PREFIX}{job_id}/result.json"
@@ -700,7 +700,7 @@ def _promote(event, claims_and_roles, database_id, asset_id, job_id):
     if destination_prefix is None:
         return validation_error(body={"message": MESSAGE_DESTINATION_INVALID}, event=event)
     destination_prefix = destination_prefix[:-1]
-    if destination_prefix.startswith(asset_root + "catalog/") or destination_prefix == asset_root:
+    if destination_prefix.startswith(asset_root + ".vams-catalog/") or destination_prefix == asset_root:
         return validation_error(body={"message": MESSAGE_DESTINATION_INVALID}, event=event)
     outputs = _job_outputs(job)
     if request.keys is not None:

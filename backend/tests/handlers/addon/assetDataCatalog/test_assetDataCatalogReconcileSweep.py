@@ -179,8 +179,8 @@ def seed_table_superseded(table, superseded_at):
     st = dataCatalogState
     h.ENV.state_table.put_item(Item={
         **st.catalog_state_key("db1", "a1", st.table_record_key(table)), "glueTableName": f"g_{table}",
-        "source": "extract", "location": f"catalog/tables/{table}/bbbbbbbbbbbb/",
-        "supersededLocations": [{"location": f"catalog/tables/{table}/aaaaaaaaaaaa/",
+        "source": "extract", "location": f".vams-catalog/tables/{table}/bbbbbbbbbbbb/",
+        "supersededLocations": [{"location": f".vams-catalog/tables/{table}/aaaaaaaaaaaa/",
                                  "supersededAt": superseded_at}]})
 
 
@@ -420,7 +420,7 @@ def test_a_planned_pending_run_is_not_resent(sweep_env):
 
 def test_schema_drift_sends_schema_change_only_without_a_pending_run(sweep_env, mocker):
     spy = mocker.spy(assetDataCatalogReconcileSweep.dataCatalogState, "send_whole_asset_run")
-    put_object("a1/catalog/schema.json", json.dumps({"schemaVersion": 1, "tables": []}).encode(), UPLOAD_STAMP)
+    put_object("a1/.vams-catalog/schema.json", json.dumps({"schemaVersion": 1, "tables": []}).encode(), UPLOAD_STAMP)
     seed_record(schemaVersionId="older", schemaHash="h1")
     invoke({"operation": "enqueue"})
     assert spy.call_count == 1 and spy.call_args.args[3:] == ("db1", "a1", "schemaChange", iso(NOW))
@@ -431,7 +431,7 @@ def test_schema_drift_sends_schema_change_only_without_a_pending_run(sweep_env, 
 
 
 def test_schema_head_with_the_committed_version_reads_no_body(sweep_env, mocker):
-    v = put_object("a1/catalog/schema.json", b"{}", UPLOAD_STAMP)
+    v = put_object("a1/.vams-catalog/schema.json", b"{}", UPLOAD_STAMP)
     seed_record(schemaVersionId=v, schemaHash="h1")
     get = mocker.spy(sweep_clients_s3(), "get_object")
     invoke({"operation": "enqueue"})
@@ -457,7 +457,7 @@ def seed_dropped(table, superseded_at):
     st = dataCatalogState
     h.ENV.state_table.put_item(Item={
         **st.catalog_state_key("db1", "a1", f"DROPPED#{table}#aaaaaaaaaaaa"), "table": table,
-        "location": f"catalog/tables/{table}/aaaaaaaaaaaa/", "supersededAt": superseded_at})
+        "location": f".vams-catalog/tables/{table}/aaaaaaaaaaaa/", "supersededAt": superseded_at})
 
 
 def test_a_dropped_table_s_folder_past_the_grace_invokes_delete_superseded(sweep_env, prune_stub):
