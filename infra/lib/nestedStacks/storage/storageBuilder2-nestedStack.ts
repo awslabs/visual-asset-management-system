@@ -113,10 +113,15 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
         // keyed by its SHA-256), database `D#<databaseId>` / `#D`. The attributes are named by the metric
         // registry (backend common/usageMetricsRegistry.py, infra/common/usageMetricsRegistry.json:
         // `<id>Count`, `last<Id>At`, `last<Id>By`); none is a key, so a new metric adds attributes only.
-        // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. No stream. TTL on
-        // `expiresAt` (epoch seconds) removes the redirect markers a file move leaves at the old path of a file
-        // (they live 24 hours; no other row carries the attribute). The table is isolated from the asset, file
-        // and database streams, so a counter write never reaches an indexer or the compliance trigger. Deployed whatever app.usageMetrics.enabled
+        // The usage metrics aggregator writes it with one UpdateItem ADD per key per batch. A NEW_IMAGE stream feeds
+        // only the usage metrics index sync (searchBuilder, #3103 slice 4: counter changes reach the search
+        // indexes as partial updates); it is never attached to the SNS indexing fan-out. The stream is on in every
+        // configuration so the table definition does not change with a switch; with no consumer (no OpenSearch)
+        // nothing reads it. Its ARN goes to the search stack by reference (one Output; the table ARN Output is gone
+        // because every grant is by name). TTL on `expiresAt` (epoch seconds) removes the redirect markers a file
+        // move leaves at the old path of a file (they live 24 hours; no other row carries the attribute). The table
+        // is isolated from the asset, file and database streams, so a counter write never reaches an indexer or
+        // the compliance trigger. Deployed whatever app.usageMetrics.enabled
         // says (an empty on-demand table costs nothing, and turning the switch off and on again reuses
         // it). RETAIN and auto-named like every VAMS table.
         const usageMetricsStorageTable = new dynamodb.Table(this, "UsageMetricsStorageTable", {
@@ -124,6 +129,7 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
             sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
             timeToLiveAttribute: "expiresAt",
+            stream: dynamodb.StreamViewType.NEW_IMAGE,
         });
 
         // User Favorites (#3103) — one item per favorite. PK userId (the authenticated caller, never from a
