@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import CompactCount from "../../usageMetrics/CompactCount";
 import React from "react";
 import ListDefinition from "./types/ListDefinition";
 import { Link, StatusIndicator } from "@cloudscape-design/components";
@@ -18,7 +19,6 @@ import {
 import {
     EM_DASH,
     USAGE_UNAVAILABLE_LABEL,
-    formatMetricCount,
     formatMetricDate,
 } from "../../usageMetrics/usageMetricsView";
 import { PathValue } from "../../../features/buckets/components/BucketTable";
@@ -118,7 +118,7 @@ const UsageCount = ({ value }: { value: number | null | undefined }) =>
     value === null || value === undefined ? (
         <SpokenValue visible={EM_DASH} spoken={USAGE_UNAVAILABLE_LABEL} />
     ) : (
-        <>{formatMetricCount(value)}</>
+        <CompactCount value={value} />
     );
 
 const UsageDate = ({ value, item }: { value: string | null | undefined; item: any }) =>

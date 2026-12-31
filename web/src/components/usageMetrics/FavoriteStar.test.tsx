@@ -244,7 +244,7 @@ describe("AssetUsagePanel", () => {
         expect(screen.queryByText("Downloads")).toBeNull();
         await user.click(screen.getByRole("button", { name: "Asset usage" }));
         expect(await screen.findByText("Downloads")).toBeInTheDocument();
-        expect(screen.getByText("7 (31 files)")).toBeInTheDocument();
+        expect(screen.getAllByTestId("asset-usage-field")[3]).toHaveTextContent("7 (31 files)");
         expect(screen.queryByText(/by alice/)).toBeNull();
         rerender(
             <AssetUsagePanel
