@@ -3,35 +3,77 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
-import {
-    EmptyState,
-    GroupHeader,
-    ProgressBar,
-    formatBytes,
-    formatEta,
-    formatRate,
-} from "../features/transfers";
+import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../features/transfers";
 import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
-import UploadRow from "../features/transfers/components/UploadRow";
-import { PANEL_COPY, STATE_COPY, assetDisplayName, detailFor } from "./copy";
+import UploadsList from "../features/transfers/components/UploadsList";
+import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
+import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
 import { useTransferSnapshot, useTransfersLoadState } from "./index";
-import { TransferItem, TransferSnapshot } from "./types";
+import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
+import { TRANSFER_PANEL_MAX_ROWS } from "../common/constants/transfers";
 
-/** Uploads to one target sit under one header when there is more than one. */
-function groupByTarget(items: TransferItem[]): TransferItem[][] {
-    const groups = new Map<string, TransferItem[]>();
-    for (const item of items) {
-        const key = `${item.databaseId}/${item.assetId}`;
-        groups.set(key, [...(groups.get(key) ?? []), item]);
-    }
-    return Array.from(groups.values());
+/**
+ * A link to the Transfers page, shown only after the API's web-route decision allows `/transfers`.
+ * The panel itself does not depend on that route: a role without it keeps the panel and no link.
+ */
+function OpenTransfersPageLink({
+    onFollow,
+    shown,
+    total,
+}: {
+    onFollow: () => void;
+    shown: number;
+    total: number;
+}) {
+    const allowed = useWebRouteAllowed("/transfers");
+    const capped = shown < total;
+    if (!allowed && !capped) return null;
+    return (
+        <div
+            className="border-t border-border-default px-4 py-2 orch-outline"
+            data-testid="transfer-panel-footer"
+        >
+            {allowed ? (
+                <a
+                    href="#/transfers/"
+                    onClick={onFollow}
+                    className="text-xs font-semibold text-blue-700 underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+                >
+                    {capped ? PANEL_COPY.showAll(total) : `Open ${TRANSFERS_PAGE_TITLE} page`}
+                </a>
+            ) : (
+                <p className="m-0 text-xs text-text-secondary">
+                    {PANEL_COPY.shownOf(shown, total)}
+                </p>
+            )}
+        </div>
+    );
 }
 
-/** The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show. */
+/**
+ * The rows the panel lists (owner UAT 2026-12-31): every upload still running, in queue order, then the
+ * finished ones, most recent first, up to `max` rows in all. The snapshot itself, and so the top-bar
+ * button's percent and badge, still count every upload.
+ */
+export function panelItems(
+    items: TransferItem[],
+    max: number = TRANSFER_PANEL_MAX_ROWS
+): TransferItem[] {
+    const running = items.filter((item) => !TERMINAL_STATES.includes(item.state));
+    const finished = items
+        .filter((item) => TERMINAL_STATES.includes(item.state))
+        .sort((a, b) => b.createdAt - a.createdAt);
+    return [...running, ...finished].slice(0, max);
+}
+
+/**
+ * The Cloudscape TopNavigation utility that opens the panel. It is always there while upload sessions are on
+ * (owner 2026-12-31): the panel, empty or not, is the way to the Transfers page, which has no profile-menu
+ * entry.
+ */
 export function transferUtility(snapshot: TransferSnapshot, open: boolean, onToggle: () => void) {
-    if (snapshot.items.length === 0) return null;
     const busy = snapshot.activeCount > 0;
     const text = busy ? `Transfers ${snapshot.aggregatePercent}%` : "Transfers";
     return {
@@ -95,7 +137,8 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     }, [open, onClose]);
 
     // A short sentence for assistive technology when the set of states changes, not on every byte.
-    const summary = snapshot.items
+    const shown = useMemo(() => panelItems(snapshot.items), [snapshot.items]);
+    const summary = shown
         .map(
             (item) =>
                 `${assetDisplayName(item)}: ${STATE_COPY[item.state].label}. ${detailFor(item)}`
@@ -185,27 +228,14 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                                 {PANEL_COPY.emptyBody}
                             </EmptyState>
                         ) : (
-                            <ul className="m-0 p-0">
-                                {groupByTarget(snapshot.items).map((group) =>
-                                    group.length === 1 ? (
-                                        <UploadRow key={group[0].id} item={group[0]} />
-                                    ) : (
-                                        <li key={group[0].id} className="list-none">
-                                            <GroupHeader
-                                                title={assetDisplayName(group[0])}
-                                                count={PANEL_COPY.uploadCount(group.length)}
-                                            />
-                                            <ul className="m-0 p-0">
-                                                {group.map((item) => (
-                                                    <UploadRow key={item.id} item={item} grouped />
-                                                ))}
-                                            </ul>
-                                        </li>
-                                    )
-                                )}
-                            </ul>
+                            <UploadsList items={shown} />
                         )}
                     </div>
+                    <OpenTransfersPageLink
+                        onFollow={onClose}
+                        shown={shown.length}
+                        total={snapshot.items.length}
+                    />
                 </div>
             )}
         </>

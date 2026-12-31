@@ -70,7 +70,7 @@ const MENU_ITEMS: Record<string, string[]> = {
     signInRequired: ["Cancel"],
     finalizing: ["Cancel"],
     succeeded: [],
-    failed: ["Finish with the files that landed", "Cancel"],
+    failed: ["Abort upload session", "Dismiss"],
     cancelled: [],
     expired: [],
 };
@@ -385,13 +385,15 @@ test.describe("Transfers panel look and feel", () => {
         );
         const panel = await openPanel(page);
         const row = rowFor(page, "failed");
-        expect(await row.locator("button:not([data-action=more])").count()).toBeLessThanOrEqual(2);
+        expect(
+            await row.locator("button[data-action]:not([data-action=more])").count()
+        ).toBeLessThanOrEqual(2);
         await row.locator("button[data-action=more]").click();
         const items = await page.getByRole("menuitem").allTextContents();
         expect(items).toEqual([
-            "Finish with the files that landed",
             "Upload scans/changed.laz again",
-            "Cancel",
+            "Abort upload session",
+            "Dismiss",
         ]);
         await page.keyboard.press("Escape");
         await expectNoHorizontalOverflow(page, panel);
@@ -502,6 +504,47 @@ test.describe("Transfers panel look and feel", () => {
     });
 });
 
+test.describe("Transfers panel with 300 uploads (owner UAT 2026-12-31)", () => {
+    for (const viewport of [VIEWPORTS[0], VIEWPORTS[VIEWPORTS.length - 1]]) {
+        for (const theme of THEMES) {
+            test(`caps the rows at ${viewport.name}px, ${theme}`, async ({ page }, info) => {
+                await page.setViewportSize({ width: viewport.width, height: viewport.height });
+                await open(page, theme);
+                await page.evaluate(() =>
+                    (window as any).__harness.seed(
+                        Array.from({ length: 300 }, (_, i) => ({
+                            state: i % 15 === 0 ? "paused" : "succeeded",
+                        }))
+                    )
+                );
+                const started = Date.now();
+                const panel = await openPanel(page);
+                await expect(panel.getByTestId("transfer-row")).toHaveCount(50);
+                const elapsed = Date.now() - started;
+                // Running uploads first, then the most recent finished.
+                const states = await panel
+                    .getByTestId("transfer-row")
+                    .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-transfer-state")));
+                expect(states.slice(0, 20).every((s) => s === "paused")).toBe(true);
+                expect(states.slice(20).every((s) => s === "succeeded")).toBe(true);
+                await expect(
+                    panel.getByRole("link", { name: "Show all 300 on the Transfers page" })
+                ).toBeVisible();
+                // The panel fits the window and its list scrolls inside it.
+                const box = (await panel.boundingBox())!;
+                expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+                const list = panel.locator(".overflow-y-auto").first();
+                const scrolls = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+                expect(scrolls).toBe(true);
+                await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+                await expectNoHorizontalOverflow(page, panel);
+                expect(elapsed).toBeLessThan(5000);
+                await shot(panel, `${info.project.name}-${viewport.name}-${theme}-300`);
+            });
+        }
+    }
+});
+
 test.describe("Transfers panel function", () => {
     test.beforeEach(async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
@@ -533,6 +576,7 @@ test.describe("Transfers panel function", () => {
         await expect(row).toHaveAttribute("data-transfer-state", /active|preparing/);
         await row.getByRole("button", { name: /^More actions for / }).click();
         await page.getByRole("menuitem", { name: "Cancel" }).click();
+        await page.getByRole("button", { name: "Abort upload" }).click();
         await expect(row).toHaveAttribute("data-transfer-state", "cancelled");
         await row.getByRole("button", { name: "Dismiss" }).click();
         await expect(page.getByTestId("transfer-empty")).toBeVisible();
@@ -594,20 +638,24 @@ test.describe("Transfers panel function", () => {
             ])
         );
         await openPanel(page);
-        const resume = page.getByRole("button", { name: "Resume" });
+        const resume = page.getByRole("button", { name: "Retry failed files" });
         await expect(resume).toBeDisabled();
         await expect(
             page.getByText("The server does not allow resuming this upload.")
         ).toBeAttached();
         await page.getByRole("button", { name: /^More actions for / }).click();
-        await expect(page.getByRole("menuitem", { name: "Cancel" })).toHaveAttribute(
+        await expect(page.getByRole("menuitem", { name: "Abort upload session" })).toHaveAttribute(
             "aria-disabled",
             "true"
         );
+        await expect(
+            page.getByRole("button", { name: "Submit with the failed files left out" })
+        ).toHaveCount(0);
     });
 
     test("every finished state offers Dismiss and removes the row", async ({ page }) => {
-        const finished = ["succeeded", "failed", "cancelled", "expired"];
+        // A failed row keeps its session and has Dismiss in its menu behind a confirmation (below).
+        const finished = ["succeeded", "cancelled", "expired"];
         await page.evaluate(
             (states) => (window as any).__harness.seed(states.map((state: string) => ({ state }))),
             finished

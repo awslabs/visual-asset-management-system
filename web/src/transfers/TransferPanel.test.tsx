@@ -9,8 +9,14 @@ import userEvent from "@testing-library/user-event";
 import { TRANSFER_STATES_NEEDING_USER } from "../common/constants/transfers";
 import { STATE_COPY } from "./copy";
 import { buildSnapshot } from "./store";
-import { TransferPanel, transferUtility } from "./TransferPanel";
+import { TransferPanel, panelItems, transferUtility } from "./TransferPanel";
+import { TRANSFER_PANEL_MAX_ROWS } from "../common/constants/transfers";
 import type { TransferItem, TransferState } from "./types";
+
+let mockWebRouteAllowed = false;
+jest.mock("../hooks/useWebRouteAllowed", () => ({
+    useWebRouteAllowed: () => mockWebRouteAllowed,
+}));
 
 const mockEngine = {
     pause: jest.fn(),
@@ -19,6 +25,7 @@ const mockEngine = {
     dismiss: jest.fn(),
     reselect: jest.fn(),
     finishWithoutFailed: jest.fn(),
+    refreshFileStates: jest.fn(),
     uploadAgain: jest.fn(),
 };
 let mockSnapshot = buildSnapshot([]);
@@ -129,12 +136,12 @@ describe("TransferPanel", () => {
     it("enables Resume and Cancel only from the API flags", async () => {
         mockSnapshot = buildSnapshot([item("failed", { canResume: false, canAbort: false })]);
         render(<TransferPanel open onClose={() => undefined} />);
-        const resume = screen.getByRole("button", { name: "Resume" });
+        const resume = screen.getByRole("button", { name: "Retry failed files" });
         expect(isDisabled(resume)).toBe(true);
         fireEvent.click(resume);
         expect(mockEngine.resume).not.toHaveBeenCalled();
         await openMenu();
-        const cancel = screen.getByRole("menuitem", { name: "Cancel" });
+        const cancel = screen.getByRole("menuitem", { name: "Abort upload session" });
         expect(isDisabled(cancel)).toBe(true);
         await userEvent.click(cancel);
         expect(mockEngine.cancel).not.toHaveBeenCalled();
@@ -149,6 +156,9 @@ describe("TransferPanel", () => {
         expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
         await openMenu();
         await userEvent.click(screen.getByRole("menuitem", { name: "Cancel" }));
+        // Cancelling ends the session, so it asks first.
+        expect(mockEngine.cancel).not.toHaveBeenCalled();
+        await userEvent.click(await screen.findByRole("button", { name: "Abort upload" }));
         expect(mockEngine.cancel).toHaveBeenCalledWith("i-paused");
     });
 
@@ -183,7 +193,7 @@ describe("TransferPanel", () => {
         const expected: Record<string, string[]> = {
             active: ["Cancel"],
             needsFiles: ["Choose a folder", "Cancel"],
-            failed: ["Finish with the files that landed", "Cancel"],
+            failed: ["Abort upload session", "Dismiss"],
         };
         for (const [state, labels] of Object.entries(expected)) {
             mockSnapshot = buildSnapshot([item(state as TransferState)]);
@@ -199,14 +209,179 @@ describe("TransferPanel", () => {
         expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
     });
 
-    it("runs Finish with the files that landed from the menu", async () => {
+    it("offers Retry failed files and Submit with the failed files left out on a failed row", async () => {
+        mockSnapshot = buildSnapshot([item("failed")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await userEvent.click(screen.getByRole("button", { name: "Retry failed files" }));
+        expect(mockEngine.resume).toHaveBeenCalledWith("i-failed");
+        await userEvent.click(
+            screen.getByRole("button", { name: "Submit with the failed files left out" })
+        );
+        const dialog = await screen.findByTestId("end-upload-dialog");
+        expect(dialog.textContent).toContain("adds each file");
+        expect(dialog.textContent).toContain("This cannot be undone.");
+        expect(mockEngine.finishWithoutFailed).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("button", { name: "Submit" }));
+        expect(mockEngine.finishWithoutFailed).toHaveBeenCalledWith("i-failed");
+    });
+
+    it("hides Submit when the API does not allow resuming", () => {
+        mockSnapshot = buildSnapshot([item("failed", { canResume: false })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(
+            screen.queryByRole("button", { name: "Submit with the failed files left out" })
+        ).toBeNull();
+    });
+
+    it("asks before aborting the session and says what is discarded", async () => {
+        mockSnapshot = buildSnapshot([item("failed", { completionMode: "holdUntilComplete" })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Abort upload session" }));
+        const dialog = await screen.findByTestId("end-upload-dialog");
+        expect(dialog.textContent).toContain("Nothing has been added");
+        expect(mockEngine.cancel).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("button", { name: "Abort upload" }));
+        expect(mockEngine.cancel).toHaveBeenCalledWith("i-failed");
+    });
+
+    describe("confirmation counts come from the server's file states read on open (D10)", () => {
+        // Six files: two finished on the server while this tab still shows them as sending, four failed.
+        function sixFiles(mode: "autoMove" | "holdUntilComplete"): TransferItem {
+            const files = Array.from({ length: 6 }, (_, index) => ({
+                relativeKey: `f${index}.bin`,
+                fileId: `F${index}`,
+                sizeBytes: 10,
+                lastModified: 1,
+                state: (index < 2 ? "uploading" : "failed") as "uploading" | "failed",
+                partsDone: 0,
+                bytesDone: 0,
+            }));
+            return item("failed", { completionMode: mode, files });
+        }
+
+        function serverSays(target: TransferItem, state: "done" | "uploaded") {
+            mockEngine.refreshFileStates.mockImplementation(async () => {
+                await Promise.resolve();
+                target.files[0].state = state;
+                target.files[1].state = state;
+            });
+        }
+
+        async function open(action: "submit" | "abort" | "dismiss") {
+            if (action === "submit") {
+                await userEvent.click(
+                    screen.getByRole("button", { name: "Submit with the failed files left out" })
+                );
+            } else {
+                await openMenu();
+                await userEvent.click(
+                    screen.getByRole("menuitem", {
+                        name: action === "abort" ? "Abort upload session" : "Dismiss",
+                    })
+                );
+            }
+            const dialog = await screen.findByTestId("end-upload-dialog");
+            await screen.findByText(/^(This is an upload session|Dismiss only hides)/);
+            return dialog;
+        }
+
+        afterEach(() => mockEngine.refreshFileStates.mockReset());
+
+        it.each([
+            ["submit", "2 of 6 files are already in the asset"],
+            ["abort", "2 of 6 files are already in the asset"],
+            ["dismiss", "2 of 6 files are already in the asset"],
+        ] as const)(
+            "autoMove: the %s text counts the files the server finished",
+            async (action, text) => {
+                const target = sixFiles("autoMove");
+                serverSays(target, "done");
+                mockSnapshot = buildSnapshot([target]);
+                render(<TransferPanel open onClose={() => undefined} />);
+                const dialog = await open(action);
+                expect(mockEngine.refreshFileStates).toHaveBeenCalledWith("i-failed");
+                expect(dialog.textContent).toContain(text);
+                expect(dialog.textContent).not.toContain("0 of 6");
+            }
+        );
+
+        it.each([
+            ["submit", "The 2 files that uploaded are added"],
+            ["abort", "The 2 files uploaded so far are discarded"],
+            ["dismiss", "Nothing has been added to the asset"],
+        ] as const)("hold: the %s text counts the files the server holds", async (action, text) => {
+            const target = sixFiles("holdUntilComplete");
+            serverSays(target, "uploaded");
+            mockSnapshot = buildSnapshot([target]);
+            render(<TransferPanel open onClose={() => undefined} />);
+            const dialog = await open(action);
+            expect(dialog.textContent).toContain(text);
+        });
+
+        it("shows a checking line and does not act until the read has settled", async () => {
+            const target = sixFiles("autoMove");
+            let settle: () => void = () => undefined;
+            mockEngine.refreshFileStates.mockImplementation(
+                () => new Promise<void>((resolve) => (settle = resolve))
+            );
+            mockSnapshot = buildSnapshot([target]);
+            render(<TransferPanel open onClose={() => undefined} />);
+            await openMenu();
+            await userEvent.click(screen.getByRole("menuitem", { name: "Abort upload session" }));
+            const dialog = await screen.findByTestId("end-upload-dialog");
+            expect(dialog.textContent).toContain("Checking which files are already in the");
+            const confirm = screen.getByTestId("end-upload-confirm");
+            expect(confirm).toBeDisabled();
+            fireEvent.click(confirm);
+            expect(mockEngine.cancel).not.toHaveBeenCalled();
+            settle();
+            await screen.findByText(/0 of 6 files are already in the/);
+            expect(screen.getByTestId("end-upload-confirm")).not.toBeDisabled();
+        });
+
+        it("uses the local states when the read fails", async () => {
+            const target = sixFiles("autoMove");
+            mockEngine.refreshFileStates.mockRejectedValue(new Error("offline"));
+            mockSnapshot = buildSnapshot([target]);
+            render(<TransferPanel open onClose={() => undefined} />);
+            const dialog = await open("abort");
+            expect(dialog.textContent).toContain("0 of 6 files are already in the");
+        });
+    });
+
+    it("says Dismiss only hides the row, and keeps the session when kept", async () => {
         mockSnapshot = buildSnapshot([item("failed")]);
         render(<TransferPanel open onClose={() => undefined} />);
         await openMenu();
-        await userEvent.click(
-            screen.getByRole("menuitem", { name: "Finish with the files that landed" })
+        await userEvent.click(screen.getByRole("menuitem", { name: "Dismiss" }));
+        const dialog = await screen.findByTestId("end-upload-dialog");
+        expect(dialog.textContent).toContain("only hides the row");
+        await userEvent.click(screen.getByRole("button", { name: "Keep the upload" }));
+        expect(mockEngine.dismiss).not.toHaveBeenCalled();
+    });
+
+    it("opens the full list of failed files from the row", async () => {
+        const files = Array.from({ length: 5 }, (_, index) => ({
+            relativeKey: `/dir/f${index}.bin`,
+            sizeBytes: 1,
+            lastModified: 1,
+            state: "failed" as const,
+            partsDone: 0,
+            bytesDone: 0,
+            error: index === 4 ? "This file path is too long." : "Failed",
+        }));
+        mockSnapshot = buildSnapshot([item("failed", { files })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByText("and 2 more")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Show all 5 failed files" }));
+        expect(await screen.findByTestId("failed-files-dialog")).toBeInTheDocument();
+        expect(screen.getByTestId("failed-files-count").textContent).toBe("5 files");
+        await userEvent.type(
+            screen.getByRole("textbox", { name: "Search failed files" }),
+            "too long"
         );
-        expect(mockEngine.finishWithoutFailed).toHaveBeenCalledWith("i-failed");
+        expect(screen.getByTestId("failed-files-count").textContent).toBe("1 of 5 files");
     });
 
     it("closes on Escape and has a polite live region", () => {
@@ -261,8 +436,12 @@ describe("TransferPanel rate while offline", () => {
 });
 
 describe("transferUtility", () => {
-    it("is absent with no transfers", () => {
-        expect(transferUtility(buildSnapshot([]), false, jest.fn())).toBeNull();
+    it("is there with no transfers, so the Transfers page stays one click away", () => {
+        const utility = transferUtility(buildSnapshot([]), false, jest.fn())!;
+        expect(utility).not.toBeNull();
+        expect(utility.text).toBe("Transfers");
+        expect(utility.badge).toBe(false);
+        expect(utility.ariaLabel).toBe("Transfers. Open the transfer list");
     });
 
     it("shows the count in the label and flags items that need the user", () => {
@@ -377,6 +556,108 @@ describe("TransferPanel Upload again", () => {
         await userEvent.click(screen.getByRole("menuitem", { name: "Upload changed.bin again" }));
         // The engine still gets the stored key.
         expect(mockEngine.uploadAgain).toHaveBeenCalledWith("i-failed", "/changed.bin");
+    });
+});
+
+describe("TransferPanel Open Transfers page link", () => {
+    afterEach(() => {
+        mockWebRouteAllowed = false;
+    });
+
+    it("shows the link only when the API's web-route answer allows /transfers", () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        mockWebRouteAllowed = true;
+        const { unmount } = render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByRole("link", { name: "Open Transfers page" })).toHaveAttribute(
+            "href",
+            "#/transfers/"
+        );
+        unmount();
+
+        mockWebRouteAllowed = false;
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("link", { name: "Open Transfers page" })).toBeNull();
+    });
+
+    it("offers the link with no transfers at all, the panel being the way to the page", () => {
+        mockSnapshot = buildSnapshot([]);
+        mockWebRouteAllowed = true;
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByText("No transfers")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Open Transfers page" })).toHaveAttribute(
+            "href",
+            "#/transfers/"
+        );
+    });
+
+    it("keeps the panel and its rows working when the web route is not allowed", () => {
+        mockWebRouteAllowed = false;
+        mockSnapshot = buildSnapshot([item("paused")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-panel")).toBeInTheDocument();
+        expect(screen.getByTestId("transfer-row")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+        expect(mockEngine.resume).toHaveBeenCalled();
+    });
+});
+
+describe("TransferPanel with hundreds of uploads (owner UAT 2026-12-31)", () => {
+    afterEach(() => {
+        mockWebRouteAllowed = false;
+    });
+
+    // 300 uploads, each to its own asset: 20 still running, 280 finished, created in order.
+    const many = () =>
+        Array.from({ length: 300 }, (_, i) =>
+            item(i % 15 === 0 ? "active" : "succeeded", {
+                id: `u${i}`,
+                assetId: `asset-${i}`,
+                assetLabel: `Asset ${i}`,
+                createdAt: i,
+            })
+        );
+
+    it("lists running uploads first, then the most recent finished, up to the cap", () => {
+        const rows = panelItems(many());
+        expect(rows).toHaveLength(TRANSFER_PANEL_MAX_ROWS);
+        const running = rows.filter((r) => r.state === "active");
+        expect(running).toHaveLength(20);
+        expect(rows.slice(0, 20).every((r) => r.state === "active")).toBe(true);
+        // Finished: newest first.
+        const finished = rows.slice(20).map((r) => r.createdAt);
+        expect(finished).toEqual([...finished].sort((a, b) => b - a));
+        expect(finished[0]).toBe(299);
+        // Below the cap nothing is dropped.
+        expect(panelItems(many().slice(0, 10))).toHaveLength(10);
+    });
+
+    it("renders the capped rows with a Show all link, and the button still counts every upload", () => {
+        mockSnapshot = buildSnapshot(many());
+        mockWebRouteAllowed = true;
+        const started = performance.now();
+        render(<TransferPanel open onClose={() => undefined} />);
+        const elapsed = performance.now() - started;
+        expect(screen.getAllByTestId("transfer-row")).toHaveLength(TRANSFER_PANEL_MAX_ROWS);
+        expect(
+            screen.getByRole("link", { name: "Show all 300 on the Transfers page" })
+        ).toHaveAttribute("href", "#/transfers/");
+        // The top-bar button reads the whole snapshot.
+        expect(mockSnapshot.items).toHaveLength(300);
+        expect(mockSnapshot.activeCount).toBe(20);
+        const utility = transferUtility(mockSnapshot, true, () => undefined)!;
+        expect(utility.ariaLabel).toContain("20 in progress");
+        // Generous bound for a slow CI runner; the uncapped list took several times longer.
+        expect(elapsed).toBeLessThan(5000);
+    });
+
+    it("says how many it shows when the Transfers page is not allowed", () => {
+        mockSnapshot = buildSnapshot(many());
+        mockWebRouteAllowed = false;
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("link")).toBeNull();
+        expect(screen.getByTestId("transfer-panel-footer")).toHaveTextContent(
+            "Showing the 50 most recent of 300"
+        );
     });
 });
 

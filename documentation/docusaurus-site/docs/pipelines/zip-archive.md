@@ -187,7 +187,7 @@ The job's container never ran. "The archive job waited too long to start" means 
 
 ### A Job Fails With "Cancelled from workflow executions"
 
-The Zip Archive run was aborted from the workflow executions views rather than cancelled from the **Download Queue**. Create the job again.
+The Zip Archive run was aborted from the workflow executions views rather than cancelled from the **Processed Download Queue**. Create the job again.
 
 ## Third-Party Library Licenses
 
@@ -195,7 +195,7 @@ The container uses only the Python standard library and the AWS SDK for Python (
 
 ## Related Resources
 
--   [Download as Zip and the Download Queue user guide](../user-guide/zip-downloads.md)
+-   [Download as Zip and the Processed Download Queue user guide](../user-guide/zip-downloads.md)
 -   [Zip Downloads API](../api/zip-downloads.md)
 -   [Pipeline System Overview](overview.md)
 -   [Configuration Reference](../deployment/configuration-reference.md#zip-downloads-apppipelinesusezipdownloads)

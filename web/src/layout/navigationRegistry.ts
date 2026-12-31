@@ -179,12 +179,16 @@ function coreProfileNavEntries(): NavEntry[] {
             placement: "profile",
             items: [
                 {
-                    // Download as Zip (My Download Queue): the deployment has the page only with the ZIPDOWNLOADS switch
+                    // Download as Zip (Processed Download Queue): the deployment has the page only with the ZIPDOWNLOADS switch.
+                    // Kept as its own entry (owner 2026-12-31): #/zipdownloads opens the queue on the Transfers page
+                    // when the API allows /transfers, and otherwise shows it there, so a role with only this route keeps it.
                     type: "link",
                     text: DOWNLOAD_QUEUE_PAGE_TITLE,
                     href: "#/zipdownloads/",
                     featuresEnabledRestriction: [featuresEnabled.ZIPDOWNLOADS],
                 },
+                // No Transfers entry (owner 2026-12-31): the top-bar Transfers button is always there with
+                // upload sessions on, and its panel links to the Transfers page when the API allows it.
                 {
                     type: "link",
                     text: "API Key Management",

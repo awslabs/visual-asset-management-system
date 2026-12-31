@@ -18,7 +18,7 @@ const PORT = Number(process.env.E2E_HARNESS_PORT || 3011);
 
 export default defineConfig({
     testDir: "./e2e",
-    testMatch: /transfers\.lookandfeel\.spec\.ts/,
+    testMatch: /\.lookandfeel\.spec\.ts$/,
     fullyParallel: false,
     forbidOnly: !!process.env.CI,
     retries: 0,
@@ -28,7 +28,7 @@ export default defineConfig({
     expect: { timeout: 10_000 },
     use: { baseURL: `http://localhost:${PORT}`, actionTimeout: 10_000 },
     webServer: {
-        command: `npx vite --port ${PORT} --strictPort`,
+        command: `npx vite --config vite.harness.config.ts --port ${PORT} --strictPort`,
         url: `http://localhost:${PORT}/e2e/harness/transfers.html`,
         reuseExistingServer: true,
         timeout: 120_000,

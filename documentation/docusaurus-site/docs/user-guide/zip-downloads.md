@@ -1,6 +1,6 @@
-# Download as Zip and the Download Queue
+# Download as Zip and the Processed Download Queue
 
-Download as Zip packages files, folders, or a whole asset into a single zip, tar, or tar.gz file. VAMS builds the archive in the background, so large selections do not have to finish while the browser waits, and the archive can reach 5 TiB. When the archive is ready, you download it from your **Download Queue**.
+Download as Zip packages files, folders, or a whole asset into a single zip, tar, or tar.gz file. VAMS builds the archive in the background, so large selections do not have to finish while the browser waits, and the archive can reach 5 TiB. When the archive is ready, you download it from your **Processed Download Queue**.
 
 Download as Zip is available when your administrator enables it for the deployment (`app.pipelines.useZipDownloads.enabled`). The controls appear only when the deployment has the feature and your role allows the zip download routes.
 
@@ -27,7 +27,7 @@ VAMS also refuses an archive that holds a file and a folder of the same name, su
     - **Format** -- **ZIP (.zip)** (default), **TAR (.tar)**, or **Compressed TAR (.tar.gz)**.
     - **Compression** -- for ZIP, **No compression** (default) or **Compress (deflate)**. Most 3D formats are already compressed, so no compression is usually as small and faster.
     - **Archive name** -- optional. VAMS adds the extension for the format and replaces characters that are not allowed in file names.
-5. Choose **Create zip download**. The archive job appears with the status **Queued** in the asset's **Download Queue** tab and in **My Download Queue**. The confirmation message's **View Download Queue** switches this asset page to its **Download Queue** tab (the page address gains `?tab=zipDownloads`, so the link can be bookmarked or shared).
+5. Choose **Create zip download**. The archive job appears with the status **Queued** in the asset's **Processed Download Queue** tab and in **Processed Download Queue**. The confirmation message's **View Processed Download Queue** switches this asset page to its **Processed Download Queue** tab (the page address gains `?tab=zipDownloads`, so the link can be bookmarked or shared).
 
 ![Export menu on the File Manager tab with three files selected, listing Download Files, Download as Zip and Share File(s) URL](/img/download_as_zip_export_menu_20261208_v2.7.png)
 
@@ -37,15 +37,17 @@ VAMS also refuses an archive that holds a file and a folder of the same name, su
 
 When the selection includes an archived or deleted file or folder, the dialog lists it and **Create zip download** stays unavailable; remove it from the selection, or restore it first. A selection can hold up to 1,000 files and folders; files inside a selected folder count as that folder, so select folders for larger selections.
 
-## The Download Queue
+## The Processed Download Queue
 
-The Download Queue lists your download jobs. Archive jobs from Download as Zip are the only kind today. Each asset has a **Download Queue** tab that lists your jobs for that asset. The **My Download Queue** page in the profile menu (the menu with your user name in the top bar; `#/zipdownloads`) lists them across every asset, and shows only your own jobs.
+The Processed Download Queue lists your download jobs. Archive jobs from Download as Zip are the only kind today. Each asset has a **Processed Download Queue** tab that lists your jobs for that asset. The **Processed Download Queue** entry in the profile menu (the menu with your user name in the top bar) lists them across every asset, and shows only your own jobs. On a deployment with resumable uploads it opens the queue in the **Downloads** segment of the **Transfers** page (`#/transfers?view=processed`), below the active downloads; otherwise, or when your role may not open the Transfers page, it shows the queue on its own page. The old address `#/zipdownloads` works the same way, so existing links and bookmarks keep working.
 
-![Download Queue tab listing two finished archive jobs with their format, size, status, expiry and download and delete actions](/img/download_queue_tab_20261208_v2.7.png)
+![The Processed Download Queue in the Downloads segment of the Transfers page](/img/transfers_downloads_processed_queue_20261231_v2.8.png)
+
+![The asset page's Processed Download Queue tab listing a finished archive job with its selection, format, size, status, expiry and download and delete actions, and the My jobs / Show all users toggle](/img/download_queue_tab_20261231_v2.8.png)
 
 ### Your jobs and every user's jobs
 
-The asset's **Download Queue** tab opens on **My jobs**. When your role allows it, a **My jobs** / **Show all users** toggle at the right end of the row above the table lists every user's jobs for that asset, with a **Requested by** column. Your administrator grants it through the all-users list route (see [Permissions](../developer/permissions.md#zip-download-routes-on-roles-built-from-earlier-templates)); you also need read access to the asset. Without it, the choice is not shown. A finished job shows its download button only when the download would be allowed, in **My jobs** and on the **My Download Queue** page as well: on an asset that is quarantined without an exception, while `app.compliance.quarantineBlocksDownload` is on, no row offers one.
+The asset's **Processed Download Queue** tab opens on **My jobs**. When your role allows it, a **My jobs** / **Show all users** toggle at the right end of the row above the table lists every user's jobs for that asset, with a **Requested by** column. Your administrator grants it through the all-users list route (see [Permissions](../developer/permissions.md#zip-download-routes-on-roles-built-from-earlier-templates)); you also need read access to the asset. Without it, the choice is not shown. A finished job shows its download button only when the download would be allowed, in **My jobs** and on the **Processed Download Queue** page as well: on an asset that is quarantined without an exception, while `app.compliance.quarantineBlocksDownload` is on, no row offers one.
 
 -   You can download another user's finished archive when your role lets you download files from that asset. Its files are checked again when you choose **Download**, as for your own jobs.
 -   Only the user who requested a job can cancel or delete it, so another user's job shows no **Cancel** or **Delete**.
@@ -65,7 +67,7 @@ The search box above each list finds jobs by asset ID, asset name, request ID, a
 
 If a job fails with **The archive job was stopped** or **The archive job stopped responding**, its archive job ended before it finished, for example because it was stopped by an administrator or ran out of memory; create the job again. If it fails with **The archive job waited too long to start**, too many archive jobs were running at once; create it again later. See [Zip Archive troubleshooting](../pipelines/zip-archive.md#troubleshooting) if a failure recurs.
 
-While a job is queued or running, the list refreshes itself every few seconds. A job on the first page that was deleted in another window leaves the list at the next refresh. When two refreshes in a row fail, **Could not refresh the Download Queue** appears above the list: the list keeps the last answer and keeps trying, and **Retry** refreshes it at once.
+While a job is queued or running, the list refreshes itself every few seconds. A job on the first page that was deleted in another window leaves the list at the next refresh. When two refreshes in a row fail, **Could not refresh the Processed Download Queue** appears above the list: the list keeps the last answer and keeps trying, and **Retry** refreshes it at once.
 
 Each job's actions are icon buttons in its **Actions** column, named for screen readers and in their tooltip: a download icon (**Download**), a close icon (**Cancel**) and a remove icon (**Delete**). An action your role does not allow is greyed, with its reason when you hover or focus it.
 

@@ -73,7 +73,7 @@ export default function ViewAsset() {
         return (location.state as any)?.filePathToNavigate ?? undefined;
     }, [location.search, location.state]);
 
-    // `?tab=` selects a tab (the Download Queue link of a new zip job uses it). The tab follows the
+    // `?tab=` selects a tab (the Processed Download Queue link of a new zip job uses it). The tab follows the
     // query while the page stays mounted, and a tab the user picks is written back to it.
     const requestedTabId = React.useMemo(
         () => new URLSearchParams(location.search).get(ASSET_TAB_QUERY_PARAM),

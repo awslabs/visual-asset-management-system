@@ -346,6 +346,28 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                                 },
                             },
                         },
+                        // Transfers page (uploads, downloads, archives): the web route exists only with app.uploadSessions
+                        // (the UPLOADSESSIONS switch, on unless set to false). The page lists the user's own transfers.
+                        ...(props.config.app.uploadSessions?.enabled !== false
+                            ? [
+                                  {
+                                      M: {
+                                          field: {
+                                              S: "route__path",
+                                          },
+                                          id: {
+                                              S: `10_${roleNameIDClean}_web_paths`,
+                                          },
+                                          operator: {
+                                              S: "starts_with",
+                                          },
+                                          value: {
+                                              S: "/transfers",
+                                          },
+                                      },
+                                  },
+                              ]
+                            : []),
                         ...addonReadOnlyWebRouteCriteria(props.config, roleNameIDClean),
                     ],
                 },

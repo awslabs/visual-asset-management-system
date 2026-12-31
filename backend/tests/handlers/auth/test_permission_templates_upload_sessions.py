@@ -92,7 +92,11 @@ class TestTemplates:
                                 capture_output=True, text=True)
         if before.returncode != 0:  # a shallow checkout without that commit
             pytest.skip("the pre-sessions commit is not available")
-        assert (TEMPLATES_DIR / "database-user.json").read_text(encoding="utf-8") == before.stdout
+        # The one later change is the Transfers page's web route (#2931); it is not an upload session route.
+        current = json.loads((TEMPLATES_DIR / "database-user.json").read_text(encoding="utf-8"))
+        for constraint in current["constraints"]:
+            constraint["criteriaOr"] = [c for c in constraint["criteriaOr"] if c.get("value") != "/transfers"]
+        assert current == json.loads(before.stdout)
 
 
 @pytest.mark.unit

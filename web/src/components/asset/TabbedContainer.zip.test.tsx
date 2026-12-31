@@ -29,13 +29,13 @@ jest.mock("./tabs/ZipDownloadsTab", () => ({
 const renderContainer = () =>
     render(<TabbedContainer assetName="A" assetId="a1" databaseId="db1" />);
 
-describe("TabbedContainer — Download Queue tab", () => {
+describe("TabbedContainer — Processed Download Queue tab", () => {
     afterEach(() => localStorage.clear());
 
     it("is listed when the deployment has the feature, and active only once chosen", async () => {
         appCache.setItem("config", { featuresEnabled: ["ZIPDOWNLOADS"] });
         renderContainer();
-        const tab = screen.getByRole("tab", { name: "Download Queue" });
+        const tab = screen.getByRole("tab", { name: "Processed Download Queue" });
         expect(screen.queryByTestId("zip-tab")).toBeNull();
         await userEvent.click(tab);
         expect(await screen.findByTestId("zip-tab")).toHaveTextContent("db1/a1/true");
@@ -45,7 +45,7 @@ describe("TabbedContainer — Download Queue tab", () => {
         appCache.setItem("config", { featuresEnabled: ["ZIPDOWNLOADS"] });
         renderContainer();
         const names = screen.getAllByRole("tab").map((tab) => tab.textContent);
-        expect(names.slice(-3)).toEqual(["Versions", "Compliance", "Download Queue"]);
+        expect(names.slice(-3)).toEqual(["Versions", "Compliance", "Processed Download Queue"]);
     });
 
     it("leaves Compliance the last tab when the feature is off", () => {
@@ -59,7 +59,7 @@ describe("TabbedContainer — Download Queue tab", () => {
         appCache.setItem("config", { featuresEnabled: ["LOCATIONSERVICES"] });
         renderContainer();
         expect(screen.getByRole("tab", { name: "Versions" })).toBeInTheDocument();
-        expect(screen.queryByRole("tab", { name: "Download Queue" })).toBeNull();
+        expect(screen.queryByRole("tab", { name: "Processed Download Queue" })).toBeNull();
     });
 });
 
@@ -68,10 +68,10 @@ describe("TabbedContainer — tab selected by the page's ?tab= query", () => {
 
     const props = { assetName: "A", assetId: "a1", databaseId: "db1" };
 
-    it("opens on the Download Queue tab when the page is opened with tab=zipDownloads", async () => {
+    it("opens on the Processed Download Queue tab when the page is opened with tab=zipDownloads", async () => {
         appCache.setItem("config", { featuresEnabled: ["ZIPDOWNLOADS"] });
         render(<TabbedContainer {...props} requestedTabId="zipDownloads" />);
-        expect(screen.getByRole("tab", { name: "Download Queue" })).toHaveAttribute(
+        expect(screen.getByRole("tab", { name: "Processed Download Queue" })).toHaveAttribute(
             "aria-selected",
             "true"
         );
@@ -86,7 +86,7 @@ describe("TabbedContainer — tab selected by the page's ?tab= query", () => {
         rerender(<TabbedContainer {...props} requestedTabId="zipDownloads" />);
         // Same tab element: the container was re-rendered in place, not mounted again.
         expect(screen.getByRole("tab", { name: "File Manager" })).toBe(fileManagerTab);
-        expect(screen.getByRole("tab", { name: "Download Queue" })).toHaveAttribute(
+        expect(screen.getByRole("tab", { name: "Processed Download Queue" })).toHaveAttribute(
             "aria-selected",
             "true"
         );
@@ -99,7 +99,7 @@ describe("TabbedContainer — tab selected by the page's ?tab= query", () => {
         );
     });
 
-    it("ignores an unknown tab, and the Download Queue tab when the feature is off", () => {
+    it("ignores an unknown tab, and the Processed Download Queue tab when the feature is off", () => {
         appCache.setItem("config", { featuresEnabled: [] });
         render(<TabbedContainer {...props} requestedTabId="zipDownloads" />);
         expect(screen.getByRole("tab", { name: "File Manager" })).toHaveAttribute(
