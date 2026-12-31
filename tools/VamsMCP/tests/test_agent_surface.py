@@ -36,7 +36,8 @@ MAX_DESCRIPTION_CHARS = 1200
 # surface from growing unnoticed.
 # Raised from 32,000 for the five favorites and usage metrics tools and two include_metrics
 # parameters (about 1,200 characters; the set budgets of tests/test_toolsets.py are unchanged).
-# Raised from 33,500 for the usage parameters of the three search tools (about 350 characters).
+# Raised from 33,500 for the usage parameters of the three search tools (about 350 characters,
+# search_nlp's part of which also raised the slice 4 ceiling from 32,000 to 32,500).
 MAX_CORE_TOTAL_CHARS = 34000
 # The compliance tools (`vams_mcp/server.py` "Compliance" sections) are core tools with a total of
 # their own, so adding them did not take the room of the other core tools: together within this.

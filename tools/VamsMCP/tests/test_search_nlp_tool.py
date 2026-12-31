@@ -134,3 +134,28 @@ def test_the_execution_listings_name_the_system_reindex_trigger_type():
     per_asset = " ".join(_docstring_of("list_workflow_executions").split())
     assert "Filters, SKIPPED rows and system runs: as on list_executions" in per_asset
     assert "System-Reindex" not in per_asset
+
+
+def test_search_nlp_usage_fields_are_sent_only_when_asked():
+    """#3103: the usage parameters become the route's own fields; nothing new is sent without them."""
+    plain = server._build_nlp_search_request("pump", None, "file", 25, False, None, None, True)
+    assert not {"favoritesOnly", "includeMetrics", "totalDownloadsMin", "totalDownloadsMax",
+                "lastUploadFrom", "lastUploadTo"} & set(plain)
+    request = server._build_nlp_search_request(
+        "pump", None, "asset", 25, False, None, None, True, favorites_only=True, include_metrics=True,
+        downloads_min=2, downloads_max=8, last_upload_from="2026-12-01", last_upload_to="2026-12-30")
+    assert request["favoritesOnly"] is True and request["includeMetrics"] is True
+    assert (request["totalDownloadsMin"], request["totalDownloadsMax"]) == (2, 8)
+    assert (request["lastUploadFrom"], request["lastUploadTo"]) == ("2026-12-01", "2026-12-30")
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"downloads_min": 5, "downloads_max": 2},
+    {"downloads_min": -1},
+    {"entity_type": "asset", "last_upload_from": "soon"},
+    {"entity_type": "file", "last_upload_from": "2026-12-01"},
+])
+def test_search_nlp_refuses_a_bad_usage_range_before_the_call(kwargs):
+    entity_type = kwargs.pop("entity_type", "asset")
+    with pytest.raises(ValueError):
+        server._build_nlp_search_request("pump", None, entity_type, 25, False, None, None, True, **kwargs)
