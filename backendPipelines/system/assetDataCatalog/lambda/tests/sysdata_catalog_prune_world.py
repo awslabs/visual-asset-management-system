@@ -4,7 +4,7 @@
 """A moto world for the prune function tests: a versioned asset bucket, the three tables, a queue, a Glue
 mock that answers ``GetTable`` and ``GetPartition`` from two maps, and a spy over the S3 client.
 
-``TABLE#`` rows hold asset-relative Locations (``catalog/tables/{t}/{runKey}/``), as the commit writes them; Glue
+``TABLE#`` rows hold asset-relative Locations (``.vams-catalog/tables/{t}/{runKey}/``), as the commit writes them; Glue
 holds the full ``s3://`` Location.
 """
 
@@ -227,7 +227,7 @@ class World:
 
     # -- objects -------------------------------------------------------------------------------------------------
     def folder(self, table: str, run_key: str) -> str:
-        return f"catalog/tables/{table}/{run_key}/"
+        return f".vams-catalog/tables/{table}/{run_key}/"
 
     def uri(self, relative_folder: str) -> str:
         return f"s3://{BUCKET}/{ROOT}{relative_folder}"

@@ -141,7 +141,7 @@ describe("status header", () => {
         renderTab();
         expect(
             screen.getByText(
-                "Every table in this run was taken out of the catalog because the asset's data does not match the declared schema. Fix the data or catalog/schema.json, then reprocess."
+                "Every table in this run was taken out of the catalog because the asset's data does not match the declared schema. Fix the data or .vams-catalog/schema.json, then reprocess."
             )
         ).toBeTruthy();
     });

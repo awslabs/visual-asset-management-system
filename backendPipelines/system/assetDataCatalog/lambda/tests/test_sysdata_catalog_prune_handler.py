@@ -435,7 +435,7 @@ def test_two_concurrent_delete_superseded_runs_leave_every_undeleted_folder_list
                                                        {"location": late, "supersededAt": NOW}]
     assert w.versions(x) == [] and w.versions(y) == [] and len(w.versions(z)) == 4
     assert len(w.versions(late)) == 1
-    assert [m for m in w.markers(ROOT + "catalog/") if m["Key"].startswith(ROOT + x)] == []
+    assert [m for m in w.markers(ROOT + ".vams-catalog/") if m["Key"].startswith(ROOT + x)] == []
 
 
 def test_every_catalog_deletion_names_a_version_id(h):
@@ -451,7 +451,7 @@ def test_every_catalog_deletion_names_a_version_id(h):
     h.invoke({"operation": "deleteRunFolder", "databaseId": "db1", "assetId": "a1", "runKey": "dddddddddddd"})
     flat = w.s3.all_deletes()
     assert len(flat) >= 3 and all(d.get("VersionId") for d in flat)
-    assert w.markers(ROOT + "catalog/") == []
+    assert w.markers(ROOT + ".vams-catalog/") == []
 
 
 def test_null_version_id_is_deleted_by_version_id(h):  # "Unversioned buckets"
@@ -489,16 +489,16 @@ def test_hostile_superseded_entries_are_never_deleted(h):
     w = h.w
     w.seed_table("t", ["/a.csv"])
     w.seed_run_folder("u", "cccccccccccc")
-    byo = "catalog/tables/t/"
+    byo = ".vams-catalog/tables/t/"
     entries = [{"location": byo, "supersededAt": 1}, {"location": "../a2/catalog/x/", "supersededAt": 1},
                {"location": w.folder("u", "cccccccccccc"), "supersededAt": 1},  # another table's folder
-               {"location": "catalog/tables/t/ZZZZZZZZZZZZ/", "supersededAt": 1},
-               {"location": "catalog/tables/t/cccccccccccc/", "supersededAt": "1"}, "junk", None]
+               {"location": ".vams-catalog/tables/t/ZZZZZZZZZZZZ/", "supersededAt": 1},
+               {"location": ".vams-catalog/tables/t/cccccccccccc/", "supersededAt": "1"}, "junk", None]
     w.state.update_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#t"},
                         UpdateExpression="SET supersededLocations = :s", ExpressionAttributeValues={":s": entries})
-    before = len(w.versions("catalog/"))
+    before = len(w.versions(".vams-catalog/"))
     assert h.invoke(DELETE_SUPERSEDED)["outcome"] == "noChange"
-    assert len(w.versions("catalog/")) == before and w.s3.all_deletes() == []
+    assert len(w.versions(".vams-catalog/")) == before and w.s3.all_deletes() == []
     w.state.update_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#t"},
                         UpdateExpression="SET supersededLocations = :s", ExpressionAttributeValues={":s": "text"})
     assert h.invoke(DELETE_SUPERSEDED)["outcome"] == "noChange"
@@ -729,7 +729,7 @@ def test_asset_root_is_the_stored_location_key(h):
     w.glue_tables["t"] = f"s3://{BUCKET}/{root}{folder}"
     w.mark_archived("/b.csv")
     h.invoke(REMOVE_B)
-    assert w.glue_tables["t"].startswith(f"s3://{BUCKET}/{root}catalog/tables/t/")
+    assert w.glue_tables["t"].startswith(f"s3://{BUCKET}/{root}.vams-catalog/tables/t/")
     assert w.table_row("t")["location"] != folder
     w.set_asset_location("data/custom/a1.csv")  # a single-file location has no catalog
     with pytest.raises(ValueError):
@@ -760,8 +760,8 @@ def test_a_missing_bucket_row_or_asset_is_skipped_without_a_write(h):
     assert w.s3.copies == [] and w.glue.method_calls == []
 
 
-@pytest.mark.parametrize("location", ["catalog/tables/t/", "../x/", "catalog/tables/u/aaaaaaaaaaaa/",
-                                      "catalog/tables/t/AAAAAAAAAAAA/", "", None, 7])
+@pytest.mark.parametrize("location", [".vams-catalog/tables/t/", "../x/", ".vams-catalog/tables/u/aaaaaaaaaaaa/",
+                                      ".vams-catalog/tables/t/AAAAAAAAAAAA/", "", None, 7])
 def test_a_table_row_with_a_hostile_location_is_never_rebuilt(h, location):
     w = h.w
     w.seed_table("t", ["/a.csv", "/b.csv"])

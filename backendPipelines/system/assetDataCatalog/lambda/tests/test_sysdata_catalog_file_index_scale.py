@@ -57,7 +57,7 @@ class _S3:
         return {"VersionId": "v-new"}
 
 
-LOC = "a1/catalog/tables/file_index/kkkkkkkkkkkk/"
+LOC = "a1/.vams-catalog/tables/file_index/kkkkkkkkkkkk/"
 
 
 def _previous(module, keys):

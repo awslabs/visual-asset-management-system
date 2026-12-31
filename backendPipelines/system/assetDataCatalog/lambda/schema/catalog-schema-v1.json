@@ -202,7 +202,7 @@
                             },
                             "location": {
                                 "not": {
-                                    "pattern": "^catalog/"
+                                    "pattern": "^\\.vams-catalog/"
                                 }
                             }
                         }
@@ -222,7 +222,7 @@
                                 "const": "parquet"
                             },
                             "location": {
-                                "pattern": "^catalog/tables/[a-z][a-z0-9_]{0,62}/$"
+                                "pattern": "^\\.vams-catalog/tables/[a-z][a-z0-9_]{0,62}/$"
                             }
                         }
                     }

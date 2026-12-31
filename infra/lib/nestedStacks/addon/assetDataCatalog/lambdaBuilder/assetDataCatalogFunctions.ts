@@ -437,11 +437,11 @@ export const DATA_CATALOG_QUERY_S3_NAG_REASON =
  * Reason for the object wildcards of the catalog pipeline's write grant (passed for the pipeline and prune
  * roles).
  *
- * IAM `*` spans `/`, so one pattern per registration covers the `catalog/` folder of every asset without
+ * IAM `*` spans `/`, so one pattern per registration covers the `.vams-catalog/` folder of every asset without
  * enumerating them; the code confines each write to the executing asset's own folder.
  */
 export const DATA_CATALOG_CATALOG_WRITE_NAG_REASON =
-    "The catalog pipeline writes only inside each asset's catalog/ folder.";
+    "The catalog pipeline writes only inside each asset's .vams-catalog/ folder.";
 
 /**
  * Reason for the Glue table wildcard. The per-asset tables are created at runtime, so their names are
@@ -1029,7 +1029,7 @@ export const PRUNE_FUNCTION_NAME_ENV = "ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME";
  * no asset-table index: the asset row is read by its key and the bucket registration by its hash key.
  *
  * Grants are exact statements. Catalog state: get, query and update. Asset table: `GetItem`. Bucket table: `Query`.
- * Asset buckets: the `catalogWrite` form (reads, lists versions, writes and deletes versions below `catalog/`).
+ * Asset buckets: the `catalogWrite` form (reads, lists versions, writes and deletes versions below `.vams-catalog/`).
  * Glue: table calls on `a_*` tables and partition calls on `file_index` only. SQS: `SendMessage` on the asset sync
  * queue. The deployment key only through DynamoDB, S3 and SQS (`kms:ViaService`).
  */
