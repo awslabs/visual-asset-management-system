@@ -21,7 +21,7 @@
         },
         "inputFileFilters": {
             "allow": ["*"],
-            "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
+            "exclude": ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"]
         },
         "concurrencyRestriction": "perAsset",
         "outputTarget": {

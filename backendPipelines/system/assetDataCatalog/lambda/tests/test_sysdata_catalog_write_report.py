@@ -169,23 +169,23 @@ def test_superseded_run_lists_only_schema_json(make):
     world = make()
     world.item("/imu/a.csv")
     world.asset_record(state="deregistering")
-    schema_write = {"key": ROOT + "catalog/schema.json", "versionId": "s1", "bytes": 3}
+    schema_write = {"key": ROOT + ".vams-catalog/schema.json", "versionId": "s1", "bytes": 3}
     state = world.commit(world.state(outputS3AssetResultsPath=output_path(world),
                                      schema={"schemaWrite": schema_write}))
     reporter(world).lambda_handler(state)
     entries = read(world, "execution.outputs.json")["directWrites"]
-    assert [e["relativeFileKey"] for e in entries] == ["/catalog/schema.json"]
+    assert [e["relativeFileKey"] for e in entries] == ["/.vams-catalog/schema.json"]
 
 
 def test_superseded_control_a_commit_lists_its_parts(make):
     world = make()
     world.item("/imu/a.csv")
-    schema_write = {"key": ROOT + "catalog/schema.json", "versionId": "s1", "bytes": 3}
+    schema_write = {"key": ROOT + ".vams-catalog/schema.json", "versionId": "s1", "bytes": 3}
     state = world.commit(world.state(outputS3AssetResultsPath=output_path(world),
                                      schema={"schemaWrite": schema_write}))
     reporter(world).lambda_handler(state)
     keys = [e["relativeFileKey"] for e in read(world, "execution.outputs.json")["directWrites"]]
-    assert keys[0] == "/catalog/schema.json" and any("/catalog/tables/imu/" in k for k in keys)
+    assert keys[0] == "/.vams-catalog/schema.json" and any("/.vams-catalog/tables/imu/" in k for k in keys)
 
 
 def test_an_object_outside_the_run_prefix_is_refused(make):
