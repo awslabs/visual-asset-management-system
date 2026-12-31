@@ -1547,8 +1547,7 @@ def search_assets(
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
       "date_asset_version_createdate" (newest), "num_um_dl_count" (most downloaded).
     - favorites_only: the caller's favorites only. include_metrics: isFavorite per hit.
-    - downloads_min / downloads_max: Total Downloads range. last_upload_from / last_upload_to: Last Upload
-      Date range (ISO date or date-time, assets only). Counts lag the table by about a minute.
+    - downloads_min/max: Total Downloads range. last_upload_from/to: ISO dates.
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
@@ -1592,8 +1591,7 @@ def search_files(
 ) -> results.SearchResult:
     """Use to find files across assets, or to test whether one file exists. Same parameters and
     NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified").
-    include_metrics adds isFavorite per hit: the star of the file's ASSET. downloads_min / downloads_max:
-    Total Downloads range of the file."""
+    include_metrics: isFavorite = the file's ASSET star. downloads_min/max: Total Downloads range."""
     _require_search()
     if favorites_only:
         _require_favorites()
@@ -1650,6 +1648,12 @@ def _build_nlp_search_request(
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
     enrich: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     if entity_type not in _NLP_ENTITY_TYPES:
         raise ValueError(f"entity_type must be one of {_NLP_ENTITY_TYPES}, got {entity_type!r}")
@@ -1685,6 +1689,22 @@ def _build_nlp_search_request(
         request["includeSegments"] = False
     if not enrich:
         request["enrich"] = False
+    # Usage (#3103): validated by the keyword tools' rules, sent as the route's own fields.
+    _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
+    if (last_upload_from or last_upload_to) and entity_type != "asset":
+        raise ValueError("last_upload_from and last_upload_to need entity_type 'asset'")
+    if favorites_only:
+        request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
+    if downloads_min is not None:
+        request["totalDownloadsMin"] = downloads_min
+    if downloads_max is not None:
+        request["totalDownloadsMax"] = downloads_max
+    if last_upload_from is not None:
+        request["lastUploadFrom"] = last_upload_from
+    if last_upload_to is not None:
+        request["lastUploadTo"] = last_upload_to
     return request
 
 
@@ -1733,10 +1753,8 @@ def search_nlp(
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
     warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
-    favorites_only: the caller's favorites only (needs USAGEMETRICS). include_metrics: isFavorite (the
-    asset's star) and the counters per hit. downloads_min / downloads_max: Total Downloads range.
-    last_upload_from / last_upload_to: Last Upload Date range (ISO date; entity_type "asset" only).
-    These are answered from the usage tables, so they work without OpenSearch.
+    favorites_only, include_metrics, downloads_min/max, last_upload_from/to (ISO date, assets only):
+    usage options (usage tables, no OpenSearch).
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
@@ -1749,20 +1767,10 @@ def search_nlp(
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
-        enrich=enrich,
+        enrich=enrich, favorites_only=favorites_only, include_metrics=include_metrics,
+        downloads_min=downloads_min, downloads_max=downloads_max,
+        last_upload_from=last_upload_from, last_upload_to=last_upload_to,
     )
-    # Validated by the keyword tools' rules, then sent as the request's own fields.
-    _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
-    if (last_upload_from or last_upload_to) and entity_type != "asset":
-        raise ValueError("last_upload_from and last_upload_to need entity_type 'asset'")
-    if favorites_only:
-        request["favoritesOnly"] = True
-    if include_metrics:
-        request["includeMetrics"] = True
-    for field, value in (("totalDownloadsMin", downloads_min), ("totalDownloadsMax", downloads_max),
-                         ("lastUploadFrom", last_upload_from), ("lastUploadTo", last_upload_to)):
-        if value is not None:
-            request[field] = value
     raw = CLIENT.api.search_nlp(request)
     trimmed = CLIENT.trim_search_results(raw, max_hits=request["size"])
     total = raw.get("hits", {}).get("total", {}) if isinstance(raw, dict) else {}

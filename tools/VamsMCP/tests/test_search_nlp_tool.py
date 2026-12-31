@@ -59,7 +59,9 @@ async def test_search_nlp_is_registered_with_both_gates_off():
     assert schema["required"] == ["query"]
     assert set(schema["properties"]) == {"query", "database_ids", "entity_type", "size",
                                          "include_archived", "file_classes", "file_extensions",
-                                         "metadata_query", "geo_search", "tags", "include_segments", "enrich"}
+                                         "metadata_query", "geo_search", "tags", "include_segments", "enrich",
+                                         "favorites_only", "include_metrics", "downloads_min",
+                                         "downloads_max", "last_upload_from", "last_upload_to"}
 
 
 def test_search_nlp_forwards_every_field_of_the_route_model():
