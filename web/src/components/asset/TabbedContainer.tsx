@@ -70,7 +70,7 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
     const isKnownTab = (id?: string | null): id is string =>
         !!id && (BASE_TAB_IDS.includes(id) || (zipDownloadsEnabled && id === ZIP_DOWNLOADS_TAB_ID));
     // File Manager is active by default (a file path to navigate to opens there); `?tab=` picks
-    // another tab, such as the Download Queue a newly created zip job links to.
+    // another tab, such as the Processed Download Queue a newly created zip job links to.
     const [activeTabId, setActiveTabId] = useState(() =>
         isKnownTab(requestedTabId) ? requestedTabId : DEFAULT_TAB_ID
     );

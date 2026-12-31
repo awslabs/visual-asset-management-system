@@ -48,7 +48,7 @@ export interface ZipDownloadsTableProps {
 /**
  * Column sizing (#1125 D28, D30). The status label and the action buttons never wrap, and no column
  * has a minimum width, so the table fits its container (no sideways scroll at 1280 px) on the asset
- * tab and on My Download Queue. The width comes from the text columns instead: identifiers and
+ * tab and on Processed Download Queue. The width comes from the text columns instead: identifiers and
  * names with no spaces (archive and asset names, request IDs, e-mail addresses) may break anywhere,
  * and the row actions are icon buttons (download, close for cancel, remove for delete) named by their
  * ariaLabel, the compact Cloudscape form that still carries a disabled reason.
@@ -304,8 +304,8 @@ export const ZipDownloadsTable: React.FC<ZipDownloadsTableProps> = ({
                 header="Your permissions could not be checked"
                 action={<Button onClick={() => retryPermissions()}>Retry</Button>}
             >
-                The check for what your role may do did not complete, so the Download Queue is not
-                shown.
+                The check for what your role may do did not complete, so the Processed Download
+                Queue is not shown.
             </Alert>
         );
     }
@@ -315,7 +315,7 @@ export const ZipDownloadsTable: React.FC<ZipDownloadsTableProps> = ({
             <Alert
                 type="info"
                 statusIconAriaLabel="Info"
-                header="The Download Queue is not available"
+                header="The Processed Download Queue is not available"
             >
                 Your role does not allow listing download jobs.
             </Alert>
@@ -327,7 +327,7 @@ export const ZipDownloadsTable: React.FC<ZipDownloadsTableProps> = ({
             <Alert
                 type="info"
                 statusIconAriaLabel="Info"
-                header="The Download Queue is not available"
+                header="The Processed Download Queue is not available"
             >
                 {ZIP_DISABLED_MESSAGE}.
             </Alert>
@@ -353,7 +353,7 @@ export const ZipDownloadsTable: React.FC<ZipDownloadsTableProps> = ({
                 <Alert
                     type="warning"
                     statusIconAriaLabel="Warning"
-                    header="Could not refresh the Download Queue"
+                    header="Could not refresh the Processed Download Queue"
                     action={<Button onClick={() => load(true)}>Retry</Button>}
                 >
                     {`${
@@ -365,7 +365,7 @@ export const ZipDownloadsTable: React.FC<ZipDownloadsTableProps> = ({
                 <Alert
                     type="error"
                     statusIconAriaLabel="Error"
-                    header="The Download Queue could not be loaded"
+                    header="The Processed Download Queue could not be loaded"
                     action={<Button onClick={() => load(false)}>Retry</Button>}
                 >
                     {loadError}
