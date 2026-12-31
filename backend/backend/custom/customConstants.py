@@ -28,6 +28,9 @@ raises at import, naming this file and the entry, so every Lambda and the backen
   to both log redactors (the structured logger and the free-text redactor of returned log text),
   append-only. A key matches ``^[A-Za-z][A-Za-z0-9_-]{1,63}$`` and does not
   repeat a core or add-on key in any letter case.
+* ``CUSTOM_SYSTEM_OWNED_FOLDERS`` / ``CUSTOM_SYSTEM_OWNED_USER_PATHS`` -- folder names a fork's own
+  component writes its data under inside an asset, reserved at any depth, and the exact asset-relative
+  paths under them a user may still upload (``common/systemFolders.py``).
 
 See the "Extending VAMS in a fork" developer guide.
 """
@@ -43,3 +46,7 @@ CUSTOM_UNALLOWED_FILE_EXTENSIONS: List[str] = []
 CUSTOM_UNALLOWED_MIME_TYPES: List[str] = []
 
 CUSTOM_LOG_SENSITIVE_KEYS: List[str] = []
+
+CUSTOM_SYSTEM_OWNED_FOLDERS: List[str] = []
+
+CUSTOM_SYSTEM_OWNED_USER_PATHS: List[str] = []

@@ -83,6 +83,7 @@ from common.s3PathPatterns import (
     AUXILIARY_PREPARED_DOWNLOADS_PREFIX, PREVIEW_FILE_PATTERN, key_has_reserved_segment,
     select_newest_preview_file,
 )
+from common.systemFolders import key_has_system_owned_segment
 from common.vectorsearch.embeddings import round_vector
 from common.vectorsearch.vectorStore import DynamoDbVectorStore, VectorItem
 from customLogging.auditLogging import audited_handler
@@ -689,7 +690,7 @@ def handle_s3_record(record: Dict[str, Any], bucket_name_hint: Optional[str],
         # A Download as Zip archive is never an asset file, even when the auxiliary bucket is also
         # registered as an asset bucket.
         return Outcome(True, 'ignore', 'prepared download')
-    if key_has_reserved_segment(key, prefix or ''):
+    if key_has_reserved_segment(key, prefix or '') or key_has_system_owned_segment(key):
         return Outcome(True, 'ignore', 'reserved segment')
     if PREVIEW_FILE_PATTERN in key:
         return Outcome(True, 'ignore', 'preview file')
