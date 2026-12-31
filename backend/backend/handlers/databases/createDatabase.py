@@ -9,6 +9,12 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
+from common.assetCapabilities import (
+    CapabilityNotAvailableError,
+    capability_error_body,
+    denied_governing_route_for_database,
+    resolve_new_database_capabilities,
+)
 from common.apiRoutes import API_DATABASE
 from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
@@ -19,7 +25,7 @@ from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, authorization_error, VAMSGeneralErrorResponse, VAMSAuthorizationDeniedResponse, validation_error_message
 from models.databases import CreateDatabaseRequestModel, CreateDatabaseResponseModel
 
 # Configure AWS clients
@@ -40,8 +46,12 @@ except Exception as e:
 # Utility Functions
 #######################
 
-def create_database(request_model: CreateDatabaseRequestModel):
+def create_database(request_model: CreateDatabaseRequestModel, authorize_lists=None):
     """Create a new database entry in DynamoDB
+
+    `authorize_lists(allowed, default)`, when given, runs after the capability lists are validated and
+    before anything is written; the API handler uses it for the governing-route probe of a named default
+    list. Bucket sync and SYSTEM_USER calls pass none.
     
     This function uses put_item with a conditional expression to ensure
     the database is only created if it doesn't already exist. This prevents
@@ -61,9 +71,19 @@ def create_database(request_model: CreateDatabaseRequestModel):
         
         # A registration that is not active (retired, or a runtime one that is pending or disabled) is
         # not offered for a new database, so it is refused here as an unknown one.
-        if choosable_registration(bucket_response.get('Items') or []) is None:
+        registration = choosable_registration(bucket_response.get('Items') or [])
+        if registration is None:
             raise VAMSGeneralErrorResponse(BUCKET_NOT_AVAILABLE_MESSAGE)
-        
+
+        # The capability lists the database stores. A list the request names is validated as written; an
+        # omitted allowed list is the capabilities that allow themselves on new databases, left out
+        # silently where the bucket is not eligible. This runs here, not in the handler, so bucket sync's
+        # direct call gets the same lists. It raises CapabilityNotAvailableError before anything is written.
+        allowed_capabilities, default_capabilities = resolve_new_database_capabilities(
+            request_model.allowedAssetCapabilities, request_model.defaultAssetCapabilities, registration)
+        if authorize_lists is not None:
+            authorize_lists(allowed_capabilities, default_capabilities)
+
         # Create database with put_item and conditional expression
         # This will fail atomically if database already exists
         table.put_item(
@@ -73,6 +93,8 @@ def create_database(request_model: CreateDatabaseRequestModel):
                 'defaultBucketId': request_model.defaultBucketId,
                 'restrictMetadataOutsideSchemas': request_model.restrictMetadataOutsideSchemas,
                 'restrictFileUploadsToExtensions': request_model.restrictFileUploadsToExtensions,
+                'allowedAssetCapabilities': allowed_capabilities,
+                'defaultAssetCapabilities': default_capabilities,
                 'assetCount': 0,
                 'dateCreated': dtNow,
             },
@@ -85,7 +107,9 @@ def create_database(request_model: CreateDatabaseRequestModel):
         
         return CreateDatabaseResponseModel(
             databaseId=request_model.databaseId,
-            message="Database created successfully"
+            message="Database created successfully",
+            allowedAssetCapabilities=allowed_capabilities,
+            defaultAssetCapabilities=default_capabilities
         )
     except ClientError as e:
         if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
@@ -93,9 +117,9 @@ def create_database(request_model: CreateDatabaseRequestModel):
             raise VAMSGeneralErrorResponse("Database already exists")
         logger.exception(f"Error creating database: {e}")
         raise VAMSGeneralErrorResponse("Error creating database")
-    except VAMSGeneralErrorResponse:
-        # Its own refusal (an unknown or unavailable bucket) keeps its message; the catch-all below would
-        # replace it with a generic one (#1906)
+    except (VAMSGeneralErrorResponse, CapabilityNotAvailableError):
+        # Its own refusal (an unknown or unavailable bucket, or a capability list the database cannot hold)
+        # keeps its message and code; the catch-all below would replace it with a generic one (#1906)
         raise
     except Exception as e:
         logger.exception(f"Error creating database: {e}")
@@ -181,16 +205,33 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             if not bucket_choice_allowed(casbin_enforcer, request_model.defaultBucketId):
                 return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
 
+            # A capability named in the default list also needs the Tier 1 governing route of its registry
+            # entry, judged on the creator's own roles (the check an asset's capability toggle makes). It
+            # runs after create_database() has validated the lists (so a caller without the route cannot
+            # tell a retired or switched-off id from an unknown one by a 403 versus a 400) and before the
+            # write. An omitted default list is `[]`, so nothing is probed for it, and bucket sync and
+            # SYSTEM_USER create_database() calls pass no callback. A denial is a plain 403, audited.
+            def authorize_lists(allowed_ids, default_ids):
+                if default_ids and denied_governing_route_for_database(
+                        casbin_enforcer, default_ids, request_model.databaseId, event) is not None:
+                    raise VAMSAuthorizationDeniedResponse()
+
             # Process request
-            response = create_database(request_model)
-            log_action(event, "databaseCreate", database_id=request_model.databaseId,
-                       changes=request_model.dict(exclude_none=True))
+            response = create_database(request_model, authorize_lists)
+            # The record carries the lists as stored, including the ones applied when the request named none.
+            changes = request_model.dict(exclude_none=True)
+            changes['allowedAssetCapabilities'] = response.allowedAssetCapabilities
+            changes['defaultAssetCapabilities'] = response.defaultAssetCapabilities
+            log_action(event, "databaseCreate", database_id=request_model.databaseId, changes=changes)
             return success(body=response.dict())
         else:
             # Not a route handled by this function
             logger.error(f"Unsupported route: {http_method} {path}")
             return validation_error(status_code=404, body={'message': 'Route not found'}, event=event)
             
+    except CapabilityNotAvailableError as e:
+        # Before the ValueError branch, which would drop the `code`. The message names a registry id at most.
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
@@ -203,6 +244,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             return validation_error(body={'message': "Database already exists."}, event=event)
         logger.exception(f"AWS error: {e}")
         return internal_error(event=event)
+    except VAMSAuthorizationDeniedResponse:
+        return authorization_error()
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return validation_error(body={'message': str(v)}, event=event)

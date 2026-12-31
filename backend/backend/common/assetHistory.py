@@ -54,6 +54,8 @@ def build_asset_snapshot(asset_record, archived_reason=None, unarchived_reason=N
         'description': asset_record.get('description', ''),
         'isDistributable': asset_record.get('isDistributable', False),
         'tags': asset_record.get('tags', []),
+        # An older row has no attribute and reads as []; an id the registry no longer offers is kept.
+        'assetCapabilities': asset_record.get('assetCapabilities') or [],
         'bucketId': asset_record.get('bucketId', ''),
     }
     asset_location = asset_record.get('assetLocation') or {}

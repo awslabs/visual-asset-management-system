@@ -51,9 +51,14 @@ def _model_field_bounds():
     from models.assetLinks import CreateAssetLinkRequestModel, UpdateAssetLinkRequestModel
     from models.assetsV3 import (
         CompleteUploadRequestModel,
+        CreateAssetRequestModel,
+        IngestAssetCompleteRequestModel,
+        IngestAssetInitializeRequestModel,
         InitializeUploadRequestModel,
+        UpdateAssetRequestModel,
         UploadFileCompletionModel,
     )
+    from models.databases import CreateDatabaseRequestModel, UpdateDatabaseRequestModel
     from models.executions import ExecuteWorkflowRequestV2Model, PipelineExecutionParameters
     from models.metadata import (
         CreateAssetLinkMetadataRequestModel,
@@ -107,6 +112,18 @@ def _model_field_bounds():
         _component("initializeUploadRequest.files"): (InitializeUploadRequestModel, "files"),
         _component("uploadFileCompletion.parts"): (UploadFileCompletionModel, "parts"),
         _component("completeUploadRequest.files"): (CompleteUploadRequestModel, "files"),
+        _component("database.allowedAssetCapabilities"): (CreateDatabaseRequestModel, "allowedAssetCapabilities"),
+        _component("database.defaultAssetCapabilities"): (CreateDatabaseRequestModel, "defaultAssetCapabilities"),
+        _component("updateDatabaseRequest.allowedAssetCapabilities"):
+            (UpdateDatabaseRequestModel, "allowedAssetCapabilities"),
+        _component("updateDatabaseRequest.defaultAssetCapabilities"):
+            (UpdateDatabaseRequestModel, "defaultAssetCapabilities"),
+        _component("createAssetRequest.assetCapabilities"): (CreateAssetRequestModel, "assetCapabilities"),
+        _component("assetUpdate.assetCapabilities"): (UpdateAssetRequestModel, "assetCapabilities"),
+        _component("ingestAssetInitializeRequest.assetCapabilities"):
+            (IngestAssetInitializeRequestModel, "assetCapabilities"),
+        _component("ingestAssetCompleteRequest.assetCapabilities"):
+            (IngestAssetCompleteRequestModel, "assetCapabilities"),
         _component("createAssetLinkRequest.tags"): (CreateAssetLinkRequestModel, "tags"),
         _component("updateAssetLinkRequest.tags"): (UpdateAssetLinkRequestModel, "tags"),
         _component("simpleSearchRequest.entityTypes"): (SimpleSearchRequestModel, "entityTypes"),

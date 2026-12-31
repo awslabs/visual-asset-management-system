@@ -70,6 +70,10 @@ import {
     ALLOWED_API_ROUTES_CACHE_KEY,
 } from "../common/constants/authRoutes";
 import { normalizeFeaturesEnabled } from "../common/constants/featuresEnabled";
+import {
+    normalizeAssetCapabilities,
+    SecureConfigAssetCapability,
+} from "../common/assetCapabilities";
 import { RuntimeConfigContext } from "../context/RuntimeConfigContext";
 import { GlobalHeader } from "./../common/GlobalHeader";
 import { Header } from "./../authenticator/Header";
@@ -225,6 +229,10 @@ interface Config {
      * Deployed web URL, from secure-config
      */
     webDeployedUrl?: string;
+    /**
+     * The asset capability registry from /secure-config (empty when none is registered)
+     */
+    assetCapabilities?: SecureConfigAssetCapability[];
 
     /**
      * The Regions a bucket registered at run time may be in (deployment Region first), from
@@ -884,6 +892,7 @@ const Auth: React.FC<AuthProps> = (props) => {
                         featuresEnabled: normalizeFeaturesEnabled(value.featuresEnabled),
                         locationServiceApiUrl: value.locationServiceApiUrl,
                         webDeployedUrl: value.webDeployedUrl || "",
+                        assetCapabilities: normalizeAssetCapabilities(value.assetCapabilities),
                         runtimeBucketRegions: Array.isArray(value.runtimeBucketRegions)
                             ? value.runtimeBucketRegions
                             : [],

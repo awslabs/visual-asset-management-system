@@ -20,6 +20,10 @@ export function useAssetOperations() {
             description: assetDetail.description || "",
             isDistributable: assetDetail.isDistributable || false,
             tags: assetDetail.tags || [],
+            // Omitted unless the user changed the choice, so the server applies the database's defaults.
+            ...(assetDetail.assetCapabilities !== undefined
+                ? { assetCapabilities: assetDetail.assetCapabilities }
+                : {}),
         };
 
         return await AssetUploadService.createAsset(assetData);

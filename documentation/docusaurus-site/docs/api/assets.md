@@ -51,6 +51,7 @@ Returns a paginated list of all assets in the specified database. By default, ar
             "description": "Main building 3D model",
             "isDistributable": true,
             "tags": ["architecture", "building"],
+            "assetCapabilities": [],
             "status": "active",
             "bucketId": "bucket-001",
             "bucketName": "vams-asset-bucket",
@@ -159,6 +160,8 @@ Creates a new asset in the specified database. This endpoint creates the asset r
 | `tags`              | array[string] | No       | Tags for categorization. Each name must resolve in the asset's database or `GLOBAL`, and every required tag type that has tags must be represented. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `bucketExistingKey` | string        | No       | Existing folder in the database default Amazon S3 bucket that holds the new asset's files. A key ending in `/` names that folder; a key without it names the folder `{key}/` when nothing is stored at the key itself. A key that names a file is refused with 400. A key with a VAMS system folder (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces` or `vams.preparedDownloads`) as any path segment under the bucket's base prefix is refused with 400. On a bucket registration with the `{databaseId}/{assetId}` layout, the key names a folder inside the database's own folder, `{baseAssetsPrefix}{databaseId}/`; any other key, and that folder itself, is refused with 400. |
 
+**Capabilities:** `assetCapabilities` (array of capability ids, at most 32, each `^[a-z][a-zA-Z0-9]{2,63}$`, no repeats) is optional. Omitted or `null` takes the database's `defaultAssetCapabilities` that are still offered, allowed by the database and eligible for the asset (a default that fails a check is left off, never rejected, and its governing route is not probed); `[]` adds none. A named id must be offered by the deployment (`GET /secure-config` lists them), in the database's `allowedAssetCapabilities` (a database without the list allows none) and eligible for the asset, and an id whose capability names a governing route also needs that route allowed to the caller (otherwise `403`). The route is checked after the list is validated, so a caller without it gets the `400` for an id that is refused and the `403` only for an id that would otherwise be accepted. A refusal is `400` with a `code` beside the `message`: `CAPABILITY_NOT_AVAILABLE` (unknown, retired or not offered; one message for all three, `A requested capability is not available in this deployment.`, which names no id), `CAPABILITY_NOT_ALLOWED_IN_DATABASE` or `CAPABILITY_NOT_AVAILABLE_FOR_ASSET` (for example a bucket in another Region or without S3 versioning, depending on the capability). Nothing is written for a refused request. The response and every asset read return the stored ids as `assetCapabilities` (sorted; `[]` for an asset without any). See [Asset capabilities](../concepts/assets.md#asset-capabilities).
+
 **Response:**
 
 ```json
@@ -183,7 +186,7 @@ Creates a new asset in the specified database. This endpoint creates the asset r
 
 `POST /ingest-asset`
 
-Creates an asset and uploads its files in one call, combining [Create Asset](#create-asset) with the [upload endpoints](files.md#upload-file). Use it to bring an asset and its complete file set into VAMS without orchestrating the two APIs separately. If the asset already exists, its files are added to it; otherwise the asset is created first.
+Creates an asset and uploads its files in one call, combining [Create Asset](#create-asset) with the [upload endpoints](files.md#upload-file). Use it to bring an asset and its complete file set into VAMS without orchestrating the two APIs separately. If the asset already exists, its files are added to it; otherwise the asset is created first. `assetCapabilities`, when sent, applies only to the asset this call creates: for an asset that already exists the field is ignored (like `tags`), not validated, and the call still succeeds.
 
 The endpoint runs in two stages against the same path, distinguished by the presence of `uploadId` in the request body:
 
@@ -198,15 +201,16 @@ Likewise, when the initialize stage finds no asset, it checks the file names fir
 
 #### Initialize request body
 
-| Field             | Type          | Required | Description                                                                                                                                                                            |
-| ----------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `databaseId`      | string        | Yes      | Target database identifier (4-63 characters of letters, numbers, `-` and `_`).                                                                                                         |
-| `assetId`         | string        | Yes      | Asset identifier (2-255 characters), ASCII characters only. Every file's `relativeKey` must begin with `{assetId}/`. A new asset's identifier cannot contain two dots in a row (`..`). |
-| `assetName`       | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                         |
-| `description`     | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                  |
-| `files`           | array         | Yes      | Files to upload; at least one entry, each with a unique `relativeKey`.                                                                                                                 |
-| `isDistributable` | boolean       | No       | Whether the asset can be downloaded. Defaults to `true`.                                                                                                                               |
-| `tags`            | array[string] | No       | Tags for categorization, applied when the asset is created. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                      |
+| Field               | Type          | Required | Description                                                                                                                                                                                              |
+| ------------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`        | string        | Yes      | Target database identifier (4-63 characters of letters, numbers, `-` and `_`).                                                                                                                           |
+| `assetId`           | string        | Yes      | Asset identifier (2-255 characters), ASCII characters only. Every file's `relativeKey` must begin with `{assetId}/`. A new asset's identifier cannot contain two dots in a row (`..`).                   |
+| `assetName`         | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                                           |
+| `description`       | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                                    |
+| `files`             | array         | Yes      | Files to upload; at least one entry, each with a unique `relativeKey`.                                                                                                                                   |
+| `isDistributable`   | boolean       | No       | Whether the asset can be downloaded. Defaults to `true`.                                                                                                                                                 |
+| `tags`              | array[string] | No       | Tags for categorization, applied when the asset is created. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                                        |
+| `assetCapabilities` | array[string] | No       | Capability ids for an asset this call creates, validated as in [Create Asset](#create-asset). Ignored when the asset already exists. See [Asset capabilities](../concepts/assets.md#asset-capabilities). |
 
 Each entry in `files` is an object:
 
@@ -312,7 +316,7 @@ Repeat the asset fields from the initialize request, and add:
 | Status | Description                                                                                                                                                                                                                                                                                                            |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `400`  | Invalid parameters, a `relativeKey` that does not begin with `{assetId}/`, duplicate keys, a database that does not exist, a file the upload step refuses for its name (initialize), an upload that cannot be completed (complete; no asset is created in either case), or a failure creating the asset or the upload. |
-| `403`  | Not authorized to write this asset, or the upload step refused the request.                                                                                                                                                                                                                                            |
+| `403`  | Not authorized to write this asset, the caller may not use the governing route of a named capability (checked after the capability list is validated and before the asset is created, and audited), or the upload step refused the request.                                                                            |
 | `404`  | The upload step reported its target as not found.                                                                                                                                                                                                                                                                      |
 | `429`  | Rate limit exceeded: more than 20 upload initializations by the user in one minute. The response carries a `Retry-After` header (seconds).                                                                                                                                                                             |
 | `500`  | Internal server error.                                                                                                                                                                                                                                                                                                 |
@@ -344,6 +348,7 @@ Retrieves detailed information about a specific asset, including version informa
     "description": "Main building 3D model",
     "isDistributable": true,
     "tags": ["architecture", "building"],
+    "assetCapabilities": [],
     "status": "active",
     "bucketId": "bucket-001",
     "bucketName": "vams-asset-bucket",
@@ -363,6 +368,8 @@ Retrieves detailed information about a specific asset, including version informa
     }
 }
 ```
+
+`assetCapabilities` holds the capability ids stored on the asset, sorted; an asset without any, and an asset stored before capabilities existed, returns `[]`. An id the deployment no longer offers is still returned. See [Asset capabilities](../concepts/assets.md#asset-capabilities).
 
 `bucketStatus` is `active`, or `disconnected` when the bucket registration that stores the asset's files was removed from the deployment's configuration. The asset record still answers; every action that needs the bucket answers `409` (see [Disconnected bucket registrations](../deployment/external-s3-setup.md#disconnected-bucket-registrations)). The asset list items carry the same field.
 
@@ -406,6 +413,8 @@ Updates the editable fields of an existing asset. Only the provided fields are u
 | `description`     | string        | No       | Updated description.                                                                                                                                                                                                                 |
 | `isDistributable` | boolean       | No       | Updated distributable flag.                                                                                                                                                                                                          |
 | `tags`            | array[string] | No       | Updated tags (replaces existing tags). Only newly added names are checked for existence, so an asset keeps a tag that was deleted; required tag types that have tags must still be represented. At most 50 tags; more returns `400`. |
+
+**Capabilities:** `assetCapabilities` replaces the asset's capability list; omitted or `null` leaves it, `[]` clears it. Only ids the request adds are checked (offered by the deployment, allowed by the asset's database, eligible for the asset), with the same `400` codes as [Create Asset](#create-asset), so an id the deployment no longer offers stays on the asset and can be removed. Adding or removing an id whose capability names a governing route also needs that route allowed to the caller (`403` otherwise). The route is checked after the added ids are validated, so a caller without it gets the `400` for an added id that is refused and the `403` only for an id that would otherwise be accepted. A capability-only change is not a content change: it does not re-evaluate compliance. The list is replaced as a whole, so two concurrent edits behave like concurrent `tags` edits: the later write wins.
 
 **Response:**
 
@@ -796,6 +805,7 @@ Exports comprehensive asset data including the asset hierarchy (child relationsh
             "description": "Main building",
             "isdistributable": true,
             "tags": ["architecture"],
+            "assetcapabilities": [],
             "archived": false,
             "metadata": { ... },
             "files": [ ... ],
@@ -808,6 +818,8 @@ Exports comprehensive asset data including the asset hierarchy (child relationsh
     "NextToken": null
 }
 ```
+
+Each exported asset carries `assetcapabilities` (lower case, like the other export columns): the capability ids stored on the asset, sorted, or `[]`.
 
 Each file's preview path in the export is chosen the way the file listing chooses it: the newest `.previewFile.` object that is not archived, or, with `includeArchivedFiles: true`, the newest archived one when the file has no other.
 

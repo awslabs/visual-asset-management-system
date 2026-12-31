@@ -18,6 +18,8 @@ import { featuresEnabled } from "../common/constants/featuresEnabled";
 import DatabaseMapThumbnail from "../components/search/SearchResults/DatabaseMapThumbnail";
 import { clearDatabaseMetadataCache } from "../components/search/SearchResults/databaseMetadataRequests";
 import { usePageTitle } from "../hooks/usePageTitle";
+import { useRuntimeConfig } from "../context/RuntimeConfigContext";
+import { readAssetCapabilities } from "../common/assetCapabilities";
 import { useAllowedRoutesByDatabase } from "../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../features/orchestration/permissions/routeDisabledReason";
 
@@ -109,6 +111,9 @@ export default function Databases() {
     const canEditAny = can("PUT", DATABASE_BY_ID_API_ROUTE) || databaseRows.some(canEditRow);
     const canDeleteAny = can("DELETE", DATABASE_BY_ID_API_ROUTE) || databaseRows.some(canDeleteRow);
 
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
+    const capabilityRegistryKey = capabilityRegistry.map((e) => `${e.id}:${e.label}`).join("|");
+
     const listDefinition = useMemo(
         () =>
             createDatabaseListDefinition({
@@ -120,9 +125,10 @@ export default function Databases() {
                 showMetadata: showMetadataFor,
                 nameLinkTarget: nameLinkTargetFor,
                 items: databaseRows,
+                capabilityRegistry,
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [showMapThumbnails, useMapView, mapStyleUrl, rowDecisions]
+        [showMapThumbnails, useMapView, mapStyleUrl, rowDecisions, capabilityRegistryKey]
     );
 
     const mapThumbnailToggle =

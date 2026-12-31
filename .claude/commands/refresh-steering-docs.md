@@ -36,6 +36,8 @@ Per-document scan targets:
 
 2. **`backend/CLAUDE.md`**: Scan `backend/backend/handlers/` for handler domains and `backend/backend/models/` for model files (including the `addon/` and `custom/` subpackages), and the add-on and custom lane files (`backend/backend/common/addon*.py`, `backend/backend/custom/`). Update the directory tree, handler list, and key files table.
 
+    - List the asset capability lane files (`common/assetCapabilities.py`, `common/addonAssetCapabilities.py`, `custom/customAssetCapabilities.py`) and keep the "Asset capabilities (generic registry)" section in step with them, and in `infra/CLAUDE.md` the `common/*AssetCapabilities.ts` files and `lib/helper/assetCapabilityAvailability.ts`.
+
 3. **`backend/tests/CLAUDE.md`**: Scan `backend/tests/` for test directories, fixtures, and conftest layout.
 
 4. **`web/CLAUDE.md`**: Scan `web/src/components/`, `web/src/pages/`, and `web/src/services/` for components, pages, and services, and the add-on and custom lanes (`web/src/addons/`, `web/src/services/addons/`, `web/src/custom/`). Update the directory tree and key files table.

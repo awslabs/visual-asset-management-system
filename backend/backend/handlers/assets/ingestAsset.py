@@ -22,6 +22,9 @@ from common.s3PathPatterns import PREVIEW_FILE_PATTERN, preview_file_has_allowed
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.assetCapabilities import (
+    CAPABILITY_ERROR_CODES, CapabilityNotAvailableError, capability_error_body, denied_governing_route,
+)
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success, 
@@ -229,6 +232,14 @@ def invoke_lambda(function_name, payload, invocation_type="RequestResponse"):
         raise VAMSGeneralErrorResponse(f"Error invoking lambda function.")
 
 
+class CapabilityRouteDenied(Exception):
+    """createAsset refused (403) a named capability for want of its governing route. It is raised after
+    createAsset validated the list, so only an id that would otherwise be accepted reaches it. The forwarded
+    call carries the end user's authorizer and an internal-call marker, so createAsset's own probe audits
+    the denial once (the record names the user and the route, is flagged crossCall and shares this
+    request's id). The handler only answers the standard 403 and does not probe again."""
+
+
 #######################
 # API Implementations
 #######################
@@ -259,7 +270,10 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
                 "assetName": request_model.assetName,
                 "description": request_model.description,
                 "isDistributable": request_model.isDistributable,
-                "tags": request_model.tags
+                "tags": request_model.tags,
+                # Forwarded only when the ingest request set it, so an omitted list stays omitted for createAsset
+                **({"assetCapabilities": request_model.assetCapabilities}
+                   if request_model.assetCapabilities is not None else {})
             },
             "requestContext": {
                 "http": {
@@ -279,6 +293,12 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
             response_body = json.loads(create_asset_response.get("body", "{}"))
             error_message = response_body.get('message', "Unknown error creating asset")
             logger.error(f"Error creating asset: {error_message}")
+            if create_asset_response['statusCode'] == 403:
+                # createAsset probed a capability's governing route after validating the list and refused
+                raise CapabilityRouteDenied()
+            if response_body.get('code') in CAPABILITY_ERROR_CODES:
+                # createAsset's refusal of a capability keeps its code and its generic message
+                raise CapabilityNotAvailableError(None, response_body['code'], error_message)
             raise VAMSGeneralErrorResponse(f"Error creating asset: {error_message}")
         
         logger.info("Asset created successfully")
@@ -360,7 +380,10 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
                 "assetName": request_model.assetName,
                 "description": request_model.description,
                 "isDistributable": request_model.isDistributable,
-                "tags": request_model.tags
+                "tags": request_model.tags,
+                # Forwarded only when the ingest request set it, so an omitted list stays omitted for createAsset
+                **({"assetCapabilities": request_model.assetCapabilities}
+                   if request_model.assetCapabilities is not None else {})
             },
             "requestContext": {
                 "http": {
@@ -380,6 +403,12 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
             response_body = json.loads(create_asset_response.get("body", "{}"))
             error_message = response_body.get('message', "Unknown error creating asset")
             logger.error(f"Error creating asset: {error_message}")
+            if create_asset_response['statusCode'] == 403:
+                # createAsset probed a capability's governing route after validating the list and refused
+                raise CapabilityRouteDenied()
+            if response_body.get('code') in CAPABILITY_ERROR_CODES:
+                # createAsset's refusal of a capability keeps its code and its generic message
+                raise CapabilityNotAvailableError(None, response_body['code'], error_message)
             raise VAMSGeneralErrorResponse(f"Error creating asset: {error_message}")
         
         logger.info("Asset created successfully")
@@ -518,9 +547,13 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                    details=details, uploadId=getattr(request_model, "uploadId", None))
         return success(body=response.dict())
             
+    except CapabilityRouteDenied:
+        return authorization_error()
     except UploadResponsePassThrough as p:
         logger.warning(f"Returning the upload response unchanged: {p}")
         return p.response
+    except CapabilityNotAvailableError as e:
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)

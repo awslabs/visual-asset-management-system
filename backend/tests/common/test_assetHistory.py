@@ -116,9 +116,20 @@ class TestBuildAssetSnapshot:
             "description": "desc",
             "isDistributable": True,
             "tags": ["t1"],
+            "assetCapabilities": [],
             "bucketId": "b1",
             "assetLocationKey": "xabc/",
         }
+
+    def test_snapshot_carries_the_stored_capabilities_even_when_the_registry_dropped_them(
+            self, asset_history_module):
+        m = asset_history_module
+        base = {"assetName": "a", "description": "d", "isDistributable": True, "tags": [], "bucketId": "b1"}
+        assert m.build_asset_snapshot({**base, "assetCapabilities": ["probeCap", "goneCap"]})[
+            "assetCapabilities"] == ["probeCap", "goneCap"]
+        # An older row has no attribute, and an explicit None reads the same way.
+        assert m.build_asset_snapshot(base)["assetCapabilities"] == []
+        assert m.build_asset_snapshot({**base, "assetCapabilities": None})["assetCapabilities"] == []
 
     def test_reasons_only_when_provided(self, asset_history_module):
         m = asset_history_module

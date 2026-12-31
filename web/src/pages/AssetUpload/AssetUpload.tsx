@@ -74,6 +74,10 @@ import {
     bindSchemaToAsset,
 } from "../../services/ComplianceService";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
+import { readAssetCapabilities } from "../../common/assetCapabilities";
+import RadioGroup from "@cloudscape-design/components/radio-group";
+import AssetCapabilitiesControl from "../../components/asset/AssetCapabilitiesControl";
 import type { SelectProps } from "@cloudscape-design/components";
 import { TagType } from "../Tag/TagType.interface";
 import { AssetLinksTab } from "../../components/asset/tabs/AssetLinksTab";
@@ -104,6 +108,8 @@ export class AssetDetail {
     description?: string;
     frontendTags?: { label: string; value: string }[];
     tags?: string[];
+    /** `undefined` = the user made no choice, so the request omits it and the server applies the database's defaults. */
+    assetCapabilities?: string[];
     assetLinksFe?: {
         parents?: any[];
         child?: any[];
@@ -146,6 +152,11 @@ type UpdateAssetDatabaseAction = {
         restrictMetadataOutsideSchemas?: boolean;
         restrictFileUploadsToExtensions?: string;
     };
+};
+
+type UpdateAssetCapabilitiesAction = {
+    type: "UPDATE_ASSET_CAPABILITIES";
+    payload: string[] | undefined;
 };
 
 type UpdateAssetDistributableAction = {
@@ -246,6 +257,7 @@ type UpdateAssetComplianceSchema = {
 type AssetDetailAction =
     | UpdateAssetIdAction
     | UpdateAssetDatabaseAction
+    | UpdateAssetCapabilitiesAction
     | UpdateAssetDistributableAction
     | UpdateAssetDescription
     | UpdateAssetTags
@@ -284,10 +296,20 @@ export const assetDetailReducer = (
                     assetDetailAction.payload.databaseId === assetDetailState.databaseId
                         ? assetDetailState.complianceSchemaName
                         : undefined,
+                // The ids offered depend on the database, so a choice made for another one is dropped.
+                assetCapabilities:
+                    assetDetailAction.payload.databaseId === assetDetailState.databaseId
+                        ? assetDetailState.assetCapabilities
+                        : undefined,
                 restrictMetadataOutsideSchemas:
                     assetDetailAction.payload.restrictMetadataOutsideSchemas || false,
                 restrictFileUploadsToExtensions:
                     assetDetailAction.payload.restrictFileUploadsToExtensions || "",
+            };
+        case "UPDATE_ASSET_CAPABILITIES":
+            return {
+                ...assetDetailState,
+                assetCapabilities: assetDetailAction.payload,
             };
         case "UPDATE_ASSET_DISTRIBUTABLE":
             return {
@@ -485,6 +507,72 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
     const [tagsLoaded, setTagsLoaded] = useState(false);
     const { databaseId: routeDatabaseId } = useParams<{ databaseId: string }>();
     const databaseChosen = useRef(false);
+
+    // Capabilities: the registry the API returned, within what the chosen database allows (read from
+    // the API). The control is hidden while that read is pending or after it fails, and nothing is
+    // requested when the deployment registers no available capability.
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
+    const capabilitiesOffered = capabilityRegistry.some((entry) => entry.available);
+    const [databaseCapabilities, setDatabaseCapabilities] = useState<{
+        databaseId: string;
+        allowed: string[];
+        defaults: string[];
+    } | null>(null);
+    useEffect(() => {
+        const databaseId = assetDetailState.databaseId;
+        setDatabaseCapabilities(null);
+        if (!capabilitiesOffered || !databaseId) return;
+        let cancelled = false;
+        fetchDatabase({ databaseId })
+            .then((database: any) => {
+                if (cancelled || !database || typeof database !== "object") return;
+                const list = (value: unknown): string[] =>
+                    Array.isArray(value)
+                        ? value.filter((item): item is string => typeof item === "string")
+                        : [];
+                setDatabaseCapabilities({
+                    databaseId,
+                    allowed: list(database.allowedAssetCapabilities),
+                    defaults: list(database.defaultAssetCapabilities),
+                });
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [assetDetailState.databaseId, capabilitiesOffered]);
+    // The database's configured defaults, named as information only: the server decides which of
+    // them a new asset gets (it leaves out one the asset's bucket or location does not suit).
+    const configuredDefaultLabels = (databaseCapabilities?.defaults || [])
+        .map((id) => capabilityRegistry.find((entry) => entry.id === id && entry.available))
+        .filter((entry): entry is NonNullable<typeof entry> => !!entry)
+        .map((entry) => entry.label);
+    const pickableCapabilityIds = (databaseCapabilities?.allowed || []).filter((id) =>
+        capabilityRegistry.some((entry) => entry.id === id && entry.available)
+    );
+    // The three-way choice: use the database's defaults (the request omits the field), choose an
+    // explicit list (starts empty), or none (the request sends []). It restarts when the database
+    // changes, as the reducer drops the list then.
+    type CapabilityMode = "defaults" | "choose" | "none";
+    const [capabilityMode, setCapabilityMode] = useState<CapabilityMode>(
+        assetDetailState.assetCapabilities === undefined
+            ? "defaults"
+            : assetDetailState.assetCapabilities.length === 0
+            ? "none"
+            : "choose"
+    );
+    useEffect(() => {
+        if (assetDetailState.assetCapabilities === undefined) setCapabilityMode("defaults");
+        // Only a database change resets the mode; the list itself is the control's own state.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [assetDetailState.databaseId]);
+    const chooseCapabilityMode = (mode: CapabilityMode) => {
+        setCapabilityMode(mode);
+        assetDetailDispatch({
+            type: "UPDATE_ASSET_CAPABILITIES",
+            payload: mode === "defaults" ? undefined : [],
+        });
+    };
 
     // `/upload/:databaseId` preselects that database, with the upload restrictions the selector
     // would carry, once its record loads. A database the caller cannot read leaves the choice to
@@ -758,6 +846,59 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
                         data-testid="database-selector"
                     />
                 </FormField>
+
+                {databaseCapabilities &&
+                    databaseCapabilities.databaseId === assetDetailState.databaseId &&
+                    pickableCapabilityIds.length > 0 && (
+                        <FormField
+                            label="Capabilities"
+                            description={`Optional features this ${Synonyms.asset} takes part in.`}
+                            data-testid="asset-capabilities-choice"
+                        >
+                            <SpaceBetween size="xs">
+                                <RadioGroup
+                                    value={capabilityMode}
+                                    onChange={({ detail }) =>
+                                        chooseCapabilityMode(detail.value as CapabilityMode)
+                                    }
+                                    items={[
+                                        {
+                                            value: "defaults",
+                                            label: `Use ${Synonyms.database} defaults`,
+                                            description:
+                                                configuredDefaultLabels.length > 0
+                                                    ? `This ${
+                                                          Synonyms.database
+                                                      } is set to give new ${
+                                                          Synonyms.assets
+                                                      }: ${configuredDefaultLabels.join(
+                                                          ", "
+                                                      )}. VAMS applies the ones that are eligible when it creates the ${
+                                                          Synonyms.asset
+                                                      }.`
+                                                    : `This ${Synonyms.database} sets no default capabilities.`,
+                                        },
+                                        { value: "choose", label: "Choose capabilities" },
+                                        { value: "none", label: "None" },
+                                    ]}
+                                />
+                                {capabilityMode === "choose" && (
+                                    <AssetCapabilitiesControl
+                                        registry={capabilityRegistry}
+                                        selected={assetDetailState.assetCapabilities ?? []}
+                                        allowedIds={databaseCapabilities.allowed}
+                                        mode="create"
+                                        onChange={(ids) =>
+                                            assetDetailDispatch({
+                                                type: "UPDATE_ASSET_CAPABILITIES",
+                                                payload: ids,
+                                            })
+                                        }
+                                    />
+                                )}
+                            </SpaceBetween>
+                        </FormField>
+                    )}
 
                 {canBindComplianceSchema && (
                     <FormField

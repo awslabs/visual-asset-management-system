@@ -46,6 +46,7 @@ Verify VAMS documentation accuracy against source code.
 **Extension lanes** (`docs/developer/customizing-vams.md`, `docs/developer/addons-overview.md`):
 
 -   Compare the lane table in "How the Extension Points Work" against the core, add-on and custom files that exist (each named file is present)
+-   The "Asset capabilities" row of the lane table names the six capability lane files (`assetCapabilities`, `addonAssetCapabilities` and `customAssetCapabilities`, each in `backend/backend/` and `infra/common/`) and each exists; the core capability files name no capability and no add-on
 -   Compare the add-on table against `infra/lib/nestedStacks/addon/` and the entries in `addonViewerConfig.json`
 
 **Add-on pages** (the "New or reclassified add-on" row of `documentation/CLAUDE.md`):

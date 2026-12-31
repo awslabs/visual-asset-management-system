@@ -97,6 +97,26 @@ The `restrictFileUploadsToExtensions` field allows administrators to limit which
 Use extension restrictions alongside metadata schema restrictions for comprehensive data governance. For example, a point cloud database might restrict uploads to `.e57,.las,.laz,.ply` and enforce a schema requiring scan date and coordinate system metadata.
 :::
 
+### Asset capabilities of a database
+
+A database decides which [asset capabilities](assets.md#asset-capabilities) its assets may carry. Two lists on the database hold the decision:
+
+-   `allowedAssetCapabilities` -- the capabilities an asset in the database may have. A database without the list, or with an empty one, allows none.
+-   `defaultAssetCapabilities` -- the allowed capabilities that a new asset gets when its create request does not name any. It is a subset of the allowed list. A default applies to every new asset in the database, whatever the creator's rights on the route that governs the capability: the route is checked once, when an editor adds the capability to the defaults, and not again for each creator.
+
+How the lists start:
+
+-   A database created through the API, the web application, VamsCLI or by bucket sync (a folder named after a database that does not exist yet) allows the capabilities that are available in the deployment, are set to be allowed on new databases and suit the database's default bucket. A capability that does not suit the bucket (for example a bucket in another Region, or without S3 versioning, depending on the capability) is left out without an error. A request can name its own lists instead, and a named list is checked as written.
+-   The default list starts empty, so a new asset gets no capability on its own until an administrator chooses one.
+-   A database that exists when a deployment is upgraded, and a database created while a capability was not available, keep two empty lists. Turning a capability on later never rewrites a database; an administrator edits it.
+
+Changing the lists:
+
+-   Allowing a capability checks that it is available and that the database's default bucket suits it. Moving the database to another bucket checks every allowed capability against the new bucket.
+-   Removing a capability from the allowed list never removes it from assets that already have it; those assets keep it and can remove it. If the capability is also a default, send the default list in the same request.
+-   Defaults apply when an asset is created through the API, the ingest routes or bucket sync without a capability list. Changing them never changes an existing asset.
+-   Allowing a capability uses the permissions of the rest of the database record (create and update on the database). Making a capability a default also needs the route that capability names, as turning it on for one asset does, because a default switches it on for every new asset; a caller without that route is refused and nothing changes. Removing a default or leaving the list as it is needs no extra permission.
+
 ## The GLOBAL database concept
 
 VAMS reserves the keyword `GLOBAL` for cross-database operations. You cannot create a database named `GLOBAL`. The GLOBAL scope is used in contexts where an entity applies across all databases rather than being scoped to a single one:
@@ -129,6 +149,7 @@ After creation, the following fields can be updated:
 -   `defaultBucketId` -- Change the associated Amazon S3 bucket (the new bucket must exist in the configuration).
 -   `restrictMetadataOutsideSchemas` -- Toggle metadata schema enforcement.
 -   `restrictFileUploadsToExtensions` -- Update the allowed file extension list.
+-   `allowedAssetCapabilities` and `defaultAssetCapabilities` -- Choose which capabilities the database's assets may carry and which of them new assets get. See [Asset capabilities of a database](#asset-capabilities-of-a-database).
 
 :::note[Changing the bucket]
 Changing a database's `defaultBucketId` affects where **new** assets are stored. Existing assets remain in their original bucket location.

@@ -108,6 +108,15 @@ def commonHeaders() -> Dict[str, str]:
 
 # Machine-readable codes a client branches on, carried as `code` beside the human-readable message.
 ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
+# Asset capabilities (common/assetCapabilities.py): the id is unknown, retired or not available in this
+# deployment; the asset's database does not allow it; or this asset fails the capability's eligibility.
+ERROR_CODE_CAPABILITY_NOT_AVAILABLE = "CAPABILITY_NOT_AVAILABLE"
+ERROR_CODE_CAPABILITY_NOT_ALLOWED_IN_DATABASE = "CAPABILITY_NOT_ALLOWED_IN_DATABASE"
+ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_ASSET = "CAPABILITY_NOT_AVAILABLE_FOR_ASSET"
+# A database's allowed and default capability lists: an id added to the allowed list fails a bucket-level
+# rule for the database's default bucket, or a default is not also allowed.
+ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE = "CAPABILITY_NOT_AVAILABLE_FOR_DATABASE"
+ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED = "CAPABILITY_DEFAULT_NOT_ALLOWED"
 
 
 def success(status_code: int = 200, body: Any = {'message': 'Success'}) -> APIGatewayProxyResponseV2:

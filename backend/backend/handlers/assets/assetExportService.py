@@ -1711,6 +1711,7 @@ def process_asset_batch(
                 'description': asset.get('description', ''),
                 'isdistributable': distributable,
                 'tags': asset.get('tags', []),
+                'assetcapabilities': asset.get('assetCapabilities') or [],
                 'asset_version_id': current_version_id,
                 'asset_version_createdate': version_info.get('dateCreated', '') if version_info else '',
                 'asset_version_comment': version_info.get('comment', '') if version_info else '',

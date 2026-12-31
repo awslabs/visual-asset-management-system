@@ -27,6 +27,8 @@ import { resolveAssetLocation } from "../../../features/buckets/bucketRegistrati
  *   name links to: the database's assets (the default), its compliance page, or no link; a
  *   function decides it per row
  * @param {Array} options.items - The rows, read when showMetadata is a function
+ * @param {Array} options.capabilityRegistry - The registry from /secure-config; the allowed
+ *   capabilities column is shown only when it holds an entry
  */
 // Bucket names, prefixes and extension lists are long single tokens; wrapping alone cannot break
 // them, so the table would still be wider than a laptop-width page.
@@ -48,6 +50,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         showMetadata = true,
         nameLinkTarget = "assets",
         items = [],
+        capabilityRegistry = [],
     } = options;
     const perRow = (value: any, item: any) => (typeof value === "function" ? value(item) : value);
     const showMetadataColumn =
@@ -187,6 +190,33 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             sortingField: "restrictFileUploadsToExtensions",
         }),
         new ColumnDefinition({
+            id: "allowedAssetCapabilities",
+            header: "Allowed Capabilities",
+            // The labels come from the registry the API returned; an id it does not list is shown
+            // as stored. No sortingField: the value is a list.
+            cellWrapper: (props: any) => {
+                const ids: string[] = Array.isArray(props.item?.allowedAssetCapabilities)
+                    ? props.item.allowedAssetCapabilities
+                    : [];
+                const defaults: string[] = Array.isArray(props.item?.defaultAssetCapabilities)
+                    ? props.item.defaultAssetCapabilities
+                    : [];
+                if (ids.length === 0) return <>None</>;
+                const label = (id: string) =>
+                    capabilityRegistry.find((entry: any) => entry.id === id)?.label || id;
+                return (
+                    <BreakAnywhere>
+                        {ids
+                            .map((id) =>
+                                defaults.includes(id) ? `${label(id)} (default)` : label(id)
+                            )
+                            .join(", ")}
+                    </BreakAnywhere>
+                );
+            },
+            sortingField: undefined,
+        }),
+        new ColumnDefinition({
             id: "bucketName",
             header: "Bucket Name",
             // A registration removed from the configuration is marked from the API's bucketStatus
@@ -243,6 +273,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         ...(showMetadataColumn ? ["metadata"] : []),
         "restrictMetadataOutsideSchemas",
         "restrictFileUploadsToExtensions",
+        ...(capabilityRegistry.length > 0 ? ["allowedAssetCapabilities"] : []),
         "bucketName",
         "assetLocation",
         "baseAssetsPrefix",
@@ -267,12 +298,14 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         // tokens break); nine are about 150 px too wide there. Six start shown: the bucket name and the
         // resolved asset location say where a database's files live; the prefix and the layout the
         // location is made of, and the two upload restrictions (settings of the database's edit form),
-        // start hidden. The column preferences show them.
+        // start hidden. The Allowed Capabilities column is offered with the registry and starts hidden
+        // too. The column preferences show them.
         hiddenColumns: [
             "restrictMetadataOutsideSchemas",
             "restrictFileUploadsToExtensions",
             "baseAssetsPrefix",
             "bucketLayout",
+            ...(capabilityRegistry.length > 0 ? ["allowedAssetCapabilities"] : []),
         ],
     });
 };

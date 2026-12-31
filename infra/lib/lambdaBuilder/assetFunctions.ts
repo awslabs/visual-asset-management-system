@@ -55,6 +55,10 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import { stateMachineLogs } from "../helper/stateMachineLogging";
+import {
+    VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV,
+    availableAssetCapabilitiesEnvValue,
+} from "../helper/assetCapabilityAvailability";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -81,7 +85,9 @@ export function buildCreateAssetFunction(
                 ? { subnets: subnets }
                 : undefined,
 
-        environment: {},
+        environment: {
+            [VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]: availableAssetCapabilitiesEnvValue(config),
+        },
     });
 
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
@@ -181,6 +187,7 @@ export function buildAssetService(
 
         environment: {
             SEND_EMAIL_FUNCTION_NAME: sendEmailFunction.functionName,
+            [VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]: availableAssetCapabilitiesEnvValue(config),
         },
     });
 

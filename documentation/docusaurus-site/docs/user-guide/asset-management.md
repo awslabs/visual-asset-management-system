@@ -66,16 +66,25 @@ To modify an asset's properties:
 1. Select the **Edit** button in the details pane header.
 2. In the **Update Asset** modal, modify any of the following fields:
 
-| Field                 | Description                                                                                                                                |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Asset Name**        | The display name of the asset.                                                                                                             |
-| **Description**       | A description of the asset's contents or purpose.                                                                                          |
-| **Asset Type**        | The file type classification.                                                                                                              |
-| **Is Distributable**  | Whether file downloads are enabled for this asset.                                                                                         |
-| **Tags**              | Add or remove tags to categorize the asset.                                                                                                |
-| **Compliance Schema** | The asset's own compliance schema, or **Inherit from database**. Shown to users who may list compliance schemas and bind one to the asset. |
+| Field                 | Description                                                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Asset Name**        | The display name of the asset.                                                                                                                     |
+| **Description**       | A description of the asset's contents or purpose.                                                                                                  |
+| **Asset Type**        | The file type classification.                                                                                                                      |
+| **Is Distributable**  | Whether file downloads are enabled for this asset.                                                                                                 |
+| **Tags**              | Add or remove tags to categorize the asset.                                                                                                        |
+| **Compliance Schema** | The asset's own compliance schema, or **Inherit from database**. Shown to users who may list compliance schemas and bind one to the asset.         |
+| **Capabilities**      | Optional features this asset takes part in. Shown only when your deployment offers at least one capability the asset's database allows; see below. |
 
 3. Select **Update Asset**. The asset is saved only when an asset field changed, and the compliance schema binding only when the schema changed. Once every request sent succeeds, the page refreshes to display the updated properties; a refused request is reported in the modal, which stays open.
+
+### Capabilities
+
+A capability is an optional feature an asset can take part in. The list shows only the capabilities your deployment
+makes available and the asset's database allows, each with a description and the files it considers. VAMS checks
+every change when you save and shows its reason in the modal when a capability is refused. Unticking a capability
+the asset already has asks you to confirm and states what the removal does. The modal sends the complete list when you save, as it does for tags: if someone else changed the capabilities after you opened the modal, your save replaces their list. A capability the deployment no longer
+offers stays on the asset, marked **Not available in this deployment**. The asset page shows the capabilities an asset has as blue badges beside its name (the first two, then a **+N** badge that opens a list of all of them with their descriptions). A capability the deployment no longer offers shows as **(unavailable)**. The compliance badge keeps its own colours and is named **Compliance: ...** for screen readers. When the deployment offers none, nothing about capabilities appears.
 
 ---
 
