@@ -80,7 +80,7 @@ CoreVAMSStack (root)
   +-- LambdaLayers
   +-- StorageResourcesBuilder (foundation: DynamoDB, S3, SNS, SQS, EventBridge, KMS, CloudWatch)
   |     |
-  |     +-- ResourceNamesBuilder (publishes 79 SSM resource-name parameters)
+  |     +-- ResourceNamesBuilder (publishes 80 SSM resource-name parameters)
   |     +-- AuthBuilder                                     -> storage, resourceNames
   |     +-- ApiBuilder (primary API route Lambda wiring)     -> storage, resourceNames
   |     +-- ApiBuilder2 (secondary API stack: Tags, Tag Types, Auth Constraints, asset history,
@@ -189,7 +189,7 @@ interface storageResources {
         errors: logs.LogGroup;
     };
     dynamo: {
-        // 58 DynamoDB tables -- see the interface at the top of storageBuilder-nestedStack.ts
+        // 59 DynamoDB tables -- see the interface at the top of storageBuilder-nestedStack.ts
         appFeatureEnabledStorageTable;
         assetLinksStorageTableV2;
         assetLinksMetadataStorageTable;
@@ -244,6 +244,7 @@ interface storageResources {
         // Vector search + workflow coordination tables
         vectorEmbeddingsStorageTable: dynamodb.Table; // PK databaseId:assetId, SK fileVersionKey (+ "#" + segment key on a segment item); vector index vec-<model slug>-<dims> on `embedding` with seven INLINE_FILTER attributes (fixed at index creation), only when app.vectorSearch.enabled
         workflowExecutionLocksStorageTable: dynamodb.Table; // PK lockKey; TTL expiresAt; GSI WorkflowExecutionLocksByHolderGSI (PK workflowExecutionId, KEYS_ONLY); one row per concurrency lock (perAsset / perInputFile / perInputFileVersion) a running execution holds
+        workflowExecutionQueueStorageTable: dynamodb.Table; // PK lane, SK sortKey; TTL expiresAt; always built, granted and named only with app.workflows.executionQueue.enabled; counter, group, queued-run and running-slot rows of the run cap and fair queue
         largeObjectCopyJobsStorageTable: dynamodb.Table; // PK jobId; TTL expiresAt; GSI WorkflowExecutionIdIndex (PK workflowExecutionId); large object copy job rows + workflow ingestion batch rows
         zipDownloadRequestsStorageTable: dynamodb.Table; // PK userId, SK requestId; TTL expiresAt; GSIs UserAssetIndex (PK userAssetKey, SK requestId, ALL) and AssetIndex (PK assetKey = databaseId#assetId, SK requestId, ALL); Download as Zip jobs, always deployed
 
@@ -291,6 +292,12 @@ Workflow executions use a workflow-keyed data model spread across 11 DynamoDB ta
 -   `workflowExecutionConfigurationStorageTable` — PK `workflowExecutionId`, SK `recordType`; GSI `WorkflowExecConfigByOutputAssetGSI` (PK `outputDatabaseId:outputAssetId`, SK `executionStartDate`; sparse — the partition attribute is written only for an asset-output run) backs the OUTPUT half of the asset-scoped execution listing. An asset's history is the union of this and `WorkflowExecInputsByAssetGSI`; every write path (including data migration) must set the attribute or those executions are absent from the index entirely.
 
 The legacy `WorkflowExecutionsStorageTable` is retained intact as the migration read source.
+
+**Trigger dispatcher alarms (#2843, mirrors `infra/CLAUDE.md`).** The file-upload trigger dispatcher's queue carries two alarms with no action, built in `buildWorkflowTriggerDispatchFunction` (`lib/lambdaBuilder/workflowFunctions.ts`): `<core stack name>-workflowTriggerDispatchQueueAge` (oldest message over 900 s for 2 periods) and `<core stack name>-workflowTriggerDispatchDlq` (any visible message). The dispatcher's metrics are in the namespace `VAMS/WorkflowTriggerDispatch`; the operator page is `docs/architecture/workflow-trigger-dispatch.md`. Pinned by `test/partition/eventSourceMappingGovCloudTags.test.ts`.
+
+**Trigger exclusion lanes (#2844, mirrors `infra/CLAUDE.md`).** `common/triggerExclusions.ts` (core lane `CORE_TRIGGER_EXCLUSIONS`, ships empty), `common/addonTriggerExclusions.ts` (add-ons) and `common/customTriggerExclusions.ts` (forks) each list entries `{featureSwitch, workflowIds, capabilityIds}`; `featureSwitch` is a dotted path to a boolean in the deployment configuration. `VamsSchemaRegistration` resolves them against `Service.GetConfig()` and sends only its own workflow's entry as the custom resource property `triggerExclusionOverrides` (the ids while the switch is on, an empty list while it is off, which removes the exclusion on the next deploy). No entry for the workflow: no property and an unchanged `schemaHash`. Core names no capability. Pinned by `test/common/triggerExclusions.test.ts` and `test/pipelines/vamsSchemaRegistrationTriggerExclusions.test.ts`.
+
+**Launch limits of shipped workflows (#2846, mirrors `infra/CLAUDE.md`).** `app.pipelines.usePreview3dThumbnail`, `useMediaPreviews` and `useSystemGenAiMetadata` each take `launchRate {perAssetPerMinute, perWorkflowPerMinute}` (whole numbers 0 to 6000, 0 or missing is unlimited; `normalizeLaunchRate` in `config.ts` fills and validates, the ConfigBuilder mirrors it as the `launch-rate-*` rules in `validation.ts`, and the templates and `defaults.ts` carry the 0 values). Their constructs pass the block to `VamsSchemaRegistration` (`launchRate`), which emits the custom resource property `launchRateOverride` (the positive fields only) and mixes it into `schemaHash` only when a limit is positive; the import then writes `systemConfig.launchRate` on the workflow on every deploy and removes it when none is set. System workflows stay read-only through the API. Core workflow code names no pipeline: the config side does. Pinned by `test/config/launchRateConfig.test.ts` and `test/pipelines/vamsSchemaRegistrationLaunchRate.test.ts`.
 
 ## 📋 **Development Workflow Checklist**
 

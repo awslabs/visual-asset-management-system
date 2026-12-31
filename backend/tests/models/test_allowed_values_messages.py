@@ -101,7 +101,7 @@ def test_unsupported_trigger_type_lists_the_supported_types():
     resp, _ = _call(_event("PUT", params, {"enabled": True}), PLAIN_WF)
 
     assert resp["statusCode"] == 400
-    assert _message(resp) == "Unsupported trigger type. Supported types: fileUpload"
+    assert _message(resp) == "Unsupported trigger type. Supported types: fileUpload, uploadSession"
 
 
 _SCANNED = [

@@ -12,6 +12,14 @@ import * as s3deployment from "aws-cdk-lib/aws-s3-deployment";
 import * as cr from "aws-cdk-lib/custom-resources";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { Construct } from "constructs";
+import { GetConfig } from "../../../helper/service-helper";
+import {
+    CORE_TRIGGER_EXCLUSIONS,
+    mergeTriggerExclusionLanes,
+    resolveTriggerExclusionOverrides,
+} from "../../../../common/triggerExclusions";
+import { ADDON_TRIGGER_EXCLUSIONS } from "../../../../common/addonTriggerExclusions";
+import { CUSTOM_TRIGGER_EXCLUSIONS } from "../../../../common/customTriggerExclusions";
 
 /**
  * Deployment-time overrides of the registered pipeline's executionConfig. Each field replaces the
@@ -79,6 +87,22 @@ export interface VamsSchemaRegistrationProps {
      * that references the pipeline.
      */
     executionConfigOverrides?: ExecutionConfigOverrides;
+    /**
+     * Deploy-time asset capability exclusions for this registration's workflow triggers, keyed by
+     * workflow id (see common/triggerExclusions.ts). Defaults to the merged trigger exclusion lanes
+     * resolved against the deployment configuration; supply it only to override that (a unit test).
+     * Only the entry of this registration's own workflow is sent.
+     */
+    triggerExclusions?: { [workflowId: string]: string[] };
+    /**
+     * Deploy-time launch limits for this registration's workflow (`systemConfig.launchRate`): the most
+     * runs file-upload triggers start per minute, per asset and for the whole workflow, 0 for unlimited.
+     * A system workflow is read-only through the API, so this is how a deployment limits a shipped one.
+     * Sent to the import on every deploy; with no positive limit the property is not emitted, so the
+     * registration (and its schemaHash) is exactly what it was and a limit set by an earlier deploy is
+     * removed.
+     */
+    launchRate?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number };
 }
 
 /**
@@ -187,12 +211,16 @@ export class VamsSchemaRegistration extends Construct {
         // changes — a template edit + redeploy then re-registers. Without this, the CR properties are
         // stable across edits and CFN would not re-run the resource. A retarget of an override value
         // is caught by that property changing, not by this hash.
+        const triggerExclusionOverrides = this.triggerExclusionsForWorkflow(props);
+        const launchRateOverride = this.launchRateOverride(props.launchRate);
         const schemaHash = this.hashSchema(
             dir,
             props.resourceOverrides,
             props.idOverrides,
             props.triggerEnabled,
             props.executionConfigOverrides,
+            triggerExclusionOverrides,
+            launchRateOverride,
             excludedTemplates
         );
         const executionConfigOverrides = this.definedOverrides(props.executionConfigOverrides);
@@ -214,6 +242,15 @@ export class VamsSchemaRegistration extends Construct {
                 ...(executionConfigOverrides
                     ? { executionConfigOverrides: JSON.stringify(executionConfigOverrides) }
                     : {}),
+                // Only emitted when a trigger exclusion lane entry names this registration's workflow,
+                // so every other registration keeps exactly the properties (and request) it had.
+                ...(triggerExclusionOverrides
+                    ? { triggerExclusionOverrides: JSON.stringify(triggerExclusionOverrides) }
+                    : {}),
+                // Only emitted when a limit is set, like the trigger exclusions above.
+                ...(launchRateOverride
+                    ? { launchRateOverride: JSON.stringify(launchRateOverride) }
+                    : {}),
                 schemaHash,
             },
         });
@@ -227,6 +264,56 @@ export class VamsSchemaRegistration extends Construct {
         // cannot reach. Their IAM4 (managed policies) + wildcard S3/lambda-invoke are suppressed
         // centrally by suppressCdkNagLambdaFrameworkResources() (framework-onEvent / CDKBucketDeployment
         // markers), applied once on the core stack.
+    }
+
+    /**
+     * The trigger exclusions that apply to this registration's workflow, as `{[workflowId]: ids}`, or
+     * undefined when no lane entry names it. The workflow id is the one the import resolves: the id
+     * override, else the bundle's `workflow.workflowId`, else the pipeline id.
+     */
+    private triggerExclusionsForWorkflow(
+        props: VamsSchemaRegistrationProps
+    ): { [workflowId: string]: string[] } | undefined {
+        const all =
+            props.triggerExclusions ??
+            resolveTriggerExclusionOverrides(
+                GetConfig(),
+                mergeTriggerExclusionLanes([
+                    { lane: "core", entries: CORE_TRIGGER_EXCLUSIONS },
+                    { lane: "add-on", entries: ADDON_TRIGGER_EXCLUSIONS },
+                    { lane: "custom", entries: CUSTOM_TRIGGER_EXCLUSIONS },
+                ])
+            );
+        if (Object.keys(all).length === 0) return undefined;
+        const readJson = (file: string): { [key: string]: unknown } => {
+            // Synth-time read of the pipeline's own vamsSchema directory (a __dirname-relative
+            // constant from the calling construct) and its fixed file names; nothing here comes from
+            // request input.
+            // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+            const p = path.join(props.vamsSchemaDir, file);
+            return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : {};
+        };
+        const workflowId =
+            props.idOverrides?.workflowId ||
+            (readJson("workflow.json").workflowId as string | undefined) ||
+            props.idOverrides?.pipelineId ||
+            (readJson("pipeline.json").pipelineId as string | undefined);
+        return workflowId && workflowId in all ? { [workflowId]: all[workflowId] } : undefined;
+    }
+
+    /** The positive launch limits, or undefined when there are none (so unlimited == no property). */
+    private launchRateOverride(launchRate?: {
+        perAssetPerMinute?: number;
+        perWorkflowPerMinute?: number;
+    }): { perAssetPerMinute?: number; perWorkflowPerMinute?: number } | undefined {
+        const perAssetPerMinute = launchRate?.perAssetPerMinute;
+        const perWorkflowPerMinute = launchRate?.perWorkflowPerMinute;
+        const override = {
+            ...(perAssetPerMinute !== undefined && perAssetPerMinute > 0 && { perAssetPerMinute }),
+            ...(perWorkflowPerMinute !== undefined &&
+                perWorkflowPerMinute > 0 && { perWorkflowPerMinute }),
+        };
+        return Object.keys(override).length > 0 ? override : undefined;
     }
 
     /** The override fields that are set, or undefined when none is (so absent == no property). */
@@ -246,6 +333,8 @@ export class VamsSchemaRegistration extends Construct {
         idOverrides?: { [key: string]: string },
         triggerEnabled?: boolean,
         executionConfigOverrides?: ExecutionConfigOverrides,
+        triggerExclusionOverrides?: { [workflowId: string]: string[] },
+        launchRateOverride?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number },
         excludedTemplates: ReadonlySet<string> = new Set()
     ): string {
         const hash = crypto.createHash("sha256");
@@ -313,6 +402,14 @@ export class VamsSchemaRegistration extends Construct {
                         .map(([k, v]) => [k, cdk.Token.isUnresolved(v) ? "<deploy-time>" : v])
                 )
             );
+        }
+        // Mixed in only when this registration's workflow has a lane entry, so a registration without one
+        // keeps today's hash and does not re-run because of this property.
+        if (triggerExclusionOverrides) {
+            hash.update(JSON.stringify(triggerExclusionOverrides));
+        }
+        if (launchRateOverride) {
+            hash.update(JSON.stringify(launchRateOverride));
         }
         return hash.digest("hex");
     }

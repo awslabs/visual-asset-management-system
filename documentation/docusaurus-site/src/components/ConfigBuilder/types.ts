@@ -66,6 +66,7 @@ export type SectionId =
     | "pipelines-gpu"
     | "addons"
     | "api-webui"
+    | "workflows"
     | "metadata"
     | "compliance";
 

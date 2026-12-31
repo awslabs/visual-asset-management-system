@@ -45,7 +45,7 @@ def _run(event, tokens=("user1",)):
 
 @pytest.mark.unit
 class TestSystemTriggerTypes:
-    @pytest.mark.parametrize("trigger_type", ["fileUpload"])
+    @pytest.mark.parametrize("trigger_type", ["fileUpload", "uploadSession"])
     def test_a_user_request_naming_a_system_trigger_type_is_refused(self, trigger_type):
         response, launched = _run(_event(dict(_TWO_FILES, triggerType=trigger_type)))
         assert response["statusCode"] == 400
@@ -53,14 +53,14 @@ class TestSystemTriggerTypes:
         assert trigger_type not in response["body"]
         assert not launched.called
 
-    @pytest.mark.parametrize("trigger_type", ["fileUpload"])
+    @pytest.mark.parametrize("trigger_type", ["fileUpload", "uploadSession"])
     def test_a_users_own_cross_call_is_not_a_system_launch(self, trigger_type):
         # The execution re-run delegates as the calling user; it may not carry a system trigger type.
         response, launched = _run(_cross_call(dict(_TWO_FILES, triggerType=trigger_type), "alice"),
                                   tokens=("alice",))
         assert response["statusCode"] == 400 and not launched.called
 
-    @pytest.mark.parametrize("trigger_type", ["fileUpload"])
+    @pytest.mark.parametrize("trigger_type", ["fileUpload", "uploadSession"])
     def test_a_system_launch_may_name_a_system_trigger_type(self, trigger_type):
         response, launched = _run(_cross_call(dict(_TWO_FILES, triggerType=trigger_type), "SYSTEM_USER"),
                                   tokens=("SYSTEM_USER",))

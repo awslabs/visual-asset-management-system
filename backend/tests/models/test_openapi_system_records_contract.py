@@ -109,7 +109,7 @@ class TestReferencePages:
                         sr.SYSTEM_TRIGGER_LOCKED_MESSAGE):
             assert _quoted(literal) in page, literal
         assert "re-asserts" in page
-        assert "`inputFileFilters` and `defaultTemplateIds`, when sent, must equal the stored trigger" in page
+        assert "`inputFileFilters`, `defaultTemplateIds` and `excludeAssetCapabilities`, when sent, must equal the stored trigger" in page
 
 
 def test_spec_path_is_inside_the_repository():

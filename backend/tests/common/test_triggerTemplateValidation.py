@@ -399,6 +399,7 @@ def _trigger_request(default_template_ids):
     return type("SetTriggerRequest", (), {
         "inputFileFilters": {"allow": [], "exclude": []},
         "defaultTemplateIds": dict(default_template_ids),
+        "excludeAssetCapabilities": None,
         "enabled": True,
     })()
 
@@ -563,8 +564,16 @@ class TestTriggerSaveWiring:
 
 
 def _triggers_table_with(rows):
+    """A triggers table whose by-type index answers each query with the rows of the base type asked for
+    (`triggerBaseType`, else the part of the sort key before '#'), as the real index does."""
     table = MagicMock()
-    table.query.return_value = {"Items": rows}
+
+    def query(**kwargs):
+        base_type = kwargs["KeyConditionExpression"].get_expression()["values"][1]
+        return {"Items": [row for row in rows if (row.get("triggerBaseType")
+                                                  or row.get("triggerType", "").split("#", 1)[0]) == base_type]}
+
+    table.query.side_effect = query
     return table
 
 
@@ -748,6 +757,19 @@ class TestTriggersReferencingTemplate:
         # The returned triggerType is the row's KEY, so the caller can name the exact trigger.
         assert hits == [("db1", "wf1", "fileUpload#nightly")]
         assert table.query.call_args.kwargs["IndexName"] == "TriggersByBaseTypeGSI"
+
+    def test_finds_a_reference_from_an_upload_session_trigger(self):
+        """An uploadSession trigger launches headless like a fileUpload trigger, so a template it names is
+        referenced and a required tag with no default would break it."""
+        table = _triggers_table_with([
+            {"workflowDatabaseId": "db1", "workflowId": "wf1", "triggerType": "uploadSession",
+             "triggerBaseType": "uploadSession",
+             "triggerConfig": {"defaultTemplateIds": {"db1:pipe1": "tmpl1"}}},
+            {"workflowDatabaseId": "db1", "workflowId": "wf2", "triggerType": "fileUpload",
+             "triggerBaseType": "fileUpload",
+             "triggerConfig": {"defaultTemplateIds": {"db1:pipe1": "other"}}},
+        ])
+        assert triggers_referencing_template(table, "db1", "pipe1", "tmpl1") == [("db1", "wf1", "uploadSession")]
 
     def test_read_error_returns_empty(self):
         table = MagicMock()

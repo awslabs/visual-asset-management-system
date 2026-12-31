@@ -70,9 +70,9 @@ reports which applied.
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `-w, --workflow-id`                        | Filter by workflow ID                                                                                  |
 | `--workflow-database-id`                   | Filter by workflow database ID                                                                         |
-| `--status`                                 | Filter by execution status (e.g. `RUNNING`, `SUCCEEDED`, `FAILED`, `SKIPPED`)                          |
+| `--status`                                 | Filter by execution status (e.g. `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `SKIPPED`)                |
 | `--exclude-status`                         | Leave out these statuses, one or comma-separated (e.g. `SKIPPED`); applied by the service              |
-| `--trigger-type`                           | Filter by trigger type (`Manual` / `File-Upload` / `System-Reindex`)                                   |
+| `--trigger-type`                           | Filter by trigger type (`Manual` / `File-Upload` / `Upload-Session` / `System-Reindex`)                |
 | `--group-id`                               | Filter by `executionGroupId`                                                                           |
 | `--triggered-by`                           | Filter by the user ID that triggered the execution                                                     |
 | `--include-system` / `--no-include-system` | Include runs of system workflows (hidden by default), or leave them out even for one system workflow   |

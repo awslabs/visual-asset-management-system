@@ -16,7 +16,7 @@ readable, and the earlier request value ``systemReindex`` is refused.
 
 A further set is a different thing: the workflow trigger KINDS a workflow can carry
 (`models.workflows.TRIGGER_TYPES`, `workflowRecords.TRIGGER_TYPES`). A system run is launched by invoking the
-execute handler directly, not through a workflow trigger, so that set stays ``("fileUpload",)``.
+execute handler directly, not through a workflow trigger, so that set is the upload kinds, ``("fileUpload", "uploadSession")``.
 """
 
 import pytest
@@ -35,15 +35,20 @@ def _record(trigger_type):
 @pytest.mark.unit
 class TestExecutionTriggerVocabularies:
     def test_the_stored_vocabulary(self):
-        assert ex.TRIGGER_TYPES == ("Manual", "File-Upload")
+        assert ex.TRIGGER_TYPES == ("Manual", "File-Upload", "Upload-Session")
 
     def test_the_execute_request_vocabulary(self):
-        assert ex.EXECUTE_TRIGGER_TYPES == ("manual", "fileUpload")
+        assert ex.EXECUTE_TRIGGER_TYPES == ("manual", "fileUpload", "uploadSession")
 
     def test_the_mapping_is_a_bijection_between_the_two(self):
         assert tuple(ex.TRIGGER_TYPE_TO_STORED) == ex.EXECUTE_TRIGGER_TYPES
         assert tuple(ex.TRIGGER_TYPE_TO_STORED.values()) == ex.TRIGGER_TYPES
         assert len(set(ex.TRIGGER_TYPE_TO_STORED.values())) == len(ex.TRIGGER_TYPES)
+
+    def test_an_upload_session_launch_is_stored_apart_from_a_file_upload_launch(self):
+        assert ex.TRIGGER_TYPE_TO_STORED["uploadSession"] == "Upload-Session"
+        assert ex.ExecuteWorkflowRequestV2Model(triggerType="uploadSession").triggerType == "uploadSession"
+        assert _record("Upload-Session").triggerType == "Upload-Session"
 
     def test_no_feature_value_is_in_either_vocabulary(self):
         assert "systemReindex" not in ex.EXECUTE_TRIGGER_TYPES
@@ -65,9 +70,9 @@ class TestExecutionTriggerVocabularies:
 
 
 @pytest.mark.unit
-class TestWorkflowTriggerKindsAreUnchanged:
+class TestWorkflowTriggerKinds:
     def test_the_model_kind_set(self):
-        assert wf_models.TRIGGER_TYPES == ("fileUpload",)
+        assert wf_models.TRIGGER_TYPES == ("fileUpload", "uploadSession")
 
     def test_the_record_builder_kind_set(self):
-        assert wr.TRIGGER_TYPES == ("fileUpload",)
+        assert wr.TRIGGER_TYPES == ("fileUpload", "uploadSession")

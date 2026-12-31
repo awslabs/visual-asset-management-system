@@ -7,7 +7,13 @@ import React, { useState } from "react";
 import type { SpecifiedPipelineRef, WorkflowTrigger } from "../types";
 import TriggerForm from "./TriggerForm";
 import TriggerList from "./TriggerList";
-import { draftFrom, draftToTrigger, emptyDraft, validateDraft } from "./triggerDraft";
+import {
+    draftFrom,
+    draftToTrigger,
+    emptyDraft,
+    excludeCapabilitiesProblem,
+    validateDraft,
+} from "./triggerDraft";
 import type { TriggerDraft } from "./triggerDraft";
 
 interface TriggerDraftsEditorProps {
@@ -34,7 +40,7 @@ const TriggerDraftsEditor: React.FC<TriggerDraftsEditorProps> = ({
     const handleSave = () => {
         if (!draft) return;
         const { triggerIdInvalid, keyCollides } = validateDraft(draft, existingKeys);
-        if (triggerIdInvalid || keyCollides) return;
+        if (triggerIdInvalid || keyCollides || excludeCapabilitiesProblem(draft)) return;
         const next = draftToTrigger(draft);
         onChange(
             draft.editingKey

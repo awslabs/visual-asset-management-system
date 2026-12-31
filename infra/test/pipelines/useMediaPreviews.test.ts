@@ -404,6 +404,7 @@ describe("the shared lists and the limit", () => {
                 enabled: false,
                 autoRegisterAutoTriggerOnFileUpload: false,
                 downscaleSelfPreviewableImages: false,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
             });
         }
     });

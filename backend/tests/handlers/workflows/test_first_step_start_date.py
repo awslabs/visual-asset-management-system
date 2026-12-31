@@ -63,10 +63,12 @@ class TestLaunchStampsTheFirstStep:
 
         There is more than one `if idx == 0:` in this handler (config rendering has its own), so the
         branch is located by the record variable it writes rather than by the condition alone — an
-        unanchored match found the config-rendering block and reported a passing fix as broken.
+        unanchored match found the config-rendering block and reported a passing fix as broken. The branch
+        may carry a further condition (a run waiting in the workflow execution queue keeps step 1 NEW until
+        the queue's promoter starts it; test_execute_queue_launch.py covers that case).
         """
         match = re.search(
-            r"if idx == 0:\n(?P<body>(?:[ \t]+pexec_record\[.*\n)+)", EXECUTE_WORKFLOW_SOURCE)
+            r"if idx == 0(?: and [^\n]*)?:\n(?P<body>(?:[ \t]+pexec_record\[.*\n)+)", EXECUTE_WORKFLOW_SOURCE)
         assert match, (
             "no `if idx == 0:` branch writing pexec_record[...] found in the launch path")
         return match.group("body")

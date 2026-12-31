@@ -54,6 +54,8 @@ import {
     buildWorkflowRole,
     grantWorkflowServiceInternalInvoke,
     buildWorkflowStatusChangeRule,
+    buildExecutionQueuePromoterFunction,
+    grantExecutionQueueWake,
 } from "../../lambdaBuilder/workflowFunctions";
 import {
     buildPipelineServiceV2Function,
@@ -458,6 +460,25 @@ export class ApiBuilder2NestedStack extends NestedStack {
         // service's read-path reconcile, so its execution row does not wait for a read. A feature that
         // launched the run tracks it from that row by its stored workflowExecutionId.
         buildWorkflowStatusChangeRule(this, executionServiceFunction, storageResources);
+
+        // Workflow execution run cap and fair queue: the promoter and sweeper, with their two rules. Built
+        // only when app.workflows.executionQueue.enabled is true; nothing is added otherwise.
+        const executionQueuePromoter = buildExecutionQueuePromoterFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
+        // Every function that frees a queue slot wakes the promoter when runs are queued, so a freed slot is
+        // filled at once rather than at the next status-change event or tick.
+        grantExecutionQueueWake(executionQueuePromoter, [
+            executionServiceFunction,
+            executionDetailsFunction,
+            processWorkflowExecutionOutputFunction,
+            handleExecutionErrorFunction,
+        ]);
 
         // Large object copy engine: copies workflow outputs over 1 GiB (and API uploads over the
         // engine threshold) into their asset as resumable multipart copies. The output step waits
@@ -1100,6 +1121,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
             "workflowService",
             "largeObjectCopy",
             "zipDownloadService",
+            "executionQueuePromoter",
         ]) {
             const fun = this.node.tryFindChild(id);
             if (fun) {

@@ -362,16 +362,19 @@ const COMMERCIAL: ConfigShape = {
                     large: { vcpu: 16, memoryGiB: 120 },
                 },
                 largeTierThresholdGiB: 2,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
             },
             useMediaPreviews: {
                 enabled: false,
                 autoRegisterAutoTriggerOnFileUpload: false,
                 downscaleSelfPreviewableImages: false,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
             },
             useSystemGenAiMetadata: {
                 enabled: true,
                 autoRegisterWithVAMS: true,
                 autoRegisterAutoTriggerOnFileUpload: true,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
                 useFargateRenderer: false,
                 useGenAiAnalysis: true,
                 bedrockModels: {
@@ -629,6 +632,16 @@ const COMMERCIAL: ConfigShape = {
             autoLoadDefaultSchema: true,
             quarantineBlocksDownload: false,
         },
+        workflows: {
+            executionQueue: {
+                enabled: true,
+                maxInFlight: 100,
+                systemMaxInFlight: 25,
+                maxQueued: 5000,
+                maxQueueWaitHours: 24,
+                fairness: "perAsset",
+            },
+        },
     },
 };
 
@@ -640,6 +653,8 @@ const COMMERCIAL: ConfigShape = {
 function buildGovCloud(): ConfigShape {
     const cfg = cloneConfig(COMMERCIAL);
     cfg.app.useFips = true;
+    // Off until the service availability of the queue's parts is confirmed in the restricted partitions.
+    cfg.app.workflows.executionQueue.enabled = false;
     cfg.app.useKmsCmkEncryption.enabled = true;
     cfg.app.govCloud.enabled = true;
     cfg.app.useGlobalVpc.enabled = true;

@@ -154,7 +154,10 @@ describe.each(TEMPLATES)("%s: EKS execution-end cleanup", (name) => {
         // machines and invokes the execution service; the large object copy status change rule
         // (lib/lambdaBuilder/assetFunctions.ts) matches only the copy state machine and invokes the
         // copy engine. Neither invokes this handler.
+        // The workflow execution queue's status rule (queue on in the shipped commercial template) invokes the
+        // queue promoter, not this handler.
         expect(others.map((r) => r.logicalId.replace(/[0-9A-F]{8}$/, "")).sort()).toEqual([
+            ...(name === "commercial" ? ["ExecutionQueueStatusChangeRule"] : []),
             "LargeObjectCopyStatusChangeRule",
             "WorkflowExecutionStatusChangeRule",
         ]);
