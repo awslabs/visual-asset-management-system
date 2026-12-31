@@ -7,6 +7,7 @@ from typing import Optional
 
 from .profile import ProfileManager, read_active_profile_name
 from .api_client import APIClient, api_version_is_too_old, api_version_too_old_message
+from .features import feature_switches_hint
 from .exceptions import (
     APIUnavailableError, SetupRequiredError, AuthenticationError,
     GlobalInfrastructureError, RequestBlockedError, PermissionDeniedError, VersionMismatchError
@@ -240,7 +241,7 @@ def requires_feature(feature_name: str, error_message: str = None):
                     default_message = error_message(profile_manager)
                 else:
                     default_message = error_message
-                raise click.ClickException(default_message)
+                raise click.ClickException(f"{default_message}\n{feature_switches_hint(profile_manager)}")
             
             return func(*args, **kwargs)
         

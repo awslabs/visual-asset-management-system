@@ -13,7 +13,7 @@ A registration comes from one of two places: the deployment configuration (`sour
 -   `Run-time bucket registration is not available on this deployment: its VAMS version does not support it (run-time registration needs VAMS 2.8.0 or later)`: the deployment runs an earlier version (its `/secure-config` answer has no `runtimeBucketRegions`).
 -   `Run-time bucket registration is not enabled on this deployment: app.assetBuckets.runtimeRegistration.enabled is false, or its VAMS version is earlier than 2.8.0. Sign in again so the CLI can tell which.`: the profile was signed in by a CLI that did not record which.
 
-Sign in again after an administrator turns the setting on. When the setting is turned off after you signed in, a command reaches a route the deployment no longer has and answers `Run-time bucket registration is not available on this deployment. Sign in again to refresh the feature list.`
+Run `vamscli auth refresh` or sign in again after an administrator turns the setting on. When the setting is turned off after you signed in, a command reaches a route the deployment no longer has and answers `Run-time bucket registration is not available on this deployment. Sign in again to refresh the feature list.`
 
 The API decides every permission. Each command needs its route grant and the registration's `bucket` permission (`GET` to see it, `PUT` to change or validate it or read its access policy, `DELETE` to delete it). A registration your role may not read answers `Bucket not found`, the same as one that does not exist; one it may read but not change answers `Permission Denied` with the API's reason. See [Bucket configurations](../../api/databases.md#bucket-configurations) in the API reference.
 

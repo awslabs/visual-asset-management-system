@@ -51,6 +51,18 @@ def require_feature(feature_name: str, profile_manager: ProfileManager, error_me
         raise click.ClickException(error_message)
 
 
+def feature_switches_hint(profile_manager: ProfileManager) -> str:
+    """
+    The sentence a "not enabled" refusal ends with: when the saved switches were read, and how to read them again.
+
+    The CLI checks the switches saved in the profile, so a feature turned on since then still reads as off.
+    """
+    fetched_at = profile_manager.get_feature_switches_info().get('fetched_at')
+    when = f" (last read {fetched_at})" if isinstance(fetched_at, str) and fetched_at else ""
+    return (f"This is the feature list saved at sign-in{when}. If the feature was turned on since, run "
+            "'vamscli auth refresh' or 'vamscli auth login' to read the list again.")
+
+
 def get_feature_switches_info(profile_manager: ProfileManager) -> dict:
     """
     Get detailed information about feature switches.

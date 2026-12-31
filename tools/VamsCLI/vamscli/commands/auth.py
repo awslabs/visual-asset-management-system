@@ -1087,6 +1087,7 @@ def refresh(ctx: click.Context, json_output: bool):
     
     This command attempts to refresh your authentication tokens using
     the stored refresh token. If refresh fails, you'll need to login again.
+    It also reads the deployment's feature switches again.
     
     Examples:
         vamscli auth refresh
@@ -1129,6 +1130,15 @@ def refresh(ctx: click.Context, json_output: bool):
             pass  # refresh_token is already in auth_profile
         
         profile_manager.save_auth_profile(auth_profile)
+
+        # Read the feature switches again, as at sign-in, so a feature turned on since then is seen
+        try:
+            api_client = APIClient(config['api_gateway_url'], profile_manager)
+            profile_manager.save_feature_switches(api_client.get_secure_config())
+            output_status("Feature switches updated successfully.", json_output)
+        except Exception as fs_e:
+            # The tokens are refreshed either way; the saved switches stay as they were
+            output_warning(f"Could not fetch feature switches, keeping the saved ones: {fs_e}", json_output)
         
         result = {
             'success': True,
