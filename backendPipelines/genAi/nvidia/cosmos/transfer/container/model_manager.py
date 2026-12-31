@@ -27,8 +27,8 @@ logging.basicConfig(level=logging.INFO)
 S3_HF_CACHE_PREFIX = "cosmos-transfer2.5/hf_cache"
 
 # The file kinds that mean a repository's weights are really present. A snapshot directory exists as soon
-# as a download starts, so its presence proves nothing.
-WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pth", ".ckpt")
+# as a download starts, so its presence proves nothing. The Cosmos Transfer checkpoints are .pt files.
+WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pth", ".pt", ".ckpt")
 
 # Filesystem types that mean the cache is genuinely shared between instances.
 NETWORK_FILESYSTEMS = ("nfs", "nfs4", "efs")

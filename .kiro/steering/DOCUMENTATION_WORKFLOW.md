@@ -38,8 +38,10 @@ documentation/
     ├── sidebars.ts                  # Sidebar navigation structure
     ├── package.json                 # npm dependencies
     ├── src/
-    │   └── css/
-    │       └── custom.css           # Custom theme CSS
+    │   ├── css/
+    │   │   └── custom.css           # Custom theme CSS
+    │   └── theme/                   # Wrapped theme components
+    │       └── Mermaid/             # Mounts each diagram once per color mode (Rule 8)
     ├── static/
     │   ├── developer/               # Redirect pages for moved published pages (`<old path>/index.html`); the site has no redirect plugin
     │   └── img/                     # Static images referenced in docs
@@ -311,6 +313,8 @@ flowchart LR
     D --> E[DynamoDB]
 ```
 ````
+
+`src/theme/Mermaid/index.tsx` wraps the theme's diagram and mounts it once per color mode: the theme renders a diagram again in place under the same element id when the color mode changes (once as a page opens in dark mode), Mermaid removes the drawn diagram with that id first, and React leaves the container empty when the new drawing is the same as the old one, so without the wrapper every flowchart but a page's first diagram was empty in dark mode (#3247). Check a new or changed diagram in both color schemes on a built site (`npm run build`, `npm run serve`).
 
 Use static images from `static/img/` only for complex diagrams that Mermaid cannot express. Draw an architecture diagram that uses AWS service icons in draw.io, following Rule 10.
 
