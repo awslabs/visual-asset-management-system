@@ -50,9 +50,6 @@ export const SEARCH_USAGE_FILE_COLUMNS: string[] = [
 
 const ALL_USAGE_COLUMNS = new Set<string>(SEARCH_USAGE_ASSET_COLUMNS);
 
-/** Columns an asset table has and a file table lacks, hidden by default (Last Upload). */
-export const SEARCH_USAGE_HIDDEN_BY_DEFAULT: string[] = [SEARCH_USAGE_FIELDS.lastUpload];
-
 export const isSearchUsageColumn = (name: string): boolean => ALL_USAGE_COLUMNS.has(name);
 
 /** The counter columns whose header carries the "can lag about a minute" help. */

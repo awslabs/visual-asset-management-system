@@ -6,7 +6,6 @@
 import {
     SEARCH_USAGE_ASSET_COLUMNS,
     SEARCH_USAGE_FILE_COLUMNS,
-    SEARCH_USAGE_HIDDEN_BY_DEFAULT,
     downloadsBounds,
     lastUploadBounds,
     usageFilterClauses,
@@ -78,7 +77,6 @@ describe("usage columns", () => {
             "date_um_ul_last",
         ]);
         // Last Upload is an asset column that is hidden until chosen; files show the asset's star.
-        expect(SEARCH_USAGE_HIDDEN_BY_DEFAULT).toEqual(["date_um_ul_last"]);
         expect(DEFAULT_PREFERENCES.assetTableColumns).not.toContain("date_um_ul_last");
         expect(SEARCH_USAGE_FILE_COLUMNS).not.toContain("date_um_ul_last");
         expect(SEARCH_USAGE_FILE_COLUMNS).toContain("um_star");
