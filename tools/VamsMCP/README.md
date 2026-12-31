@@ -378,7 +378,7 @@ created a job can get, cancel or delete it.
 `list_zip_downloads` lists the caller's own jobs: it takes `database_id` and
 `asset_id` together for one asset, or neither for every asset, and is paginated
 like every other list. With `all_users=True` (both IDs required) it lists every
-user's jobs for that asset (the web Download Queue's "Show all users"); the API
+user's jobs for that asset (the web Processed Download Queue's "Show all users"); the API
 allows it only to a role granted that list route that may also read the asset,
 and each row adds `requestedBy`, `isOwn` and the API's `canDownload` /
 `canRemove` decisions. Jobs on assets the caller can no longer read, and expired

@@ -187,11 +187,11 @@ describe("useProfileMenuItems", () => {
             );
         });
 
-        it("marks My Download Queue on its page and leaves API Key Management a link (combined: both profile entries)", () => {
+        it("marks Processed Download Queue on its page and leaves API Key Management a link (combined: both profile entries)", () => {
             const entries = entriesFor("profile", ["ZIPDOWNLOADS"]);
             const section = (hash: string) => (toMenuItems(entries, hash)[0] as any).items as any[];
             const onQueue = section("#/zipdownloads/");
-            expect(onQueue.find((i) => i.text === "My Download Queue")).toMatchObject({
+            expect(onQueue.find((i) => i.text === "Processed Download Queue")).toMatchObject({
                 labelTag: "Current page",
                 href: "#/zipdownloads/",
             });

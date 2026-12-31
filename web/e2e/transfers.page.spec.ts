@@ -5,12 +5,12 @@
 
 /**
  * The Transfers page (#2931, part of #1528): `#/transfers`, opened from the profile menu, with an
- * Uploads, a Downloads and an Archive segment.
+ * Uploads and a Downloads segment (active downloads, then the Processed Download Queue).
  *
  * Read-only. It creates and changes nothing, so it passes on a clean deployment or a fork: every
  * case skips with its reason when the deployment has no upload sessions (`UPLOADSESSIONS`), and the
- * Archive cases read the API's own route listing (`allowedApiRoutes`) to learn whether the segment
- * should exist for this role. Opt-in variables: none.
+ * Processed Download Queue case reads the API's own route listing (`allowedApiRoutes`) to learn
+ * whether the queue should be there for this role. Opt-in variables: none.
  */
 
 import AxeBuilder from "@axe-core/playwright";
@@ -84,7 +84,7 @@ test.describe("Transfers page", () => {
         await expect(page.getByText(/not tracked here yet/)).toBeVisible();
     });
 
-    test("the Archive segment exists exactly when Download as Zip is on and the API lists the job route", async ({
+    test("the Processed Download Queue sits under Downloads exactly when Download as Zip is on and the API lists the job route", async ({
         page,
     }) => {
         await openTransfers(page);
@@ -92,13 +92,15 @@ test.describe("Transfers page", () => {
         test.skip(!routes, "The allowed-routes listing could not be read");
         const expected =
             features.includes("ZIPDOWNLOADS") && routeAllowed(routes!, "GET", "/download/zip");
+        await expect(tab(page, "Archive")).toHaveCount(0);
+        await tab(page, "Downloads").click();
+        await expect(page.getByTestId("transfers-active-downloads")).toBeVisible();
         if (expected) {
-            await expect(tab(page, "Archive")).toBeVisible({ timeout: 30_000 });
-            await tab(page, "Archive").click();
-            await expect(page.getByTestId("archive-view")).toBeVisible({ timeout: 30_000 });
+            const queue = page.getByTestId("transfers-processed-queue");
+            await expect(queue).toBeVisible({ timeout: 30_000 });
+            await expect(queue.getByTestId("archive-view")).toBeVisible({ timeout: 30_000 });
         } else {
-            await expect(tab(page, "Downloads")).toBeVisible();
-            await expect(tab(page, "Archive")).toHaveCount(0);
+            await expect(page.getByTestId("transfers-processed-queue")).toHaveCount(0);
         }
     });
 
@@ -111,14 +113,19 @@ test.describe("Transfers page", () => {
         await expect(tab(page, "Downloads")).toHaveAttribute("aria-selected", "true");
     });
 
-    test("My Download Queue keeps working", async ({ page }) => {
+    test("Processed Download Queue keeps working", async ({ page }) => {
         test.skip(!features.includes("ZIPDOWNLOADS"), "This deployment has no Download as Zip");
         await gotoFresh(page, "/#/zipdownloads");
-        const allowed = await pageAllowed(page, "My Download Queue");
-        test.skip(!allowed, "This login's role does not allow the My Download Queue page");
+        const allowed = await pageAllowed(page, "Processed Download Queue");
+        test.skip(!allowed, "This login's role does not allow the Processed Download Queue page");
+        // The old address sends a role that may open /transfers to the queue on the Transfers page;
+        // any other role keeps the queue at the old address.
         await expect(
-            page.getByRole("heading", { level: 1, name: "My Download Queue" })
-        ).toBeVisible();
+            page
+                .getByRole("heading", { level: 1, name: "Processed Download Queue" })
+                .or(page.getByTestId("transfers-processed-queue"))
+                .first()
+        ).toBeVisible({ timeout: 30_000 });
     });
 });
 
