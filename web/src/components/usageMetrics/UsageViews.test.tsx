@@ -69,6 +69,8 @@ describe("database list definition", () => {
         expect(def.hiddenColumns).toEqual([
             "restrictMetadataOutsideSchemas",
             "restrictFileUploadsToExtensions",
+            "baseAssetsPrefix",
+            "bucketLayout",
         ]);
     });
 
@@ -90,14 +92,14 @@ describe("database list definition", () => {
         );
         expect(shown).not.toContain("usageViewerDownloads");
         // Six default columns keep the table inside a 1280 px page: the two Restrict columns, the
-        // Metadata link column and the base prefix start hidden when the usage columns show.
+        // Metadata link column and the base prefix and layout start hidden when the usage columns show.
         expect(shown).toEqual([
             "databaseId",
             "description",
             "assetCount",
             "usageDownloads",
             "bucketName",
-            "bucketLayout",
+            "assetLocation",
         ]);
         expect(def.hiddenColumns).toEqual(
             expect.arrayContaining([
