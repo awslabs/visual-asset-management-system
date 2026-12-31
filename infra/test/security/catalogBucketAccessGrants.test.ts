@@ -203,7 +203,7 @@ describe("catalogWrite scope", () => {
             expect(s.Condition).toEqual(
                 acl ? { StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" } } : undefined
             );
-            for (const r of resources(s)) expect(r).toContain("/*/catalog/*");
+            for (const r of resources(s)) expect(r).toContain("/*/.vams-catalog/*");
         }
     });
 
@@ -214,11 +214,11 @@ describe("catalogWrite scope", () => {
         );
         const all = writes.flatMap(resources).join("\n");
         // The external registration (base prefix "assets"): the prefix sits before the wildcard.
-        expect(all).toContain("vams-external-assets/assets/*/catalog/*");
-        expect(all).not.toContain("vams-external-assets/*/catalog/*");
+        expect(all).toContain("vams-external-assets/assets/*/.vams-catalog/*");
+        expect(all).not.toContain("vams-external-assets/*/.vams-catalog/*");
         // The VAMS bucket (base prefix "/"): the bucket root.
-        expect(all).toMatch(/AssetBucket[^\n]*\/\*\/catalog\/\*/);
-        expect(all).not.toContain("assets/*/catalog/*\n".repeat(2));
+        expect(all).toMatch(/AssetBucket[^\n]*\/\*\/\.vams-catalog\/\*/);
+        expect(all).not.toContain("assets/*/.vams-catalog/*\n".repeat(2));
     });
 
     test("only catalogWrite holds AbortMultipartUpload", () => {
@@ -334,11 +334,13 @@ describe("suppressions", () => {
             (b.functions.catalogWrite as lambda.Function).addToRolePolicy(
                 new iam.PolicyStatement({
                     actions: ["s3:PutObject"],
-                    resources: ["arn:aws:s3:::vams-external-assets/*/*/catalog/*"],
+                    resources: ["arn:aws:s3:::vams-external-assets/*/*/.vams-catalog/*"],
                 })
             );
         });
-        expect(findings.some((f) => f.includes("vams-external-assets/*/*/catalog/*"))).toBe(true);
+        expect(findings.some((f) => f.includes("vams-external-assets/*/*/.vams-catalog/*"))).toBe(
+            true
+        );
     });
 
     test.each([[ACCOUNT], [undefined]])(
@@ -349,12 +351,14 @@ describe("suppressions", () => {
                 (b.functions.catalogWrite as lambda.Function).addToRolePolicy(
                     new iam.PolicyStatement({
                         actions: ["s3:PutObject"],
-                        resources: ["arn:aws:s3:::vams-*/*/catalog/*"],
+                        resources: ["arn:aws:s3:::vams-*/*/.vams-catalog/*"],
                     })
                 );
                 void stack;
             });
-            expect(findings.some((f) => f.includes("arn:aws:s3:::vams-*/*/catalog/*"))).toBe(true);
+            expect(findings.some((f) => f.includes("arn:aws:s3:::vams-*/*/.vams-catalog/*"))).toBe(
+                true
+            );
         }
     );
 });

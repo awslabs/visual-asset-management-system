@@ -29,7 +29,7 @@ class DataCatalogNotEnabledError(DataCatalogAPIError):
 
 
 class DataCatalogConflictError(DataCatalogAPIError):
-    """The asset has a catalog/ folder without a valid catalog/schema.json."""
+    """The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json."""
 
     error_code = "DATA_CATALOG_CATALOG_FOLDER_CONFLICT"
 
