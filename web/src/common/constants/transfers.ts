@@ -16,6 +16,11 @@ export const DEFAULT_STREAMS = 6;
 export const MIN_STREAMS = 2;
 export const MAX_STREAMS = 8;
 
+/** More loose-file handles than this are not saved: the user chooses the files again (#2932). */
+export const MAX_LOOSE_FILE_HANDLES = 100;
+/** A saved file handle with no stored transfer is removed once it is older than this (#2932). */
+export const ORPHAN_HANDLE_MS = 10 * 60_000;
+
 /**
  * Rows the top-bar Transfers panel lists at most (owner UAT 2026-12-31): the uploads still running first,
  * then the most recently finished. The Transfers page lists every upload.
@@ -51,3 +56,6 @@ export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
     "failed",
     "expired",
 ];
+
+/** The session list is read again at most this often when a page or the panel asks for it (#1528). */
+export const REMOTE_SESSIONS_MIN_REFRESH_MS = 30_000;

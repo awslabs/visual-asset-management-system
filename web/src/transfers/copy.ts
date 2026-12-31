@@ -91,6 +91,33 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
     },
 };
 
+/** Text for reopening the files a transfer started from (Chromium, #2932). */
+export const HANDLE_COPY = {
+    action: "Allow access and continue",
+    detail: "This tab was reloaded. This browser kept the folder or files you chose: allow access to continue the upload.",
+    denied: "Access was not allowed. Choose Allow access and continue again and allow it, or choose the files again.",
+    stale: "The saved files or folder could not be opened. They may have been moved or removed. Choose the files again.",
+} as const;
+
+/** The prompt after a reload stopped uploads (#1528, owner UAT): one action for every saved upload. */
+export const RELOAD_COPY = {
+    title: (count: number) =>
+        count === 1
+            ? "1 upload stopped when the page reloaded"
+            : `${count} uploads stopped when the page reloaded`,
+    access: "This browser kept the files you chose. Allow access once to continue every upload that has them.",
+    choose: "Choose files to continue on each upload below. Files are matched by path and size.",
+    continued: (count: number) =>
+        count === 1 ? "1 upload continued on its own." : `${count} uploads continued on their own.`,
+    close: "Close this message",
+} as const;
+
+/** Shown when another VAMS tab holds this tab's transfer storage back (#2932). */
+export const STORAGE_BLOCKED_COPY = {
+    header: "Close your other VAMS tabs",
+    body: "Another VAMS tab is still using an older version of the browser storage for transfers. Uploads in this tab still run, but they cannot be resumed after a reload. Close the other VAMS tabs, then reload this one.",
+} as const;
+
 /** A file's path as the user reads it: the stored key starts with a slash, which is not shown. */
 export function displayPath(relativeKey: string): string {
     return relativeKey.replace(/^\/+/, "");
@@ -186,6 +213,17 @@ export const PANEL_COPY = {
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",
     noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
+    remote: {
+        label: "Started on another device",
+        detail: "This upload was started in the command line or in another browser. Choose the same files or folder to continue it; only the files the server is missing are sent.",
+        choose: "Choose files to continue",
+        chooseFolder: "Choose a folder to continue",
+        expires: (when: string) => `Expires ${when}`,
+        filesSent: (done: number, total: number) => `${done} of ${total} files on the server`,
+        unreadable: "The files of this upload could not be read. Try again.",
+    },
+    startAgain: "Start again",
+    chooseFiles: "Choose files",
     toast: {
         succeeded: "Upload complete",
         failed: "Upload failed",

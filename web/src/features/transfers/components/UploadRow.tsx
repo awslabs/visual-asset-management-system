@@ -11,17 +11,19 @@ import {
 import {
     EndingAction,
     FAILED_ACTIONS_COPY,
+    HANDLE_COPY,
     PANEL_COPY,
     STATE_COPY,
     assetDisplayName,
     detailFor,
     displayPath,
 } from "../../../transfers/copy";
-import { sourcesForItem } from "../../../transfers/handover";
+import { pickFolderFiles, sourcesForItem } from "../../../transfers/handover";
 import { getTransferEngine } from "../../../transfers";
 import { itemBytes } from "../../../transfers/store";
 import { TERMINAL_STATES, TransferItem } from "../../../transfers/types";
 import { formatBytes, percentOf } from "../format";
+import { SavedAccess, useSavedAccess } from "../useSavedAccess";
 import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import type { TransferAction } from "./TransferActions";
 import TransferRow from "./TransferRow";
@@ -40,6 +42,8 @@ function actionsFor(
     item: TransferItem,
     pickFiles: () => void,
     pickFolder: () => void,
+    saved: SavedAccess,
+    startAgain: () => void,
     confirm: (action: EndingAction) => void
 ) {
     const engine = getTransferEngine();
@@ -66,14 +70,42 @@ function actionsFor(
         });
     }
     if (item.state === "needsFiles") {
-        actions.push({
-            key: "files",
-            label: "Choose files",
-            icon: "files",
-            tone: "primary",
-            onClick: pickFiles,
+        // With saved file access the main action reopens the files; choosing them again moves to the menu.
+        if (saved.available) {
+            actions.push({
+                key: "allow",
+                label: HANDLE_COPY.action,
+                icon: "resume",
+                tone: "primary",
+                onClick: () => void saved.continueWithSavedAccess(),
+            });
+            menu.push({ label: "Choose files", onSelect: pickFiles });
+        } else {
+            actions.push({
+                key: "files",
+                label: PANEL_COPY.remote.choose,
+                icon: "files",
+                tone: "primary",
+                disabled: !!item.remote && !item.canResume,
+                disabledReason: item.remote && !item.canResume ? PANEL_COPY.noResume : undefined,
+                onClick: pickFiles,
+            });
+        }
+        menu.push({
+            label: item.remote ? PANEL_COPY.remote.chooseFolder : "Choose a folder",
+            disabled: !!item.remote && !item.canResume,
+            disabledReason: item.remote && !item.canResume ? PANEL_COPY.noResume : undefined,
+            onSelect: pickFolder,
         });
-        menu.push({ label: "Choose a folder", onSelect: pickFolder });
+    }
+    if (item.state === "expired") {
+        actions.push({
+            key: "start-again",
+            label: PANEL_COPY.startAgain,
+            icon: "resume",
+            tone: "primary",
+            onClick: startAgain,
+        });
     }
     // Shown from the API's canResume only: the server decides whether the session may still complete.
     if (item.state === "failed" && item.canResume) {
@@ -137,7 +169,18 @@ const UploadRow: React.FC<{
     const failedFiles = item.files.filter((file) => file.state === "failed");
     const terminal = TERMINAL_STATES.includes(item.state);
     const name = assetDisplayName(item);
-    const caption = terminal
+    const remote = item.remote;
+    const expiry = item.expiresAt
+        ? PANEL_COPY.remote.expires(
+              new Date(item.expiresAt).toLocaleString(undefined, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+              })
+          )
+        : "";
+    const caption = remote
+        ? [PANEL_COPY.fileCount(remote.fileCount), formatBytes(remote.totalBytes)].join(" · ")
+        : terminal
         ? `${formatBytes(total)} · ${PANEL_COPY.fileCount(item.files.length)}`
         : `${formatBytes(done)} of ${formatBytes(total)} · ${PANEL_COPY.fileCount(
               item.files.length
@@ -155,29 +198,69 @@ const UploadRow: React.FC<{
         else engine.dismiss(item.id);
     };
 
+    const saved = useSavedAccess(item);
+
+    /** Chromium reads a folder through its directory picker; the other browsers use the hidden input. */
+    const pickFolder = async () => {
+        const chosen = await pickFolderFiles();
+        if (chosen === undefined) folderInput.current?.click();
+        else if (chosen.length) await continueWithChosen(chosen);
+    };
+
+    /** An expired row: a new session from the files this tab holds, else the user chooses them. */
+    async function startAgain() {
+        const answer = await getTransferEngine().startAgain(item.id);
+        if (answer === "needsFiles") input.current?.click();
+    }
+
+    /** Files the user chose. A session held elsewhere has its file list read first, so they can be matched. */
+    async function continueWithChosen(chosen: File[]) {
+        const engine = getTransferEngine();
+        if (item.state === "expired") {
+            await engine.startAgain(item.id, sourcesForItem(item, chosen));
+            return;
+        }
+        const current = item.remote ? await engine.adoptRemote(item.id) : item;
+        if (current) engine.reselect(item.id, sourcesForItem(current, chosen));
+    }
+
     const rowActions = actionsFor(
         item,
         () => input.current?.click(),
-        () => folderInput.current?.click(),
+        () => void pickFolder(),
+        saved,
+        () => void startAgain(),
         setEnding
     );
 
     const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
         const chosen = Array.from(event.target.files ?? []);
         event.target.value = "";
-        getTransferEngine().reselect(item.id, sourcesForItem(item, chosen));
+        void continueWithChosen(chosen);
     };
 
     return (
         <TransferRow
             state={item.state}
-            stateLabel={STATE_COPY[item.state].label}
-            stateDetail={detailFor(item)}
+            stateLabel={remote ? PANEL_COPY.remote.label : STATE_COPY[item.state].label}
+            stateDetail={
+                remote && !item.message
+                    ? [
+                          PANEL_COPY.remote.detail,
+                          `${PANEL_COPY.remote.filesSent(remote.filesDone, remote.fileCount)}.`,
+                          expiry ? `${expiry}.` : "",
+                      ]
+                          .filter(Boolean)
+                          .join(" ")
+                    : saved.available && !item.message
+                    ? HANDLE_COPY.detail
+                    : detailFor(item)
+            }
             detailShown={TRANSFER_STATES_NEEDING_USER.includes(item.state)}
             title={grouped ? filesTitle(item) : name}
             caption={caption}
             progress={
-                terminal
+                terminal || remote
                     ? undefined
                     : {
                           percent,
@@ -254,6 +337,14 @@ const UploadRow: React.FC<{
                         onClick={() => setAllFailedOpen(true)}
                     />
                 </div>
+            ) : item.state === "needsFiles" ? (
+                <p
+                    aria-live="polite"
+                    data-testid="transfer-saved-note"
+                    className="text-xs text-vams-warning empty:hidden"
+                >
+                    {saved.note}
+                </p>
             ) : null}
         </TransferRow>
     );

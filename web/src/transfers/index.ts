@@ -10,15 +10,20 @@ import { ensureValidSession, registerSignOutHook } from "../utils/sessionManager
 import { CrossTabCoordinator } from "./crossTab";
 import { TransferEngine } from "./engine";
 import { putPart } from "./partUpload";
+import { HandleStore, IndexedDbHandleBackend, type HandleBackend } from "./handleStore";
 import { IndexedDbBackend, TransferPersistence } from "./persistence";
 import { StreamScheduler } from "./scheduler";
 import { apiPacer, sessionApi } from "./sessionApi";
 import { TransferStore } from "./store";
+import { REMOTE_SESSIONS_MIN_REFRESH_MS } from "../common/constants/transfers";
 import { TERMINAL_STATES } from "./types";
+import { continueAfterReload } from "./reloadResume";
 
 let store: TransferStore | null = null;
 let engine: TransferEngine | null = null;
 let persistence: TransferPersistence | null = null;
+let handleBackend: HandleBackend | null = null;
+let handleStore: HandleStore | null = null;
 
 /** The signed-in user's id, as the stored login profile or the session's user name gives it. */
 export function currentUserKey(): string {
@@ -43,13 +48,29 @@ export function getTransferStore(): TransferStore {
     return store;
 }
 
+function getHandleBackend(): HandleBackend {
+    if (!handleBackend) handleBackend = new IndexedDbHandleBackend();
+    return handleBackend;
+}
+
+/** The signed-in user's saved file and folder handles (#2932). */
+export function getHandleStore(): HandleStore {
+    if (!handleStore) handleStore = new HandleStore(getHandleBackend(), currentUserKey);
+    return handleStore;
+}
+
+/** @internal Test-only: install a handle store built elsewhere (the Playwright harness). */
+export function __setHandleStoreForTests(theStore: HandleStore): void {
+    handleStore = theStore;
+}
+
 /** The tab's one engine, created on first use. */
 export function getTransferEngine(): TransferEngine {
     if (engine) return engine;
     const theStore = getTransferStore();
     const scheduler = new StreamScheduler();
     const crossTab = new CrossTabCoordinator({ onChange: () => scheduler.kick() });
-    persistence = new TransferPersistence(new IndexedDbBackend());
+    persistence = new TransferPersistence(new IndexedDbBackend(), undefined, getHandleBackend());
     engine = new TransferEngine({
         api: sessionApi,
         store: theStore,
@@ -102,15 +123,50 @@ function wireBrowserEvents(
 
 /** Load the stored transfers of the signed-in user. Safe to call more than once. */
 let initialised = false;
-export async function initTransfers(): Promise<void> {
-    if (initialised || !uploadSessionsEnabled() || !currentUserKey()) return;
+let initPromise: Promise<void> | null = null;
+export function initTransfers(): Promise<void> {
+    if (initPromise) return initPromise;
+    if (initialised || !uploadSessionsEnabled() || !currentUserKey()) return Promise.resolve();
     initialised = true;
     setLoadState("loading");
+    initPromise = (async () => {
+        try {
+            await getTransferEngine().init();
+            setLoadState("ready");
+        } catch {
+            setLoadState("error");
+            return;
+        }
+        // The rows for sessions started elsewhere come after the stored ones, so none shows twice.
+        void refreshRemoteSessions(true);
+        // Continue what the browser lets this site read without asking; the rest waits for one click.
+        const theEngine = getTransferEngine();
+        const handles = getHandleStore();
+        void continueAfterReload({
+            items: () => getTransferStore().all(),
+            getRecord: (id) => handles.get(id),
+            removeRecord: (id) => handles.remove(id),
+            reselect: (id, sources) => theEngine.reselect(id, sources),
+        });
+    })();
+    return initPromise;
+}
+
+let lastRemoteRefresh = 0;
+let installedForTests = false;
+/**
+ * List the user's open sessions this browser does not hold (started in the CLI or another browser).
+ * At most once every REMOTE_SESSIONS_MIN_REFRESH_MS unless `force` is set. Failures show nothing.
+ */
+export async function refreshRemoteSessions(force = false): Promise<void> {
+    if (!installedForTests && (!uploadSessionsEnabled() || !currentUserKey())) return;
+    const now = Date.now();
+    if (!force && now - lastRemoteRefresh < REMOTE_SESSIONS_MIN_REFRESH_MS) return;
+    lastRemoteRefresh = now;
     try {
-        await getTransferEngine().init();
-        setLoadState("ready");
+        await getTransferEngine().discoverRemote();
     } catch {
-        setLoadState("error");
+        // The list is a convenience: the queue works without it.
     }
 }
 
@@ -150,7 +206,12 @@ export function __resetTransfersForTests(): void {
     store = null;
     engine = null;
     persistence = null;
+    handleBackend = null;
+    handleStore = null;
     initialised = false;
+    initPromise = null;
+    lastRemoteRefresh = 0;
+    installedForTests = false;
     loadState = "ready";
 }
 
@@ -165,4 +226,6 @@ export function __installTransfersForTests(
     store = theStore;
     engine = theEngine;
     initialised = true;
+    initPromise = Promise.resolve();
+    installedForTests = true;
 }

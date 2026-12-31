@@ -31,6 +31,7 @@ module.exports = {
         "./src/features/transfers/**/*.{ts,tsx}",
         "./src/transfers/TransferPanel.tsx",
         "./src/pages/TransfersPage.tsx",
+        "./src/transfers/StorageNotice.tsx",
     ],
     corePlugins: { preflight: false },
     theme: {

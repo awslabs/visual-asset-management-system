@@ -44,6 +44,10 @@ export interface FakeServer {
     rejectMissingMulti?: boolean;
     /** The file ids the server has registered, in order. */
     fileIds: string[];
+    /** Sessions the list route answers with (started elsewhere): a view each. */
+    listed: any[];
+    /** When set, the file list answers with these rows (a session another client registered). */
+    listedFiles?: any[];
     /** Called after a register call, with the file ids it created. */
     afterRegister?: (ids: string[]) => void;
 }
@@ -72,6 +76,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         fileStates: {},
         multiRequests: [],
         fileIds: [],
+        listed: [],
         api: undefined as unknown as SessionApi,
     };
     const hit = async (name: string) => {
@@ -92,6 +97,10 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                 canAbort: options.canAbort ?? true,
                 limits: { maxFilesPerRegisterCall: 100, maxUrlsPerCall: 500 },
             };
+        },
+        list: async () => {
+            await hit("list");
+            return { sessions: server.listed };
         },
         get: async () => {
             await hit("get");
@@ -135,6 +144,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         },
         listFiles: async () => {
             await hit("listFiles");
+            if (server.listedFiles) return { status: server.status, files: server.listedFiles };
             return {
                 status: server.status,
                 files: [...files.keys()].map((fileId) => ({

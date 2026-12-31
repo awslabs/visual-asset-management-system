@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TRANSFER_STATES_NEEDING_USER } from "../common/constants/transfers";
 import { STATE_COPY } from "./copy";
@@ -27,13 +27,21 @@ const mockEngine = {
     finishWithoutFailed: jest.fn(),
     refreshFileStates: jest.fn(),
     uploadAgain: jest.fn(),
+    startAgain: jest.fn().mockResolvedValue("queued"),
+    adoptRemote: jest.fn(),
+};
+const mockHandleStore = {
+    get: jest.fn(async () => undefined as any),
+    remove: jest.fn(async () => undefined),
 };
 let mockSnapshot = buildSnapshot([]);
 let mockLoadState: "loading" | "ready" | "error" = "ready";
 
 jest.mock("./index", () => ({
+    refreshRemoteSessions: jest.fn().mockResolvedValue(undefined),
     getTransferEngine: () => mockEngine,
     useTransferSnapshot: () => mockSnapshot,
+    getHandleStore: () => mockHandleStore,
     useTransfersLoadState: () => mockLoadState,
 }));
 
@@ -725,5 +733,187 @@ describe("TransferPanel states", () => {
         expect(screen.queryByRole("progressbar")).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
         expect(mockEngine.dismiss).toHaveBeenCalledWith("i-succeeded");
+    });
+});
+
+describe("TransferPanel saved file access (#2932)", () => {
+    const record = (overrides: any = {}) => ({
+        id: "i-needsFiles",
+        userId: "u",
+        createdAt: 1,
+        directories: [],
+        files: [],
+        ...overrides,
+    });
+    const fileHandle = (name: string, size: number, perm = "granted") => ({
+        kind: "file",
+        name,
+        queryPermission: jest.fn(async () => perm),
+        requestPermission: jest.fn(async () => perm),
+        getFile: jest.fn(async () => new File(["x".repeat(size)], name)),
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockHandleStore.get.mockResolvedValue(undefined);
+        mockLoadState = "ready";
+    });
+
+    it("offers nothing extra when no handles were saved", async () => {
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await Promise.resolve();
+        expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
+        expect(screen.getByRole("button", { name: "Choose files to continue" })).toBeTruthy();
+    });
+
+    it("with a stored handle, Allow access is the main action and the row does not tell the user to choose again", async () => {
+        mockHandleStore.get.mockResolvedValue(
+            record({ files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100) }] })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await screen.findByRole("button", { name: /Allow access and continue/ });
+        const row = document.querySelector('[data-transfer-state="needsFiles"]')!;
+        expect(row.textContent).toContain("allow access to continue the upload");
+        expect(row.textContent).not.toMatch(/Choose the same files again/);
+        // Choosing the files again moves into the menu; at most two icon buttons stay on the row.
+        expect(screen.queryByRole("button", { name: "Choose files" })).toBeNull();
+        await openMenu();
+        expect(screen.getAllByRole("menuitem").map((el) => el.textContent)).toEqual([
+            "Choose files",
+            "Choose a folder",
+            "Cancel",
+        ]);
+    });
+
+    it("without a stored handle, the row keeps the choose-again text", async () => {
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await Promise.resolve();
+        const row = document.querySelector('[data-transfer-state="needsFiles"]')!;
+        expect(row.textContent).toContain("Choose the same files again to continue");
+        expect(row.textContent).not.toMatch(/Allow access/);
+    });
+
+    it("resumes with the saved files when access is granted", async () => {
+        mockHandleStore.get.mockResolvedValue(
+            record({ files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100) }] })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
+        await waitFor(() => expect(mockEngine.reselect).toHaveBeenCalledTimes(1));
+        const [id, sources] = mockEngine.reselect.mock.calls[0];
+        expect(id).toBe("i-needsFiles");
+        expect(sources[0]).toMatchObject({ relativeKey: "a.bin", sizeBytes: 100 });
+    });
+
+    it("says so and keeps the choose-again items when access is denied", async () => {
+        mockHandleStore.get.mockResolvedValue(
+            record({
+                files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100, "denied") }],
+            })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
+        expect(await screen.findByText(/Access was not allowed/)).toBeTruthy();
+        expect(screen.getByTestId("transfer-saved-note")).toHaveAttribute("aria-live", "polite");
+        expect(mockEngine.reselect).not.toHaveBeenCalled();
+        await openMenu();
+        expect(screen.getByRole("menuitem", { name: "Choose files" })).toBeTruthy();
+    });
+
+    it("forgets a stale handle and falls back to choosing the files", async () => {
+        const gone = fileHandle("a.bin", 1);
+        gone.getFile.mockRejectedValue(new DOMException("gone", "NotFoundError"));
+        mockHandleStore.get.mockResolvedValue(
+            record({ files: [{ relativeKey: "a.bin", handle: gone }] })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
+        expect(await screen.findByText(/could not be opened/)).toBeTruthy();
+        expect(mockHandleStore.remove).toHaveBeenCalledWith("i-needsFiles");
+        expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
+        expect(screen.getByRole("button", { name: "Choose files to continue" })).toBeTruthy();
+    });
+});
+
+describe("TransferPanel session started elsewhere (S2-M2)", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    const remoteItem = (over: Partial<TransferItem> = {}) =>
+        item("needsFiles", {
+            id: "remote-s9",
+            files: [],
+            expiresAt: Date.parse("2027-01-02T10:00:00Z"),
+            remote: { fileCount: 5, filesDone: 2, totalBytes: 2048 },
+            ...over,
+        });
+
+    it("reads Started on another device, with counts and expiry, and offers Choose files to continue", () => {
+        mockSnapshot = buildSnapshot([remoteItem()]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const row = document.querySelector('[data-transfer-state="needsFiles"]')!;
+        expect(row.textContent).toContain("Started on another device");
+        expect(row.textContent).toContain("5 files");
+        expect(row.textContent).toContain("2 of 5 files on the server");
+        expect(row.textContent).toContain("Expires");
+        expect(
+            within(row as HTMLElement).getByRole("button", { name: "Choose files to continue" })
+        ).toBeEnabled();
+    });
+
+    it("turns the choice off from the API's canResume and leaves Cancel to canAbort", async () => {
+        mockSnapshot = buildSnapshot([remoteItem({ canResume: false, canAbort: true })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const choose = screen.getByRole("button", { name: "Choose files to continue" });
+        expect(isDisabled(choose)).toBe(true);
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Cancel" }));
+        await userEvent.click(await screen.findByRole("button", { name: "Abort upload" }));
+        expect(mockEngine.cancel).toHaveBeenCalledWith("remote-s9");
+    });
+
+    it("reads the session's files, then matches the chosen file by its path", async () => {
+        const row = remoteItem();
+        mockSnapshot = buildSnapshot([row]);
+        mockEngine.adoptRemote.mockResolvedValue({
+            ...row,
+            remote: undefined,
+            files: [
+                {
+                    relativeKey: "dir/b.bin",
+                    sizeBytes: 3,
+                    lastModified: 0,
+                    state: "pending",
+                    partsDone: 0,
+                    bytesDone: 0,
+                },
+            ],
+        });
+        const { container } = render(<TransferPanel open onClose={() => undefined} />);
+        const input = container.querySelector('input[type="file"]:not([webkitdirectory])')!;
+        const file = new File(["abc"], "b.bin");
+        Object.defineProperty(file, "webkitRelativePath", { value: "dir/b.bin" });
+        fireEvent.change(input, { target: { files: [file] } });
+        await waitFor(() => expect(mockEngine.reselect).toHaveBeenCalled());
+        const [id, sources] = mockEngine.reselect.mock.calls[0];
+        expect(id).toBe("remote-s9");
+        expect(sources.map((s: any) => s.relativeKey)).toEqual(["dir/b.bin"]);
+    });
+});
+
+describe("TransferPanel expired row (S2-L10)", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it("offers Start again and Dismiss", async () => {
+        mockSnapshot = buildSnapshot([item("expired", { canResume: false, canAbort: false })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+        expect(mockEngine.startAgain).toHaveBeenCalledWith("i-expired");
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
     });
 });

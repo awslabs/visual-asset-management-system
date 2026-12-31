@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import ReloadResumeBanner from "../features/transfers/components/ReloadResumeBanner";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import {
     DOWNLOAD_QUEUE_PAGE_TITLE,
@@ -17,9 +18,11 @@ import ArchiveView from "../features/transfers/components/ArchiveView";
 import SegmentTabs from "../features/transfers/components/SegmentTabs";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { usePageTitle } from "../hooks/usePageTitle";
+import { StorageBlockedNotice } from "../transfers/StorageNotice";
 import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import {
     initTransfers,
+    refreshRemoteSessions,
     uploadSessionsEnabled,
     useTransferSnapshot,
     useTransfersLoadState,
@@ -53,7 +56,9 @@ function UploadsSegment() {
     const snapshot = useTransferSnapshot();
     const loadState = useTransfersLoadState();
     useEffect(() => {
-        void initTransfers().catch(() => undefined);
+        void initTransfers()
+            .then(() => refreshRemoteSessions())
+            .catch(() => undefined);
     }, []);
     return (
         <div className="flex flex-col gap-3">
@@ -61,6 +66,8 @@ function UploadsSegment() {
             <LiveRegion hidden={snapshot.items.length === 0}>
                 {uploadsSummary(snapshot.items, snapshot.needsAttention)}
             </LiveRegion>
+            <StorageBlockedNotice className="" />
+            {loadState === "ready" && <ReloadResumeBanner items={snapshot.items} />}
             {snapshot.needsAttention && (
                 <NoticeBanner tone="warning" title="Some uploads need you" announce={false}>
                     Open the rows marked Needs files or Sign in required to continue them.

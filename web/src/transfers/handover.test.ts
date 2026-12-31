@@ -4,11 +4,13 @@
  */
 
 import { handOverToQueue, sourcesForItem } from "./handover";
+import { registerFileOrigin } from "./handleStore";
 import type { TransferItem } from "./types";
 
 jest.mock("./index", () => ({
     uploadSessionsEnabled: jest.fn(() => false),
     getTransferEngine: jest.fn(),
+    getHandleStore: jest.fn(),
 }));
 
 const index = jest.requireMock("./index");
@@ -47,6 +49,65 @@ describe("handOverToQueue", () => {
             lastModified: 77,
         });
         expect(await request.files[0].getFile()).toBe(file);
+    });
+});
+
+describe("handOverToQueue saved handles (#2932)", () => {
+    beforeEach(() => {
+        index.uploadSessionsEnabled.mockReturnValue(true);
+    });
+    afterEach(() => {
+        delete (window as any).showDirectoryPicker;
+        delete (window as any).showOpenFilePicker;
+    });
+
+    it("saves the handles of a queued transfer in Chromium", async () => {
+        (window as any).showDirectoryPicker = () => undefined;
+        (window as any).showOpenFilePicker = () => undefined;
+        (globalThis as any).indexedDB = (globalThis as any).indexedDB ?? {};
+        const save = jest.fn(async () => true);
+        index.getHandleStore.mockReturnValue({ save });
+        index.getTransferEngine.mockReturnValue({
+            enqueue: async () => ({ kind: "queued", id: "t9" }),
+        });
+        const file = new File(["abc"], "x.txt");
+        const dir = { kind: "directory", name: "pack" } as any;
+        registerFileOrigin(file, { kind: "directory", directory: dir, path: "x.txt" });
+        await handOverToQueue({ databaseId: "d", assetId: "a" }, [
+            { relativePath: "/pack/x.txt", size: 3, name: "x.txt", handle: file },
+        ]);
+        expect(save).toHaveBeenCalledWith("t9", [
+            {
+                relativeKey: "/pack/x.txt",
+                origin: { kind: "directory", directory: dir, path: "x.txt" },
+            },
+        ]);
+    });
+
+    it("saves nothing where the browser has no File System Access API", async () => {
+        const save = jest.fn();
+        index.getHandleStore.mockReturnValue({ save });
+        index.getTransferEngine.mockReturnValue({
+            enqueue: async () => ({ kind: "queued", id: "t9" }),
+        });
+        await handOverToQueue({ databaseId: "d", assetId: "a" }, [
+            { relativePath: "x", size: 1, name: "x", handle: new File(["a"], "x") },
+        ]);
+        expect(save).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing when the surface keeps its own upload path", async () => {
+        (window as any).showDirectoryPicker = () => undefined;
+        (window as any).showOpenFilePicker = () => undefined;
+        const save = jest.fn();
+        index.getHandleStore.mockReturnValue({ save });
+        index.getTransferEngine.mockReturnValue({
+            enqueue: async () => ({ kind: "legacy", reason: "denied" }),
+        });
+        await handOverToQueue({ databaseId: "d", assetId: "a" }, [
+            { relativePath: "x", size: 1, name: "x", handle: new File(["a"], "x") },
+        ]);
+        expect(save).not.toHaveBeenCalled();
     });
 });
 

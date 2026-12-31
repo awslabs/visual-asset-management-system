@@ -8,7 +8,16 @@
  * controls (`window.__harness`), and a real transfer engine installed as the tab's engine. Imported by
  * `transfers.tsx` (the panel) and `transfers-page.tsx` (the page). Not app code.
  */
-import { __installTransfersForTests, __setLoadStateForTests } from "../../src/transfers";
+import {
+    __installTransfersForTests,
+    __setHandleStoreForTests,
+    __setLoadStateForTests,
+    getHandleStore,
+    refreshRemoteSessions,
+} from "../../src/transfers";
+import { __setStorageBlockedForTests } from "../../src/transfers/db";
+import { HandleStore, MemoryHandleBackend } from "../../src/transfers/handleStore";
+import { continueAfterReload } from "../../src/transfers/reloadResume";
 import { buildEngine, fakeServer, fileSource } from "../../src/transfers/testHarness";
 import type { TransferItem, TransferState } from "../../src/transfers/types";
 
@@ -84,6 +93,27 @@ export const built = buildEngine(server, {
 });
 __installTransfersForTests(built.store, built.engine);
 
+/** Saved file handles of the harness: fake handles in memory (a real one cannot be made without a picker). */
+const handleBackend = new MemoryHandleBackend();
+__setHandleStoreForTests(new HandleStore(handleBackend, () => "user-1"));
+const handleCalls = { getFile: 0, requestPermission: 0 };
+function fakeFileHandle(name: string, permission: string, gone: boolean, query = permission) {
+    return {
+        kind: "file" as const,
+        name,
+        queryPermission: async () => query,
+        requestPermission: async () => {
+            handleCalls.requestPermission += 1;
+            return permission;
+        },
+        getFile: async () => {
+            handleCalls.getFile += 1;
+            if (gone) throw new DOMException("gone", "NotFoundError");
+            return new File(["12345"], name);
+        },
+    };
+}
+
 let counter = 0;
 const base = (state: TransferState, extra: Partial<TransferItem> = {}): TransferItem => ({
     id: `seed-${++counter}`,
@@ -145,6 +175,43 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
     },
     setOnline: (online: boolean) => built.engine.setOnline(online),
     api: defaultApi,
+    /** Save a fake handle for a transfer: `permission` is what the browser answers, `gone` makes it stale. */
+    /** `query` is what the handle answers without a prompt (`queryPermission`); `permission` the prompt's answer. */
+    saveHandle(
+        id: string,
+        relativeKey: string,
+        permission = "granted",
+        gone = false,
+        query = permission
+    ) {
+        const name = relativeKey.split("/").pop() as string;
+        return handleBackend.put({
+            id,
+            userId: "user-1",
+            createdAt: Date.now(),
+            directories: [],
+            files: [{ relativeKey, handle: fakeFileHandle(name, permission, gone, query) as any }],
+        });
+    },
+    handleCalls,
+    /** What the app runs right after the stored uploads load (src/transfers/index.ts). */
+    reloadResume: () => {
+        const handles = getHandleStore();
+        return continueAfterReload({
+            items: () => built.store.all(),
+            getRecord: (id) => handles.get(id),
+            removeRecord: (id) => handles.remove(id),
+            reselect: (id, sources) => built.engine.reselect(id, sources),
+        });
+    },
+    handleRecords: () => handleBackend.records.size,
+    /** Sessions the server's list route answers with (started in the CLI or another browser), and their files. */
+    setRemote(sessions: any[], files?: any[]) {
+        server.listed = sessions;
+        server.listedFiles = files;
+    },
+    refreshRemote: () => refreshRemoteSessions(true),
+    setStorageBlocked: __setStorageBlockedForTests,
     setLoadState: __setLoadStateForTests,
     states: () => built.store.all().map((item) => ({ id: item.id, state: item.state })),
 });

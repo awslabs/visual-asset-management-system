@@ -4,7 +4,8 @@
  */
 
 import { safeGetFile } from "../utils/fileHandleCompat";
-import { getTransferEngine, uploadSessionsEnabled } from "./index";
+import { getHandleStore, getTransferEngine, uploadSessionsEnabled } from "./index";
+import { handlesSupported, originOf } from "./handleStore";
 import type { EnqueueResult, FileSource, TransferItem } from "./types";
 
 /** A file as the upload surfaces hold it: a name, a relative path, a size and a handle or File. */
@@ -36,7 +37,18 @@ export async function handOverToQueue(
             getFile: () => safeGetFile(file.handle),
         });
     }
-    return getTransferEngine().enqueue({ ...target, files: sources });
+    const result = await getTransferEngine().enqueue({ ...target, files: sources });
+    // Chromium only: keep the folder or file handles so a reload can resume without choosing again.
+    if (result.kind === "queued" && handlesSupported()) {
+        await getHandleStore().save(
+            result.id,
+            sources.map((source, index) => ({
+                relativeKey: source.relativeKey,
+                origin: originOf(files[index].handle),
+            }))
+        );
+    }
+    return result;
 }
 
 /**
@@ -65,4 +77,37 @@ export function sourcesForItem(item: TransferItem, chosen: File[]): FileSource[]
         });
     }
     return sources;
+}
+
+/**
+ * Let the user pick a folder with the browser's directory picker (Chromium), and answer its files with
+ * the path under the folder set the way a folder chosen through an input sets it. Answers `undefined`
+ * when the browser has no directory picker (the caller uses its folder input), and an empty list when
+ * the user closed the picker.
+ */
+export async function pickFolderFiles(): Promise<File[] | undefined> {
+    const picker = (window as any).showDirectoryPicker;
+    if (typeof picker !== "function") return undefined;
+    let root: any;
+    try {
+        root = await picker.call(window, { mode: "read" });
+    } catch {
+        return [];
+    }
+    const files: File[] = [];
+    const walk = async (directory: any, prefix: string): Promise<void> => {
+        for await (const entry of directory.values()) {
+            if (entry.kind === "directory") {
+                await walk(entry, `${prefix}${entry.name}/`);
+            } else {
+                const file: File = await entry.getFile();
+                Object.defineProperty(file, "webkitRelativePath", {
+                    value: `${root.name}/${prefix}${entry.name}`,
+                });
+                files.push(file);
+            }
+        }
+    };
+    await walk(root, "");
+    return files;
 }

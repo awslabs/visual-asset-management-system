@@ -4,15 +4,17 @@
  */
 
 import React, { useEffect, useMemo, useRef } from "react";
+import ReloadResumeBanner from "../features/transfers/components/ReloadResumeBanner";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../features/transfers";
 import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
+import { StorageBlockedNotice } from "./StorageNotice";
 import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
-import { useTransferSnapshot, useTransfersLoadState } from "./index";
 import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
 import { TRANSFER_PANEL_MAX_ROWS } from "../common/constants/transfers";
+import { refreshRemoteSessions, useTransferSnapshot, useTransfersLoadState } from "./index";
 
 /**
  * A link to the Transfers page, shown only after the API's web-route decision allows `/transfers`.
@@ -133,6 +135,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
         };
         document.addEventListener("keydown", onKey);
         ref.current?.focus();
+        void refreshRemoteSessions();
         return () => document.removeEventListener("keydown", onKey);
     }, [open, onClose]);
 
@@ -204,6 +207,8 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                             <p className="text-xs text-text-secondary">{rateLine}</p>
                         </div>
                     )}
+                    <StorageBlockedNotice />
+                    {loadState === "ready" && <ReloadResumeBanner items={snapshot.items} />}
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         {loadState === "loading" ? (
                             <EmptyState kind="loading" title={PANEL_COPY.loadingTitle} />
