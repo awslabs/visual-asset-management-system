@@ -299,25 +299,19 @@ describe("featuresEnabledRestriction", () => {
 });
 
 describe("Transfers (upload sessions)", () => {
-    it("is a profile page that exists only while the UPLOADSESSIONS switch is on", () => {
-        expect(hrefsIn(entriesFor("profile"))).not.toContain("#/transfers/");
-        expect(hrefsIn(entriesFor("side", ["UPLOADSESSIONS"]))).not.toContain("#/transfers/");
-        expect(hrefsIn(entriesFor("profile", ["UPLOADSESSIONS"]))).toContain("#/transfers/");
-        expect(webRouteChecksFor(["side", "profile"]).map((r) => r.route__path)).not.toContain(
-            "/transfers"
-        );
-        expect(
-            webRouteChecksFor(["side", "profile"], ["UPLOADSESSIONS"]).map((r) => r.route__path)
-        ).toContain("/transfers");
+    it("has no profile or side entry: the top-bar Transfers button and its panel lead there", () => {
+        for (const features of [[], ["UPLOADSESSIONS"], ["UPLOADSESSIONS", "ZIPDOWNLOADS"]]) {
+            expect(hrefsIn(entriesFor("profile", features))).not.toContain("#/transfers/");
+            expect(hrefsIn(entriesFor("side", features))).not.toContain("#/transfers/");
+        }
     });
 
-    it("sits beside Processed Download Queue, ahead of API Key Management", () => {
+    it("leaves Processed Download Queue ahead of API Key Management", () => {
         const yourPages = entriesFor("profile", ["ZIPDOWNLOADS", "UPLOADSESSIONS"]).find(
             (entry) => entry.text === "Your pages"
         );
         expect(texts(yourPages?.items ?? [])).toEqual([
             "Processed Download Queue",
-            "Transfers",
             "API Key Management",
         ]);
     });
