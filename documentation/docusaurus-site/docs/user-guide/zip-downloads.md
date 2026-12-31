@@ -43,7 +43,7 @@ The Processed Download Queue lists your download jobs. Archive jobs from Downloa
 
 ![The Processed Download Queue in the Downloads segment of the Transfers page](/img/transfers_downloads_processed_queue_20261231_v2.8.png)
 
-![Processed Download Queue tab listing two finished archive jobs with their format, size, status, expiry and download and delete actions](/img/download_queue_tab_20261208_v2.7.png)
+![The asset page's Processed Download Queue tab listing a finished archive job with its selection, format, size, status, expiry and download and delete actions, and the My jobs / Show all users toggle](/img/download_queue_tab_20261231_v2.8.png)
 
 ### Your jobs and every user's jobs
 
