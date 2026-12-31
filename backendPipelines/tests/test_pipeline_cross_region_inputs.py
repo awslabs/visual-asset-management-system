@@ -47,6 +47,7 @@ MANIFEST_HELPER_COPIES = (
     "backendPipelines/genAi/nvidia/cosmos/predict/lambda/manifestHelper.py",
     "backendPipelines/genAi/nvidia/cosmos/reason/lambda/manifestHelper.py",
     "backendPipelines/genAi/nvidia/cosmos/transfer/lambda/manifestHelper.py",
+    "backendPipelines/genAi/nvidia/foundationflow/lambda/manifestHelper.py",
     "backendPipelines/genAi/nvidia/gr00t/lambda/manifestHelper.py",
     "backendPipelines/genAi/videoSopBom/lambda/manifestHelper.py",
     "backendPipelines/multi/modelOps/lambda/manifestHelper.py",
@@ -82,6 +83,7 @@ REGION_CONSUMING_VAMS_EXECUTE = (
     "backendPipelines/genAi/nvidia/cosmos/predict/lambda/vamsExecuteCosmosVideo2WorldPipeline.py",
     "backendPipelines/genAi/nvidia/cosmos/reason/lambda/vamsExecuteCosmosReasonPipeline.py",
     "backendPipelines/genAi/nvidia/cosmos/transfer/lambda/vamsExecuteCosmosTransferPipeline.py",
+    "backendPipelines/genAi/nvidia/foundationflow/lambda/vamsExecuteFoundationFlowPipeline.py",
     "backendPipelines/genAi/nvidia/gr00t/lambda/vamsExecuteGr00tFinetunePipeline.py",
     "backendPipelines/simulation/isaacLabTraining/lambda/vamsExecuteIsaacLabPipeline.py",
 )

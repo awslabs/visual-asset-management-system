@@ -1,0 +1,6 @@
+# Build-context exclusions: the tests, caches and the uv project files the image does not read.
+tests/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.venv/
