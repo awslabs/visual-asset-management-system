@@ -837,7 +837,11 @@ VAMS never rewrites a directly written object. Its bucket sync records the new v
 {
     "schemaVersion": 1,
     "directWrites": [
-        { "relativeFileKey": "/catalog/schema.json", "versionId": "<S3 VersionId>", "bytes": 120 }
+        {
+            "relativeFileKey": "/.vams-catalog/schema.json",
+            "versionId": "<S3 VersionId>",
+            "bytes": 120
+        }
     ],
     "directWritesOmitted": 0
 }

@@ -12218,7 +12218,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                   $ref: "#/components/schemas/asset_id_regex"
         get:
             summary: "Read the effective schema of an asset's catalog."
-            description: "Returns each registered table with its source and columns. Column types come from the AWS Glue table; `nullable` and `description` come from the asset's live `catalog/schema.json` and fall back to `true` and an empty text when the file is missing or invalid. Partition keys are never listed. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            description: "Returns each registered table with its source and columns. Column types come from the AWS Glue table; `nullable` and `description` come from the asset's live `.vams-catalog/schema.json` and fall back to `true` and an empty text when the file is missing or invalid. Partition keys are never listed. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
             responses:
                 "200":
                     description: "The tables and columns."
@@ -12264,7 +12264,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                   $ref: "#/components/schemas/asset_id_regex"
         post:
             summary: "Queue a catalog run for an asset or one of its files."
-            description: "Queues a reprocess of the whole asset (`relativeFileKey` omitted or `/`) or of one file. A whole-asset request while one is already pending returns the pending `runId` with status `alreadyQueued` and sends nothing. `relativeFileKey` is a path in the asset (one leading `/`) or the file's full key; a path with an empty folder name is refused with a 400 whose message names `emptySegment`, a value that names no file in the asset is a 400 with the message `relativeFileKey names no file in this asset`, and a file that belongs to an asset nested in this one is a 404. The asset's `catalog/` folder must be empty or hold a valid `catalog/schema.json` with everything else under `catalog/tables/` (`DATA_CATALOG_CATALOG_FOLDER_CONFLICT`). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            description: "Queues a reprocess of the whole asset (`relativeFileKey` omitted or `/`) or of one file. A whole-asset request while one is already pending returns the pending `runId` with status `alreadyQueued` and sends nothing. `relativeFileKey` is a path in the asset (one leading `/`) or the file's full key; a path with an empty folder name is refused with a 400 whose message names `emptySegment`, a value that names no file in the asset is a 400 with the message `relativeFileKey names no file in this asset`, and a file that belongs to an asset nested in this one is a 404. The asset's `.vams-catalog/` folder must be empty or hold a valid `.vams-catalog/schema.json` with everything else under `.vams-catalog/tables/` (`DATA_CATALOG_CATALOG_FOLDER_CONFLICT`). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
             requestBody:
                 required: false
                 content:
@@ -12279,7 +12279,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/DataCatalogReprocessResponse"
                 "400":
-                    description: "The asset is not set for Data Catalog, its `catalog/` folder conflicts, the body is invalid, or `relativeFileKey` has an empty folder name (`emptySegment`) or names no file in the asset."
+                    description: "The asset is not set for Data Catalog, its `.vams-catalog/` folder conflicts, the body is invalid, or `relativeFileKey` has an empty folder name (`emptySegment`) or names no file in the asset."
                     content:
                         application/json:
                             schema:
@@ -12714,7 +12714,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
               - DefaultCognitoAuthorizer: []
         post:
             summary: "Start a ROS 2 job on a bag of the asset."
-            description: "Starts a camera extraction, point-cloud extraction or conversion (convert, split, merge) of one MCAP or ROS 2 bag (`.mcap`, `.db3`, `.db3.zstd`) on the isolated batch compute and answers 202 with the job. Needs `POST` on the asset and the Data Catalog capability. `versionId` defaults to the file's current version. `caps` may only lower the deployment's caps of the kind. A kind whose sub-switch is off answers 400 `ROS2_KIND_NOT_ENABLED`. An asset may have 4 active jobs (429 `ROS2_ACTIVE_JOB_LIMIT`). The job writes only under the asset's `catalog/ros2/<jobId>/` folder and never changes the bag; promote copies its outputs into the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            description: "Starts a camera extraction, point-cloud extraction or conversion (convert, split, merge) of one MCAP or ROS 2 bag (`.mcap`, `.db3`, `.db3.zstd`) on the isolated batch compute and answers 202 with the job. Needs `POST` on the asset and the Data Catalog capability. `versionId` defaults to the file's current version. `caps` may only lower the deployment's caps of the kind. A kind whose sub-switch is off answers 400 `ROS2_KIND_NOT_ENABLED`. An asset may have 4 active jobs (429 `ROS2_ACTIVE_JOB_LIMIT`). The job writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder and never changes the bag; promote copies its outputs into the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
             requestBody:
                 required: true
                 content:
@@ -12882,7 +12882,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                   pattern: "^[0-9a-f]{32}$"
         post:
             summary: "Copy a ROS 2 job's outputs into a folder of the asset."
-            description: "Copies a `succeeded` or `capped` job's outputs into `destinationFolder` (default a folder beside the bag named `<bag stem>-<kind>-<first 8 characters of the job id>`), keeping their paths under the job's output folder. Each copy is an ordinary file copy (change source `fileCopy`), so versions, file indexing, compliance and distribution apply as for any copy. A call copies up to 200 files and answers `nextStart` while more remain; send the same `destinationFolder` with `?start=<nextStart>` to continue. A first call into a folder that already holds a file answers 409 and copies nothing. A file whose name is blocked, reserved for previews, too long, held by a nested asset, already present, or larger than 5 GiB is skipped and listed with its reason. The destination cannot be under `catalog/`. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            description: "Copies a `succeeded` or `capped` job's outputs into `destinationFolder` (default a folder beside the bag named `<bag stem>-<kind>-<first 8 characters of the job id>`), keeping their paths under the job's output folder. Each copy is an ordinary file copy (change source `fileCopy`), so versions, file indexing, compliance and distribution apply as for any copy. A call copies up to 200 files and answers `nextStart` while more remain; send the same `destinationFolder` with `?start=<nextStart>` to continue. A first call into a folder that already holds a file answers 409 and copies nothing. A file whose name is blocked, reserved for previews, too long, held by a nested asset, already present, or larger than 5 GiB is skipped and listed with its reason. The destination cannot be under `.vams-catalog/`. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
             parameters:
                 - name: start
                   in: query
@@ -17540,7 +17540,7 @@ components:
                     type: string
                     nullable: true
                     maxLength: 1000
-                    description: "Plain text naming the cause, only with a `failureReason`. For `DataCatalogFolderConflict`: how many objects in the asset's catalog/ folder are not catalog files, as a count and never a name. Show it as text, never as markup."
+                    description: "Plain text naming the cause, only with a `failureReason`. For `DataCatalogFolderConflict`: how many objects in the asset's .vams-catalog/ folder are not catalog files, as a count and never a name. Show it as text, never as markup."
                 noTableReason:
                     type: string
                     nullable: true
@@ -17548,7 +17548,7 @@ components:
                         - dataFilesAtAssetRoot
                         - dataFilesSkipped
                         - noLiveFiles
-                    description: "Set only when the catalog is `ready` and no table beyond `file_index` formed, from the first 1,000 objects of the asset's folder. `dataFilesAtAssetRoot`: data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`, `.db3.zstd`) sit directly at the asset root, where a file never forms a table; put them in a folder under the asset. `dataFilesSkipped`: data files sit in folders the catalog reads, but the last run skipped them (an empty, truncated, unreadable or unsupported file); the catalog report of the run in `lastCatalogExecutionId` names each file and its reason. `noLiveFiles`: the asset has no live file outside `catalog/`, for example when every file is archived. Null otherwise."
+                    description: "Set only when the catalog is `ready` and no table beyond `file_index` formed, from the first 1,000 objects of the asset's folder. `dataFilesAtAssetRoot`: data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`, `.db3.zstd`) sit directly at the asset root, where a file never forms a table; put them in a folder under the asset. `dataFilesSkipped`: data files sit in folders the catalog reads, but the last run skipped them (an empty, truncated, unreadable or unsupported file); the catalog report of the run in `lastCatalogExecutionId` names each file and its reason. `noLiveFiles`: the asset has no live file outside `.vams-catalog/`, for example when every file is archived. Null otherwise."
                 rootDataFileCount:
                     type: integer
                     nullable: true
@@ -17558,7 +17558,7 @@ components:
                     type: integer
                     nullable: true
                     maximum: 1000
-                    description: "The number of data files in folders the catalog reads (not `catalog/` and not a folder whose name starts with `_` or `.`) when `noTableReason` is `dataFilesAtAssetRoot` or `dataFilesSkipped` (counted in the first 1,000 objects of the asset's folder); otherwise null."
+                    description: "The number of data files in folders the catalog reads (not `.vams-catalog/` and not a folder whose name starts with `_` or `.`) when `noTableReason` is `dataFilesAtAssetRoot` or `dataFilesSkipped` (counted in the first 1,000 objects of the asset's folder); otherwise null."
         DataCatalogColumn:
             type: object
             properties:
@@ -17608,7 +17608,7 @@ components:
                     enum: [camera, pointCloud, conversion]
                 relativeFileKey:
                     type: string
-                    description: "The bag's path in the asset, with a leading `/`; `.mcap`, `.db3` or `.db3.zstd`; not under `catalog/`."
+                    description: "The bag's path in the asset, with a leading `/`; `.mcap`, `.db3` or `.db3.zstd`; not under `.vams-catalog/`."
                 versionId:
                     type: string
                     description: "The bag's S3 version (default: the current version)."
@@ -17668,7 +17668,7 @@ components:
             properties:
                 destinationFolder:
                     type: string
-                    description: "A folder of the asset, starting and ending with `/`, not under `/catalog/`."
+                    description: "A folder of the asset, starting and ending with `/`, not under `/.vams-catalog/`."
                 keys:
                     type: array
                     maxItems: 1000

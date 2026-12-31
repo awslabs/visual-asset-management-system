@@ -101,7 +101,9 @@ describe("camera pane", () => {
             `Camera frame of ${DIR} at ${formatEpochNs(T + 2n * SECOND)}`
         );
         expect(mockFetchPresigned).toHaveBeenCalledTimes(1);
-        expect(mockFetchPresigned.mock.calls[0][0].key).toBe(`/catalog/ros2/job1/${FRAMES[1]}`);
+        expect(mockFetchPresigned.mock.calls[0][0].key).toBe(
+            `/.vams-catalog/ros2/job1/${FRAMES[1]}`
+        );
         expect(screen.getByTestId("playback-camera-time").textContent).toContain("Frame time");
     });
 
@@ -233,7 +235,7 @@ describe("camera pane", () => {
                 await Promise.resolve();
             });
             const keys = mockFetchPresigned.mock.calls.map((c) => c[0].key);
-            expect(keys[keys.length - 1]).toBe(`/catalog/ros2/job1/${FRAMES[2]}`);
+            expect(keys[keys.length - 1]).toBe(`/.vams-catalog/ros2/job1/${FRAMES[2]}`);
             expect(keys.length).toBeLessThanOrEqual(2);
         } finally {
             jest.useRealTimers();
@@ -279,7 +281,7 @@ describe("point cloud pane", () => {
         expect(canvas.getAttribute("aria-label")).toMatch(/4 points/);
         expect(canvas.getAttribute("tabindex")).toBe("0");
         expect(mockFetchPresigned.mock.calls[0][0].key).toBe(
-            `/catalog/ros2/c1/${cloudName(T + 1n * SECOND, 1)}`
+            `/.vams-catalog/ros2/c1/${cloudName(T + 1n * SECOND, 1)}`
         );
         await waitFor(() => expect(context.fillRect).toHaveBeenCalled());
         expect(context.fillRect.mock.calls.length).toBeLessThanOrEqual(4);

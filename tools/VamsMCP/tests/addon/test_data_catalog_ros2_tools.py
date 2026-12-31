@@ -140,8 +140,8 @@ def test_promote_passes_keys_and_start(client, tools):
 
 
 # Hostile arguments reach the API as given: the API validates and refuses them (path traversal,
-# a catalog/ destination, an overwrite, an unknown kind). The tool adds no field of its own.
-@pytest.mark.parametrize("folder", ["../other-asset", "catalog/ros2/x", "/", "a\x00b", "x" * 5000])
+# a .vams-catalog/ destination, an overwrite, an unknown kind). The tool adds no field of its own.
+@pytest.mark.parametrize("folder", ["../other-asset", ".vams-catalog/ros2/x", "/", "a\x00b", "x" * 5000])
 def test_a_hostile_destination_is_passed_through_not_rewritten(client, tools, folder):
     tools["promote_data_catalog_ros2_job"]("db", "a1", "j", destination_folder=folder)
     body = client.api.promote_data_catalog_ros2_job.call_args.args[3]
@@ -195,10 +195,10 @@ def test_descriptions(tools):
     for name, text in flat.items():
         assert text.startswith("Use "), name
         assert len(text) <= MAX_DESCRIPTION_CHARS, (name, len(text))
-    for fragment in ("billed", "catalog/ros2/<jobId>/", "ROS2_KIND_NOT_ENABLED", "ROS2_ACTIVE_JOB_LIMIT",
+    for fragment in ("billed", ".vams-catalog/ros2/<jobId>/", "ROS2_KIND_NOT_ENABLED", "ROS2_ACTIVE_JOB_LIMIT",
                      "get_data_catalog_ros2_job", "not auto-approved"):
         assert fragment in flat["start_data_catalog_ros2_job"], fragment
-    for fragment in ("nextStart", "`start`", "never overwrites", "`catalog/`", "new file versions",
+    for fragment in ("nextStart", "`start`", "never overwrites", "`.vams-catalog/`", "new file versions",
                      "list of output keys this call copied, not a count", "`total`"):
         assert fragment in flat["promote_data_catalog_ros2_job"], fragment
     assert "outputsNextStart" in flat["get_data_catalog_ros2_job"]

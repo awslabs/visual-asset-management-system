@@ -82,7 +82,7 @@ def build_report(state: Dict[str, Any], write_list: Iterable[Dict[str, Any]], sc
                  item_skips: Iterable[Dict[str, Any]] = (), plan_skips: Iterable[Dict[str, Any]] = ()
                  ) -> Dict[str, Any]:
     """The report of the run ``state`` describes. ``write_list`` is the commit's write list (``WriteRecord``s),
-    ``schema_write`` the schema step's ``catalog/schema.json`` write, ``item_skips`` the commit's skipped and failed
+    ``schema_write`` the schema step's ``.vams-catalog/schema.json`` write, ``item_skips`` the commit's skipped and failed
     items, ``listing_skips`` the empty-segment paths and ``plan_skips`` any other plan skip (left for a later run).
     A recorded skip (the gate found the registration inactive) is a ``noChange`` report with the one entry
     ``{"relativeFileKey": "/", "reason": <the skip>}``."""

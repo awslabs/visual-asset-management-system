@@ -68,11 +68,11 @@ def register(
     def get_asset_data_catalog_status(database_id: str, asset_id: str) -> Dict[str, Any]:
         """Use to see whether an asset's data catalog is built and current. Returns `catalogStatus`
         (notEnabled, building, ready, deregistered, failed), `failureReason` and, when the pipeline recorded one, `failureDetail` (plain text naming the cause; for a
-        folder conflict how many objects in the asset's catalog/ folder are not catalog files, never their names), the last build's
+        folder conflict how many objects in the asset's .vams-catalog/ folder are not catalog files, never their names), the last build's
         `lastCatalogCompletedAt` and the asset's `tables`. When the catalog is ready but only `file_index` exists,
         `noTableReason` says why: `dataFilesAtAssetRoot` (with `rootDataFileCount`; a root file never forms a
         table, so move the files to a folder under the asset), `dataFilesSkipped` (with `folderDataFileCount`; the
-        last run skipped them, and its catalog report says why) or `noLiveFiles` (no live file outside catalog/,
+        last run skipped them, and its catalog report says why) or `noLiveFiles` (no live file outside .vams-catalog/,
         for example every file archived). Read it before querying the asset and after
         reprocess_asset_data_catalog to see whether the rebuild finished."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
@@ -254,7 +254,7 @@ def register(
             """Use to start a ROS 2 job on one bag (.mcap, .db3, .db3.zstd) of an asset: `kind` camera (images
             from camera topics), pointCloud (LAS from PointCloud2 topics) or conversion (`params.operation`
             convert, split or merge, to MCAP). It runs billed batch compute, so it is not auto-approved, and
-            writes only under the asset's `catalog/ros2/<jobId>/` folder. `params` holds the kind's options
+            writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. `params` holds the kind's options
             (`topics`; for a split `startNs`, `endNs`, `segmentSeconds`; for a merge `mergeWith`); `caps` may
             only lower the deployment's caps. Returns the job (`jobId`, `state` submitted): poll
             get_data_catalog_ros2_job. Errors: ROS2_KIND_NOT_ENABLED means the deployment does not run that
@@ -291,7 +291,7 @@ def register(
         ) -> Dict[str, Any]:
             """Use to copy a succeeded or capped ROS 2 job's outputs into a folder of the asset as new file
             versions, so versioning, quarantine and distribution apply. `destination_folder` defaults to a
-            folder beside the bag and may not be under `catalog/`; `keys` limits it to some outputs. One call
+            folder beside the bag and may not be under `.vams-catalog/`; `keys` limits it to some outputs. One call
             copies one batch: when the answer has `nextStart`, call again with it as `start` and the same
             folder. It never overwrites: a first call into a folder that holds files is refused. Only the user
             who started the job, or a caller who may also update the asset, can promote it (else not found).

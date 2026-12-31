@@ -5,6 +5,7 @@
 
 import { fetchPresignedFile } from "../../../visualizerPlugin/core/presignedFetch";
 import { getRos2Job, type Ros2JobOutput } from "../api/assetDataCatalogAPIService";
+import { CATALOG_FOLDER_NAME } from "../constants";
 import { MAX_OUTPUT_PAGES, OUTPUTS_PAGE_SIZE } from "./playbackIndex";
 
 /** The largest JSON file (an index or a report) the playback reads. */
@@ -12,7 +13,7 @@ export const MAX_JSON_BYTES = 8 * 1024 * 1024;
 
 /** The file key a job output has in its asset, as the download route takes it. */
 export const jobFileKey = (jobId: string, relativePath: string): string =>
-    `/catalog/ros2/${jobId}/${relativePath}`;
+    `/${CATALOG_FOLDER_NAME}/ros2/${jobId}/${relativePath}`;
 
 export class OutputsListingError extends Error {}
 

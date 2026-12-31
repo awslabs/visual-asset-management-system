@@ -35,7 +35,7 @@ export interface DataCatalogAssetStatus {
     lastCatalogCompletedAt?: string | null;
     tables: { table: string; source: string }[];
     failureReason?: string | null;
-    /** Plain text naming the cause (for a folder conflict: how many objects of catalog/ are not catalog files, never their names). */
+    /** Plain text naming the cause (for a folder conflict: how many objects of .vams-catalog/ are not catalog files, never their names). */
     failureDetail?: string | null;
     noTableReason?: "dataFilesAtAssetRoot" | "dataFilesSkipped" | "noLiveFiles" | null;
     rootDataFileCount?: number | null;
@@ -410,7 +410,7 @@ const BAG_SUFFIXES = [".mcap", ".db3", ".db3.zstd"];
 
 /**
  * The asset's bag files (`.mcap`, `.db3`, `.db3.zstd`), as the core file list route returns them (`relativePath`,
- * starting with `/`), outside `catalog/`. It reads at most `BAG_LISTING_PAGE_LIMIT` pages; `truncated` says it
+ * starting with `/`), outside `.vams-catalog/`. It reads at most `BAG_LISTING_PAGE_LIMIT` pages; `truncated` says it
  * stopped early. A choice list for the start form only: the start route resolves and checks the path itself.
  */
 export const listAssetBagFiles = (
@@ -434,7 +434,7 @@ export const listAssetBagFiles = (
                     typeof path === "string" &&
                     !item?.isFolder &&
                     path.startsWith("/") &&
-                    !path.toLowerCase().startsWith("/catalog/") &&
+                    !path.toLowerCase().startsWith("/.vams-catalog/") &&
                     BAG_SUFFIXES.some((suffix) => path.toLowerCase().endsWith(suffix))
                 ) {
                     paths.push(path);

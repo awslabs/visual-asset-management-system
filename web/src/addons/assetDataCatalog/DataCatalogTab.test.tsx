@@ -161,14 +161,14 @@ describe("status header", () => {
         renderTab();
         expect(
             screen.getByText(
-                "Every table in this run was taken out of the catalog because the asset's data does not match the declared schema. Fix the data or catalog/schema.json, then reprocess."
+                "Every table in this run was taken out of the catalog because the asset's data does not match the declared schema. Fix the data or .vams-catalog/schema.json, then reprocess."
             )
         ).toBeTruthy();
     });
 
     test("the failure detail shows as text: the count of objects, no name", () => {
         const detail =
-            "3 objects in the asset's catalog/ folder are not catalog files. Remove them; the next run or a reprocess recovers the asset.";
+            "3 objects in the asset's .vams-catalog/ folder are not catalog files. Remove them; the next run or a reprocess recovers the asset.";
         seed({
             catalogStatus: "failed",
             failureReason: "DataCatalogFolderConflict",

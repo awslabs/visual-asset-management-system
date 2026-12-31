@@ -111,14 +111,14 @@ test("a refusal keeps the API's sentence and code", async () => {
     expect(failure).toMatchObject({ status: 429, code: "ROS2_ACTIVE_JOB_LIMIT" });
 });
 
-test("the bag listing keeps bag files outside catalog/ and pages the core file list", async () => {
+test("the bag listing keeps bag files outside .vams-catalog/ and pages the core file list", async () => {
     mockGet
         .mockResolvedValueOnce({
             items: [
                 { relativePath: "/bags/b.mcap", isFolder: false },
                 { relativePath: "/bags/", isFolder: true },
                 { relativePath: "/notes.txt", isFolder: false },
-                { relativePath: "/catalog/ros2/j/out.mcap", isFolder: false },
+                { relativePath: "/.vams-catalog/ros2/j/out.mcap", isFolder: false },
             ],
             NextToken: "t1",
         })
