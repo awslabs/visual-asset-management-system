@@ -962,8 +962,7 @@ def list_databases(
     """Use to find databases (asset tools need databaseId). Rows: databaseId, description,
     assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
 
-    `truncated`: pass `NextToken` as `starting_token`. Never report a count, or
-    conclude something does not exist, from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_databases(show_deleted=include_deleted, params=params),
         max_items=max_items,
@@ -1037,8 +1036,7 @@ def list_assets(
     """Use to browse assets in one database or every readable one (by name: search_assets). Rows: databaseId, assetId, assetName, description, tags, status.
     include_archived adds archived assets.
 
-    `truncated`: pass `NextToken` as `starting_token`. Do not report an asset count, or conclude an
-    asset does not exist, from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id) if database_id else API_ASSETS
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -1070,8 +1068,8 @@ def list_asset_files(
     """Use to see an asset's files and folders. Rows: fileName, relativePath (the file_key other tools
     take), isFolder, size, versionId, isArchived.
 
-    `truncated`: pass `NextToken` as `starting_token`. Never report a file count, or answer "file X
-    is not in this asset", from a truncated result; use search_files() to test for one file.
+    `truncated`: pass `NextToken` as `starting_token`; report no count and no "file X is absent"
+    (test one file with search_files()).
     include_archived also finds an ARCHIVED asset, whose files are all archived."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
@@ -1187,7 +1185,7 @@ def list_asset_versions(
 ) -> results.VersionPage:
     """Use to see an asset's versions. Rows: Version (the asset_version_id), Comment, DateModified,
     createdBy, isCurrent, fileCount, versionAlias. include_archived adds archived versions.
-    `truncated`: pass `NextToken` as `starting_token`; never report a count from it."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
@@ -1421,8 +1419,8 @@ def search_assets(
     - metadata_query: `key:value`, e.g. 'product:Training'. Do NOT write 'MD_.product'.
     - geo_search: `point` ({lat, lon, radiusMeters}), `bbox` ({topLeft, bottomRight}) or `geoJson`,
       plus optional `relation` (intersects, within, contains, disjoint).
-    - from_offset pages the hits. sort_field: an index field (get_search_fields() lists them), e.g.
-      "date_asset_version_createdate" for the newest.
+    - size / from_offset: one page of hits; advance from_offset.
+    - sort_field / sort_desc: an index field (see get_search_fields()), e.g. "date_asset_version_createdate".
 
     `total_is_lower_bound` true: the count is at least `total`; report `total_display` (e.g. "120+").
     Without OpenSearch (NOOPENSEARCH) it errors; use list_assets there."""
@@ -1648,8 +1646,9 @@ def list_workflow_executions(
 
     `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date
     (UTC "YYYY-MM-DDTHH:MM:SSZ"). Filters, SKIPPED rows and system runs: as on list_executions.
-    `warnings` means rows were WITHHELD (`truncated`): do not report a count or conclude a run does
-    not exist. Pass `NextToken` as `starting_token`."""
+
+    `warnings` (rows WITHHELD) or `truncated`: report no count and do not conclude a run is absent.
+    Pass `NextToken` as `starting_token`."""
     extra = {
         key: value
         for key, value in (
@@ -1732,7 +1731,7 @@ def list_metadata_schemas(
 ) -> Dict[str, Any]:
     """Use to see the metadata fields a database or entity type defines (entity types: databaseMetadata,
     assetMetadata, fileMetadata, fileAttribute, assetLinkMetadata).
-    `truncated`: pass `NextToken` as `starting_token`; never conclude a schema is undefined from it."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_metadata_schemas(
             database_id=database_id,
@@ -1933,9 +1932,9 @@ def list_workflow_triggers(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to see what launches a workflow automatically and whether each is enabled. Each
-    `triggerType` is the trigger KEY ('fileUpload', or 'type#triggerId' for an extra one) that the
-    get, set and delete tools take.
+    """Use to see what launches a workflow and whether each trigger is enabled. Each
+    `triggerType` is the trigger KEY ('fileUpload', 'uploadSession', or 'type#triggerId' for an extra one) that
+    get, set and delete take.
     `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_workflow_triggers(database_id, workflow_id, params=params),
@@ -1967,23 +1966,24 @@ def list_executions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> results.ExecutionPage:
-    """Use to find workflow runs across every workflow and asset, newest first. For ONE asset's runs
-    use list_workflow_executions().
+    """Use to find runs across all workflows and assets, newest first. For ONE asset's runs use
+    list_workflow_executions().
 
-    Filters: status (NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), exclude_status,
-    workflow_id, workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such
-    as 'System-Reindex'), group_id, triggered_by_user_id. A SKIPPED row is not a run: do not count
-    it. System runs are hidden unless include_system=true, both workflow ids name one, or a system
-    trigger_type or group_id is given (`systemRunsHint`; `isSystem`).
+    Equality filters: status (NEW, QUEUED, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
+    workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
+    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses.
+    Do not count SKIPPED rows; QUEUED is not final. System runs are hidden unless include_system=true,
+    both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
+    `systemRunsHint`; `isSystem`).
 
-    `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date /
-    filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only when the user can read its
+    `filterStartDate` is the applied window (default 90 days); widen with filter_start_date /
+    filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only if the user can read its
     workflow, inputs and the asset it wrote to.
 
-    `warnings` means rows were WITHHELD (a distinct assets cap or a work budget), `truncated`: do
-    not report a count or conclude a run does not exist; narrow the filters. Pass `NextToken` as
-    `starting_token`. `outputTypes` containing "Result" means get_execution_results() has text.
-    Next: get_execution_details(workflowExecutionId)."""
+    `warnings`: rows WITHHELD (distinct assets cap or work budget), `truncated`: do not report a
+    count or conclude a run does not exist; narrow the filters.
+    BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` with "Result":
+    get_execution_results() has text. Next: get_execution_details(workflowExecutionId)."""
     extra = {
         key: value
         for key, value in (
@@ -2021,6 +2021,13 @@ def list_executions(
 # `metadataSource*` fields) is the API documentation's workflows page
 # (documentation/docusaurus-site/docs/api/workflows.md) and the handler,
 # backend/backend/handlers/workflows/executionService.py `get_execution_details`.
+@mcp.tool(title="Get workflow queue status", annotations=READ)
+@tool_result
+def get_workflow_queue_status() -> Dict[str, Any]:
+    """Use to see why runs wait: per lane, in flight, QUEUED, caps, oldest wait."""
+    return CLIENT.unwrap_message(CLIENT.api.get_execution_queue_status())
+
+
 @mcp.tool(title="Get execution details", annotations=READ)
 @tool_result
 def get_execution_details(execution_id: str, include_sub_executions: bool = False) -> results.ExecutionDetails:
@@ -2036,7 +2043,7 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     (`renderedConfigTruncated`); `renderedConfigLocation` (NOT only on truncation): the FULLY
     substituted body. `metadataSourceDatabases`: databases read.
 
-    A SKIPPED execution never ran (`skip` says why). include_sub_executions=True adds each step's
+    SKIPPED never ran (`skip`: why); QUEUED is not final. include_sub_executions=True adds each step's
     `subExecutions` (state machines, Batch, Deadline Cloud jobs: status, error, `stages`; `caught`:
     handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
     `subExecutionsTruncated`, `subExecutionWarnings`, "pipelines.subExecutions"."""
@@ -2137,9 +2144,8 @@ def get_execution_results(execution_id: str,
                           starting_token: Optional[str] = None) -> results.ExecutionResults:
     """Use for "what did the run output" from a pipeline that writes text:
     {resultContent, resultContentTruncated, resultRowCount, resultContentBytes, pageCount}, at most
-    5 MiB per call; a `NextToken` means more (pass it as `starting_token`).
-    `resultContentTruncated` true: stored text was cut, unreadable. No result returns
-    resultContent "", not an error."""
+    5 MiB per call; `NextToken`: more remains (pass it as `starting_token`).
+    `resultContentTruncated`: stored cut, not readable. No result: resultContent ""."""
     parts = []
     truncated = False
     row_count = byte_count = pages = sent_bytes = 0
@@ -2209,7 +2215,7 @@ def get_execution_logs(
     stage_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Use to read a run's logs after get_execution_details. Administrative route: a role without it
-    gets 403, not empty output.
+    gets 403, not empty.
 
     mode="full" (default): live CloudWatch; "truncated": the stored copy (often empty).
     pipeline_execution_id scopes to one step; log_id (an `availableLogs` logId) reads ONE source and
@@ -2217,8 +2223,8 @@ def get_execution_logs(
 
     Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` if more
     remain: pass it back with the SAME mode, pipeline_execution_id, limit and filter_pattern; it
-    continues only the `events` list. "No error in the logs" from a page that returned a token is
-    wrong. `filter_pattern` is a literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
+    continues only the `events` list; a page with a token is not all the logs.
+    `filter_pattern` is a literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
 
     Without a step the first call also returns `sfnHistoryEvents`; with one, `logSources` gives each
     source's `status` ("error": cause in `warnings`; "unscoped", empty: unresolved)."""
@@ -3327,11 +3333,13 @@ if CONFIG.enable_writes:
     def set_workflow_trigger(
         database_id: str, workflow_id: str, trigger_type: str, body: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Use to create or replace a workflow trigger (PUT-idempotent). `trigger_type` is the trigger KEY:
-        the bare type for the first trigger of a type, 'type#triggerId' for another (a NEW id creates
-        one). `body` takes enabled, inputFileFilters, excludeAssetCapabilities ([] clears). Refused with
-        400: a match-everything exclude, an archived workflow, an extra trigger under perAsset, or one
-        with the same defaultTemplateIds. A system workflow (isSystem) changes only {"enabled"}."""
+        """Use to create or replace a workflow trigger. `trigger_type` is the KEY: fileUpload or uploadSession
+        (bare for the first of a type), or 'type#triggerId' (a NEW id adds one). `body`: enabled,
+        inputFileFilters, defaultTemplateIds, excludeAssetCapabilities ([] clears); uploadSession adds
+        fileMatchMode, outcome, assetNamePattern, minFiles, maxFiles, minTotalBytes, maxTotalBytes
+        (replaced as a whole). Relay `warnings`. 400: a match-everything exclude, an archived workflow,
+        an extra trigger under perAsset, the same defaultTemplateIds. System workflow (isSystem): only
+        {"enabled"}."""
         return CLIENT.unwrap_message(CLIENT.api.set_workflow_trigger(database_id, workflow_id, trigger_type, body))
 
     @mcp.tool(title="Run workflow", annotations=COMPUTE)
@@ -3348,9 +3356,9 @@ if CONFIG.enable_writes:
         [{"databaseId", "assetId"}], or metadataSourceDatabaseId for a run with NO input files ("GLOBAL"
         is REJECTED).
 
-        Relay the response's `warnings`: the run started with inputs that differ from what was named.
-        A concurrencyRestriction (perAsset, perInputFile, perInputFileVersion) refuses a launch on a held scope: error_type
-        WorkflowAlreadyRunningError. Nothing started; launch again later."""
+        Relay `warnings`: the run started, but its inputs differ from those named.
+        A held perAsset/perInputFile/perInputFileVersion scope (WorkflowAlreadyRunningError) or a full
+        queue (WorkflowQueueFullError) refuses it. Nothing started; retry later."""
         return CLIENT.unwrap_message(CLIENT.api.execute_workflow(workflow_database_id, workflow_id, body))
 
     @mcp.tool(title="Re-run execution", annotations=COMPUTE)
@@ -3554,8 +3562,8 @@ if CONFIG.enable_writes:
     def get_zip_download_url(database_id: str, asset_id: str, request_id: str) -> Dict[str, Any]:
         """Use only when the user asked to download a SUCCEEDED zip job: a presigned `url` with
         `expiresIn`. The URL is a bearer credential for the whole archive and lands in the
-        transcript: keep this tool out of `autoApprove`, treat a URL as disclosed. The error \"could not
-        be checked right now. Try again in a moment.\" means call again."""
+        transcript: keep this tool out of `autoApprove` and treat a URL as disclosed. An error
+        "could not be checked right now" means call it again."""
         return CLIENT.api.get_zip_download_url(database_id, asset_id, request_id)
     # --- Compliance (write) ----------------------------------------------
 

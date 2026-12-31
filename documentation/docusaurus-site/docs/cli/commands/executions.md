@@ -110,6 +110,8 @@ marker says. A number with no marker means the workflow no longer records a curr
 example, the workflow was deleted), and a run started before versions were recorded shows
 `not recorded`.
 
+A `QUEUED` execution is waiting for a slot of the workflow execution queue (`app.workflows.executionQueue`). `execution list` shows it with its status, and `execution details` adds `Queued:` and the line "Waiting for a slot in the workflow execution queue."; once it runs, `Ran from:` gives when it started (the `Started:` time stays the time it was queued). `QUEUED` is not a final status, so a script that polls an execution keeps polling. `execution abort` removes a queued execution from the queue.
+
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
 refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
@@ -474,6 +476,21 @@ vamscli execution permanent-delete my-execution-id --yes --json-output
 Permanent delete removes the execution's traceability records (inputs, outputs, metadata, logs) from
 DynamoDB. Abort a running execution before attempting to permanently delete it.
 :::
+
+---
+
+## execution queue-status
+
+Show the workflow execution queue (`app.workflows.executionQueue`): for each lane (`user` and `system`), the runs in flight and the cap, the runs waiting and the most that may wait, and how long the oldest has waited. The figures name no execution. On a deployment without the queue the command says it is not enabled. It reads `GET /workflows/executions/queue`, which the database-scoped permission templates deny.
+
+| Option          | Description              |
+| --------------- | ------------------------ |
+| `--json-output` | Output raw JSON response |
+
+```bash
+vamscli execution queue-status
+vamscli execution queue-status --json-output
+```
 
 ---
 

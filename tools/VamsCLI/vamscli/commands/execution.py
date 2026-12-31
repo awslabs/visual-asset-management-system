@@ -140,7 +140,7 @@ class DetailsGroup(click.Group):
 @execution.command('list')
 @click.option('-w', '--workflow-id', help='Filter by workflow ID')
 @click.option('--workflow-database-id', help='Filter by workflow database ID')
-@click.option('--status', help='Filter by execution status (e.g. RUNNING, SUCCEEDED, FAILED, SKIPPED)')
+@click.option('--status', help='Filter by execution status (e.g. QUEUED, RUNNING, SUCCEEDED, FAILED, SKIPPED)')
 @click.option('--exclude-status',
               help='Exclude executions of these statuses, one or comma-separated (e.g. SKIPPED); applied by '
                    'the service before the page is cut')
@@ -283,6 +283,9 @@ def list_executions(ctx: click.Context, workflow_id: Optional[str], workflow_dat
             out.append(f"  Workflow: {ex.get('workflowDatabaseId', 'N/A')}:{ex.get('workflowId', 'N/A')}")
             out.append(f"  Status: {ex.get('executionStatus', 'N/A')}")
             out.append(f"  Started: {ex.get('executionStartDate', 'N/A')}")
+            # A run that waited in the workflow execution queue: executionStartDate is when it was queued.
+            if ex.get('runStartDate'):
+                out.append(f"  Ran from: {ex['runStartDate']}")
             if ex.get('isSystem') is True:
                 out.append("  System run: yes")
             # A SKIPPED record counts the file-upload trigger launches a concurrency restriction refused.
@@ -484,6 +487,15 @@ def details(ctx: click.Context, include_sub_executions: bool, json_output: bool)
             out += [
                 f"Status: {message.get('executionStatus', 'N/A')}",
                 f"Started: {message.get('executionStartDate', 'N/A')}",
+            ]
+            # A run that waited in the workflow execution queue (QUEUED until a slot freed).
+            if message.get('queuedAt'):
+                out.append(f"Queued: {message['queuedAt']}")
+            if message.get('runStartDate'):
+                out.append(f"Ran from: {message['runStartDate']}")
+            if message.get('executionStatus') == 'QUEUED':
+                out.append("Waiting for a slot in the workflow execution queue.")
+            out += [
                 f"Stopped: {message.get('executionStopDate', 'N/A')}",
                 f"Trigger: {message.get('triggerType', 'N/A')} (by {message.get('triggeredByUserId', 'N/A')})",
             ]
@@ -1099,6 +1111,38 @@ def details_results(ctx: click.Context, execution_id: str, output_file: Optional
                                      + ".")
         raise click.ClickException(str(e))
 
+
+
+@execution.command('queue-status')
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+def queue_status(ctx: click.Context, json_output: bool):
+    """Show the workflow execution queue: runs in flight and waiting per lane, and the caps.
+
+    The figures name no execution. With the queue off the deployment answers that it is not enabled.
+
+    Examples:
+        vamscli execution queue-status
+        vamscli execution queue-status --json-output
+    """
+    output_status("Reading the workflow execution queue...", json_output)
+    result = _api(ctx).get_execution_queue_status()
+
+    def _fmt(message):
+        if not (message or {}).get('enabled'):
+            return "The workflow execution queue is not enabled on this deployment."
+        out = [f"Fairness: {message.get('fairness', 'N/A')}",
+               f"Longest wait: {message.get('maxQueueWaitHours', 'N/A')} hours"]
+        for lane in message.get('lanes') or []:
+            cap = lane.get('maxInFlight') or 'unlimited'
+            out.append(f"Lane {lane.get('lane', '?')}: {lane.get('inFlight', 0)} in flight (cap {cap}), "
+                       f"{lane.get('queued', 0)} waiting (max {lane.get('maxQueued', 'N/A')}), "
+                       f"oldest waiting {lane.get('oldestQueuedAgeSeconds', 0)} s")
+        return '\n'.join(out)
+
+    output_result(_message(result), json_output, cli_formatter=_fmt)
+    return result
 
 
 @execution.command('logs')

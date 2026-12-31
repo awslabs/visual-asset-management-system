@@ -58,6 +58,7 @@ SHIPPED_CRITERION_VALUES = [
     '/archiveAsset',
     '/archiveFile',
     '/assets/',
+    '/workflows/executions/queue',
     '/logs',
     '/permanent',
     '/api/amplify-config',

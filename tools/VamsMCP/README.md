@@ -265,6 +265,7 @@ secrets** — just the command:
                 "list_workflow_triggers",
                 "get_workflow_trigger",
                 "list_executions",
+                "get_workflow_queue_status",
                 "get_execution_details",
                 "page_execution_detail_metadata",
                 "page_execution_detail_files",
@@ -366,7 +367,7 @@ database's tags together with the global ones, call once per scope and merge.
 Pipelines, workflows, and executions: `list_pipelines`, `get_pipeline`,
 `list_pipeline_templates`, `get_pipeline_template`,
 `get_pipeline_template_tag_schema`, `get_workflow`, `list_workflow_triggers`,
-`get_workflow_trigger`, `list_executions`, `get_execution_details`,
+`get_workflow_trigger`, `list_executions`, `get_workflow_queue_status`, `get_execution_details`,
 `page_execution_detail_metadata`, `page_execution_detail_files`,
 `get_execution_results`, `get_execution_logs`.
 
@@ -511,6 +512,15 @@ paginated read and takes `max_items` / `starting_token`. A workflow may carry
 several triggers of one type, and a trigger absent from a truncated result may
 simply be past the bound. `get_workflow` embeds the same triggers unpaged, so use
 that for a workflow whose trigger set is small.
+
+`set_workflow_trigger` creates or replaces a `fileUpload` or an `uploadSession`
+trigger. An `uploadSession` trigger starts the workflow once when an upload
+session completes, with the files that landed. Besides the `fileUpload` fields
+it takes `fileMatchMode` (`any` or `all`), `outcome` (`any`, `completed` or
+`completedWithSkips`), `assetNamePattern`, `minFiles`, `maxFiles`,
+`minTotalBytes` and `maxTotalBytes`. A save replaces these as a whole, so resend
+the ones to keep. The tool returns the API's `warnings`, which say when an
+enabled `fileUpload` trigger would run the same files twice.
 
 `page_execution_detail_metadata` reads one metadata collection of the detail view
 past the bound `get_execution_details` applies — use it when that response names
