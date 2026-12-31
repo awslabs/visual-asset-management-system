@@ -110,6 +110,10 @@ marker says. A number with no marker means the workflow no longer records a curr
 example, the workflow was deleted), and a run started before versions were recorded shows
 `not recorded`.
 
+Each output file is listed by its path with its type in parentheses: `file` and `preview` for files the
+workflow ingested, `directWrite` for a file the pipeline wrote into the output asset itself and listed in
+`execution.outputs.json`, and `directWriteCopy` for a file copied unchanged. `--json-output` is unchanged.
+
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
 refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
@@ -450,6 +454,11 @@ A `SKIPPED` execution re-runs its recorded files as one execution. One that hold
 file (repeated uploads into one asset) cannot be re-run on a workflow that takes one input file per
 execution: the command fails with the API's `400` message and launches nothing, so run the
 workflow on the files one at a time.
+
+A re-run the workflow's concurrency restriction refuses (another execution holds the asset, file or file
+version) exits with a `Conflicting Execution Running` error, as `workflow execute` does, and launches
+nothing. The CLI recognises it by the `code` (`EXECUTION_LOCK_CONFLICT`) the API sends with the `400`.
+Any other `400` is still reported as `Re-run Unavailable`.
 
 A re-run reconstructs the original run's metadata sources along with its input files, so it reads the
 same metadata the first run did. It reports the same warnings an execute does — a database whose

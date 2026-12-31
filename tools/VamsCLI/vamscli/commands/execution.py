@@ -31,6 +31,7 @@ from ..utils.json_output import output_status, output_result, output_error, outp
 from ..utils.system_records import system_runs_hidden_hint
 from ..utils.exceptions import (
     BusinessLogicError, ExecutionNotFoundError, ExecutionInProgressError, InvalidExecutionDataError,
+    WorkflowAlreadyRunningError,
 )
 
 
@@ -596,7 +597,7 @@ def details(ctx: click.Context, include_sub_executions: bool, json_output: bool)
             if files:
                 out.append(f"\nOutput files ({len(files)}){_mark('outputs.files')}:")
                 for f in files:
-                    out.append(f"  {f.get('relativeFilePath', '?')}")
+                    out.append(f"  {f.get('relativeFilePath', '?')}  ({f.get('fileType', '?')})")
             if truncated:
                 out.append(f"\n(Truncated collections: {', '.join(sorted(truncated))})")
             return '\n'.join(out)
@@ -1366,6 +1367,10 @@ def rerun(ctx: click.Context, execution_id: str, execution_group_id: Optional[st
         return result
     except ExecutionNotFoundError as e:
         output_error(e, json_output, error_type="Execution Not Found")
+        raise click.ClickException(str(e))
+    except WorkflowAlreadyRunningError as e:
+        output_error(e, json_output, error_type="Conflicting Execution Running",
+                     helpful_message="Use 'vamscli execution list' to check status, then re-run once it ends.")
         raise click.ClickException(str(e))
     except InvalidExecutionDataError as e:
         output_error(e, json_output, error_type="Re-run Unavailable")
