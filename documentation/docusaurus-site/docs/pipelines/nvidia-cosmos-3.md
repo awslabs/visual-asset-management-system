@@ -490,6 +490,10 @@ If pipeline jobs are queued for longer than expected:
 -   Verify the selected instance types are available in your Region and Availability Zones.
 -   Request a quota increase for the instance type if capacity is constrained.
 
+### The input file cannot be read
+
+A run on a damaged image or video, or on another kind of file saved under an image or video extension, fails with an execution error such as `The .png input image could not be read: the file is damaged or is not a valid .png file. Check that it opens, and upload it again.` The container checks the input with ffmpeg only after inference has failed. Any other failure shows the AWS Batch reason and exit code, and its cause is in the AWS Batch job log in Amazon CloudWatch.
+
 ### A `.mov` input cannot be converted
 
 A Video-to-Video, Control-Signal Transfer or Reasoning run on a `.mov` file fails with `The .mov input video could not be converted to MP4, the only video type the Cosmos 3 framework reads` when ffmpeg can read the file neither by stream copy nor by re-encoding it, for example because the file is damaged or is another format saved under a `.mov` name. ffmpeg's own error is in the AWS Batch job log in Amazon CloudWatch. Export the video again, or upload it as `.mp4`.

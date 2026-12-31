@@ -28,6 +28,7 @@ from inference import (
     REASONER_MODE,
     VARIANT_CHECKPOINT,
     VARIANT_MODEL_SIZE,
+    InputFileError,
     default_reasoning_prompt,
     edge_frame_count_error,
     find_reasoner_text,
@@ -521,8 +522,28 @@ def backup_model_cache(hf_home, s3_model_bucket, model_repos) -> None:
         logger.warning(f"Failed to backup HF cache to S3 (non-fatal): {backup_err}")
 
 
+def report_input_failure(definition: Dict, error: InputFileError) -> None:
+    """Leave the reason an input file failed the run where `pipelineEnd` reads it.
+
+    AWS Batch reports only the job's exit code, so the reason goes to
+    `{inputOutputS3AssetAuxiliaryFilesPath}{jobName}-failure.json`. Best effort: the run has already
+    failed, and without the document its error is the Batch reason.
+    """
+    folder, job_name = definition.get("inputOutputS3AssetAuxiliaryFilesPath"), definition.get("jobName")
+    if not folder or not job_name:
+        return
+    try:
+        document = OUTPUT_DIR.parent / f"{job_name}-failure.json"
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text(json.dumps({"failed": True, "message": str(error)}), encoding="utf-8")
+        upload_to_s3(document, f"{folder.rstrip('/')}/{document.name}")
+    except Exception as report_err:
+        logger.warning(f"The failure reason could not be recorded (non-fatal): {report_err}")
+
+
 def main():
     start_time = time.time()
+    definition = {}
     try:
         logger.info("=" * 80)
         logger.info("VAMS Cosmos 3 Pipeline Starting")
@@ -800,6 +821,8 @@ def main():
         logger.error(str(e))
         import traceback
         logger.error(traceback.format_exc())
+        if isinstance(e, InputFileError):
+            report_input_failure(definition, e)
         sys.stdout.flush()
         sys.stderr.flush()
         raise

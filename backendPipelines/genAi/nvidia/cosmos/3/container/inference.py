@@ -261,6 +261,52 @@ def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
     return proc.returncode, "\n".join(tail)
 
 
+class InputFileError(RuntimeError):
+    """A run failed because of its input file. The message is written for the user: it names the file's
+    type, not its path, and becomes the workflow execution's error."""
+
+
+# Decoding one frame takes well under a second; the limit only stops a probe that hangs.
+PROBE_TIMEOUT_SECONDS = 60
+# The formats of the input types the templates accept, so a probe opens nothing else (a playlist, say).
+PROBE_FORMATS = "mov,jpeg_pipe,png_pipe,webp_pipe"
+
+
+def unreadable_input_message(input_file_path: Optional[str]) -> Optional[str]:
+    """Why a failed run's input file cannot be read, or None when ffmpeg decodes a frame of it.
+
+    Called only after the framework failed, so a file ffmpeg cannot read but the framework can is never
+    refused. None as well when the probe itself could not run, since that says nothing about the file.
+    """
+    if not input_file_path:
+        return None
+    source = os.path.abspath(input_file_path)
+    is_video = is_reasoner_video(input_file_path)
+    # An image is read from stdin: by name, ffmpeg takes a `%03d` in it for an image sequence and finds
+    # no file. A video is read by name, because an .mp4 needs seeking.
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+           "-protocol_whitelist", "file" if is_video else "pipe", "-format_whitelist", PROBE_FORMATS,
+           "-i", source if is_video else "pipe:0", "-map", "0:v:0", "-frames:v", "1", "-f", "framemd5", "-"]
+    try:
+        with open(os.devnull if is_video else source, "rb") as stdin:
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                cmd, stdin=stdin, capture_output=True, text=True, errors="replace",
+                timeout=PROBE_TIMEOUT_SECONDS, check=False,
+            )  # nosemgrep: dangerous-subprocess-use-audit
+    except (subprocess.TimeoutExpired, OSError) as err:
+        logger.warning(f"The input file could not be probed ({type(err).__name__})")
+        return None
+    # framemd5 writes one line per decoded frame after its '#' header lines. The exit code alone is not
+    # enough: some ffmpeg versions exit 0 when they decoded nothing.
+    if any(line.strip() and not line.startswith("#") for line in result.stdout.splitlines()):
+        return None
+    logger.error(f"ffmpeg reads no frame of the input file: {(result.stderr or '').strip()[-_TAIL_LINE_CHARS:]}")
+    extension = Path(input_file_path).suffix.lower()
+    kind = "video" if is_video else "image"
+    return (f"The {extension} input {kind} could not be read: the file is damaged or is not a valid "
+            f"{extension} file. Check that it opens, and upload it again.")
+
+
 def mp4_vision_path(input_file_path: str, work_dir: Optional[str] = None) -> str:
     """The path the framework reads an input file from: the input itself, or an .mp4 conversion of a
     video type the framework refuses (a .mov).
@@ -269,7 +315,7 @@ def mp4_vision_path(input_file_path: str, work_dir: Optional[str] = None) -> str
     conversion runs ffmpeg as an argument list on absolute local paths, with the demuxer named and only
     local files readable, under a time limit per attempt, and writes `<input stem>.mp4` in `work_dir`
     (VISION_WORK_DIR when not given, else a new private temporary folder). A conversion that fails
-    raises RuntimeError naming the input's type, not its path; ffmpeg's own error is in the job log.
+    raises InputFileError naming the input's type, not its path; ffmpeg's own error is in the job log.
     """
     extension = Path(input_file_path).suffix.lower()
     demuxer = CONVERTIBLE_VIDEO_DEMUXERS.get(extension)
@@ -302,7 +348,7 @@ def mp4_vision_path(input_file_path: str, work_dir: Optional[str] = None) -> str
         error_tail = (result.stderr or "").strip()[-_TAIL_LINE_CHARS:]
         logger.warning(f"ffmpeg {label} of the {extension} input failed with exit code "
                        f"{result.returncode}: {error_tail}")
-    raise RuntimeError(f"{failure}. ffmpeg's error is in the job log; upload the video as .mp4 to run it.")
+    raise InputFileError(f"{failure}. ffmpeg's error is in the job log; upload the video as .mp4 to run it.")
 
 
 def run_inference(
@@ -459,6 +505,9 @@ def run_inference(
         logger.error(
             f"Inference failed with exit code {returncode}. Last output:\n{output_tail}"
         )
+        input_problem = unreadable_input_message(input_file_path)
+        if input_problem:
+            raise InputFileError(input_problem)
         raise RuntimeError(
             f"Inference failed with exit code {returncode}. Last output:\n{output_tail}"
         )
