@@ -119,23 +119,23 @@ test.describe("Add Files form function", () => {
         await page.setViewportSize({ width: 1440, height: 900 });
     });
 
-    test("asset details and the destination folder are boxes of their own, above the file selection", async ({
+    test("asset details are a box of their own; the destination folder is in the files box, above the drop area", async ({
         page,
     }) => {
         await open(page, FORM);
         const details = page.getByTestId("add-files-asset-details");
         const destination = page.getByTestId("add-files-destination");
-        const selection = page.getByTestId("file-selection");
+        const filesBox = page.getByTestId("file-picker-panel");
         await expect(details).toBeVisible();
-        const [d, f, s] = [
+        // Round 3 (owner UAT 2026-12-31): the destination sits in the files box, above the drop area.
+        await expect(filesBox.getByTestId("add-files-destination")).toHaveCount(1);
+        const [d, f, z] = [
             (await details.boundingBox())!,
             (await destination.boundingBox())!,
-            (await selection.boundingBox())!,
+            (await page.getByTestId("upload-drop-zone").boundingBox())!,
         ];
         expect(d.y + d.height).toBeLessThanOrEqual(f.y + 1);
-        expect(f.y + f.height).toBeLessThanOrEqual(s.y + 1);
-        // Directly under: a gap of one section spacing, not a page's worth.
-        expect(f.y - (d.y + d.height)).toBeLessThan(40);
+        expect(f.y + f.height).toBeLessThanOrEqual(z.y + 1);
         // The destination shows once, in its own box (owner UAT round 8): not in the asset details.
         await expect(details.getByText("Destination", { exact: true })).toHaveCount(0);
         await expect(page.getByText("Destination folder", { exact: true })).toHaveCount(1);

@@ -1355,17 +1355,15 @@ export const AssetFileInfo = ({
                     onAdd={(added) => applySelection([...roots, ...added], folderNameMode)}
                 />
             }
-            howAdded={
-                <>
-                    <CompletionModeChoice />
-                    <FolderModeChoice
-                        flow="createAsset"
-                        destination="/"
-                        roots={roots}
-                        folderNameMode={folderNameMode}
-                        onFolderNameModeChange={(mode) => applySelection(roots, mode)}
-                    />
-                </>
+            howAdded={<CompletionModeChoice />}
+            folderChoice={
+                <FolderModeChoice
+                    flow="createAsset"
+                    destination="/"
+                    roots={roots}
+                    folderNameMode={folderNameMode}
+                    onFolderNameModeChange={(mode) => applySelection(roots, mode)}
+                />
             }
             list={{
                 count: planned.length,

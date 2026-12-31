@@ -490,29 +490,28 @@ export default function ModifyAssetsUploadsPage() {
     );
 
     const destinationField = (
-        <div className="orchestration-root" data-testid="add-files-destination">
-            <section className="orch-outline rounded-lg border border-border-default bg-surface-container px-4 py-4">
-                <FormField
-                    label="Destination folder"
-                    description="Folder in the asset the files are added to. Every previewed path includes it."
-                    constraintText={
-                        emptySegmentsDropped && !destinationError
-                            ? `Empty folder names are dropped, so the files go to ${destination}.`
-                            : undefined
-                    }
-                    errorText={destinationError}
-                >
-                    <Input
-                        value={destinationInput}
-                        onChange={({ detail }) => {
-                            setEmptySegmentsDropped(false);
-                            setDestinationInput(detail.value);
-                        }}
-                        ariaLabel="Destination folder"
-                        placeholder="/"
-                    />
-                </FormField>
-            </section>
+        // In the files box, above the drop area (owner UAT 2026-12-31, round 3).
+        <div data-testid="add-files-destination">
+            <FormField
+                label="Destination folder"
+                description="Folder in the asset the files are added to. Every previewed path includes it."
+                constraintText={
+                    emptySegmentsDropped && !destinationError
+                        ? `Empty folder names are dropped, so the files go to ${destination}.`
+                        : undefined
+                }
+                errorText={destinationError}
+            >
+                <Input
+                    value={destinationInput}
+                    onChange={({ detail }) => {
+                        setEmptySegmentsDropped(false);
+                        setDestinationInput(detail.value);
+                    }}
+                    ariaLabel="Destination folder"
+                    placeholder="/"
+                />
+            </FormField>
         </div>
     );
 
@@ -599,8 +598,8 @@ export default function ModifyAssetsUploadsPage() {
                 ) : (
                     <Form header={pageHeader}>
                         <SpaceBetween direction="vertical" size="l">
-                            {destinationField}
                             <FileSelectionLayout
+                                lead={destinationField}
                                 title={UPLOAD_FORM_COPY.selectFilesStep}
                                 actionBar={
                                     <UploadActionBar
@@ -629,19 +628,17 @@ export default function ModifyAssetsUploadsPage() {
                                         }
                                     />
                                 }
-                                howAdded={
-                                    <>
-                                        <CompletionModeChoice />
-                                        <FolderModeChoice
-                                            flow="addFiles"
-                                            destination={destination}
-                                            roots={roots}
-                                            folderNameMode={folderNameMode}
-                                            onFolderNameModeChange={(mode) =>
-                                                applySelection(roots, mode)
-                                            }
-                                        />
-                                    </>
+                                howAdded={<CompletionModeChoice />}
+                                folderChoice={
+                                    <FolderModeChoice
+                                        flow="addFiles"
+                                        destination={destination}
+                                        roots={roots}
+                                        folderNameMode={folderNameMode}
+                                        onFolderNameModeChange={(mode) =>
+                                            applySelection(roots, mode)
+                                        }
+                                    />
                                 }
                                 list={{
                                     count: planned.length,
