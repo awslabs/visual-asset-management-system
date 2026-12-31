@@ -1065,7 +1065,7 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 
 ### v2.8.0 and later: usage metrics upload backfill and reconcile
 
-Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. Two tools in `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/` bring an existing deployment in line. Both are dry runs unless `--apply` is given (with `--confirm-account <account id>`), idempotent, resumable with `--resume`, rate limited, and safe to run while VAMS is live. The README beside the tools (`infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/v2.7_to_v2.8_migration_README.md` in the repository) lists every argument, the IAM actions and the dry run output.
+Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. Upload counts and the last upload date are backfilled from the file version history; download and viewer counts and dates start at the upgrade. Three tools in `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/` bring an existing deployment in line. All are dry runs unless `--apply` is given (with `--confirm-account <account id>`), idempotent, resumable with `--resume`, rate limited, and safe to run while VAMS is live. The README beside the tools (`infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/v2.7_to_v2.8_migration_README.md` in the repository) lists every argument, the IAM actions and the dry run output.
 
 1.  **Upload backfill (once, after the deploy).** Gives each asset the upload count and last upload from the file version history. `--cutover` is required: the time the live counters began counting, which is the end of the stack update that deployed the aggregator. Run the backfill promptly after that update. When unsure choose the earlier time: a later cutover counts uploads twice, an earlier one only undercounts. A dry run flags the assets whose live counters show counting started before the cutover and `--apply` is refused until you fix it or give `--skip-flagged` or `--accept-double-count-risk`; the check sees only assets whose newest live upload is before the cutover, so it is a partial safeguard, not a guarantee (`--find-first-live-count` explains what its output can and cannot prove).
 
@@ -1084,7 +1084,14 @@ Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. 
 
     The roll-up repairs need the usage metrics queue to be empty. A second dry run must report no drift.
 
--   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply` when it reports orphan rows. Without that flag the apply command above runs as written when there are no orphan rows, and exits with code 2 before writing anything when there are.
+3.  **Search reindex (last).** Run it after the upload backfill and the reconcile, so the search indexes carry the backfilled upload fields (`num_um_ul_count`, `date_um_ul_last`) and every counter the counter table holds at that time. It invokes the deployed OpenSearch reindexer, overwrites the asset and file documents in place (search keeps answering), writes no counter and is safe to repeat. A deployment without Amazon OpenSearch Service skips it with a message. Use `--async` for a very large index.
+
+    ```bash
+    python usage_search_reindex.py --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region>
+    python usage_search_reindex.py --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --apply --confirm-account <account id>
+    ```
+
+-   **Download and viewer counts and dates are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy, and the upload backfill never writes them. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply` when it reports orphan rows. Without that flag the apply command above runs as written when there are no orphan rows, and exits with code 2 before writing anything when there are.
 
 ### v2.8.0 and later: permissions for usage metrics and favorites
 

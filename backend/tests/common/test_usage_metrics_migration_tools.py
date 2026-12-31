@@ -57,7 +57,8 @@ COMMON = _load("usage_metrics_common")
 sys.modules["usage_metrics_common"] = COMMON  # the two tools import it by name when they run
 BACKFILL = _load("usage_upload_backfill")
 RECONCILE = _load("usage_metrics_reconcile")
-for _module in (COMMON, BACKFILL, RECONCILE):
+REINDEX = _load("usage_search_reindex")
+for _module in (COMMON, BACKFILL, RECONCILE, REINDEX):
     sys.modules[_module.__name__] = _module
 
 
@@ -590,6 +591,144 @@ def test_backfill_history_pages_are_aggregated_across_pages(world, capsys, monke
 # ---------------------------------------------------------------------------
 # Reconcile: (a) per-asset favCount
 # ---------------------------------------------------------------------------
+
+DOWNLOAD_AND_VIEWER_ATTRIBUTES = {"dlCount", "dlFileCount", "dlViewerCount", "dlViewerFileCount", "lastDlAt", "lastDlBy",
+                                  "lastDlViewerAt", "lastDlViewerBy"}
+UPLOAD_BACKFILL_ATTRIBUTES = {"pk", "sk", "ulCount", "lastUlAt", "lastUlBy", "ulBackfillAt", "ulBackfillCutover",
+                              "ulBackfillCount"}
+
+
+def test_backfill_writes_only_upload_attributes_and_never_a_download_or_viewer_value(world, capsys):
+    _history_world(world)
+    world.asset_metrics("db1", "a1", dlCount=7, lastDlAt="2026-12-14T00:00:00.000Z")
+    world.database_metrics("db1", dlCount=7)
+    code, _ = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0
+    rows = world.ddb.scan(TableName="metrics")["Items"]
+    assert rows
+    for row in rows:
+        assert not (set(row) & DOWNLOAD_AND_VIEWER_ATTRIBUTES - {"dlCount", "lastDlAt"}), row
+        assert set(row) <= UPLOAD_BACKFILL_ATTRIBUTES | {"dlCount", "lastDlAt"}, row
+    # The pre-existing live download values are untouched, and nothing was added to a row that had none.
+    assert world.num("A#db1#a1", "#A", "dlCount") == 7
+    assert world.text("A#db1#a1", "#A", "lastDlAt") == "2026-12-14T00:00:00.000Z"
+    assert world.num("D#db1", "#D", "dlCount") == 7
+    assert world.num("A#db1#a2", "#A", "dlCount") is None
+    assert world.text("A#db1#a2", "#A", "lastDlAt") is None
+
+
+def test_backfill_gives_the_last_upload_and_the_count_on_asset_and_database_rows(world, capsys):
+    _history_world(world)
+    world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    for pk, sk in (("A#db1#a1", "#A"), ("D#db1", "#D")):
+        assert world.text(pk, sk, "lastUlAt") is not None and world.num(pk, sk, "ulCount")
+
+
+# ---------------------------------------------------------------------------
+# Search reindex (the last step)
+# ---------------------------------------------------------------------------
+
+class _Body:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self):
+        return json.dumps(self._payload).encode()
+
+
+class FakeReindexerLambda:
+    """Stands in for the Lambda client: records each invocation and what the counter table held at that moment."""
+
+    def __init__(self, world=None, results=None):
+        self.world = world
+        self.calls = []
+        self.results = results or {"assets": {"total_count": 3, "success_count": 3, "failed_count": 0},
+                                   "files": {"total_count": 5, "success_count": 5, "failed_count": 0}}
+
+    def invoke(self, FunctionName, InvocationType, Payload):
+        seen = self.world.num("A#db1#a1", "#A", "ulCount") if self.world else None
+        self.calls.append({"name": FunctionName, "type": InvocationType, "payload": json.loads(Payload),
+                           "countAtCall": seen})
+        body = {"results": self.results, "locationIndexUsed": True}
+        return {"StatusCode": 200 if InvocationType == "RequestResponse" else 202,
+                "Payload": _Body({"statusCode": 200, "body": json.dumps(body)})}
+
+
+def _reindex(world, capsys, *arguments, fake=None, published="vams-reindexer"):
+    args = REINDEX.build_parser().parse_args(["--resource-prefix", "/vams/resourceNames", *arguments])
+    fake = fake or FakeReindexerLambda(world)
+
+    class Lookup:
+        def __init__(self, *a, **k):
+            pass
+
+        def resolve(self, key):
+            if published is None:
+                raise KeyError(key)
+            assert key == "lambdaFunctions/crOsReindexer"
+            return published
+
+    with patch.object(REINDEX, "SsmResourceLookup", Lookup):
+        code = REINDEX.run(args, session=world.session, lambda_client=fake)
+    return code, fake, capsys.readouterr().out
+
+
+def test_reindex_dry_run_counts_and_writes_nothing(world, capsys):
+    _history_world(world)
+    before = world.snapshot()
+    code, fake, out = _reindex(world, capsys)
+    assert code == 0
+    assert world.snapshot() == before
+    assert len(fake.calls) == 1 and fake.calls[0]["name"] == "vams-reindexer"
+    assert fake.calls[0]["payload"]["dry_run"] is True
+    assert fake.calls[0]["payload"]["clear_indexes"] is False and fake.calls[0]["payload"]["operation"] == "both"
+    assert "usageSearchReindex:" in out
+
+
+def test_reindex_apply_runs_after_the_backfill_and_sees_its_counts(world, capsys):
+    _history_world(world)
+    code, _ = world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    assert code == 0
+    after_backfill = world.snapshot()
+    code, fake, _ = _reindex(world, capsys, "--apply", "--confirm-account", "123456789012")
+    assert code == 0
+    assert fake.calls[0]["payload"]["dry_run"] is False
+    assert fake.calls[0]["countAtCall"] == 2  # the counter table already held the backfilled count
+    assert world.snapshot() == after_backfill  # the reindex reads the counters and writes none
+
+
+def test_reindex_is_idempotent_and_writes_no_counter(world, capsys):
+    _history_world(world)
+    world.backfill(capsys, "--cutover", CUTOVER, *APPLY)
+    after_backfill = world.snapshot()
+    first_code, first, _ = _reindex(world, capsys, "--apply", "--confirm-account", "123456789012")
+    second_code, second, _ = _reindex(world, capsys, "--apply", "--confirm-account", "123456789012")
+    assert first_code == second_code == 0
+    assert first.calls[0]["payload"] == second.calls[0]["payload"]
+    assert world.snapshot() == after_backfill
+
+
+def test_reindex_without_opensearch_is_skipped_with_a_message(world, capsys):
+    code, fake, out = _reindex(world, capsys, "--apply", "--confirm-account", "123456789012", published=None)
+    assert code == 0 and fake.calls == []
+    assert "OpenSearch is not enabled" in out
+
+
+def test_reindex_apply_refuses_a_wrong_account_and_a_missing_confirmation(world, capsys):
+    code, fake, _ = _reindex(world, capsys, "--apply")
+    assert code == 2 and fake.calls == []
+    code, fake, _ = _reindex(world, capsys, "--apply", "--confirm-account", "999999999999")
+    assert code == 2 and fake.calls == []
+
+
+def test_reindex_reports_failed_documents_and_a_name_override_skips_the_lookup(world, capsys):
+    failing = FakeReindexerLambda(world, results={"assets": {"total_count": 3, "success_count": 2, "failed_count": 1},
+                                                  "files": {"total_count": 0, "success_count": 0, "failed_count": 0}})
+    code, fake, out = _reindex(world, capsys, "--reindexer-function-name", "named-reindexer", fake=failing,
+                               published=None)
+    assert code == 1 and fake.calls[0]["name"] == "named-reindexer"
+    assert "failed" in out
+
 
 def test_favorite_counts_dry_run_reports_and_apply_repairs_once(world, capsys):
     world.asset("db1", "a1")

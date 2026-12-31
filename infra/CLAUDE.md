@@ -225,7 +225,8 @@ infra/
                                                  # writes the file version history rows existing versions lack (file_version_history_backfill.py)
     v2.7_to_v2.8/upgrade/                        # Standalone usage-metrics tools (#3103, dry run unless --apply): usage_upload_backfill.py (upload counts from the
                                                  # file version history, required --cutover) and usage_metrics_reconcile.py (favorite counts, user counters,
-                                                 # orphan rows, database roll-ups); shared code in usage_metrics_common.py
+                                                 # orphan rows, database roll-ups) and usage_search_reindex.py (the LAST step: invokes the deployed crOsReindexer so
+                                                 # the index carries the backfilled upload fields and all counters; skipped without OpenSearch); shared code in usage_metrics_common.py
 ```
 
 ---
