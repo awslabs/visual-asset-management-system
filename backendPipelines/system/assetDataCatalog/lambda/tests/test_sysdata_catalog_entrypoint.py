@@ -17,7 +17,7 @@ from sysdata_catalog_entrypoint_world import BUCKET, LAMBDA_DIR, SCRIPT, entry_c
 
 pytestmark = pytest.mark.unit
 
-PREFIX = "base/a1/catalog/ros2/run-1/"
+PREFIX = "base/a1/.vams-catalog/ros2/run-1/"
 KEY = "base/a1/bags/one.mcap"
 POINT_CLOUD_ENV = {
     "CATALOG_ROS2_ENABLED_KINDS": "pointCloud",

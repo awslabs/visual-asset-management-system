@@ -14,7 +14,7 @@ Contract (the submitter and the handlers rely on it):
 
       {"kind": "camera", "run": "r-1", "databaseId": "db", "assetId": "a1",
        "source": {"bucket": "b", "key": "base/a1/bag.mcap", "versionId": "v"},
-       "outputBucket": "b", "outputPrefix": "base/a1/catalog/ros2/r-1/",
+       "outputBucket": "b", "outputPrefix": "base/a1/.vams-catalog/ros2/r-1/",
        "caps": {"maxFramesPerRun": 100}, "params": {...}}
 
   ``params`` is the kind's own options; the handler validates them (``ros2PointCloud``: ``topics`` and
@@ -206,7 +206,7 @@ def parse_request(document: Any) -> JobRequest:
         raise JobRefused("versionRequired")
     output_prefix = _clean_key(document.get("outputPrefix"))
     parts = output_prefix.rstrip("/").split("/")
-    if not output_prefix.endswith("/") or len(parts) < 4 or parts[-3:-1] != ["catalog", "ros2"] or parts[-1] != run:
+    if not output_prefix.endswith("/") or len(parts) < 4 or parts[-3:-1] != [".vams-catalog", "ros2"] or parts[-1] != run:
         raise JobRefused("outputPrefixInvalid")
     asset_folder = "/".join(parts[:-3]) + "/"
     if not source_key.startswith(asset_folder) or source_key.startswith(output_prefix):

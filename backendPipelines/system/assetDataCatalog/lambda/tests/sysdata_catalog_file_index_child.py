@@ -76,7 +76,7 @@ def merge(path: str) -> None:
     new_rows = [{"relative_key": "/new/%04d.mcap" % k, "database_id": "d", "asset_id": "a", "version_id": "v"}
                 for k in range(500)]
     record, rows = fileIndex.merge_file_index_streaming(
-        _S3(path), "b", "a1/catalog/tables/file_index/old/", "a1/catalog/tables/file_index/new/",
+        _S3(path), "b", "a1/.vams-catalog/tables/file_index/old/", "a1/.vams-catalog/tables/file_index/new/",
         [KEY_PREFIX + "000000005.mcap"], [], new_rows, {}, root="a1/")
     print(json.dumps({"rows": rows, "seconds": round(time.monotonic() - start, 2), "baseline_mb": baseline,
                       "maxrss_mb": peak_resident_mb()}))

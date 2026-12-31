@@ -14,7 +14,7 @@ absent ``ASSET`` record as ``enabling`` (a direct execute before the reconciler 
 to ``openRuns``; that append fails with ``OpenRunsFull``, which is raised and not recorded.
 
 The reason codes echo no key, no value and no table name: a cause is a fixed sentence. The one exception is the
-folder-conflict detail (``failureDetail``), which names at most five paths of the asset's own ``catalog/`` folder,
+folder-conflict detail (``failureDetail``), which names at most five paths of the asset's own ``.vams-catalog/`` folder,
 cut and stripped of control characters, and is stored beside the reason.
 """
 
@@ -62,11 +62,11 @@ CAPABILITY_ATTRIBUTE = "assetCapabilities"
 CAUSE_NOT_VERSIONED = ("This asset's bucket does not have S3 versioning enabled, which Data Catalog requires. "
                      "Contact your administrator.")
 CAUSE_TEMPLATE_VALUE = "The Data Catalog system template holds an invalid value. Contact your administrator."
-CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schema.json."
+CAUSE_PREFLIGHT = "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json."
 
 
 def folder_conflict_cause(preflight) -> str:
-    """The failure text of a refused ``catalog/`` folder: it states how many objects block the folder (never their
+    """The failure text of a refused ``.vams-catalog/`` folder: it states how many objects block the folder (never their
     names) and says what to do."""
     return dataCatalogPreflight.describe_conflict(preflight) or CAUSE_PREFLIGHT
 

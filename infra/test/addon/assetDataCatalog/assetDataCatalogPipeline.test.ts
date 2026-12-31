@@ -636,7 +636,7 @@ describe("least privilege of the five functions whose handlers exist", () => {
             expect(actions(sts).has(a)).toBe(true);
         }
         // The plan files go to the auxiliary bucket's pipelines/ prefix; the only asset-bucket write is the
-        // stamped catalog/schema.json.
+        // stamped .vams-catalog/schema.json.
         const puts = sts.filter((st) => st.actions.includes("s3:PutObject"));
         expect(puts).toHaveLength(2);
         const aux = puts.filter((st) => JSON.stringify(st.raw).includes("AssetAuxiliary"));
@@ -645,9 +645,9 @@ describe("least privilege of the five functions whose handlers exist", () => {
             aux[0].resources.every((r) => r.endsWith("/pipelines/system-asset-data-catalog/*"))
         ).toBe(true);
         const schemaWrite = puts.filter((st) => st !== aux[0]);
-        expect(schemaWrite[0].resources.every((r) => r.endsWith("/*/catalog/schema.json"))).toBe(
-            true
-        );
+        expect(
+            schemaWrite[0].resources.every((r) => r.endsWith("/*/.vams-catalog/schema.json"))
+        ).toBe(true);
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         for (const a of ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]) {
             expect(has(sts, a, isTable("AssetDataCatalogStateStorageTable"))).toBe(true);
@@ -829,8 +829,8 @@ describe("the five later steps take the catalogWrite row", () => {
         "commitCatalog.lambda_handler",
         "writeReport.lambda_handler",
     ];
-    test("writes only under */catalog/* on the asset buckets (adapted plan test)", () => {
-        // Adapted from the plan's "every catalog role has PutObject on */catalog/*": only the two steps that
+    test("writes only under */.vams-catalog/* on the asset buckets (adapted plan test)", () => {
+        // Adapted from the plan's "every catalog role has PutObject on */.vams-catalog/*": only the two steps that
         // write catalog parts carry it (extract stages them, commit prunes them); only the commit deletes versions.
         const WRITERS = ["extractFile.lambda_handler", "commitCatalog.lambda_handler"];
         for (const handler of ALL_HANDLERS) {
@@ -838,7 +838,7 @@ describe("the five later steps take the catalogWrite row", () => {
             const catalogPut = has(
                 sts,
                 "s3:PutObject",
-                (r) => r.endsWith("/catalog/*") || r.endsWith("/catalog/tables/*")
+                (r) => r.endsWith("/.vams-catalog/*") || r.endsWith("/.vams-catalog/tables/*")
             );
             expect([handler, catalogPut]).toEqual([handler, WRITERS.includes(handler)]);
             expect([handler, actions(sts).has("s3:DeleteObjectVersion")]).toEqual([
@@ -851,10 +851,10 @@ describe("the five later steps take the catalogWrite row", () => {
                 for (const r of st.resources) {
                     const schemaFile =
                         handler === "resolveSchema.lambda_handler" &&
-                        r.endsWith("/*/catalog/schema.json");
+                        r.endsWith("/*/.vams-catalog/schema.json");
                     expect(
-                        r.endsWith("/catalog/*") ||
-                            r.endsWith("/catalog/tables/*") ||
+                        r.endsWith("/.vams-catalog/*") ||
+                            r.endsWith("/.vams-catalog/tables/*") ||
                             r.endsWith("/pipelines/*") ||
                             r.endsWith("/pipelines/system-asset-data-catalog/*") ||
                             AUX_RUN_OBJECT.test(r) ||
@@ -881,7 +881,9 @@ describe("the five later steps take the catalogWrite row", () => {
             "writeReport.lambda_handler",
         ]) {
             const sts = fnStatements(commercial, handler);
-            const reach = sts.some((st) => st.resources.some((r) => r.endsWith("/catalog/*")));
+            const reach = sts.some((st) =>
+                st.resources.some((r) => r.endsWith("/.vams-catalog/*"))
+            );
             expect([handler, reach]).toEqual([handler, false]);
         }
     });
@@ -931,17 +933,17 @@ describe("the five later steps take the catalogWrite row", () => {
         expect([...actions(plain)].filter((a) => a.startsWith("batch:"))).toEqual([]);
     });
 
-    test("no asset-bucket write reaches past catalog/ or the run-I/O area on any role", () => {
+    test("no asset-bucket write reaches past .vams-catalog/ or the run-I/O area on any role", () => {
         for (const handler of ALL_HANDLERS) {
             for (const st of fnStatements(commercial, handler)) {
                 if (!st.actions.includes("s3:PutObject")) continue;
                 for (const r of st.resources.filter((x) => ASSET_BUCKET.test(x))) {
-                    // catalog/ parts, or the results path of the run-I/O area (WriteReportTask only).
+                    // .vams-catalog/ parts, or the results path of the run-I/O area (WriteReportTask only).
                     const runIo = r.endsWith("pipelines/*");
-                    const schemaFile = r.endsWith("/*/catalog/schema.json");
+                    const schemaFile = r.endsWith("/*/.vams-catalog/schema.json");
                     expect(
-                        r.endsWith("/catalog/*") ||
-                            r.endsWith("/catalog/tables/*") ||
+                        r.endsWith("/.vams-catalog/*") ||
+                            r.endsWith("/.vams-catalog/tables/*") ||
                             runIo ||
                             schemaFile
                     ).toBe(true);
@@ -952,7 +954,7 @@ describe("the five later steps take the catalogWrite row", () => {
         }
     });
 
-    test("the extractor Lambda writes staged parts only: base prefix, any asset, then catalog/tables/", () => {
+    test("the extractor Lambda writes staged parts only: base prefix, any asset, then .vams-catalog/tables/", () => {
         const sts = fnStatements(commercial, "extractFile.lambda_handler");
         const writes = sts.filter(
             (st) =>
@@ -963,14 +965,14 @@ describe("the five later steps take the catalogWrite row", () => {
         expect(writes.length).toBeGreaterThan(0);
         for (const st of writes) {
             for (const r of st.resources.filter((x) => ASSET_BUCKET.test(x))) {
-                // `<bucket>/<base prefix>*/catalog/tables/*`, never the whole catalog/ segment.
-                expect(r).toMatch(/\/\*\/catalog\/tables\/\*$/);
+                // `<bucket>/<base prefix>*/.vams-catalog/tables/*`, never the whole .vams-catalog/ segment.
+                expect(r).toMatch(/\/\*\/\.vams-catalog\/tables\/\*$/);
             }
             expect(st.actions).not.toContain("s3:DeleteObjectVersion");
         }
     });
 
-    test("resolveSchema writes only catalog/schema.json of an asset bucket, with its ACL", () => {
+    test("resolveSchema writes only .vams-catalog/schema.json of an asset bucket, with its ACL", () => {
         const sts = fnStatements(commercial, "resolveSchema.lambda_handler");
         const writes = sts.filter(
             (st) =>
@@ -980,7 +982,7 @@ describe("the five later steps take the catalogWrite row", () => {
         expect(writes.length).toBe(1);
         expect([...writes[0].actions].sort()).toEqual(["s3:PutObject", "s3:PutObjectAcl"]);
         for (const r of writes[0].resources)
-            expect(r.endsWith("/*/catalog/schema.json")).toBe(true);
+            expect(r.endsWith("/*/.vams-catalog/schema.json")).toBe(true);
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
     });
 });
@@ -991,9 +993,13 @@ describe("the Fargate job role", () => {
         const roleId = jobDef.properties.ContainerProperties.JobRoleArn["Fn::GetAtt"][0];
         const sts = roleStatements(fargate, roleId);
         expect(has(sts, "s3:GetObjectVersion")).toBe(true);
-        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/tables/*"))).toBe(true);
+        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/.vams-catalog/tables/*"))).toBe(true);
         expect(
-            has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/*") && !r.endsWith("/tables/*"))
+            has(
+                sts,
+                "s3:PutObject",
+                (r) => r.endsWith("/.vams-catalog/*") && !r.endsWith("/tables/*")
+            )
         ).toBe(false);
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         const versions = sts.filter((st) => st.actions.includes("s3:ListBucketVersions"));
@@ -1186,10 +1192,10 @@ describe("the roles that parse untrusted files", () => {
     test("every PutObjectAcl and catalog-folder PutObject allows only bucket-owner-full-control", () => {
         for (const handler of ALL_HANDLERS) {
             for (const st of fnStatements(commercial, handler)) {
-                // The writes into an asset's catalog/ folder; writeReport's run-I/O results are not catalog objects.
+                // The writes into an asset's .vams-catalog/ folder; writeReport's run-I/O results are not catalog objects.
                 const assetWrite =
                     st.actions.includes("s3:PutObject") &&
-                    st.resources.some((r) => ASSET_BUCKET.test(r) && /\/catalog\//.test(r));
+                    st.resources.some((r) => ASSET_BUCKET.test(r) && /\/\.vams-catalog\//.test(r));
                 if (!st.actions.includes("s3:PutObjectAcl") && !assetWrite) continue;
                 expect([handler, st.raw.Condition]).toEqual([
                     handler,

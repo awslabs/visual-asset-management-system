@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 AUX = "aux-bucket"
 BUCKET = "asset-bucket"
 RUN = "run-1"
-PREFIX = f"base/a1/catalog/ros2/{RUN}/"
+PREFIX = f"base/a1/.vams-catalog/ros2/{RUN}/"
 FOLDER = "pipelines/system-asset-data-catalog/exec-1/ros2/"
 ENV = {"ASSET_AUXILIARY_BUCKET_NAME": AUX}
 CAP_ENV = {
@@ -341,7 +341,7 @@ class TestJob:
         return job.run_request(client, request, {**CAP_ENV, **(env or {})})
 
     def listed(self, client):
-        return sorted(o["Key"] for o in client.list_objects_v2(Bucket=BUCKET, Prefix="base/a1/catalog/")
+        return sorted(o["Key"] for o in client.list_objects_v2(Bucket=BUCKET, Prefix="base/a1/.vams-catalog/")
                       .get("Contents", []))
 
     @pytest.mark.parametrize("kind", ["mcap", "db3"])
