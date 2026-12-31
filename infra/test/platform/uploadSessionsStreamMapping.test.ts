@@ -19,7 +19,7 @@ import { Resource, SynthResult, synthTemplate } from "../support/templateSynth";
 jest.setTimeout(900_000);
 
 const COMMERCIAL_ID =
-    "uploadSessionCleanupDynamoDBEventSourcevamst1commercialStorageResourcesBuilderUploadSessionFilesStorageTable15575EE4E804AB7D";
+    "uploadSessionCleanupDynamoDBEventSourcevamst1commercialStorageResourcesBuilder2UploadSessionFilesStorageTable3E207A944282015C";
 const DIRECT_ID = "UploadSessionCleanupStreamEventSourceE80B2402";
 
 function mappingsOf(synth: SynthResult): Resource[] {
