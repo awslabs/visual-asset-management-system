@@ -244,6 +244,8 @@ To add files to an existing asset:
 
 5. Select **Finalize and Upload**, or **Cancel** to return to the asset. While the button is disabled, the reason is shown beside it. Upload progress is displayed for each file.
 
+On a deployment with resumable upload sessions the files go to the transfer queue instead: the page confirms the hand-over and the upload continues in the **Transfers** panel in the top bar. See [Uploads that continue in the Transfers panel](./upload-first-asset.md#uploads-that-continue-in-the-transfers-panel).
+
 ![Add Files page with the destination folder /scene/, files at existing paths marked Exists: uploads a new version, and two Duplicate path errors](/img/upload_add_files_destination_20261117_v2.7.png)
 
 :::tip

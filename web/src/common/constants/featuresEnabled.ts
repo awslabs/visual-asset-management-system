@@ -17,6 +17,9 @@ export const featuresEnabled = {
     // present only when app.assetBuckets.runtimeRegistration.enabled. The Bucket Management page
     // lists buckets without it, read-only.
     RUNTIMEBUCKETS: "RUNTIMEBUCKETS",
+    // Resumable upload sessions (the /uploads/sessions API); present when app.uploadSessions.enabled
+    // is true. The web transfer queue uses sessions only when it is present.
+    UPLOADSESSIONS: "UPLOADSESSIONS",
 };
 
 /**

@@ -63,6 +63,7 @@ const WRITERS: Array<[RegExp, string]> = [
     ],
     [/^sqsBucketSync(created|deleted)\d+ServiceRole$/, "bucket sync writes the VAMS object tags"],
     [/^uploadSessionServiceServiceRole$/, "stages, completes and deletes staged upload objects"],
+    [/^uploadSessionFinaliserServiceRole$/, "moves staged files into the assets"],
     [
         /^uploadSessionCleanupServiceRole$/,
         "deletes staged upload objects and aborts their multipart uploads",

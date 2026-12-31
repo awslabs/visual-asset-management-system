@@ -43,6 +43,9 @@ import {
 import { storedNoFile, UploadOutcome } from "./uploadOutcome";
 import { PREVIEW_FILE_PATTERN } from "../../common/constants/fileFormats";
 import Synonyms from "../../synonyms";
+import { handOverToQueue } from "../../transfers/handover";
+import QueuedTransferStep from "./QueuedTransferStep";
+import { ASSET_PREVIEW_INDEX } from "./uploadSelection";
 
 /**
  * The sequences with no part to upload: every file in them is zero bytes. The part upload reports a
@@ -151,6 +154,61 @@ export default function UploadManager({
     const [sequenceInitResults, setSequenceInitResults] = useState<any[]>([]);
     const [cancelledFiles, setCancelledFiles] = useState<Set<number>>(new Set());
     const [completingSequences, setCompletingSequences] = useState<Set<number>>(new Set());
+
+    // Set when the transfer queue took the files; the legacy path then handles only what is left.
+    const queuedTransferRef = useRef<{ id: string; fileCount: number } | null>(null);
+    // The same, as state, when the queue holds the whole upload: the page then shows the queue's step.
+    const [queuedOnly, setQueuedOnly] = useState<{ id: string; fileCount: number } | null>(null);
+
+    /**
+     * The transfer step. Hands the files to the transfer queue (resumable upload sessions) and returns
+     * the files the legacy path still has to upload: all of them when sessions are off or the API
+     * refused the routes, only the asset preview image when the queue took the rest (a session has no
+     * preview upload type). Any failure to hand over leaves the legacy path in charge.
+     */
+    const handOverFiles = async (assetId: string): Promise<FileUploadTableItem[]> => {
+        const candidates = fileItems.filter((item) => item.index !== ASSET_PREVIEW_INDEX);
+        if (candidates.length === 0) return fileItems;
+        try {
+            const result = await handOverToQueue(
+                {
+                    databaseId: assetDetail.databaseId || "",
+                    assetId,
+                    assetLabel: assetDetail.assetName,
+                },
+                candidates
+            );
+            if (result.kind !== "queued") return fileItems;
+            queuedTransferRef.current = { id: result.id, fileCount: candidates.length };
+            const rest = fileItems.filter((item) => item.index === ASSET_PREVIEW_INDEX);
+            setFileUploadItems((prev) => prev.filter((item) => item.index === ASSET_PREVIEW_INDEX));
+            if (rest.length === 0) {
+                setQueuedOnly({ id: result.id, fileCount: candidates.length });
+                setUploadState((prev) => ({
+                    ...prev,
+                    uploadInitStatus: "completed",
+                    uploadStatus: "completed",
+                    completionStatus: "completed",
+                    finalCompletionTriggered: true,
+                }));
+                onUploadComplete({
+                    assetId,
+                    message: "The files were handed to the transfer queue",
+                    uploadId: result.id,
+                    fileResults: [],
+                    overallSuccess: true,
+                    queuedTransfer: { id: result.id, fileCount: candidates.length },
+                });
+            }
+            return rest;
+        } catch (error) {
+            console.warn(
+                "The transfer queue did not take the files; using the direct upload",
+                error
+            );
+            return fileItems;
+        }
+    };
 
     // Ref to store the completion handler so it's accessible in callbacks
     const handleSequenceCompletionRef = useRef<((sequenceId: number) => Promise<void>) | null>(
@@ -519,9 +577,14 @@ export default function UploadManager({
                 }
 
                 // Step 3: Initialize Upload Sequences
+                let legacyItems = fileItems;
                 if (fileItems.length > 0 && assetId) {
+                    legacyItems = await handOverFiles(assetId);
+                    if (legacyItems.length === 0) return;
+                }
+                if (legacyItems.length > 0 && assetId) {
                     // Convert fileItems to FileInfo
-                    const fileInfos: FileInfo[] = fileItems.map((item, index) => ({
+                    const fileInfos: FileInfo[] = legacyItems.map((item, index) => ({
                         index: item.index, // Use original index to preserve special indices like 99999
                         name: item.name,
                         size: item.size,
@@ -846,6 +909,7 @@ export default function UploadManager({
                 overallSuccess: !hasSkipped && failedFileResults.length === 0,
                 noFilesStored,
                 largeFileAsynchronousHandling: uploadState.largeFileAsynchronousHandling,
+                ...(queuedTransferRef.current ? { queuedTransfer: queuedTransferRef.current } : {}),
             };
             onUploadComplete(finalResponse);
         }
@@ -1158,9 +1222,14 @@ export default function UploadManager({
         const assetId = uploadState.createdAssetId || assetDetail.assetId || "";
 
         // Step 3: Initialize Upload Sequences
+        let legacyItems = fileItems;
         if (fileItems.length > 0 && assetId) {
+            legacyItems = await handOverFiles(assetId);
+            if (legacyItems.length === 0) return;
+        }
+        if (legacyItems.length > 0 && assetId) {
             // Convert fileItems to FileInfo
-            const fileInfos: FileInfo[] = fileItems.map((item, index) => ({
+            const fileInfos: FileInfo[] = legacyItems.map((item, index) => ({
                 index: item.index,
                 name: item.name,
                 size: item.size,
@@ -1803,89 +1872,113 @@ export default function UploadManager({
                         </Box>
                     )}
 
-                    <Box>
-                        <SpaceBetween direction="vertical" size="xs">
-                            <Box variant="awsui-key-label">Upload Initialization</Box>
-                            <SpaceBetween direction="horizontal" size="xs">
-                                <StatusIndicator
-                                    type={getStatusIndicatorType(uploadState.uploadInitStatus)}
-                                >
-                                    {getStatusText(uploadState.uploadInitStatus)}
-                                    {isMultiSequence &&
-                                        uploadState.uploadInitStatus === "in-progress" &&
-                                        ` (${completedInitSequences}/${totalSequences} sequences)`}
-                                </StatusIndicator>
-                                {uploadState.uploadInitStatus === "failed" && (
-                                    <>
-                                        {!uploadState.initRefused && (
-                                            <Button onClick={handleRetryInit} variant="primary">
-                                                Retry Initialization
-                                            </Button>
+                    {queuedOnly ? (
+                        <QueuedTransferStep
+                            transferId={queuedOnly.id}
+                            fileCount={queuedOnly.fileCount}
+                        />
+                    ) : (
+                        <>
+                            <Box>
+                                <SpaceBetween direction="vertical" size="xs">
+                                    <Box variant="awsui-key-label">Upload Initialization</Box>
+                                    <SpaceBetween direction="horizontal" size="xs">
+                                        <StatusIndicator
+                                            type={getStatusIndicatorType(
+                                                uploadState.uploadInitStatus
+                                            )}
+                                        >
+                                            {getStatusText(uploadState.uploadInitStatus)}
+                                            {isMultiSequence &&
+                                                uploadState.uploadInitStatus === "in-progress" &&
+                                                ` (${completedInitSequences}/${totalSequences} sequences)`}
+                                        </StatusIndicator>
+                                        {uploadState.uploadInitStatus === "failed" && (
+                                            <>
+                                                {!uploadState.initRefused && (
+                                                    <Button
+                                                        onClick={handleRetryInit}
+                                                        variant="primary"
+                                                    >
+                                                        Retry Initialization
+                                                    </Button>
+                                                )}
+                                                <Button onClick={handleSkipInit}>
+                                                    Skip and Continue
+                                                </Button>
+                                            </>
                                         )}
-                                        <Button onClick={handleSkipInit}>Skip and Continue</Button>
-                                    </>
-                                )}
-                            </SpaceBetween>
-                            {uploadState.uploadInitStatus === "failed" &&
-                                uploadState.initRefused && (
-                                    <Box data-testid="upload-init-refused">
-                                        <Box variant="p">
-                                            The upload was refused, so retrying it would fail the
-                                            same way. Remove or rename the files the error names,
-                                            then start the upload again, or skip and continue.
-                                        </Box>
-                                        {uploadState.initRefusedFiles.length > 0 && (
-                                            <ul
-                                                aria-label="Refused files"
-                                                style={{ overflowWrap: "anywhere" }}
-                                            >
-                                                {uploadState.initRefusedFiles.map((name, index) => (
-                                                    <li key={index}>{name}</li>
-                                                ))}
-                                            </ul>
+                                    </SpaceBetween>
+                                    {uploadState.uploadInitStatus === "failed" &&
+                                        uploadState.initRefused && (
+                                            <Box data-testid="upload-init-refused">
+                                                <Box variant="p">
+                                                    The upload was refused, so retrying it would
+                                                    fail the same way. Remove or rename the files
+                                                    the error names, then start the upload again, or
+                                                    skip and continue.
+                                                </Box>
+                                                {uploadState.initRefusedFiles.length > 0 && (
+                                                    <ul
+                                                        aria-label="Refused files"
+                                                        style={{ overflowWrap: "anywhere" }}
+                                                    >
+                                                        {uploadState.initRefusedFiles.map(
+                                                            (name, index) => (
+                                                                <li key={index}>{name}</li>
+                                                            )
+                                                        )}
+                                                    </ul>
+                                                )}
+                                            </Box>
                                         )}
-                                    </Box>
-                                )}
-                        </SpaceBetween>
-                    </Box>
+                                </SpaceBetween>
+                            </Box>
 
-                    <Box>
-                        <SpaceBetween direction="vertical" size="xs">
-                            <Box variant="awsui-key-label">File Upload</Box>
-                            <ProgressBar
-                                value={uploadState.overallProgress}
-                                status={getProgressBarStatus(uploadState.uploadStatus)}
-                                label="Overall Upload Progress"
-                                additionalInfo={`${completedParts}/${totalParts} parts completed`}
-                            />
-                        </SpaceBetween>
-                    </Box>
+                            <Box>
+                                <SpaceBetween direction="vertical" size="xs">
+                                    <Box variant="awsui-key-label">File Upload</Box>
+                                    <ProgressBar
+                                        value={uploadState.overallProgress}
+                                        status={getProgressBarStatus(uploadState.uploadStatus)}
+                                        label="Overall Upload Progress"
+                                        additionalInfo={`${completedParts}/${totalParts} parts completed`}
+                                    />
+                                </SpaceBetween>
+                            </Box>
 
-                    <Box>
-                        <SpaceBetween direction="vertical" size="xs">
-                            <Box variant="awsui-key-label">Upload Completion</Box>
-                            <SpaceBetween direction="horizontal" size="xs">
-                                <StatusIndicator
-                                    type={getStatusIndicatorType(uploadState.completionStatus)}
-                                >
-                                    {getStatusText(uploadState.completionStatus)}
-                                    {isMultiSequence &&
-                                        uploadState.completionStatus === "in-progress" &&
-                                        ` (${completedCompleteSequences}/${totalSequences} sequences)`}
-                                </StatusIndicator>
-                                {uploadState.completionStatus === "failed" && (
-                                    <>
-                                        <Button onClick={handleRetryCompletion} variant="primary">
-                                            Retry Failed Completion
-                                        </Button>
-                                        <Button onClick={handleSkipCompletion}>
-                                            Skip and Continue
-                                        </Button>
-                                    </>
-                                )}
-                            </SpaceBetween>
-                        </SpaceBetween>
-                    </Box>
+                            <Box>
+                                <SpaceBetween direction="vertical" size="xs">
+                                    <Box variant="awsui-key-label">Upload Completion</Box>
+                                    <SpaceBetween direction="horizontal" size="xs">
+                                        <StatusIndicator
+                                            type={getStatusIndicatorType(
+                                                uploadState.completionStatus
+                                            )}
+                                        >
+                                            {getStatusText(uploadState.completionStatus)}
+                                            {isMultiSequence &&
+                                                uploadState.completionStatus === "in-progress" &&
+                                                ` (${completedCompleteSequences}/${totalSequences} sequences)`}
+                                        </StatusIndicator>
+                                        {uploadState.completionStatus === "failed" && (
+                                            <>
+                                                <Button
+                                                    onClick={handleRetryCompletion}
+                                                    variant="primary"
+                                                >
+                                                    Retry Failed Completion
+                                                </Button>
+                                                <Button onClick={handleSkipCompletion}>
+                                                    Skip and Continue
+                                                </Button>
+                                            </>
+                                        )}
+                                    </SpaceBetween>
+                                </SpaceBetween>
+                            </Box>
+                        </>
+                    )}
                 </SpaceBetween>
 
                 {uploadState.assetCreationStatus === "failed" && onCancel && (
@@ -1908,26 +2001,28 @@ export default function UploadManager({
                     </SpaceBetween>
                 )}
 
-                <FileUploadTable
-                    allItems={fileUploadItems}
-                    resume={false}
-                    showCount={true}
-                    // Offer a re-upload only when there is a failed part to send: a file the
-                    // server refused at completion is Failed with every part uploaded.
-                    onRetry={
-                        failedFilesCount > 0 && partUploadSettled && hasFailedParts(fileParts)
-                            ? handleRetry
-                            : undefined
-                    }
-                    onRetryItem={handleRetryFile}
-                    canRetryItem={(fileIndex) =>
-                        partUploadSettled && hasFailedParts(fileParts, fileIndex)
-                    }
-                    onCancelItem={handleCancelFile}
-                    cancelConfirmFileIndex={cancelConfirmFileIndex}
-                    onConfirmCancel={confirmCancelFile}
-                    onDismissCancel={() => setCancelConfirmFileIndex(null)}
-                />
+                {!queuedOnly && (
+                    <FileUploadTable
+                        allItems={fileUploadItems}
+                        resume={false}
+                        showCount={true}
+                        // Offer a re-upload only when there is a failed part to send: a file the
+                        // server refused at completion is Failed with every part uploaded.
+                        onRetry={
+                            failedFilesCount > 0 && partUploadSettled && hasFailedParts(fileParts)
+                                ? handleRetry
+                                : undefined
+                        }
+                        onRetryItem={handleRetryFile}
+                        canRetryItem={(fileIndex) =>
+                            partUploadSettled && hasFailedParts(fileParts, fileIndex)
+                        }
+                        onCancelItem={handleCancelFile}
+                        cancelConfirmFileIndex={cancelConfirmFileIndex}
+                        onConfirmCancel={confirmCancelFile}
+                        onDismissCancel={() => setCancelConfirmFileIndex(null)}
+                    />
+                )}
             </SpaceBetween>
         </Container>
     );

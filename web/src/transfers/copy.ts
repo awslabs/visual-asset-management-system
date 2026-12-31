@@ -1,0 +1,169 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import Synonyms from "../synonyms";
+import type { TransferItem, TransferState } from "./types";
+
+export interface StateCopy {
+    /** Short label for the status indicator. */
+    label: string;
+    /** One sentence naming the cause and what the user can do. */
+    detail: string;
+    indicator:
+        | "pending"
+        | "in-progress"
+        | "loading"
+        | "stopped"
+        | "warning"
+        | "error"
+        | "success"
+        | "info";
+}
+
+/** Copy for every state. Each names the cause and the action. */
+export const STATE_COPY: Record<TransferState, StateCopy> = {
+    queued: {
+        label: "Queued",
+        detail: "Waiting for a free upload slot. It starts on its own.",
+        indicator: "pending",
+    },
+    preparing: {
+        label: "Preparing",
+        detail: "Registering the files with the server. Keep this tab open.",
+        indicator: "loading",
+    },
+    active: {
+        label: "Uploading",
+        detail: "Sending files. You can leave this page; keep the tab open.",
+        indicator: "in-progress",
+    },
+    retrying: {
+        label: "Retrying",
+        detail: "A part did not go through. It is being sent again after a short wait.",
+        indicator: "warning",
+    },
+    paused: {
+        label: "Paused",
+        detail: "You paused this upload. Choose Resume to continue where it stopped.",
+        indicator: "stopped",
+    },
+    offline: {
+        label: "Offline",
+        detail: "This device is offline. The upload continues when the connection returns.",
+        indicator: "warning",
+    },
+    needsFiles: {
+        label: "Needs files",
+        detail: "This tab was reloaded, so the browser no longer has the files. Choose the same files again to continue.",
+        indicator: "warning",
+    },
+    signInRequired: {
+        label: "Sign in required",
+        detail: "Your sign-in expired. Sign in again, then choose Resume. The upload keeps its place.",
+        indicator: "warning",
+    },
+    finalizing: {
+        label: "Finalizing",
+        detail: `All files are sent. The server is adding them to the ${Synonyms.asset}.`,
+        indicator: "loading",
+    },
+    succeeded: {
+        label: "Complete",
+        detail: `All files were added to the ${Synonyms.asset}.`,
+        indicator: "success",
+    },
+    failed: {
+        label: "Failed",
+        detail: "Some files did not upload. Choose Resume to try them again, or cancel the upload.",
+        indicator: "error",
+    },
+    cancelled: {
+        label: "Cancelled",
+        detail: `This upload was cancelled. Files already added stay in the ${Synonyms.asset}. Upload again to retry.`,
+        indicator: "stopped",
+    },
+    expired: {
+        label: "Expired",
+        detail: "This upload session expired before it finished. Start the upload again.",
+        indicator: "error",
+    },
+};
+
+/** A file's path as the user reads it: the stored key starts with a slash, which is not shown. */
+export function displayPath(relativeKey: string): string {
+    return relativeKey.replace(/^\/+/, "");
+}
+
+/** What the server refused a file for, in words. `segment` names the reserved folder with `reservedPath`. */
+export function refusalMessage(reason?: string, segment?: string): string {
+    switch (reason) {
+        case "reservedPath":
+            // Below the asset a reserved folder name is allowed with a notice (#1528); a refusal means the
+            // path would land in a system folder of the bucket, or names one where VAMS keeps its own data.
+            return segment
+                ? `The folder name '${segment}' is reserved for system data. Rename the folder or upload without it.`
+                : "This file path is reserved for system data.";
+        case "blockedFileType":
+            return "This file type is not allowed.";
+        case "previewExtension":
+            return "This preview file type is not allowed.";
+        case "extensionNotAllowed":
+            return `The ${Synonyms.database} does not accept this file type.`;
+        case "invalidPath":
+        case "sharedLocation":
+        case "nestedAssetPath":
+            return "This file path is not allowed.";
+        case "keyTooLong":
+            return "This file path is too long.";
+        case "sessionLimit":
+            return "This upload is at its file limit. Upload the rest in a new upload.";
+        default:
+            return reason
+                ? `The server refused this file (${reason}).`
+                : "The server refused this file.";
+    }
+}
+
+/** The detail line for an item: its own cause when it has one, else the state's copy. */
+export function detailFor(item: TransferItem): string {
+    return item.message || STATE_COPY[item.state].detail;
+}
+
+/** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
+export const PANEL_COPY = {
+    title: "Transfers",
+    close: "Close transfers",
+    emptyTitle: "No transfers",
+    emptyBody: `Files you upload to or download from the ${Synonyms.asset} appear here while they run.`,
+    loadingTitle: "Loading transfers",
+    errorTitle: "Transfers could not be loaded",
+    errorBody: "Your transfers could not be read from this browser. Reload the page to try again.",
+    retry: "Reload",
+    aggregateLabel: "All transfers in progress",
+    inProgress: (count: number) => `${count} in progress`,
+    uploadCount: (count: number) => `${count} uploads`,
+    fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
+    sentLabel: "Sent",
+    offlineRate: "Offline",
+    andMore: (count: number) => `and ${count} more`,
+    failedFallback: "Failed",
+    noResume: "The server does not allow resuming this upload.",
+    noCancel: "The server does not allow cancelling this upload.",
+    noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
+    toast: {
+        succeeded: "Upload complete",
+        failed: "Upload failed",
+        cancelled: "Upload cancelled",
+        expired: "Upload expired",
+    },
+} as const;
+
+/**
+ * The name a row shows for its asset: the asset's name when it is known, else the id with the
+ * Synonyms word, so a bare id never reads as the name.
+ */
+export function assetDisplayName(item: { assetLabel?: string; assetId: string }): string {
+    return item.assetLabel || `${Synonyms.asset} ${item.assetId}`;
+}
