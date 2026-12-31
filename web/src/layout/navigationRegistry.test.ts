@@ -311,19 +311,19 @@ describe("Transfers (upload sessions)", () => {
         ).toContain("/transfers");
     });
 
-    it("sits beside My Download Queue, ahead of API Key Management", () => {
+    it("sits beside Processed Download Queue, ahead of API Key Management", () => {
         const yourPages = entriesFor("profile", ["ZIPDOWNLOADS", "UPLOADSESSIONS"]).find(
             (entry) => entry.text === "Your pages"
         );
         expect(texts(yourPages?.items ?? [])).toEqual([
-            "My Download Queue",
+            "Processed Download Queue",
             "Transfers",
             "API Key Management",
         ]);
     });
 });
 
-describe("My Download Queue (Download as Zip)", () => {
+describe("Processed Download Queue (Download as Zip)", () => {
     it("is a profile page, never a side-navigation link", () => {
         expect(hrefsIn(entriesFor("side", ["ZIPDOWNLOADS"]))).not.toContain("#/zipdownloads/");
         expect(hrefsIn(entriesFor("profile", ["ZIPDOWNLOADS"]))).toContain("#/zipdownloads/");
@@ -343,7 +343,10 @@ describe("My Download Queue (Download as Zip)", () => {
         const yourPages = entriesFor("profile", ["ZIPDOWNLOADS"]).find(
             (entry) => entry.text === "Your pages"
         );
-        expect(texts(yourPages?.items ?? [])).toEqual(["My Download Queue", "API Key Management"]);
+        expect(texts(yourPages?.items ?? [])).toEqual([
+            "Processed Download Queue",
+            "API Key Management",
+        ]);
         expect(JSON.stringify(yourPages)).not.toContain("featuresEnabledRestriction");
     });
 

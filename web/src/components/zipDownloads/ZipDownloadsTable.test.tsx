@@ -124,7 +124,7 @@ describe("ZipDownloadsTable", () => {
 
     it.each([
         ["the asset tab", {}],
-        ["My Download Queue", { databaseId: undefined, assetId: undefined }],
+        ["Processed Download Queue", { databaseId: undefined, assetId: undefined }],
     ])(
         "keeps Ready and the actions on one line in %s without widening the table (#1125 D28, D30)",
         async (_name, props: Partial<React.ComponentProps<typeof ZipDownloadsTable>>) => {
@@ -327,11 +327,13 @@ describe("ZipDownloadsTable", () => {
         await nextPoll();
         expect(mockAssetList).toHaveBeenCalledTimes(2);
         // One failed poll alone is not reported: the next one usually succeeds.
-        expect(screen.queryByText("Could not refresh the Download Queue")).toBeNull();
+        expect(screen.queryByText("Could not refresh the Processed Download Queue")).toBeNull();
 
         await nextPoll();
         expect(mockAssetList).toHaveBeenCalledTimes(3);
-        expect(screen.getByText("Could not refresh the Download Queue")).toBeInTheDocument();
+        expect(
+            screen.getByText("Could not refresh the Processed Download Queue")
+        ).toBeInTheDocument();
         expect(screen.getByText(/Service unavailable/)).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
         expect(screen.getByText("Preparing")).toBeInTheDocument();
@@ -339,7 +341,7 @@ describe("ZipDownloadsTable", () => {
         await nextPoll();
         expect(mockAssetList).toHaveBeenCalledTimes(4);
         expect(screen.getByText("Ready")).toBeInTheDocument();
-        expect(screen.queryByText("Could not refresh the Download Queue")).toBeNull();
+        expect(screen.queryByText("Could not refresh the Processed Download Queue")).toBeNull();
     });
 
     it("drops a job a poll no longer lists, so its polling ends", async () => {

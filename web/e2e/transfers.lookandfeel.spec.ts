@@ -256,6 +256,26 @@ test.describe("Transfers panel look and feel", () => {
         }
     }
 
+    for (const theme of THEMES) {
+        test(`the panel has a visible border and shadow, ${theme} (owner UAT 2026-12-31)`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await open(page, theme);
+            await page.evaluate(() => (window as any).__harness.seed([{ state: "active" }]));
+            const panel = await openPanel(page);
+            const style = await computed(panel, [
+                "borderTopWidth",
+                "borderTopColor",
+                "boxShadow",
+                "backgroundColor",
+            ]);
+            expect(style.borderTopWidth).toBe("1px");
+            expect(style.borderTopColor).not.toBe(style.backgroundColor);
+            expect(style.boxShadow).not.toBe("none");
+        });
+    }
+
     test("matches the orchestration module: pill family, weight and radius, same font", async ({
         page,
     }) => {
@@ -482,6 +502,47 @@ test.describe("Transfers panel look and feel", () => {
         const spinner = page.getByTestId("transfer-state-pill").locator("span").first();
         expect((await computed(spinner, ["animationName"])).animationName).toBe("none");
     });
+});
+
+test.describe("Transfers panel with 300 uploads (owner UAT 2026-12-31)", () => {
+    for (const viewport of [VIEWPORTS[0], VIEWPORTS[VIEWPORTS.length - 1]]) {
+        for (const theme of THEMES) {
+            test(`caps the rows at ${viewport.name}px, ${theme}`, async ({ page }, info) => {
+                await page.setViewportSize({ width: viewport.width, height: viewport.height });
+                await open(page, theme);
+                await page.evaluate(() =>
+                    (window as any).__harness.seed(
+                        Array.from({ length: 300 }, (_, i) => ({
+                            state: i % 15 === 0 ? "paused" : "succeeded",
+                        }))
+                    )
+                );
+                const started = Date.now();
+                const panel = await openPanel(page);
+                await expect(panel.getByTestId("transfer-row")).toHaveCount(50);
+                const elapsed = Date.now() - started;
+                // Running uploads first, then the most recent finished.
+                const states = await panel
+                    .getByTestId("transfer-row")
+                    .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-transfer-state")));
+                expect(states.slice(0, 20).every((s) => s === "paused")).toBe(true);
+                expect(states.slice(20).every((s) => s === "succeeded")).toBe(true);
+                await expect(
+                    panel.getByRole("link", { name: "Show all 300 on the Transfers page" })
+                ).toBeVisible();
+                // The panel fits the window and its list scrolls inside it.
+                const box = (await panel.boundingBox())!;
+                expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+                const list = panel.locator(".overflow-y-auto").first();
+                const scrolls = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+                expect(scrolls).toBe(true);
+                await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+                await expectNoHorizontalOverflow(page, panel);
+                expect(elapsed).toBeLessThan(5000);
+                await shot(panel, `${info.project.name}-${viewport.name}-${theme}-300`);
+            });
+        }
+    }
 });
 
 test.describe("Transfers panel function", () => {

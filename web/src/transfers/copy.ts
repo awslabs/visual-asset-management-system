@@ -161,21 +161,24 @@ export function detailFor(item: TransferItem): string {
 /** Title of the Transfers page (#/transfers) and its profile-menu entry. */
 export const TRANSFERS_PAGE_TITLE = "Transfers";
 
-/** Text of the Transfers page's three segments. */
+/** Text of the Transfers page: its Uploads and Downloads segments. */
 export const TRANSFERS_PAGE_COPY = {
     description:
-        "Your uploads and downloads in this browser, and your prepared archives. Keep this browser tab open while a transfer runs.",
+        "Your uploads and downloads in this browser, and your Processed Download Queue. Keep this browser tab open while a transfer runs.",
+    activeDownloadsTitle: "Active downloads",
+    activeDownloadsHelp: "Downloads this browser tab is running.",
+    processedHelp:
+        "Downloads the server prepares for you, such as zip archives of files. Download each one when it is ready.",
     disabledTitle: "Transfers are not available",
     disabled: "Resumable uploads are not enabled for this deployment.",
     segmentsLabel: "Transfer types",
     uploadsLabel: "Uploads",
     downloadsLabel: "Downloads",
-    archiveLabel: "Archive",
     uploadsEmptyTitle: "No uploads",
     downloadsEmptyTitle: "No downloads",
     uploadsEmpty: `Files you upload to the ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
     downloadsEmpty:
-        "Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are under Archive.",
+        "Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are in the Processed Download Queue below.",
     downloadsLimited:
         "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
 } as const;
@@ -209,6 +212,8 @@ export const PANEL_COPY = {
         `Workflows were not started for ${count} ${
             count === 1 ? "file" : "files"
         } of this upload: a workflow trigger starts at most 100 runs for one upload.`,
+    showAll: (count: number) => `Show all ${count} on the ${TRANSFERS_PAGE_TITLE} page`,
+    shownOf: (shown: number, total: number) => `Showing the ${shown} most recent of ${total}`,
     failedFallback: "Failed",
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",

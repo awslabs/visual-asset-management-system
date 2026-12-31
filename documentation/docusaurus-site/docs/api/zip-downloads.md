@@ -134,7 +134,7 @@ Lists the caller's jobs for one asset, newest first. Each row carries `canDownlo
 
 `GET /database/{databaseId}/assets/{assetId}/download/zip-all-users`
 
-Lists every user's unexpired jobs for one asset, newest first (the web Download Queue's **Show all users**). The route is separate from the caller's own asset list, so a role can be granted or denied it on its own; the caller also needs asset `GET` permission on the asset. A caller without it, and a missing asset, get the same `404 Asset not found`, and the refusal is audited. Each item adds:
+Lists every user's unexpired jobs for one asset, newest first (the web Processed Download Queue's **Show all users**). The route is separate from the caller's own asset list, so a role can be granted or denied it on its own; the caller also needs asset `GET` permission on the asset. A caller without it, and a missing asset, get the same `404 Asset not found`, and the refusal is audited. Each item adds:
 
 | Field         | Type    | Description                           |
 | ------------- | ------- | ------------------------------------- |

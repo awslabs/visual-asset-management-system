@@ -425,7 +425,7 @@ Known feature flags:
 | `NOOPENSEARCH`     | Disable OpenSearch-dependent features                                                                           |
 | `ALLOWUNSAFEEVAL`  | Required for certain 3D file visualizer viewers                                                                 |
 | `VECTORSEARCH`     | Natural-language (vector) search mode                                                                           |
-| `ZIPDOWNLOADS`     | Download as Zip and the Download Queue                                                                          |
+| `ZIPDOWNLOADS`     | Download as Zip and the Processed Download Queue                                                                |
 | `AUDITLOGSEARCH`   | Audit Log Search page (present unless `app.auditLogging.search.enabled` is false)                               |
 | `RUNTIMEBUCKETS`   | Asset buckets registered at run time (present only when `app.assetBuckets.runtimeRegistration.enabled` is true) |
 
