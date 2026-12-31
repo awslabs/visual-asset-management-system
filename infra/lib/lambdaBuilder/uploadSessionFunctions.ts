@@ -25,6 +25,7 @@ import {
     suppressCdkNagDynamoStreamListWildcard,
     suppressCdkNagLambda,
     suppressCdkNagErrorsByGrantReadWrite,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import * as Config from "../../config/config";
@@ -180,6 +181,9 @@ export function grantStagedUploadAccess(fun: lambda.Function, mode: "routes" | "
         );
     }
     grantExternalAssetBucketKmsKeys(fun);
+    // A bucket registered at run time admits the role by its access tags (#1735). Both modes write staged objects
+    // (the routes create and complete them, the cleanup deletes them), so both carry the write tag.
+    tagRuntimeBucketAccess(fun.role, "readWrite");
 }
 
 function suppressStagedObjectGrants(scope: Construct): void {
