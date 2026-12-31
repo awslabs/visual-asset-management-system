@@ -72,6 +72,17 @@ function defaultApi(method: string, path: string, options?: any) {
     if (method === "GET" && path === "download/zip") {
         return { Items: config.zipJobs ?? [], NextToken: null };
     }
+    // A ready archive's download link: a same-page hash URL, so the browser's download goes nowhere.
+    const zipUrl = /download\/zip\/([^/]+)\/url$/.exec(path);
+    if (method === "POST" && zipUrl) {
+        const job = (config.zipJobs ?? []).find(
+            (j: any) => j.requestId === decodeURIComponent(zipUrl[1])
+        );
+        return {
+            url: `${window.location.pathname}#zip-download`,
+            archiveFileName: job?.archiveFileName ?? "archive.zip",
+        };
+    }
     return {};
 }
 

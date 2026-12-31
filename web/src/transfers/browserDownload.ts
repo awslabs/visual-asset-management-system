@@ -16,6 +16,10 @@ export interface BrowserDownload {
     url: string;
     /** Asks the API for a new presigned URL; Retry uses it. */
     requestUrl: () => Promise<string>;
+    /** "processed": an archive from the Processed Download Queue, not a file of the asset. */
+    kind?: "processed";
+    /** The name the browser saves the file under (the link's download attribute). */
+    downloadName?: string;
 }
 
 /**
@@ -27,6 +31,8 @@ export interface BrowserDownload {
 export function startBrowserDownload(request: BrowserDownload): void {
     const link = document.createElement("a");
     link.href = request.url;
+    if (request.downloadName) link.download = request.downloadName;
+    link.rel = "noopener";
     link.click();
     const queue = getDownloadQueue();
     const id: string = queue.recordHandoff({
@@ -35,6 +41,7 @@ export function startBrowserDownload(request: BrowserDownload): void {
         assetLabel: request.assetLabel,
         fileName: request.filePath.replace(/^\/+/, ""),
         sizeBytes: request.sizeBytes,
+        kind: request.kind,
         retry: () => {
             queue.setHandoffMessage(id, undefined);
             request

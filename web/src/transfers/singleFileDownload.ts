@@ -22,6 +22,8 @@ export interface SingleFileStream {
     firstUrl: string;
     /** Asks the API for a new presigned URL (an expired link). */
     requestUrl: () => Promise<string>;
+    /** "processed": an archive from the Processed Download Queue, not a file of the asset. */
+    kind?: "processed";
 }
 
 /**
@@ -68,6 +70,7 @@ export async function streamSingleFile(
         assetLabel: request.assetLabel,
         fileName: request.filePath.replace(/^\/+/, ""),
         sizeBytes: request.sizeBytes,
+        kind: request.kind,
         // Retry opens the save dialog again, from the click on Retry.
         retry: () => void retrySingle(request),
     });

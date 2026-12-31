@@ -182,6 +182,9 @@ export const TRANSFERS_PAGE_COPY = {
         "Downloads pick up after a dropped connection or an expired link in Chrome and Edge. Reloading or closing this tab ends a download that is still running: it then shows as Interrupted, and you download the file again.",
 } as const;
 
+/** The kind shown on a download row for an archive from the Processed Download Queue. */
+export const PROCESSED_DOWNLOAD_LABEL = "Processed download";
+
 /** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
 export const PANEL_COPY = {
     title: "Transfers",

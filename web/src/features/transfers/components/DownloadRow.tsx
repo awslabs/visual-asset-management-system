@@ -13,7 +13,7 @@ import {
     getDownloadQueue,
     type DownloadItem,
 } from "../../../transfers/downloads";
-import { assetDisplayName } from "../../../transfers/copy";
+import { PROCESSED_DOWNLOAD_LABEL, assetDisplayName } from "../../../transfers/copy";
 import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import { formatBytes, percentOf } from "../format";
 import type { TransferAction } from "./TransferActions";
@@ -80,7 +80,7 @@ const DownloadRow: React.FC<{ item: DownloadItem; variant?: "compact" | "wide" }
                 terminal
                     ? formatBytes(item.sizeBytes)
                     : `${formatBytes(item.bytesDone)} of ${formatBytes(item.sizeBytes)}`
-            } · ${target}`}
+            } · ${item.kind === "processed" ? `${PROCESSED_DOWNLOAD_LABEL} · ` : ""}${target}`}
             progress={
                 terminal
                     ? undefined

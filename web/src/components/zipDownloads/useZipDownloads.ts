@@ -17,13 +17,13 @@ import {
     filterZipJobs,
     isTerminalStatus,
     mergeZipJobs,
-    triggerBrowserDownload,
     ZIP_DISABLED_MESSAGE,
     ZIP_PAGE_SIZE,
     ZIP_ROUTES,
     zipRefetchInterval,
     ZipDownloadJob,
 } from "./zipDownloads";
+import { queueArchiveDownload } from "./archiveDownload";
 
 /**
  * The zip download jobs of the Processed Download Queue: the list and its paging, the poll while a job is queued or
@@ -277,7 +277,7 @@ export function useZipDownloads({
             });
             return;
         }
-        triggerBrowserDownload(result[1].url, result[1].archiveFileName || job.archiveFileName);
+        await queueArchiveDownload(job, result[1].url, result[1].archiveFileName);
     };
 
     // The job behind an open cancel confirm as the latest poll shows it. A job that finished while

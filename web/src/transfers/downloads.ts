@@ -63,6 +63,8 @@ export interface DownloadItem {
     createdAt: number;
     /** True while this tab holds a way to run the download again (not after a reload). */
     canRetry: boolean;
+    /** "processed": an archive from the Processed Download Queue, not a file of the asset. */
+    kind?: "processed";
 }
 
 export interface DownloadSnapshot {
@@ -107,6 +109,8 @@ export interface BeginDownload {
     sizeBytes: number;
     /** Runs the whole download again. The queue's Retry calls it; leave it out when it cannot run again. */
     retry?: () => void;
+    /** "processed": an archive from the Processed Download Queue, not a file of the asset. */
+    kind?: "processed";
 }
 
 /** A download the browser performs itself, from a plain link (no File System Access API, or no Range). */
@@ -215,6 +219,7 @@ export class DownloadQueue {
             resumable: true,
             createdAt: (this.deps.now ?? Date.now)(),
             canRetry: !!request.retry,
+            ...(request.kind ? { kind: request.kind } : {}),
         };
         this.items.set(id, item);
         this.controllers.set(id, controller);
@@ -301,6 +306,7 @@ export class DownloadQueue {
             handoff: true,
             createdAt: (this.deps.now ?? Date.now)(),
             canRetry: !!request.retry,
+            ...(request.kind ? { kind: request.kind } : {}),
         });
         if (request.retry) this.retries.set(id, request.retry);
         if (!request.assetLabel) void this.resolveName(id, request.databaseId, request.assetId);

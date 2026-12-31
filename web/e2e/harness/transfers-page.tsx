@@ -24,6 +24,7 @@ import "../../src/styles/theme.css";
 import "../../src/styles/tailwind.css";
 import { ToastProvider } from "../../src/features/orchestration/components/ToastProvider";
 import TransfersPage from "../../src/pages/TransfersPage";
+import { TransferPanel } from "../../src/transfers/TransferPanel";
 import { appCache } from "../../src/services/appCache";
 import "./setup";
 
@@ -35,6 +36,8 @@ localStorage.setItem("user", JSON.stringify({ username: "user-1" }));
 
 function Harness() {
     const [dark, setDark] = useState(false);
+    // The top-bar panel, opened by a spec (`__harness.setPanelOpen(true)`) to check what it lists.
+    const [panelOpen, setPanelOpen] = useState(false);
     useEffect(() => {
         applyMode(dark ? Mode.Dark : Mode.Light);
         for (const el of [document.documentElement, document.body]) {
@@ -45,6 +48,7 @@ function Harness() {
     }, [dark]);
     useEffect(() => {
         (window as any).__harness.setDark = setDark;
+        (window as any).__harness.setPanelOpen = setPanelOpen;
     }, []);
     return (
         <ToastProvider>
@@ -63,6 +67,7 @@ function Harness() {
                     contentType="default"
                     content={<TransfersPage />}
                 />
+                <TransferPanel open={panelOpen} onClose={() => setPanelOpen(false)} />
             </HashRouter>
         </ToastProvider>
     );

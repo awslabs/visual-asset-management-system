@@ -223,6 +223,44 @@ test.describe("Processed Download Queue look and feel", () => {
     }
 });
 
+test.describe("Processed Download Queue archives in Active downloads (owner 2026-12-31)", () => {
+    for (const theme of THEMES) {
+        test(`downloading a ready archive lists it in Active downloads and in the panel, ${theme}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 1440, height: 900 });
+            // No save dialog in a headless run: the browser downloads the archive itself, which the
+            // queue lists as a row handed to the browser (the same path as a file in Firefox).
+            await page.addInitScript(() => {
+                (window as any).showSaveFilePicker = undefined;
+            });
+            await openArchive(page, theme);
+            const active = page.getByTestId("transfers-active-downloads");
+            await expect(active.getByTestId("download-row")).toHaveCount(0);
+            await page.getByRole("button", { name: "Download archive-3.zip" }).click();
+            const row = active.getByTestId("download-row");
+            await expect(row).toHaveCount(1);
+            await expect(row).toContainText("archive-3.zip");
+            await expect(row).toContainText("Processed download · Boom Box");
+            // The link came from the existing download-URL call for that job.
+            const calls = await page.evaluate(() => (window as any).__harness.apiCalls ?? []);
+            expect(
+                calls.some(
+                    (c: any) =>
+                        c.method === "POST" && /download\/zip\/3\/url$/.test(c.path as string)
+                )
+            ).toBe(true);
+            // The top-bar panel lists it too.
+            await page.evaluate(() => (window as any).__harness.setPanelOpen(true));
+            const panel = page.getByTestId("transfer-panel");
+            await expect(panel.getByTestId("download-row")).toHaveCount(1);
+            await expect(panel.getByTestId("download-row")).toContainText("archive-3.zip");
+            await expectNoHorizontalOverflow(page);
+            await shot(page, `active-archive-${theme}`);
+        });
+    }
+});
+
 test.describe("Processed Download Queue function", () => {
     test("the queue is absent with Download as Zip off, and with a role that cannot list jobs", async ({
         page,
