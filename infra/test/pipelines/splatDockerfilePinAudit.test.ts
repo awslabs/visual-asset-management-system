@@ -52,7 +52,7 @@ import {
     ATTENTIVE_ERASER_REPOSITORY,
 } from "../../lib/nestedStacks/pipelines/3dRecon/splatToolbox/constructs/dockerfilePinAudit";
 
-/** The AttentiveEraser commit the sync fetches, written out so a change to the pin shows in this file. */
+/** The AttentiveEraser commit the image build fetches, written out so a change to the pin shows in this file. */
 const PINNED_COMMIT = "e5a19e0603355553b43a4c73be7a06f26f15816c"; // pragma: allowlist secret
 
 /** Verbatim excerpts of the upstream Dockerfile at the recorded upstream commit, before the sync's rewrites. */
@@ -636,6 +636,25 @@ describe("fetching AttentiveEraser at the recorded commit", () => {
         return ERASER_BLOCK_LINES.flatMap((line) => (line === from ? to : [line])).join("\n");
     };
 
+    /** A pip install of a repository's default branch: the control below and its failing case add one. */
+    const pipInstallOf = (repository: string) =>
+        `RUN pip install git+https://github.com/${repository}.git`;
+
+    it("accepts local paths and comments that name AttentiveEraser, and other repositories' fetches", () => {
+        // Control for the cases below that add a fetch of the AttentiveEraser repository: the same pip line
+        // for another repository passes, and so do the local paths and the comment the block already has.
+        expect(ERASER_BLOCK).toContain("&& cd ${CODE_PATH}/AttentiveEraser \\");
+        expect(ERASER_BLOCK).toContain("'/opt/ml/code/AttentiveEraser/pipelines/");
+        expect(ERASER_BLOCK).toContain("# Download latest SIP pipeline from AttentiveEraser repo");
+        const extra = [
+            pipInstallOf("example/other"),
+            "RUN ls ${CODE_PATH}/AttentiveEraser/pipelines",
+        ];
+        expect(pinAttentiveEraserSource([ERASER_BLOCK, ...extra].join("\n"))).toBe(
+            [pinAttentiveEraserSource(ERASER_BLOCK), ...extra].join("\n")
+        );
+    });
+
     it.each<[string, () => string, RegExp]>([
         ["the clone line is missing", () => replaceLine(UPSTREAM_CLONE_LINE, []), /found 0/],
         [
@@ -709,7 +728,18 @@ describe("fetching AttentiveEraser at the recorded commit", () => {
                     upstreamDownloadLine(ERASER_FILE),
                     "    ('https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/README.md',",
                 ]),
-            /still fetched from https:\/\/raw\.githubusercontent\.com\/Anonym0u3\/AttentiveEraser\/master\/README\.md/,
+            /names AttentiveEraser at .*https:\/\/raw\.githubusercontent\.com\/Anonym0u3\/AttentiveEraser\/master\/README\.md/,
+        ],
+        [
+            "the current repository is also installed with pip at its default branch",
+            () => `${ERASER_BLOCK}\n${pipInstallOf(ATTENTIVE_ERASER_REPOSITORY)}`,
+            /names AttentiveEraser at .*git\+https:\/\/github\.com\/Alibaba-VELLDEPTH\/AttentiveEraser\.git/,
+        ],
+        [
+            "the current repository is downloaded by a URL without a scheme",
+            () =>
+                `${ERASER_BLOCK}\nRUN wget -q github.com/Alibaba-VELLDEPTH/AttentiveEraser/archive/refs/heads/master.zip`,
+            /names AttentiveEraser at .*github\.com\/Alibaba-VELLDEPTH\/AttentiveEraser\/archive\/refs\/heads\/master\.zip/,
         ],
         ["the block is absent", () => "RUN echo nothing here", /found 0/],
     ])("fails the sync when %s", (_name, dockerfile, message) => {

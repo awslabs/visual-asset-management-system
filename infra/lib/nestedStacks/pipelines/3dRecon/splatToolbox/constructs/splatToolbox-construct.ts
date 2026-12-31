@@ -915,8 +915,8 @@ export class SplatToolboxConstruct extends Construct {
                     fs.writeFileSync(dockerfilePath, patched);
                 }
 
-                // Fetch AttentiveEraser from its current repository at a recorded commit: the clone is reset to
-                // that commit and the two pipeline files the build downloads are read at the same commit.
+                // Point the image build's AttentiveEraser fetches at its current repository and a recorded
+                // commit: the clone is reset to that commit and the two pipeline files are read at it.
                 if (fs.existsSync(dockerfilePath)) {
                     const pinned = pinAttentiveEraserSource(
                         fs.readFileSync(dockerfilePath, "utf8")

@@ -347,7 +347,7 @@ export function disableColmapOnnxFetch(dockerfile: string): string {
     return dockerfile.replace(colmapConfigure, "$1 -DONNX_ENABLED=OFF$2");
 }
 
-/** The repository the sync fetches AttentiveEraser from. */
+/** The repository the image build fetches AttentiveEraser from, after the sync's rewrite. */
 export const ATTENTIVE_ERASER_REPOSITORY = "Alibaba-VELLDEPTH/AttentiveEraser";
 
 /** The AttentiveEraser commit the clone is reset to and the two pipeline files are downloaded at. */
@@ -365,8 +365,9 @@ const ATTENTIVE_ERASER_DOWNLOADS: readonly string[] = [
 
 /**
  * The upstream Dockerfile clones AttentiveEraser at its default branch and downloads two of its pipeline files
- * from `master`, under an earlier path of the repository. The sync fetches AttentiveEraser from its current
- * repository at a recorded commit instead, so every build uses the same sources:
+ * from `master`, under an earlier path of the repository. The sync rewrites those lines so the image build
+ * fetches AttentiveEraser from its current repository at a recorded commit instead, and every build uses the
+ * same sources:
  *
  *   - the clone line names `ATTENTIVE_ERASER_REPOSITORY`;
  *   - a `git reset --hard ATTENTIVE_ERASER_COMMIT` follows the `cd` into the clone, so the `sed` edits and the
@@ -376,13 +377,15 @@ const ATTENTIVE_ERASER_DOWNLOADS: readonly string[] = [
  * No other line changes, and the instruction keeps its continuation lines and heredoc.
  *
  * Idempotent. Throws when the clone line, the `cd` line that follows it or either download is not in the form
- * written here, or when any AttentiveEraser URL still names another repository or revision afterwards, so a
- * changed upstream Dockerfile fails the synth instead of building an image from another AttentiveEraser source.
+ * written here, or when the rewritten file names AttentiveEraser at any remote location other than that clone
+ * URL and the two download URLs, once each, so a changed upstream Dockerfile fails the synth instead of
+ * building an image from another AttentiveEraser source. Local paths and comments that name AttentiveEraser
+ * are not remote locations.
  */
 export function pinAttentiveEraserSource(dockerfile: string): string {
     const fail = (detail: string): never => {
         throw new Error(
-            `could not fetch AttentiveEraser from ${ATTENTIVE_ERASER_REPOSITORY} at ` +
+            `could not pin the AttentiveEraser fetches to ${ATTENTIVE_ERASER_REPOSITORY} at ` +
                 `${ATTENTIVE_ERASER_COMMIT} in the upstream Dockerfile: ${detail}. Review the upstream ` +
                 "change and update pinAttentiveEraserSource in constructs/dockerfilePinAudit.ts to match."
         );
@@ -436,16 +439,23 @@ export function pinAttentiveEraserSource(dockerfile: string): string {
         rewritten = rewritten.split(upstreamUrl).join(pinnedUrl);
     }
 
-    const pinnedPrefixes = [
+    // Every word that names AttentiveEraser and a remote location: a URL of any scheme, an scp-style
+    // `user@host:path`, or a GitHub host path written without a scheme.
+    const expectedReferences = [
         `https://github.com/${ATTENTIVE_ERASER_REPOSITORY}.git`,
-        `https://raw.githubusercontent.com/${ATTENTIVE_ERASER_REPOSITORY}/${ATTENTIVE_ERASER_COMMIT}/`,
-    ];
-    const attentiveEraserUrls =
-        rewritten.match(/https?:\/\/[^\s'"`\\]*\/AttentiveEraser\b[^\s'"`\\]*/g) ?? [];
-    for (const url of attentiveEraserUrls) {
-        if (!pinnedPrefixes.some((prefix) => url.startsWith(prefix))) {
-            fail(`AttentiveEraser is still fetched from ${url}`);
-        }
+        ...ATTENTIVE_ERASER_DOWNLOADS.map(
+            (file) =>
+                `https://raw.githubusercontent.com/${ATTENTIVE_ERASER_REPOSITORY}/${ATTENTIVE_ERASER_COMMIT}/${file}`
+        ),
+    ].sort();
+    const remoteReferences = (rewritten.match(/[^\s'"`\\]*attentiveeraser[^\s'"`\\]*/gi) ?? [])
+        .filter((word) => /:\/\/|@[\w.-]+:|\bgithub(?:usercontent)?\.com\b/i.test(word))
+        .sort();
+    if (remoteReferences.join("\n") !== expectedReferences.join("\n")) {
+        fail(
+            `the file names AttentiveEraser at ${remoteReferences.join(", ")}, ` +
+                `not exactly at ${expectedReferences.join(", ")}`
+        );
     }
     return rewritten;
 }
