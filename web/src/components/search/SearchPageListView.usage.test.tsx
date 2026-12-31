@@ -102,6 +102,62 @@ describe("search table usage columns", () => {
         expect(within(row).getByText("2")).toBeInTheDocument();
     });
 
+    it.each([
+        ["asset", "str_assetname"],
+        ["file", "str_key"],
+    ])(
+        "shows a large %s count in its short form, full number on hover and for a screen reader",
+        (recordType, nameColumn) => {
+            mount(
+                stateFor([nameColumn, "num_um_dl_count"], recordType, [
+                    {
+                        _id: "big",
+                        _source: {
+                            str_assetname: "Big",
+                            str_key: "a/big.glb",
+                            str_assetid: "a9",
+                            str_databaseid: "db1",
+                            num_um_dl_count: 2_500_000,
+                        },
+                    },
+                    {
+                        _id: "small",
+                        _source: {
+                            str_assetname: "Small",
+                            str_key: "a/small.glb",
+                            str_assetid: "a8",
+                            str_databaseid: "db1",
+                            num_um_dl_count: 7,
+                        },
+                    },
+                ])
+            );
+            const count = screen.getByTestId("compact-count");
+            expect(count).toHaveTextContent("2.5M");
+            expect(count).toHaveAttribute("data-full-value", (2_500_000).toLocaleString());
+            expect(count).toHaveAttribute("tabindex", "0");
+            expect(screen.getByText("7")).toBeInTheDocument();
+        }
+    );
+
+    it("uses the short form in natural-language results too", () => {
+        const state = stateFor(["relevance", "str_assetname", "num_um_dl_count"], "asset", [
+            {
+                _id: "nlp1",
+                _score: 0.8,
+                _vector: { distance: 0.2 },
+                _source: {
+                    str_assetname: "Pump",
+                    str_assetid: "a1",
+                    str_databaseid: "db1",
+                    num_um_dl_count: 12_300,
+                },
+            },
+        ]);
+        mount({ ...state, result: { ...state.result, nlp: { truncated: false } } });
+        expect(screen.getByTestId("compact-count")).toHaveTextContent("12.3k");
+    });
+
     it("reads a missing counter as none recorded and an unknown star as not known, never zero", () => {
         mount(stateFor(["str_assetname", "um_star", "num_um_dl_count"]));
         const turbine = screen.getByText("Turbine").closest("tr") as HTMLElement;

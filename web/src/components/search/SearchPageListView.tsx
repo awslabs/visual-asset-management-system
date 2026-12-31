@@ -41,11 +41,11 @@ import MapThumbnail from "./SearchResults/MapThumbnail";
 import { appCache } from "../../services/appCache";
 import { paginationLabels, tableSelectionLabels } from "../../common/helpers/labels";
 import FavoriteStarCell from "../usageMetrics/FavoriteStarCell";
+import CompactCount from "../usageMetrics/CompactCount";
 import { SpokenValue } from "../usageMetrics/ScreenReaderText";
 import {
     EM_DASH,
     USAGE_UNAVAILABLE_LABEL,
-    formatMetricCount,
     formatMetricDate,
 } from "../usageMetrics/usageMetricsView";
 import {
@@ -1050,7 +1050,7 @@ function SearchPageListView({
                         ) : isDate ? (
                             <>{formatMetricDate(value)}</>
                         ) : (
-                            <>{formatMetricCount(value)}</>
+                            <CompactCount value={value} />
                         );
                     },
                     sortingField: name,

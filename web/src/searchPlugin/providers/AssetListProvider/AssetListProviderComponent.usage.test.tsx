@@ -111,6 +111,22 @@ describe("asset list with usage metrics", () => {
         expect(screen.getByText("12")).toBeInTheDocument();
     });
 
+    it("shows a large count in its short form with the full number for a screen reader", async () => {
+        (fetchAllAssets as jest.Mock).mockImplementation(async () => [
+            { ...starred, metrics: { dl: { count: 5500 } } },
+            plain,
+        ]);
+        renderProvider();
+        const row = (await screen.findByText("Starred asset")).closest("tr") as HTMLElement;
+        const count = within(row).getByTestId("compact-count");
+        expect(count).toHaveTextContent("5.5k");
+        expect(count).toHaveAttribute("data-full-value", (5500).toLocaleString());
+        // A count under 1,000 is plain text, with nothing to expand.
+        const plainRow = screen.getByText("Plain asset").closest("tr") as HTMLElement;
+        expect(within(plainRow).queryByTestId("compact-count")).toBeNull();
+        expect(within(plainRow).getByText("5")).toBeInTheDocument();
+    });
+
     it("shows a value the API could not read as unavailable, never zero or not a favorite", async () => {
         renderProvider();
         const row = (await screen.findByText("Unreadable asset")).closest("tr") as HTMLElement;
