@@ -6,7 +6,7 @@
 /**
  * The search table with usage columns (#3103): the star from the hit's `isFavorite`, the counters
  * from `_source` (a missing counter reads "none recorded", never zero), the star toggle, the help
- * text that counts can lag, and file mode without a star.
+ * text that counts can lag, and file mode with the read-only asset star.
  */
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -140,21 +140,66 @@ describe("search table usage columns", () => {
         expect(screen.queryByText(/can lag/)).toBeNull();
     });
 
-    it("has no star on file hits", () => {
+    const fileHit = (id: string, isFavorite: boolean | null | undefined, key: string) => ({
+        _id: id,
+        ...(isFavorite === undefined ? {} : { isFavorite }),
+        _source: {
+            str_key: key,
+            str_assetname: "Bracket",
+            str_assetid: "a1",
+            str_databaseid: "db1",
+            num_um_dl_count: 3,
+        },
+    });
+
+    it("shows the asset's star on file hits as a read-only 'Favorite Asset' column", () => {
         mount(
             stateFor(["str_key", "um_star", "num_um_dl_count"], "file", [
+                fileHit("f1", true, "a/b.glb"),
+                fileHit("f2", false, "a/c.glb"),
+                fileHit("f3", null, "a/d.glb"),
+            ])
+        );
+        expect(screen.getByRole("columnheader", { name: /Favorite Asset/ })).toBeInTheDocument();
+        // No button and no toggle: the favorite is changed from the asset, never from a file row.
+        expect(screen.queryByRole("button", { name: /favorites/ })).toBeNull();
+        expect(document.querySelector("[aria-pressed]")).toBeNull();
+        expect(screen.getAllByTestId("favorite-asset-indicator")).toHaveLength(2);
+        expect(screen.getByLabelText("Asset is a favorite: Bracket")).toBeInTheDocument();
+        expect(screen.getByLabelText("Asset is not a favorite: Bracket")).toBeInTheDocument();
+        // An unreadable star is "not known", never "not a favorite".
+        expect(
+            screen.getByText("Whether the asset is a favorite is not known: Bracket")
+        ).toBeInTheDocument();
+        expect(screen.getAllByText("3").length).toBeGreaterThanOrEqual(3);
+    });
+
+    it("keeps the asset star toggle on asset hits and adds a Last Upload column when chosen", () => {
+        mount(
+            stateFor(["str_assetname", "um_star", "date_um_ul_last"], "asset", [
                 {
-                    _id: "f1",
+                    _id: "a1",
+                    isFavorite: true,
                     _source: {
-                        str_key: "a/b.glb",
+                        str_assetname: "Bracket",
                         str_assetid: "a1",
                         str_databaseid: "db1",
-                        num_um_dl_count: 3,
+                        date_um_ul_last: "2026-12-30T10:00:00.000Z",
                     },
+                },
+                {
+                    _id: "a2",
+                    isFavorite: false,
+                    _source: { str_assetname: "Turbine", str_assetid: "a2", str_databaseid: "db1" },
                 },
             ])
         );
-        expect(screen.queryByRole("button", { name: /favorites/ })).toBeNull();
-        expect(screen.getByText("3")).toBeInTheDocument();
+        expect(screen.getByRole("columnheader", { name: /Last Upload/ })).toBeInTheDocument();
+        expect(screen.queryByRole("columnheader", { name: /Favorite Asset/ })).toBeNull();
+        expect(
+            screen.getByRole("button", { name: "Remove Bracket from your favorites" })
+        ).toBeInTheDocument();
+        const turbine = screen.getByText("Turbine").closest("tr") as HTMLElement;
+        expect(within(turbine).getByText("none recorded")).toBeInTheDocument();
     });
 });

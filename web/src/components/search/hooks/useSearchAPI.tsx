@@ -71,10 +71,13 @@ export const useSearchAPI = () => {
             options: NlpRequestOptions
         ): Promise<NlpSearchResponse> => {
             const body = buildNlpSearchRequest(searchQuery, options);
-            const [success, result] = await searchNlp(body);
+            const [success, result, status] = await searchNlp(body);
             if (!success) {
-                throw new Error(
-                    typeof result === "string" ? result : "Natural-language search failed"
+                throw Object.assign(
+                    new Error(
+                        typeof result === "string" ? result : "Natural-language search failed"
+                    ),
+                    { status }
                 );
             }
             return result as NlpSearchResponse;

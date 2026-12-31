@@ -16,6 +16,7 @@ import Input from "@cloudscape-design/components/input";
 import { SearchFilters, SearchMode } from "../types";
 import Synonyms from "../../../synonyms";
 import { datePickerStrings } from "../../../common/helpers/datePickerStrings";
+import UsageRangeFilters from "./UsageRangeFilters";
 
 interface AdvancedFiltersPanelProps {
     filters: SearchFilters;
@@ -24,6 +25,8 @@ interface AdvancedFiltersPanelProps {
     recordType: "asset" | "file";
     /** The effective search mode; the keyword-only Keyword Search Scope toggle is left out under `nlp`. */
     searchMode?: SearchMode;
+    /** Usage metrics are available (#3103): offers the Total Downloads and Last Upload Date filters. */
+    usageAvailable?: boolean;
 }
 
 const AdvancedFiltersPanel: React.FC<AdvancedFiltersPanelProps> = ({
@@ -32,6 +35,7 @@ const AdvancedFiltersPanel: React.FC<AdvancedFiltersPanelProps> = ({
     loading = false,
     recordType,
     searchMode = "keyword",
+    usageAvailable = false,
 }) => {
     // Local state for file filters
     const [dateOperator, setDateOperator] = useState<">" | "<" | "=" | "between">(
@@ -540,6 +544,16 @@ const AdvancedFiltersPanel: React.FC<AdvancedFiltersPanelProps> = ({
                             </SpaceBetween>
                         </FormField>
                     </>
+                )}
+
+                {/* Usage filters (#3103): Total Downloads for assets and files, Last Upload Date for assets */}
+                {usageAvailable && (
+                    <UsageRangeFilters
+                        filters={filters}
+                        onFilterChange={onFilterChange}
+                        loading={loading}
+                        recordType={recordType}
+                    />
                 )}
 
                 {/* COMMON FILTERS - Same order for both modes: Keyword Search, Archived */}

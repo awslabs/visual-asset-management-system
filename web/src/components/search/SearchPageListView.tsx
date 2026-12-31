@@ -56,6 +56,10 @@ import {
 } from "./utils/searchUsage";
 import {
     FAVORITE_COLUMN_LABEL,
+    FAVORITE_ASSET_COLUMN_LABEL,
+    assetFavoriteUnknown,
+    assetIsFavorite,
+    assetIsNotFavorite,
     SEARCH_USAGE_LAG_HELP,
     USAGE_TEXT,
     noFavoritesInSearchSubtitle,
@@ -966,12 +970,46 @@ function SearchPageListView({
             // judged usage available (the container drops them otherwise).
             if (isSearchUsageColumn(name)) {
                 if (name === SEARCH_STAR_COLUMN) {
+                    if (isFileMode) {
+                        // The star of the file's asset, read-only: the favorite is changed from the
+                        // asset (the list, the search of assets or its page), never from a file row.
+                        return {
+                            id: name,
+                            header: FAVORITE_ASSET_COLUMN_LABEL,
+                            cell: (e: any) => {
+                                const assetName = e.str_assetname || e.str_assetid || "";
+                                if (typeof e.isFavorite !== "boolean") {
+                                    return (
+                                        <SpokenValue
+                                            visible={EM_DASH}
+                                            spoken={assetFavoriteUnknown(assetName)}
+                                        />
+                                    );
+                                }
+                                const label = e.isFavorite
+                                    ? assetIsFavorite(assetName)
+                                    : assetIsNotFavorite(assetName);
+                                return (
+                                    <span data-testid="favorite-asset-indicator" title={label}>
+                                        <Icon
+                                            name={e.isFavorite ? "star-filled" : "star"}
+                                            ariaLabel={label}
+                                        />
+                                    </span>
+                                );
+                            },
+                            sortingField: undefined,
+                            isRowHeader: false,
+                            width: 130,
+                            minWidth: 110,
+                        };
+                    }
                     return {
                         id: name,
                         header: FAVORITE_COLUMN_LABEL,
                         cell: (e: any) => {
-                            // File hits and archived assets carry no favorite of their own.
-                            if (isFileMode || e.bool_archived === true || e.status === "archived") {
+                            // Archived assets carry no favorite of their own.
+                            if (e.bool_archived === true || e.status === "archived") {
                                 return (
                                     <SpokenValue
                                         visible={EM_DASH}

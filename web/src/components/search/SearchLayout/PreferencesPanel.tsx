@@ -11,7 +11,9 @@ import Select from "@cloudscape-design/components/select";
 import Button from "@cloudscape-design/components/button";
 import Box from "@cloudscape-design/components/box";
 import Toggle from "@cloudscape-design/components/toggle";
+import { FAVORITE_ASSET_COLUMN_LABEL } from "../../../common/constants/usageMetricsLabels";
 import {
+    SEARCH_STAR_COLUMN,
     SEARCH_USAGE_ASSET_COLUMNS,
     SEARCH_USAGE_FILE_COLUMNS,
     isSearchUsageColumn,
@@ -34,6 +36,10 @@ interface PreferencesPanelProps {
     /** Usage metrics and favorites are available (#3103): the usage columns are offered. */
     usageAvailable?: boolean;
 }
+
+/** The star column of a file table is the file's asset's: it reads "Favorite Asset" (#3103). */
+const columnLabel = (key: string, label: string, recordType: "asset" | "file"): string =>
+    key === SEARCH_STAR_COLUMN && recordType === "file" ? FAVORITE_ASSET_COLUMN_LABEL : label;
 
 const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
     preferences,
@@ -114,7 +120,7 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
             }
         })
         .map(([key, config]) => ({
-            label: config.label,
+            label: columnLabel(key, config.label, recordType),
             value: key,
         }));
 
@@ -125,7 +131,7 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
     const selectedColumns = (currentColumns || []).map((col) => {
         const mapping = FIELD_MAPPINGS[col];
         return {
-            label: mapping?.label || col,
+            label: columnLabel(col, mapping?.label || col, recordType),
             value: col,
         };
     });
@@ -152,6 +158,7 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
         const defaultFileColumns = [
             "str_key",
             "str_assetname",
+            "um_star",
             "str_databaseid",
             "str_fileext",
             "num_filesize",

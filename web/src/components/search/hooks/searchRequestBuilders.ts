@@ -4,6 +4,7 @@
  */
 
 import type { MetadataFilter, NlpSearchRequest, SearchQuery } from "../types";
+import { usageFilterClauses, usageNlpFields } from "../utils/searchUsage";
 
 /**
  * Translation of the search sidebar state into request bodies. Pure so the two request shapes
@@ -16,6 +17,8 @@ const NON_CLAUSE_FILTER_KEYS = new Set([
     "showResultExplanation",
     "includeSegments",
     "favoritesOnly",
+    "usage_downloads_filter",
+    "usage_lastupload_filter",
     "_rectype",
     "bool_archived",
     "date_lastmodified_filter",
@@ -153,6 +156,12 @@ export function buildKeywordFilters(
         }
     }
 
+    // Total Downloads and Last Upload Date (#3103), only where the page offers usage; the NLP body
+    // sends them as request fields instead, so it omits these keys.
+    if (!omit.has("usage_downloads_filter")) {
+        filters.push(...usageFilterClauses(searchQuery.filters, singleEntity(searchQuery)));
+    }
+
     // The URL-locked database targets the `.keyword` subfield for an exact match: str_databaseid is
     // analyzed, so a phrase on it also matches "smoke-db-2" when locked to "smoke-db". It stays a
     // query_string because the backend's SearchFilterModel requires that key.
@@ -205,6 +214,12 @@ export function entityTypesFor(searchQuery: SearchQuery): ("asset" | "file")[] {
     return [];
 }
 
+/** The one entity type a search is limited to, or undefined for both. */
+function singleEntity(searchQuery: SearchQuery): "asset" | "file" | undefined {
+    const types = entityTypesFor(searchQuery);
+    return types.length === 1 ? types[0] : undefined;
+}
+
 /**
  * The Map view's one addition to a keyword search: only records with a location. The indexers write
  * `geo_MD_location` from a `location` metadata value or from latitude / longitude fields, matching
@@ -232,7 +247,11 @@ export function buildKeywordSearchRequest(
     metadataOperator?: string,
     { requireLocation = false, usage = false }: KeywordRequestOptions = {}
 ): Record<string, unknown> {
-    const filters = buildKeywordFilters(searchQuery, databaseId);
+    const filters = buildKeywordFilters(
+        searchQuery,
+        databaseId,
+        usage ? [] : ["usage_downloads_filter", "usage_lastupload_filter"]
+    );
     if (requireLocation) {
         filters.push(HAS_LOCATION_FILTER);
     }
@@ -270,6 +289,8 @@ export interface NlpRequestOptions {
     metadataOperator?: string;
     /** False when OpenSearch is off: the route would ignore the constraints and warn. */
     includeOpenSearchConstraints: boolean;
+    /** Usage is available (#3103): ask for the star and counters and send the usage filters. */
+    usage?: boolean;
 }
 
 /**
@@ -306,6 +327,17 @@ export function buildNlpSearchRequest(
         body.entityTypes = entityTypes;
     }
 
+    // Usage (#3103): the same star, favorites and filters as keyword search, answered by the API from
+    // the usage tables (never the index).
+    if (options.usage) {
+        body.includeMetrics = true;
+        if (filters.favoritesOnly === true) body.favoritesOnly = true;
+        Object.assign(
+            body,
+            usageNlpFields(filters, entityTypes.length === 1 ? entityTypes[0] : "asset")
+        );
+    }
+
     const databaseIds = options.databaseId
         ? [options.databaseId]
         : selectedValues(filters.str_databaseid);
@@ -322,6 +354,8 @@ export function buildNlpSearchRequest(
         const clauses = buildKeywordFilters(searchQuery, undefined, [
             "str_databaseid",
             "str_fileext",
+            "usage_downloads_filter",
+            "usage_lastupload_filter",
         ]);
         if (clauses.length > 0) {
             body.filters = clauses;

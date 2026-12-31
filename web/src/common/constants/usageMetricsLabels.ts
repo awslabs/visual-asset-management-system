@@ -45,6 +45,30 @@ export const FAVORITES_OFF_RESPONSE_MESSAGE = "Not found";
 /** The favorite star column of the asset list and the search table (#3103). */
 export const FAVORITE_COLUMN_LABEL = "Favorite";
 
+/**
+ * Header of the read-only star on file rows (search table). It says the star belongs to the file's
+ * asset, not to the file, and it cannot be changed from the file view.
+ */
+export const FAVORITE_ASSET_COLUMN_LABEL = "Favorite Asset";
+export const assetIsFavorite = (name: string): string => `${Synonyms.Asset} is a favorite: ${name}`;
+export const assetIsNotFavorite = (name: string): string =>
+    `${Synonyms.Asset} is not a favorite: ${name}`;
+export const assetFavoriteUnknown = (name: string): string =>
+    `Whether the ${Synonyms.asset} is a favorite is not known: ${name}`;
+
+/** Header of the Last Upload column of the asset search table (hidden until chosen in the preferences). */
+export const LAST_UPLOAD_COLUMN_LABEL = "Last Upload";
+
+/** Advanced filters of the search sidebar (#3103). */
+export const TOTAL_DOWNLOADS_FILTER_LABEL = "Total Downloads filter";
+export const LAST_UPLOAD_FILTER_LABEL = "Last Upload Date filter";
+export const USAGE_FILTER_OPERATORS = {
+    atLeast: "At least",
+    atMost: "At most",
+    equalTo: "Equal to",
+    between: "Between",
+} as const;
+
 /** Toggle beside Show archived on the asset list, and the search filter, that keep only the caller's favorites. */
 export const FAVORITES_ONLY_LABEL = "Favorites only";
 export const FAVORITES_ONLY_FIELD_LABEL = "Favorites";

@@ -46,6 +46,16 @@ export interface SearchFilters {
         operator: ">" | "<" | "=" | "between";
         value: string | string[]; // ISO date string(s)
     } | null;
+    /** Total Downloads range (assets and files); `>` reads "at least", `<` "at most" (#3103). */
+    usage_downloads_filter?: {
+        operator: ">" | "<" | "=" | "between";
+        value: number | number[] | "";
+    } | null;
+    /** Last Upload Date range (assets only); ISO dates (#3103). */
+    usage_lastupload_filter?: {
+        operator: ">" | "<" | "=" | "between";
+        value: string | string[];
+    } | null;
     num_filesize_filter?: {
         operator: ">" | "<" | "=" | "between";
         value: number | number[]; // Size in bytes
@@ -213,6 +223,13 @@ export interface NlpSearchRequest {
     geoSearch?: GeoSearchFilter;
     tags?: string[];
     enrich?: boolean;
+    /** Usage (#3103): answered by the API from the favorites and usage tables. */
+    favoritesOnly?: boolean;
+    includeMetrics?: boolean;
+    totalDownloadsMin?: number;
+    totalDownloadsMax?: number;
+    lastUploadFrom?: string;
+    lastUploadTo?: string;
 }
 
 export interface NlpSearchSummary {
@@ -541,6 +558,13 @@ export const FIELD_MAPPINGS: FieldMapping = {
         filterable: true,
         searchable: false,
     },
+    date_um_ul_last: {
+        label: "Last Upload",
+        type: "date",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
     // Natural-language search only: the hit's `_score` (1 - cosine distance) shown as a percentage
     relevance: {
         label: "Relevance",
@@ -631,6 +655,7 @@ export const DEFAULT_PREFERENCES: SearchPreferences = {
     fileTableColumns: [
         "str_key",
         "str_assetname",
+        "um_star",
         "str_databaseid",
         "str_fileext",
         "num_filesize",

@@ -3807,7 +3807,7 @@ export const fetchSearchMappings = async () => {
 
 export const searchNlp = async (
     body: NlpSearchRequest
-): Promise<[boolean, NlpSearchResponse | string]> => {
+): Promise<[boolean, NlpSearchResponse | string, number?]> => {
     try {
         const response = await apiClient.post("search/nlp", {
             "Content-type": "application/json",
@@ -3816,7 +3816,8 @@ export const searchNlp = async (
         return [true, response as NlpSearchResponse];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        // The status lets the caller tell a favorites-only search refused with 404 (usage metrics off).
+        return [false, error?.message, error?.status];
     }
 };
 

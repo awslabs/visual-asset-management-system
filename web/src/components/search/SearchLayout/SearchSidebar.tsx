@@ -172,6 +172,7 @@ const SearchSidebar: React.FC<SearchSidebarProps> = ({
                     loading={loading}
                     recordType={recordType}
                     searchMode={searchMode}
+                    usageAvailable={usageAvailable}
                 />
 
                 {/* Metadata Search */}

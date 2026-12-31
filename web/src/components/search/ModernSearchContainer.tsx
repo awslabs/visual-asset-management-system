@@ -293,12 +293,33 @@ const ModernSearchContainer: React.FC<
             if (nlpQueryLength(searchQuery.query) > NLP_QUERY_MAX_LENGTH) {
                 return null;
             }
-            const result = await searchAPI.executeNlpSearch(searchQuery, {
+            const nlpOptions = {
                 databaseId,
                 metadataSearchMode,
                 metadataOperator,
                 includeOpenSearchConstraints: !useNoOpenSearch,
-            });
+            };
+            let result;
+            try {
+                result = await searchAPI.executeNlpSearch(searchQuery, {
+                    ...nlpOptions,
+                    usage: usageAvailable,
+                });
+            } catch (error: any) {
+                // As keyword search: 404 to a favorites-only search is the usage switch being off.
+                if (
+                    !(error?.status === 404 && usageAvailable && searchQuery.filters.favoritesOnly)
+                ) {
+                    throw error;
+                }
+                setFavoritesUnavailable(true);
+                searchState.removeFilter("favoritesOnly");
+                const { favoritesOnly: _dropped, ...otherFilters } = searchQuery.filters;
+                result = await searchAPI.executeNlpSearch(
+                    { ...searchQuery, filters: otherFilters },
+                    { ...nlpOptions, usage: false }
+                );
+            }
             if (!isLatestSearch(searchNumber)) return null;
             setNlpResult(result);
             setAnsweredMode("nlp");

@@ -92,7 +92,7 @@ describe("searchNlp", () => {
         "Search is busy right now. Try again in a moment.",
     ])("hands a 503's message to the page unchanged: %s", async (message) => {
         mockPost.mockRejectedValue(new ApiError(message, 503, { message }));
-        expect(await searchNlp({ query: "anything" })).toEqual([false, message]);
+        expect(await searchNlp({ query: "anything" })).toEqual([false, message, 503]);
     });
 });
 

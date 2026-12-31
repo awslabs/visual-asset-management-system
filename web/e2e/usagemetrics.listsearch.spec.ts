@@ -12,13 +12,24 @@
  * USAGEMETRICS switch added or removed, so the on and off paths run whatever the deployment's setting.
  * The search cases skip with a reason when the deployment offers no unified search (no OpenSearch).
  *
+ * Round 2 adds: Favorite Asset on file results, the Total Downloads and Last Upload Date filters, the
+ * hidden Last Upload column, and the same star, columns and filters in natural-language mode.
+ *
  * Cases: asset list (star toggle, Favorites only, default columns, switch off); search (star toggle,
  * Favorites only request, sort by Total Downloads, a failed favorites search, switch off); axe scans
  * of both pages in light and dark.
  */
 
 import { expect, test } from "./support/scratchData";
-import { gotoSearch, searchViewSegment, searchViewSwitch } from "./support/fixtures";
+import {
+    gotoSearch,
+    modeToolbar,
+    searchQueryBox,
+    searchSubmitButton,
+    searchViewSegment,
+    searchViewSwitch,
+    selectSearchMode,
+} from "./support/fixtures";
 import { seriousAxeViolations } from "./support/a11y";
 
 const ROWS = [
@@ -274,6 +285,171 @@ test.describe("Usage metrics: unified search", () => {
         expect(seen.searchBodies.filter((b) => b.includeMetrics || b.favoritesOnly)).toEqual([]);
         await expect(page.getByRole("checkbox", { name: /Favorites only/ })).toHaveCount(0);
         await expect(page.getByRole("columnheader", { name: /^Favorite/ })).toHaveCount(0);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Round 2: Favorite Asset on file results, Total Downloads and Last Upload filters, and the same
+// columns and filters in natural-language mode. Answers are made up by the spec; nothing in the
+// deployment is read or changed.
+// ---------------------------------------------------------------------------------------------
+
+const FILE_HITS = [
+    {
+        _id: "f1",
+        _score: 1,
+        _index_type: "file",
+        isFavorite: true,
+        _source: {
+            str_key: "e2e/model.glb",
+            str_assetid: "e2e-fav-a",
+            str_assetname: "E2E starred asset",
+            str_databaseid: "e2e-fav-db",
+            str_fileext: "glb",
+            num_um_dl_count: 4,
+        },
+    },
+    {
+        _id: "f2",
+        _score: 1,
+        _index_type: "file",
+        isFavorite: false,
+        _source: {
+            str_key: "e2e/other.glb",
+            str_assetid: "e2e-fav-b",
+            str_assetname: "E2E plain asset",
+            str_databaseid: "e2e-fav-db",
+            str_fileext: "glb",
+        },
+    },
+];
+
+async function mockFileSearch(page: any): Promise<any[]> {
+    const bodies: any[] = [];
+    await page.route(/\/search$/, (route: any) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        const body = route.request().postDataJSON();
+        bodies.push(body);
+        const hits = (body.entityTypes || []).includes("file") ? FILE_HITS : HITS;
+        return route.fulfill({
+            status: 200,
+            json: {
+                hits: { total: { value: hits.length, relation: "eq" }, hits },
+                aggregations: {},
+                aggregationTotal: hits.length,
+            },
+        });
+    });
+    return bodies;
+}
+
+const openFilters = async (page: any) => {
+    const header = page.getByText("Advanced Filters").first();
+    await header.click();
+};
+
+test.describe("Usage metrics: round 2, keyword search", () => {
+    test("file results show a read-only Favorite Asset star", async ({ page }) => {
+        await mockFileSearch(page);
+        await setSwitch(page, true);
+        await openSearch(page);
+        await page.getByRole("button", { name: "Files", exact: true }).click();
+        await expect(page.getByText("e2e/model.glb")).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByRole("columnheader", { name: /Favorite Asset/ })).toBeVisible();
+        await expect(page.getByLabel("Asset is a favorite: E2E starred asset")).toBeVisible();
+        await expect(page.getByLabel("Asset is not a favorite: E2E plain asset")).toBeVisible();
+        // No toggle in the file view: the star cannot be changed from here.
+        await expect(page.locator("table [aria-pressed]")).toHaveCount(0);
+    });
+
+    test("Total Downloads and Last Upload Date filters are sent as ranges", async ({ page }) => {
+        const seen = await mockApi(page);
+        await setSwitch(page, true);
+        await openSearch(page);
+        await openFilters(page);
+        await page.getByTestId("search-usage-downloads-toggle").locator("input").check();
+        await page.getByLabel("Total Downloads", { exact: true }).fill("5");
+        await expect
+            .poll(() =>
+                seen.searchBodies.some((b) =>
+                    (b.filters || []).some((f: any) =>
+                        String(f.query_string?.query).includes("num_um_dl_count:[5 TO *]")
+                    )
+                )
+            )
+            .toBe(true);
+        await expect(page.getByTestId("search-usage-lastupload-toggle")).toBeVisible();
+    });
+
+    test("Last Upload is a hidden column until chosen, and files have no Last Upload filter", async ({
+        page,
+    }) => {
+        await mockFileSearch(page);
+        await setSwitch(page, true);
+        await openSearch(page);
+        await expect(page.getByRole("columnheader", { name: /^Last Upload/ })).toHaveCount(0);
+        await page.getByRole("button", { name: "Files", exact: true }).click();
+        await openFilters(page);
+        await expect(page.getByTestId("search-usage-downloads-toggle")).toBeVisible();
+        await expect(page.getByTestId("search-usage-lastupload-toggle")).toHaveCount(0);
+    });
+});
+
+test.describe("Usage metrics: round 2, natural-language search", () => {
+    test("the star, counters and filters ride in the natural-language request", async ({
+        page,
+    }) => {
+        await mockApi(page);
+        const nlpBodies: any[] = [];
+        await page.route(/\/search\/nlp$/, (route: any) => {
+            nlpBodies.push(route.request().postDataJSON());
+            return route.fulfill({
+                status: 200,
+                json: {
+                    hits: { total: { value: HITS.length, relation: "gte" }, hits: HITS },
+                    aggregations: {},
+                    aggregationTotal: HITS.length,
+                    nlp: {
+                        query: "q",
+                        embeddingModelId: "m",
+                        databasesSearched: 1,
+                        candidatesEvaluated: 2,
+                        itemsCollapsed: 0,
+                        classIntent: [],
+                        truncated: false,
+                    },
+                    warnings: [],
+                },
+            });
+        });
+        await setSwitch(page, true);
+        await openSearch(page);
+        if (!(await modeToolbar(page).count())) {
+            test.skip(true, "This deployment offers only one search engine");
+        }
+        await selectSearchMode(page, "nlp");
+        await searchQueryBox(page).fill("starred asset");
+        await searchSubmitButton(page).click();
+        await expect(page.getByText("E2E starred asset")).toBeVisible({ timeout: 60_000 });
+        expect(nlpBodies.some((b) => b.includeMetrics === true)).toBe(true);
+        await expect(page.getByRole("columnheader", { name: /^Favorite/ })).toBeVisible();
+        await expect(page.getByRole("columnheader", { name: /^Total Downloads/ })).toBeVisible();
+        await page.getByRole("checkbox", { name: /Favorites only/ }).click();
+        await openFilters(page);
+        await page.getByTestId("search-usage-downloads-toggle").locator("input").check();
+        await page.getByLabel("Total Downloads", { exact: true }).fill("2");
+        await expect
+            .poll(() =>
+                nlpBodies.some(
+                    (b) =>
+                        b.favoritesOnly === true &&
+                        b.totalDownloadsMin === 2 &&
+                        !(b.filters || []).some((f: any) =>
+                            String(f.query_string?.query).includes("um_")
+                        )
+                )
+            )
+            .toBe(true);
     });
 });
 
