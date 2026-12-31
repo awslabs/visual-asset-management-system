@@ -1497,7 +1497,11 @@ A pipeline that writes files into the output asset itself (rather than staging t
 {
     "schemaVersion": 1,
     "directWrites": [
-        { "relativeFileKey": "/catalog/schema.json", "versionId": "<S3 VersionId>", "bytes": 120 },
+        {
+            "relativeFileKey": "/.vams-catalog/schema.json",
+            "versionId": "<S3 VersionId>",
+            "bytes": 120
+        },
         {
             "relativeFileKey": "/catalog/parts/p-0.parquet",
             "versionId": "<S3 VersionId>",
@@ -2855,7 +2859,7 @@ tagRuntimeBucketAddonAccess(role, "vams:assetBucketsExample", "write");
 
 // Grant explicit catalog access to the same-Region asset buckets, in one of three modes:
 // "queryRead" (current objects), "subscriberRead" (reads and version listing) and "catalogWrite"
-// (reads, version listing, bucket checks, and writes and version deletes at any key under the registration's base prefix with a catalog/ folder segment; the handlers confine them to each asset's own catalog folder).
+// (reads, version listing, bucket checks, and writes and version deletes at any key under the registration's base prefix with a .vams-catalog/ folder segment; the handlers confine them to each asset's own catalog folder).
 // A bucket in another Region is never named.
 grantCatalogAccessToAllAssetBuckets(fn, "subscriberRead", config.env.region);
 
