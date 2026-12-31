@@ -52,12 +52,18 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: t
 test.describe("Transfers page", () => {
     test.use({ viewport: VIEWPORTS.laptop });
 
-    test("the profile menu links to it and the page opens with its title and Uploads segment", async ({
+    test("the top-bar Transfers panel links to it (no profile entry) and the page opens with its title and Uploads segment", async ({
         page,
     }) => {
         const errors = collectPageErrors(page);
+        // The profile menu has no Transfers entry; the top-bar button is there even with no transfers.
         await openProfileMenu(page);
-        const link = profileMenuLink(page, "#/transfers/");
+        await expect(profileMenuLink(page, "#/transfers/")).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: /^Transfers/ }).click();
+        const link = page.getByTestId("transfer-panel").getByRole("link", {
+            name: /Transfers page/,
+        });
         const offered = await link
             .waitFor({ state: "visible", timeout: 15_000 })
             .then(() => true)

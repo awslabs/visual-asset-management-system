@@ -86,7 +86,9 @@ export function combinedPercent(snapshot: TransferSnapshot, downloads?: Download
 }
 
 /**
- * The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show.
+ * The Cloudscape TopNavigation utility that opens the panel. It is always there while upload sessions are on
+ * (owner 2026-12-31): the panel, empty or not, is the way to the Transfers page, which has no profile-menu
+ * entry.
  * `downloads` adds the browser downloads the queue tracks (#2938) to the count and the percent.
  */
 export function transferUtility(
@@ -95,8 +97,6 @@ export function transferUtility(
     onToggle: () => void,
     downloads?: DownloadSnapshot
 ) {
-    const itemCount = snapshot.items.length + (downloads?.items.length ?? 0);
-    if (itemCount === 0) return null;
     const activeCount = snapshot.activeCount + (downloads?.activeCount ?? 0);
     const percent = combinedPercent(snapshot, downloads);
     const busy = activeCount > 0;
