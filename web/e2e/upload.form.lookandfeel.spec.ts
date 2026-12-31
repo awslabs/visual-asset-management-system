@@ -136,6 +136,11 @@ test.describe("Add Files form function", () => {
         expect(f.y + f.height).toBeLessThanOrEqual(s.y + 1);
         // Directly under: a gap of one section spacing, not a page's worth.
         expect(f.y - (d.y + d.height)).toBeLessThan(40);
+        // The destination shows once, in its own box (owner UAT round 8): not in the asset details.
+        await expect(details.getByText("Destination", { exact: true })).toHaveCount(0);
+        await expect(page.getByText("Destination folder", { exact: true })).toHaveCount(1);
+        await expect(page.getByRole("textbox", { name: "Destination folder" })).toHaveCount(1);
+        await expect(page.getByText("Destination", { exact: true })).toHaveCount(0);
         // The box has a visible border, like the wizard's sections.
         const border = await details
             .locator("section")
@@ -146,6 +151,15 @@ test.describe("Add Files form function", () => {
         const how = (await page.getByTestId("how-added-panel").boundingBox())!;
         expect(how.x).toBeGreaterThan(picker.x + picker.width - 1);
         await shot(page, "add-files-1440-light-round2");
+        // At 390 px the boxes stack the same way and the destination still shows once.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(page.getByText("Destination folder", { exact: true })).toHaveCount(1);
+        await expect(page.getByText("Destination", { exact: true })).toHaveCount(0);
+        const narrowDetails = (await details.boundingBox())!;
+        const narrowDestination = (await destination.boundingBox())!;
+        expect(narrowDetails.y + narrowDetails.height).toBeLessThanOrEqual(narrowDestination.y + 1);
+        await expectNoHorizontalOverflow(page);
+        await shot(page, "add-files-390-light-round2");
     });
 
     test("the choice is kept for the user", async ({ page }) => {

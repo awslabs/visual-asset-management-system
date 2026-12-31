@@ -472,12 +472,16 @@ export default function ModifyAssetsUploadsPage() {
                     <h2 className="m-0 mb-3 text-base font-bold text-text-primary">
                         {`${Synonyms.Asset} details`}
                     </h2>
+                    {/* The destination is shown once: in its own box while files are chosen, and
+                        here only during the upload, when that box is gone. */}
                     <KeyValuePairs
-                        columns={3}
+                        columns={showUploadWorkflow ? 3 : 2}
                         items={[
                             { label: Synonyms.Asset, value: assetLink },
                             { label: Synonyms.Database, value: assetDetail.databaseId || "-" },
-                            { label: "Destination", value: destinationError ? "-" : destination },
+                            ...(showUploadWorkflow
+                                ? [{ label: "Destination", value: destination }]
+                                : []),
                         ]}
                     />
                 </section>

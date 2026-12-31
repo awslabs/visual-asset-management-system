@@ -266,7 +266,7 @@ describe("Add Files page", () => {
         }
     );
 
-    it("names the asset, database and destination under the page header, with Cancel beside Finalize and Upload", async () => {
+    it("names the asset and database under the page header, the destination once in its own box, with Cancel beside Finalize and Upload", async () => {
         mount({ folder: "/scene/" });
         expect(screen.getByRole("heading", { level: 1, name: "Modify Asset Files" })).toBeTruthy();
         // The breadcrumb links the asset too; the key-value row adds the second link.
@@ -274,7 +274,10 @@ describe("Add Files page", () => {
             expect(screen.getAllByRole("link", { name: "Asset One" })).toHaveLength(2)
         );
         expect(screen.getAllByText("db1").length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByText("Destination")).toBeTruthy();
+        // The destination shows once, in its own box (owner UAT round 8), not in the asset details.
+        expect(screen.queryByText("Destination", { exact: true })).toBeNull();
+        expect(screen.getAllByLabelText("Destination folder")).toHaveLength(1);
+        expect(screen.getAllByText("Destination folder", { exact: true })).toHaveLength(1);
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         const upload = screen.getByRole("button", { name: "Finalize and Upload" });
         expect((upload as HTMLButtonElement).disabled).toBe(true);
