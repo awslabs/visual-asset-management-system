@@ -301,7 +301,7 @@ export class Cosmos3Construct extends Construct {
         const instanceTypes =
             nanoTierKeys.length > 0
                 ? Config.intersectInstanceTypes(nanoTierKeys.map((model) => model!.instanceTypes))
-                : Config.unusedCosmosInstanceTypes(props.config.env.partition, [
+                : Config.unusedCosmosInstanceTypes(props.config.env, [
                       "g6e.12xlarge",
                       "g6e.24xlarge",
                       "g6e.48xlarge",
