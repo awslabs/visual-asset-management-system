@@ -45,6 +45,7 @@ from common.s3MetadataKeys import (
     replace_metadata_copy_args,
     UserMetadataTooLargeError,
 )
+from common.systemFolders import system_owned_key_refusal
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     preview_file_has_allowed_extension,
@@ -605,6 +606,15 @@ def refuse_nested_key(nested: Optional[NestedLocations], key: str, message: str,
     if nested.is_shared_key(key):
         raise VAMSGeneralErrorResponse(shared_message)
     raise VAMSGeneralErrorResponse(message)
+
+
+def refuse_system_owned_key(base_key: str, key: str, allow_user_paths: bool = False) -> None:
+    """Refuse a write of `key` that has a system-owned folder name (`systemFolders.SYSTEM_OWNED_FOLDERS`) as a path
+    segment at any depth. `allow_user_paths` lets the one user-declared schema path through, for an operation on
+    a file that already exists at it (revert, set primary file)."""
+    refusal = system_owned_key_refusal(key, base_key, allow_user_paths=allow_user_paths)
+    if refusal:
+        raise VAMSGeneralErrorResponse(refusal)
 
 
 def refuse_unwritable_key(asset: Dict, bucket: str, base_key: str, key: str, message: str) -> None:
@@ -3541,6 +3551,7 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
     refuse_nested_key(nested_locations_for(source_asset, source_bucket, source_base_key), source_key,
                       "Source file not found.")
     refuse_preview_name_destination(dest_base_key, dest_key)
+    refuse_system_owned_key(dest_base_key, dest_key)
     refuse_unwritable_key(dest_asset, dest_bucket, dest_base_key, dest_key, NESTED_PATH_REFUSAL)
 
     # The request model bounded destinationPath; the resolved key carries the destination asset's prefix
@@ -3679,6 +3690,7 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
     nested = nested_locations_for(asset, bucket, base_key, destructive=True)
     refuse_nested_key(nested, source_key, "Source file not found.")
     refuse_nested_key(nested, dest_key, NESTED_PATH_REFUSAL)
+    refuse_system_owned_key(base_key, dest_key)
     refuse_preview_name_destination(base_key, dest_key)
 
     # A single-file asset's own object stays at the key its location names
@@ -3843,6 +3855,7 @@ def revert_file_version(databaseId: str, assetId: str, file_path: str, version_i
     if relative_path_in(base_key, full_key) == "/":
         raise VAMSGeneralErrorResponse("Cannot revert the top-level asset folder")
 
+    refuse_system_owned_key(base_key, full_key, allow_user_paths=True)
     refuse_unwritable_key(asset, bucket, base_key, full_key, "File not found.")
     
     # Check if file exists
@@ -4171,6 +4184,7 @@ def create_folder(databaseId: str, assetId: str, request_model: CreateFolderRequ
 
     # Normalize the path by combining asset base key with the relative folder path
     normalized_key_path = resolve_asset_file_path(asset_base_key, request_model.relativeKey)
+    refuse_system_owned_key(asset_base_key, normalized_key_path)
     refuse_unwritable_key(asset, asset_bucket, asset_base_key, normalized_key_path, NESTED_PATH_REFUSAL)
 
     # The request model bounded relativeKey; the resolved key carries the asset prefix as well and is
@@ -4229,6 +4243,7 @@ def set_primary_file(databaseId: str, assetId: str, file_path: str, primary_type
     
     # Use smart path resolution to avoid duplication
     full_key = resolve_asset_file_path(base_key, file_path)
+    refuse_system_owned_key(base_key, full_key, allow_user_paths=True)
     refuse_unwritable_key(asset, bucket, base_key, full_key, "File not found")
     
     # Check if file exists and is not archived
