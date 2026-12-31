@@ -593,7 +593,7 @@ describe("nested-stack CloudFormation Outputs ceiling", () => {
      * CloudFormation allows 200 Outputs per template and the limit is not adjustable. The storage stack is
      * the one anywhere near it: every table referenced from a sibling nested stack contributes a
      * `tableName` Output for its SSM parameter, plus a `tableArn` Output where a cross-stack grant needs
-     * one, and `ResourceNamesBuilder` consumes 66 of them as its own Parameters.
+     * one, and `ResourceNamesBuilder` consumes 80 of them as its own Parameters (the commercial template emits 162 Outputs).
      *
      * Exceeding 200 is rejected at ValidateTemplate — the same class of ceiling that already forced the
      * apiBuilder / apiBuilder2 split. A threshold below the hard limit is what makes that discoverable
@@ -658,7 +658,9 @@ describe("nested-stack CloudFormation Outputs ceiling", () => {
         // Recorded so a future reader knows where the headroom actually is: if some other stack ever
         // overtakes it, the split reasoning above needs revisiting rather than the threshold raising.
         const counts = outputCounts().sort((a, b) => b.outputs - a.outputs);
-        expect(counts[0].name).toMatch(/StorageResourcesBuilder/);
+        // StorageResourcesBuilder2 (#3122) also matches a bare /StorageResourcesBuilder/, so the match
+        // is on the exact construct: the name ends in the id and the 8-character hash.
+        expect(counts[0].name).toMatch(/StorageResourcesBuilder[0-9A-F]{8}\.nested$/);
         expect(counts[0].outputs).toBeLessThan(OUTPUTS_HARD_LIMIT);
         // The gap to the runner-up is the reason only one stack needs watching.
         expect(counts[0].outputs).toBeGreaterThan(counts[1].outputs * 2);

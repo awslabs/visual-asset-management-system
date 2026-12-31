@@ -59,7 +59,7 @@ All VAMS DynamoDB tables use on-demand (pay-per-request) billing mode, which aut
 | Billing mode                | On-demand (PAY_PER_REQUEST)               |
 | Maximum item size           | 400 KB (DynamoDB service limit)           |
 | Metadata records per entity | 500                                       |
-| Table count                 | 56 tables (plus 9 retained for migration) |
+| Table count                 | 58 tables (plus 9 retained for migration) |
 
 :::info
 On-demand mode has no provisioned throughput to configure. Amazon DynamoDB automatically allocates capacity based on traffic patterns. For sustained high-throughput workloads, monitor your account-level DynamoDB service quotas.
@@ -106,12 +106,14 @@ An account holds at most 10 account-level CloudWatch Logs resource policies per 
 
 ### General Pipeline Limits
 
-| Parameter                                | Value                                                          |
-| ---------------------------------------- | -------------------------------------------------------------- |
-| AWS Step Functions state transitions     | Based on workflow complexity                                   |
-| Pipeline execution types                 | AWS Lambda, Amazon SQS, Amazon EventBridge, AWS Deadline Cloud |
-| Pipeline steps per workflow              | 100                                                            |
-| Concurrent workflow executions per asset | Multiple (with different input files)                          |
+| Parameter                                   | Value                                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------------- |
+| AWS Step Functions state transitions        | Based on workflow complexity                                                          |
+| Pipeline execution types                    | AWS Lambda, Amazon SQS, Amazon EventBridge, AWS Deadline Cloud                        |
+| Pipeline steps per workflow                 | 100                                                                                   |
+| Concurrent workflow executions per asset    | Multiple (with different input files)                                                 |
+| `execution.outputs.json` read per execution | 8 MiB; a larger file is kept as an ordinary results file                              |
+| Output-file rows recorded per execution     | 10,000, staged files first; rows past it are not recorded, and the result log says so |
 
 :::note
 The AWS Deadline Cloud execution type is available when the deployment sets

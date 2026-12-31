@@ -225,6 +225,18 @@ PIPELINE_OUTPUT_RESULTS_PREFIX = "/results/"
 # ---------------------------------------------------------------------------
 EXECUTION_STATUS_RESULTS_FILENAME = "execution.status.json"
 
+# EXECUTION_OUTPUTS_RESULTS_FILENAME: object name directly under the results
+#   prefix through which a pipeline that writes into the output asset itself
+#   (rather than staging for the write-back) lists those writes. Body (v1):
+#   ``{"schemaVersion": 1, "directWrites": [{"relativeFileKey": "/x", "versionId": "v",
+#   "unchangedCopy": false, "bytes": 12}], "directWritesOmitted": 0}``.
+#   On the asset write-back path the process-output step reads it (up to 8 MiB)
+#   and records one output-file row per entry that names a file of the output
+#   asset (fileType ``directWrite``, or ``directWriteCopy`` for ``unchangedCopy``).
+#   A malformed or oversized object fails the execution. The results-only path
+#   does not read it. The object is additionally recorded as an ordinary results row.
+EXECUTION_OUTPUTS_RESULTS_FILENAME = "execution.outputs.json"
+
 # ---------------------------------------------------------------------------
 # File-level preview files.
 #

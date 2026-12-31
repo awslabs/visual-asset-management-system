@@ -706,6 +706,17 @@ const databaseMetadataColumns: ColumnDef<any, any>[] = [
     },
 ];
 
+/**
+ * The Type cell of an output-file row: the label of a file the pipeline wrote into the asset itself
+ * (`directWrite`) or copied there unchanged (`directWriteCopy`); any other stored type as stored.
+ */
+export function outputFileTypeLabel(fileType: unknown): string {
+    if (fileType === "directWrite") return "Written directly";
+    if (fileType === "directWriteCopy") return "Copied unchanged";
+    if (typeof fileType === "string" && fileType) return fileType;
+    return "—";
+}
+
 const outputFileColumns: ColumnDef<any, any>[] = [
     {
         accessorKey: "relativeFilePath",
@@ -717,6 +728,9 @@ const outputFileColumns: ColumnDef<any, any>[] = [
             </>
         ),
     },
+    // Rows arrive in the server's sort-key order (direct writes, then unchanged copies, then files and
+    // previews); the table keeps it until the user sorts.
+    { accessorKey: "fileType", header: "Type", cell: (c) => outputFileTypeLabel(c.getValue()) },
     { accessorKey: "pipelineId", header: "Pipeline", cell: (c) => c.getValue() || "—" },
     // No Asset/Database column: every output row shares the execution's single output target,
     // which the header states once. The row identifies the FILE (path + version).

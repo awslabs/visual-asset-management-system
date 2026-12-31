@@ -46,6 +46,7 @@ from common import uploadStatus
 from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE, STATE_ACTIVE, registration_state
 from common.resourceNames import ResourceKeys, get_table_name
 from common.constants import SYSTEM_USER_ID
+from common.workflows.workflowProvenance import workflow_change_keys
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -133,12 +134,7 @@ def build_workflow_change_metadata(user_id, workflow_id, execution_id):
     """
     if not workflow_id and not execution_id:
         return {}
-    return {
-        VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or SYSTEM_USER_ID,
-        VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: workflow_id or "",
-        VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: execution_id or "",
-    }
+    return workflow_change_keys(user_id, workflow_id, execution_id)
 
 
 def resolve_change_metadata(file_info: Dict[str, Any]) -> Dict[str, str]:

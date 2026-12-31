@@ -52,6 +52,8 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { dynamodbTableDefaultProps } from "./storageTableDefaults";
+import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -110,6 +112,14 @@ export const WORKFLOW_EXECUTION_LOCKS_HOLDER_INDEX = "WorkflowExecutionLocksByHo
 export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
+// Asset Data Catalog state rows by the database that holds the cataloged asset (catalogedDatabaseId, assetId).
+export const CATALOGED_ASSETS_BY_DATABASE_INDEX = "CatalogedAssetsByDatabaseGSI";
+// Asset Data Catalog state rows across every database, newest first (allListPartition, dateModified).
+export const CATALOGED_ASSETS_INDEX = "CatalogedAssetsGSI";
+// Asset Data Catalog state rows of deregistering and deregistered assets (deregisteredListPartition, dateModified).
+// Sparse: only those ASSET rows carry the key, so the reconcile sweep queries them instead of scanning every file row.
+// A row an earlier build left without the key is stamped by the sweep's `backfillDeregistered` request.
+export const DEREGISTERED_ASSETS_INDEX = "DeregisteredAssetsGSI";
 // Construct id of the custom resource that writes the S3 asset buckets table (bucket registrations).
 const ASSET_BUCKETS_TABLE_POPULATOR_ID = "PopulateS3AssetBucketsTable";
 
@@ -226,6 +236,10 @@ export interface storageResources {
         assetFileVersionHistoryStorageTable: dynamodb.Table;
         assetHistoryStorageTable: dynamodb.Table;
         syncTrackingOutboundStorageTable: dynamodb.Table;
+        // Documented exception (infra/CLAUDE.md): the two Asset Data Catalog state tables live in core,
+        // built in StorageResourcesBuilder2 (storageBuilder2-nestedStack.ts).
+        assetDataCatalogStateStorageTable: dynamodb.Table;
+        assetDataCatalogQueryStorageTable: dynamodb.Table;
         fileAttributeStorageTable: dynamodb.Table;
         pipelineStorageTable: dynamodb.Table;
         rolesStorageTable: dynamodb.Table;
@@ -405,29 +419,11 @@ export function storageResourcesBuilder(
         }
     }
 
-    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = {
-        // Regarding DynamoDB contributorInsightsEnabled setting:
-        // - there is a low quota on the number of tables that can use this setting:
-        //      https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Limits.html
-        // Note: contributor insights is disabled (by default) to avoid reaching rule limits
-        // on tables (LimitExceededException) during regular deployments.
-        //
-        contributorInsightsSpecification: {
-            enabled: false,
-        },
-        pointInTimeRecoverySpecification: {
-            pointInTimeRecoveryEnabled: true,
-        },
-        // RETAIN so DynamoDB tables survive a stack teardown and protect their data. All VAMS
-        // tables are auto-named (no explicit tableName), so retained orphans never collide with
-        // the freshly-named tables a redeploy creates.
-        removalPolicy: RemovalPolicy.RETAIN,
-        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-        encryption: config.app.useKmsCmkEncryption.enabled
-            ? dynamodb.TableEncryption.CUSTOMER_MANAGED
-            : dynamodb.TableEncryption.AWS_MANAGED,
-        encryptionKey: config.app.useKmsCmkEncryption.enabled ? kmsEncryptionKey : undefined,
-    };
+    // Shared with StorageResourcesBuilder2 (storageTableDefaults.ts).
+    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = dynamodbTableDefaultProps(
+        config,
+        kmsEncryptionKey
+    );
 
     const s3DefaultProps: Partial<s3.BucketProps> = {
         // Uncomment the next two lines to enable auto deletion of objects for easier cleanup of test environments.
@@ -3165,6 +3161,9 @@ export function storageResourcesBuilder(
             orchestrationBusAuditLogGroup: orchestrationBusAuditLogGroup,
             eventSourcePrefix: eventSourcePrefix,
         },
+        // The members StorageResourcesBuilder2 builds (Storage2DynamoTables) are left out here and merged in by
+        // core-stack.ts once that stack exists. Nothing in this builder may read them: Storage never
+        // references Storage2 (CloudFormation would see a cycle).
         dynamo: {
             appFeatureEnabledStorageTable: appFeatureEnabledStorageTable,
             assetLinksStorageTableV2: assetLinksStorageTableV2,
@@ -3229,7 +3228,10 @@ export function storageResourcesBuilder(
             complianceEvaluationStorageTable: complianceEvaluationStorageTable,
             complianceCascadeStorageTable: complianceCascadeStorageTable,
             complianceAuditStorageTable: complianceAuditStorageTable,
-        },
+        } satisfies Omit<
+            storageResources["dynamo"],
+            keyof Storage2DynamoTables
+        > as storageResources["dynamo"],
     };
 
     /////////////////////////////////////////////////////////////////////////////

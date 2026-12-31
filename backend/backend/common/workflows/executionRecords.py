@@ -1572,7 +1572,12 @@ def build_output_file_record(
     pipeline_execution_id, file_type, relative_file_path, s3_bucket, s3_key,
     file_size, content_type, s3_version_id, ingestion_status="", asset_file_version_id="",
 ):
-    """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview}).
+    """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview, directWrite,
+    directWriteCopy}).
+
+    A directWrite / directWriteCopy row lists a file the pipeline wrote into the output asset itself
+    (from the run's execution.outputs.json): its s3Key and s3VersionId name the asset file itself, so
+    they and asset_file_version_id are one version. file_size None leaves fileSize out (size unknown).
 
     ingestion_status is set only for a file a large object copy job ingested (its outcome; s3Key and
     s3VersionId stay the staged object's locator, as for every other row). Rows without it read as
@@ -1588,15 +1593,23 @@ def build_output_file_record(
         "relativeFilePath": relative_file_path,
         "s3Bucket": s3_bucket,
         "s3Key": s3_key,
-        "fileSize": file_size,
         "contentType": content_type or "",
         "s3VersionId": s3_version_id or "",
     }
+    if file_size is not None:
+        row["fileSize"] = file_size
     if ingestion_status:
         row["ingestionStatus"] = ingestion_status
     if asset_file_version_id:
         row["assetFileVersionId"] = asset_file_version_id
     return row
+
+
+# Output-file row types of a file the pipeline wrote into the output asset itself. The sort key is
+# "<fileType>:<path>", and ":" sorts before "C", so every directWrite row lists before every
+# directWriteCopy row (pinned by a test).
+OUTPUT_FILE_TYPE_DIRECT_WRITE = "directWrite"
+OUTPUT_FILE_TYPE_DIRECT_WRITE_COPY = "directWriteCopy"
 
 
 OUTPUT_METADATA_TYPE_METADATA = "metadata"

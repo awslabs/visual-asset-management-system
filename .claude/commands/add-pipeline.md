@@ -45,13 +45,13 @@ All four Lambdas live in `backendPipelines/{category}/{pipelineName}/lambda/`.
 
 Each pipeline step reads these paths from its manifest (`manifestHelper.resolve_pipeline_inputs`), not from the Step Functions body. Use the correct one (see `backendPipelines/CLAUDE.md` "Pipeline S3 Output Paths" for the full rules, including the `constructPipeline` auxiliary-path fallback and the relative-path derivation):
 
-| Path                                   | Bucket    | Use For                                                                                                                                                                         |
-| -------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `outputS3AssetFilesPath`               | Asset     | File-level outputs: new files, file previews (`.previewFile.X`). Versioned.                                                                                                     |
-| `outputS3AssetPreviewPath`             | Asset     | Asset-level previews only (whole-asset representative image). Versioned.                                                                                                        |
-| `outputS3AssetMetadataPath`            | Asset     | Metadata / attribute JSON. Versioned. Naming decides the target — see below.                                                                                                    |
-| `outputS3AssetResultsPath`             | Asset     | Result files recorded as the execution's output results (not on the asset); `execution.status.json` is reserved for a pipeline-reported outcome (`backendPipelines/CLAUDE.md`). |
-| `inputOutputS3AssetAuxiliaryFilesPath` | Auxiliary | Temporary working files or special non-versioned viewer data only.                                                                                                              |
+| Path                                   | Bucket    | Use For                                                                                                                                                                                                                                    |
+| -------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `outputS3AssetFilesPath`               | Asset     | File-level outputs: new files, file previews (`.previewFile.X`). Versioned.                                                                                                                                                                |
+| `outputS3AssetPreviewPath`             | Asset     | Asset-level previews only (whole-asset representative image). Versioned.                                                                                                                                                                   |
+| `outputS3AssetMetadataPath`            | Asset     | Metadata / attribute JSON. Versioned. Naming decides the target — see below.                                                                                                                                                               |
+| `outputS3AssetResultsPath`             | Asset     | Result files recorded as the execution's output results (not on the asset); `execution.status.json` is reserved for a pipeline-reported outcome and `execution.outputs.json` for the list of direct writes (`backendPipelines/CLAUDE.md`). |
+| `inputOutputS3AssetAuxiliaryFilesPath` | Auxiliary | Temporary working files or special non-versioned viewer data only.                                                                                                                                                                         |
 
 **Metadata / attribute output naming.** The process-output step decides what a JSON file under
 `outputS3AssetMetadataPath` means from its **file name**, matched on suffix anywhere under the path:
@@ -103,6 +103,8 @@ else:
 ```
 
 5. **Read the input at its launch version.** vamsExecute forwards `resolved['inputVersionId']` → openPipeline puts `"inputVersionId"` on the state machine input → constructPipeline puts it on the definition (only when non-empty, so an image built before the field still parses a no-version definition) → the container passes it as `VersionId` on every read of the input file (download, HEAD/size checks, streamed GETs; `aws s3api get-object --version-id` for an AWS CLI container), and sends exactly today's call when it is `""`. A version deleted after launch fails the run naming the file and version. Grant the container role `s3:GetObjectVersion` on the asset buckets. `backendPipelines/tests/test_pipeline_input_versions.py` and `infra/test/pipelines/pipelineInputVersionGrants.test.ts` fail on a pipeline that misses either; see `backendPipelines/CLAUDE.md` "Input Version Threading".
+
+6. **A pipeline that writes into an asset directly** stamps each object with `build_workflow_provenance_metadata(…)` (`backend/backend/common/workflows/workflowProvenance.py`) using the asset row's `databaseId` and `assetId`, sets `ACL: bucket-owner-full-control`, and vendors a byte-identical copy of `workflowProvenance.py` with an md5-parity test, and lists each write in `execution.outputs.json` under `outputS3AssetResultsPath`; see `backendPipelines/CLAUDE.md` "Direct Stamped Writes" and "Listing Direct Writes".
 
 ### Step 3: Create Backend Pipeline Files
 
@@ -409,6 +411,7 @@ Add the new flag to `privateSubnetBatchFlags` or `isolatedSubnetBatchFlags` in `
 3. Add validation in `getConfig()` if constraints exist. If the pipeline needs a VPC, add it to the `vpcRequiringFeatures` checks.
 4. Update **ALL** config template files: `config.template.commercial.json`, `config.template.govcloud.json`, AND `config.template.eusovereign.json` — a missed template silently drops operator-set values.
 5. Update `config.json` for the active deployment.
+6. A pipeline stack that adds an event source mapping, a Glue database or a Lambda log format follows Partition Portability items 1 and 10-12 in `infra/CLAUDE.md`, and pairs each restricted-partition assertion with a commercial control.
 
 ### Step 9: Update Documentation and Steering
 
@@ -436,6 +439,7 @@ After creating all files, verify:
 -   [ ] The container reads its configuration via `manifestHelper.fetch_input_configuration()` and FAILS on a present-but-unparseable body rather than falling back to defaults (a silent fallback reports success while dropping every caller parameter)
 -   [ ] `VamsSchemaRegistration` is wired in the nested stack with the correct `resourceOverrides`
 -   [ ] Lambda handler paths in CDK match actual file locations in `backendPipelines/`
+-   [ ] Restricted-partition rules (`infra/CLAUDE.md` Partition Portability 1, 10-12) hold, each with a paired commercial control
 -   [ ] Step Functions state machine references correct Lambda ARNs
 -   [ ] Container Dockerfile builds successfully
 -   [ ] Container Dockerfile drops to a non-root `USER`, and every `COPY` of source that user reads is followed on the next line by `RUN chmod -R a+rX <path>` (`COPY --chown` alone is not sufficient)

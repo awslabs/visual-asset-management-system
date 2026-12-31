@@ -121,6 +121,23 @@ class TestAConflictIsRefusedAtTheRestrictionsGranularity:
         assert [d["Key"]["lockKey"] for d in table.deletes] == [FILE_F_KEY]
         sfn.start_execution.assert_not_called()
 
+    def test_every_conflict_body_carries_the_code_and_the_unchanged_scope_message(self):
+        for restriction, held, scope in (
+                ("perAsset", ASSET_KEY, el.LOCK_SCOPE_ASSET),
+                ("perInputFile", FILE_F_KEY, el.LOCK_SCOPE_ASSET_FILE),
+                ("perInputFileVersion", VERSION_F_KEY, el.LOCK_SCOPE_ASSET_FILE_VERSION)):
+            table = _LockTable(held={held: "E-running"})
+            response, _sfn, _log, _stop = _run(table, restriction=restriction, body=ONE_FILE)
+            assert response["statusCode"] == 400, restriction
+            assert json.loads(response["body"]) == {
+                "message": el.LOCK_CONFLICT_MESSAGE_BY_SCOPE[scope],
+                "code": "EXECUTION_LOCK_CONFLICT",
+            }, restriction
+
+    def test_the_error_code_constant_is_the_wire_value(self):
+        from models.common import ERROR_CODE_EXECUTION_LOCK_CONFLICT
+        assert ERROR_CODE_EXECUTION_LOCK_CONFLICT == "EXECUTION_LOCK_CONFLICT"
+
     def test_every_conflict_body_carries_the_literals_the_cli_maps(self):
         for restriction, held in (("perAsset", ASSET_KEY), ("perInputFile", FILE_F_KEY),
                                   ("perInputFileVersion", VERSION_F_KEY)):

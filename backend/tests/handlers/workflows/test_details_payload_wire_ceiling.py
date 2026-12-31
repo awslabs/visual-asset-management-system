@@ -214,3 +214,13 @@ class TestPagedRouteBudget:
             "the page already exceeds the budget measured plainly; the test proves nothing")
         sent = _sent_payload_bytes({"Items": rows})
         assert sent < LAMBDA_RESPONSE_LIMIT, f"emitted page is {sent} bytes"
+
+
+@pytest.mark.unit
+@pytest.mark.temporary  # pins the extraction of _wire_bytes into common/responseBudget.py
+class TestExecutionServiceUsesTheSharedBudget:
+    def test_the_private_names_are_the_shared_functions(self):
+        import inspect
+        assert le._wire_bytes.__module__ == "common.responseBudget"
+        assert (le._wire_bytes.__name__, le._text_wire_bytes.__name__) == ("wire_bytes", "text_wire_bytes")
+        assert "def _wire_bytes" not in inspect.getsource(le)

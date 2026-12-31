@@ -106,6 +106,10 @@ def commonHeaders() -> Dict[str, str]:
     }
 
 
+# Machine-readable codes a client branches on, carried as `code` beside the human-readable message.
+ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
+
+
 def success(status_code: int = 200, body: Any = {'message': 'Success'}) -> APIGatewayProxyResponseV2:
     # The response body carries caller data - the plaintext API key returned once on creation,
     # presigned URLs, asset records - and safeLogger redaction is key-driven, so a body rendered into
@@ -147,6 +151,19 @@ def validation_error(status_code: int = 400, body: dict = {'message': 'Validatio
         headers=commonHeaders(),
         body=json.dumps(body, default=_json_default)
     )
+
+def too_many_requests(body: dict, retry_after_seconds: int) -> APIGatewayProxyResponseV2:
+    """429 with a Retry-After header. Takes no event and writes no audit record: the 4xx outcome is
+    recorded by @audited_handler on the handler that returns it. A dependency that cannot answer is
+    service_unavailable (503), not this."""
+    logger.warning("Too many requests", extra={'statusCode': 429, 'retryAfterSeconds': retry_after_seconds})
+    return APIGatewayProxyResponseV2(
+        isBase64Encoded=False,
+        statusCode=429,
+        headers={**commonHeaders(), 'Retry-After': str(retry_after_seconds)},
+        body=json.dumps(body, default=_json_default)
+    )
+
 
 def general_error(status_code: int = 400, body: dict = {'message': 'VAMS General Error'}, event: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
     # A 4xx is an expected client outcome (not found, conflict, invalid state), so it logs at WARNING

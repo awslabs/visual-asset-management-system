@@ -36,6 +36,11 @@ and the rest of ``common``. Only an import that names ANOTHER group's own packag
 
 Each exemption names the function and admits one site, so the same import at module level -- or a
 second function doing it -- fails here.
+
+**A fourth group: the Asset Data Catalog add-on** (``handlers/addon/assetDataCatalog`` and
+``models/addon/assetDataCatalog.py``). It is absent from a deployment with the add-on off and imports only
+``common/``: it names neither core indexing nor a search family, and none of the three groups names it, at any
+scope. No crossing is admitted for it.
 """
 
 import ast
@@ -50,12 +55,15 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2] / "backend"
 CORE_FAMILY = ("handlers.indexing",)
 OPENSEARCH_FAMILY = ("handlers.osSemanticSearch", "opensearchpy")
 VECTOR_FAMILY = ("handlers.osVectorSearch", "common.vectorsearch", "models.vectorsearch")
+DATA_CATALOG_FAMILY = ("handlers.addon.assetDataCatalog", "models.addon.assetDataCatalog")
 
 # The directory that OWNS each group. A file under one of these is a member of that group.
 CORE_DIRS = ("handlers/indexing",)
 OPENSEARCH_DIRS = ("handlers/osSemanticSearch",)
 VECTOR_DIRS = ("handlers/osVectorSearch", "common/vectorsearch")
 VECTOR_FILES = ("models/vectorsearch.py",)
+DATA_CATALOG_DIRS = ("handlers/addon/assetDataCatalog",)
+DATA_CATALOG_FILES = ("models/addon/assetDataCatalog.py",)
 
 # (relative file, function) -> admitted count of imports of a foreign group INSIDE that function.
 # An entry names the function, never the file, and is an upper bound (converting a site keeps the
@@ -88,6 +96,10 @@ def _is_opensearch_member(rel: str) -> bool:
 
 def _is_vector_member(rel: str) -> bool:
     return rel in VECTOR_FILES or any(rel.startswith(d + "/") for d in VECTOR_DIRS)
+
+
+def _is_data_catalog_member(rel: str) -> bool:
+    return rel in DATA_CATALOG_FILES or any(rel.startswith(d + "/") for d in DATA_CATALOG_DIRS)
 
 
 def _crossings(rel: str, other_family: Tuple[str, ...]):
@@ -211,3 +223,29 @@ class TestIndexingGroupsDoNotImportEachOther:
                 f"{key} is exempted but no such import exists any more; drop the entry so the "
                 "exemption cannot hide a future crossing"
             )
+
+
+@pytest.mark.unit
+class TestTheDataCatalogFamilyKeepsApart:
+    def test_the_data_catalog_family_imports_neither_core_indexing_nor_a_search_family(self):
+        hits = [
+            (rel, func, name, line)
+            for rel in _members(_is_data_catalog_member)
+            for func, name, line in _crossings(rel, CORE_FAMILY + OPENSEARCH_FAMILY + VECTOR_FAMILY)
+        ]
+        assert hits == [], f"An Asset Data Catalog module imports core indexing or a search family: {hits}"
+
+    def test_no_indexing_group_imports_the_data_catalog_family(self):
+        members = _members(_is_core_member) + _members(_is_opensearch_member) + _members(_is_vector_member)
+        hits = [
+            (rel, func, name, line)
+            for rel in members
+            for func, name, line in _crossings(rel, DATA_CATALOG_FAMILY)
+        ]
+        assert hits == [], f"An indexing group imports the Asset Data Catalog add-on: {hits}"
+
+    def test_the_data_catalog_names_are_detected(self):
+        assert _crosses("handlers.addon.assetDataCatalog.assetDataCatalogService", DATA_CATALOG_FAMILY)
+        assert _crosses("models.addon.assetDataCatalog", DATA_CATALOG_FAMILY)
+        assert not _crosses("handlers.addon.assetDataCatalogArchive", DATA_CATALOG_FAMILY)
+        assert not _crosses("handlers.addon.physna", DATA_CATALOG_FAMILY)
