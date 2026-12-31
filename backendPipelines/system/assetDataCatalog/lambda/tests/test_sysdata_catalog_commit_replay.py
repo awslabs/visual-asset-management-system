@@ -67,7 +67,7 @@ def test_a_failed_row_write_after_the_guard_is_replayed_to_completion(make):
     result = world.commit(state, retry=1)
     assert result["commit"]["outcome"] == "committed"
     new_folder = world.row("TABLE#imu")["location"]
-    assert new_folder != "catalog/tables/imu/aaaaaaaaaaaa/" and world.row("TABLE#file_index")["partCount"] == 1
+    assert new_folder != ".vams-catalog/tables/imu/aaaaaaaaaaaa/" and world.row("TABLE#file_index")["partCount"] == 1
     assert {r["relativeFileKey"] for r in world.rows("FILE#")} == {"/o1.csv", "/imu/a.csv"}
     assert "commitLeaseOwner" not in world.record() and world.rows("CLAIM#") == []
     assert len(world.sqs.named("send_message")) == 1, "the delayed cleanup message is queued by the replay"
@@ -171,7 +171,7 @@ def lose_glue(pipeline):
 
 
 def seeded(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=json.dumps(IN_PLACE_SCHEMA).encode())
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=json.dumps(IN_PLACE_SCHEMA).encode())
     pipeline.put("/d/a.csv", b"a\n1\n")
     pipeline.put("/e/v.csv", b"v\n1\n")
     assert pipeline.run("exec-1")["commit"]["outcome"] == "committed"
@@ -349,7 +349,7 @@ def test_the_next_commit_takes_back_the_rows_an_undo_left(make):
             world.commit(state, retry=retry)
     world.states.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#imu",
                                 "glueTableName": old_row["glueTableName"], "source": "extract",
-                                "location": "catalog/tables/imu/bbbbbbbbbbbb/", "columnsHash": "x", "partCount": 1})
+                                "location": ".vams-catalog/tables/imu/bbbbbbbbbbbb/", "columnsHash": "x", "partCount": 1})
     deny_row_deletes(world)
     world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
     world.module.state_table = world.states

@@ -326,7 +326,7 @@ def _format_status(body: Dict[str, Any]) -> str:
         lines.append(f"No data table: {files} in the asset's folders were skipped by the last catalog run (for "
                      f"example an empty or unreadable file). The catalog report{report} lists each file and why.")
     elif body.get("noTableReason") == "noLiveFiles":
-        lines.append("No data table: the asset has no live file outside catalog/ (for example every file is "
+        lines.append("No data table: the asset has no live file outside .vams-catalog/ (for example every file is "
                      "archived). Unarchive the files, then reprocess the asset.")
     return "\n".join(lines)
 

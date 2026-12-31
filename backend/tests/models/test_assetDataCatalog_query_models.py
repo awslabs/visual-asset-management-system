@@ -456,7 +456,7 @@ def test_ignored_warnings_deduplicated_and_capped_at_20():
 def test_error_messages_match_spec():
     assert DATA_CATALOG_ERROR_MESSAGES == {
         "DATA_CATALOG_NOT_ENABLED_FOR_ASSET": "Asset is not set for Data Catalog",
-        "DATA_CATALOG_CATALOG_FOLDER_CONFLICT": "The asset has a catalog/ folder without a valid catalog/schema.json.",
+        "DATA_CATALOG_CATALOG_FOLDER_CONFLICT": "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json.",
         "DATA_CATALOG_TABLES_NOT_REGISTERED":
             "The asset's tables are not registered yet. Restore the asset's files so that the catalog is rebuilt.",
         "DATA_CATALOG_SCOPE_TOO_LARGE": "The query scope exceeds the maximum number of assets.",

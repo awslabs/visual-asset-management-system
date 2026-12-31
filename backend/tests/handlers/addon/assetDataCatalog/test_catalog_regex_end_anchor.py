@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 CASES = [
     (asset_sync._TABLE_NAME, "table_one"),
-    (asset_sync._INDEX_FOLDER, "catalog/tables/file_index/0123456789ab/"),
+    (asset_sync._INDEX_FOLDER, ".vams-catalog/tables/file_index/0123456789ab/"),
     (sweep._ORPHAN_TABLE, "a_" + "0" * 32 + "_orders"),
     (glue_types._FIELD_NAME, "field_one"),
     (keys._SCHEMA_HASH, "a" * 64),

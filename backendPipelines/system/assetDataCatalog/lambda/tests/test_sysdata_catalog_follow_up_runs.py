@@ -28,7 +28,7 @@ def catalogued(pipeline):
 
 
 def test_two_runs_over_a_capped_asset_catalog_twice_the_cap(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     for number in range(7):
         pipeline.put(f"/d/{number}.csv", f"v\n{number}\n".encode())
     first = pipeline.run("exec-1")
@@ -57,7 +57,7 @@ def queued(pipeline):
 
 
 def test_a_capped_run_asks_for_the_next_run_and_the_last_run_does_not(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     for number in range(7):
         pipeline.put(f"/d/{number}.csv", f"v\n{number}\n".encode())
     pipeline.run("exec-1")
@@ -93,7 +93,7 @@ def drive_chain(pipeline, bound):
 
 
 def test_a_bulk_upload_converges_to_a_complete_index_through_a_bounded_chain(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     total, cap = 25, 3  # the real knob: DATA_CATALOG_RUN_ITEMS_MAX=3 from the fixture
     for number in range(total):
         pipeline.put(f"/d/{number:03d}.csv", f"v\n{number}\n".encode())
@@ -104,7 +104,7 @@ def test_a_bulk_upload_converges_to_a_complete_index_through_a_bounded_chain(pip
 
 
 def test_a_run_without_progress_ends_the_chain_even_with_files_left(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     for number in range(5):
         pipeline.put(f"/d/{number}.csv", f"v\n{number}\n".encode())
     # Files whose extraction always fails (a ``a`` prefix sorts first, and a failing file is planned again by each
