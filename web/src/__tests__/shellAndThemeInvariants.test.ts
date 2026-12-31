@@ -5,7 +5,7 @@
 
 /**
  * theme.css aliases some --vams-* tokens to Cloudscape's hashed runtime custom properties
- * (var(--color-background-input-default-ifz5bb, #ffffff)). A renamed or removed Cloudscape token,
+ * (var(--color-background-input-default-dfjnbd, #ffffff)). A renamed or removed Cloudscape token,
  * or a changed value, would silently fall back to the literal, so every alias is checked against
  * the installed @cloudscape-design/design-tokens: the hashed name must exist, and the literal in
  * the light (:root) and dark (:root.awsui-dark-mode) blocks must equal the token's light or dark
@@ -111,4 +111,60 @@ describe("header stacking", () => {
     it("keeps the header above the AppLayout mobile toolbar and drawers", () => {
         expect(headerZIndex()).toBeGreaterThan(Math.max(...layerZIndexes(MOBILE_LAYERS)));
     });
+});
+
+/**
+ * Cloudscape renames its hashed custom properties between releases, and components and
+ * design-tokens are versioned separately. A name the installed components stylesheets do not define
+ * falls back to its literal (usually the light value, in dark mode too), so every name the app asks
+ * for is checked against them.
+ */
+
+const sourceDir = path.join(__dirname, "..");
+
+function filesUnder(dir: string, pattern: RegExp): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return filesUnder(full, pattern);
+        return pattern.test(entry.name) ? [full] : [];
+    });
+}
+
+/** Hashed custom properties of Cloudscape tokens that `source` reads through var(). */
+const hashedReads = (source: string) =>
+    Array.from(source.matchAll(/var\(--([a-z0-9-]+)-([a-z0-9]{6})(?![a-z0-9-])/g))
+        .filter(([, name]) => name in tokens)
+        .map(([, name, hash]) => `--${name}-${hash}`);
+
+const definedByComponents = new Set(
+    filesUnder(componentsDir, /\.css$/).flatMap((file) =>
+        Array.from(
+            fs.readFileSync(file, "utf8").matchAll(/(--[a-z0-9-]+-[a-z0-9]{6})\s*:/g),
+            ([, property]) => property
+        )
+    )
+);
+
+const HASHED_NAME_SOURCES: [string, string[]][] = [
+    [
+        "the app's sources",
+        filesUnder(sourceDir, /^(?!.*\.test\.).*\.(s?css|tsx?)$/).flatMap((file) =>
+            hashedReads(fs.readFileSync(file, "utf8"))
+        ),
+    ],
+    // What `awsui.$token` in SCSS and token imports in TypeScript resolve to.
+    ["the installed design tokens", hashedReads(tokensJs)],
+];
+
+describe("Cloudscape hashed names the app asks for", () => {
+    it.each(HASHED_NAME_SOURCES)(
+        "are defined by the installed components (%s)",
+        (_label, names) => {
+            // Control: an empty list would make the next check pass trivially.
+            expect(names.length).toBeGreaterThanOrEqual(10);
+            expect(
+                Array.from(new Set(names)).filter((name) => !definedByComponents.has(name))
+            ).toEqual([]);
+        }
+    );
 });

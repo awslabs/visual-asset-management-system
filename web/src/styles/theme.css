@@ -17,7 +17,7 @@
 :root {
     /* Backgrounds */
     --vams-bg-primary: #ffffff;
-    --vams-bg-secondary: var(--color-background-cell-shaded-v7o6so, #f6f6f9);
+    --vams-bg-secondary: var(--color-background-cell-shaded-gkispt, #f6f6f9);
     --vams-bg-hover: #f2f3f3;
     --vams-bg-container: #ffffff;
     /* Hover INSIDE a shaded overlay (the record "..." action menus). The normal hover (#f2f3f3) sits
@@ -42,9 +42,9 @@
      * error and no runtime error. `src/__tests__/shellAndThemeInvariants.test.ts` checks every
      * hashed name, and each light and dark literal, against the installed
      * @cloudscape-design/design-tokens, so either change fails the suite. */
-    --vams-bg-input: var(--color-background-input-default-ifz5bb, #ffffff);
-    --vams-orch-page-bg: var(--color-background-layout-main-5ilwcb, #ffffff);
-    --vams-orch-container-bg: var(--color-background-container-content-6u8rvp, #ffffff);
+    --vams-bg-input: var(--color-background-input-default-dfjnbd, #ffffff);
+    --vams-orch-page-bg: var(--color-background-layout-main-lursna, #ffffff);
+    --vams-orch-container-bg: var(--color-background-container-content-0odjoo, #ffffff);
 
     /* Text */
     --vams-text-primary: #000716;
@@ -52,11 +52,11 @@
     --vams-text-heading: #000716;
     --vams-text-disabled: #9ba7b6;
     /* The counter after a list title, as Cloudscape's Header counter shows it. */
-    --vams-text-counter: var(--color-text-counter-bywf75, #656871);
+    --vams-text-counter: var(--color-text-counter-dzstlq, #656871);
 
     /* Borders */
-    --vams-border-default: var(--color-border-divider-default-nr68jt, #c6c6cd);
-    --vams-border-input: var(--color-border-input-default-317xk5, #8c8c94);
+    --vams-border-default: var(--color-border-divider-default-8vuq97, #c6c6cd);
+    --vams-border-input: var(--color-border-input-default-k1rhmt, #8c8c94);
 
     /* Status colors */
     --vams-color-success: #037f0c;
@@ -145,7 +145,7 @@
 :root.awsui-dark-mode {
     /* Backgrounds */
     --vams-bg-primary: #0f1b2a;
-    --vams-bg-secondary: var(--color-background-cell-shaded-v7o6so, #1b232d);
+    --vams-bg-secondary: var(--color-background-cell-shaded-gkispt, #1b232d);
     --vams-bg-hover: #1a2b3c;
     --vams-bg-container: #192534;
     /* Dark counterpart: LIGHTER than the shaded menu background, since darkening from #1b232d would
@@ -156,20 +156,20 @@
      * dark fallbacks differ, and this is where a hard-coded value was visibly wrong: Cloudscape paints
      * a dark form control #161d26, whereas the previous literal #192534 was a lighter grey, so a
      * search box or filter select on these pages did not match the Cloudscape controls elsewhere. */
-    --vams-bg-input: var(--color-background-input-default-ifz5bb, #161d26);
-    --vams-orch-page-bg: var(--color-background-layout-main-5ilwcb, #161d26);
-    --vams-orch-container-bg: var(--color-background-container-content-6u8rvp, #161d26);
+    --vams-bg-input: var(--color-background-input-default-dfjnbd, #161d26);
+    --vams-orch-page-bg: var(--color-background-layout-main-lursna, #161d26);
+    --vams-orch-container-bg: var(--color-background-container-content-0odjoo, #161d26);
 
     /* Text */
     --vams-text-primary: #d1d5db;
     --vams-text-secondary: #8d99a8;
     --vams-text-heading: #e9ebed;
     --vams-text-disabled: #5f6b7a;
-    --vams-text-counter: var(--color-text-counter-bywf75, #a4a4ad);
+    --vams-text-counter: var(--color-text-counter-dzstlq, #a4a4ad);
 
     /* Borders */
-    --vams-border-default: var(--color-border-divider-default-nr68jt, #424650);
-    --vams-border-input: var(--color-border-input-default-317xk5, #656871);
+    --vams-border-default: var(--color-border-divider-default-8vuq97, #424650);
+    --vams-border-input: var(--color-border-input-default-k1rhmt, #656871);
 
     /* Status colors */
     --vams-color-success: #29ad32;
