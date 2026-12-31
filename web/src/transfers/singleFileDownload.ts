@@ -22,6 +22,13 @@ export interface SingleFileStream {
     firstUrl: string;
     /** Asks the API for a new presigned URL (an expired link). */
     requestUrl: () => Promise<string>;
+    /**
+     * Runs the plain browser download instead, when the stream turns out impossible after it started
+     * (the bucket answers without a readable Content-Range, ETag or Range support, before any byte is
+     * written). The stream's row is removed first, and the save dialog's file is discarded. Without it
+     * the row fails with the reason.
+     */
+    onUnsupported?: () => void;
     /** "processed": an archive from the Processed Download Queue, not a file of the asset. */
     kind?: "processed";
 }
@@ -103,6 +110,14 @@ export async function streamSingleFile(
                 // already closed or aborted
             }
             if (tracked.cancelled) return;
+            if (error instanceof RangeDownloadUnsupportedError && request.onUnsupported) {
+                // Nothing was written: the bucket's CORS rule hides the range headers, or it ignores
+                // Range. The browser downloads the file itself, as when the probe refuses it.
+                tracked.fail(error.message);
+                getDownloadQueue().dismiss(tracked.id);
+                request.onUnsupported();
+                return;
+            }
             tracked.fail(
                 error instanceof Error && error.message
                     ? error.message

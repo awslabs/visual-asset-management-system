@@ -48,9 +48,15 @@ export async function queueArchiveDownload(
         requestUrl,
         kind: "processed" as const,
     };
+    // A stream that starts and then finds the range headers unreadable (an older auxiliary bucket CORS
+    // rule) hands the archive to the browser with a fresh link, instead of failing.
+    const fallBack = () =>
+        void requestUrl()
+            .then((url) => startBrowserDownload({ ...common, url, downloadName: name }))
+            .catch(() => startBrowserDownload({ ...common, url: firstUrl, downloadName: name }));
     let streamed: "started" | "cancelled" | "unsupported" = "unsupported";
     try {
-        streamed = await streamSingleFile({ ...common, firstUrl });
+        streamed = await streamSingleFile({ ...common, firstUrl, onUnsupported: fallBack });
     } catch {
         // The probe could not reach the bucket: the browser's own download still works.
         streamed = "unsupported";

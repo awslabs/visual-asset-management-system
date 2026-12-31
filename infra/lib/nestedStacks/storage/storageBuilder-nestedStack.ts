@@ -1172,7 +1172,16 @@ export function storageResourcesBuilder(
                     s3.HttpMethods.POST,
                     s3.HttpMethods.HEAD,
                 ],
-                exposedHeaders: ["ETag"],
+                // The same range headers the asset bucket exposes: a prepared archive of the Processed
+                // Download Queue streams with Range requests through the transfer download queue, which
+                // reads Content-Range and Content-Length to resume (#2938, part of #1528).
+                exposedHeaders: [
+                    "ETag",
+                    "Accept-Ranges",
+                    "Content-Range",
+                    "Content-Length",
+                    "Content-Encoding",
+                ],
             },
         ],
         lifecycleRules: [

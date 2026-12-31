@@ -105,6 +105,21 @@ describe("queueArchiveDownload", () => {
         );
     });
 
+    it("hands the archive to the browser with a fresh link when the started stream cannot read the range headers", async () => {
+        mockStream.mockResolvedValue("started");
+        await queueArchiveDownload(job(), "https://first");
+        mockGetZipDownloadUrl.mockResolvedValue([true, { url: "https://fresh" }]);
+        mockStream.mock.calls[0][0].onUnsupported();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(mockBrowser).toHaveBeenCalledWith(
+            expect.objectContaining({
+                url: "https://fresh",
+                downloadName: "boom.zip",
+                kind: "processed",
+            })
+        );
+    });
+
     it("starts nothing else when the user closes the save dialog", async () => {
         mockStream.mockResolvedValue("cancelled");
         await queueArchiveDownload(job(), "https://first");

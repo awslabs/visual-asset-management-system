@@ -106,6 +106,43 @@ describe("streamSingleFile", () => {
         expect(item.canRetry).toBe(true);
     });
 
+    it("hands the file to the browser when the started stream finds Content-Range unreadable", async () => {
+        const abort = jest.fn();
+        (window as any).showSaveFilePicker.mockResolvedValue({
+            createWritable: async () => ({ abort }),
+        });
+        mockRange.mockRejectedValue(
+            new RangeDownloadUnsupportedError("Content-Range is not readable.")
+        );
+        const onUnsupported = jest.fn();
+        await expect(streamSingleFile({ ...request(), onUnsupported })).resolves.toBe("started");
+        await flush();
+        expect(onUnsupported).toHaveBeenCalledTimes(1);
+        // The stream's row is gone (the browser's row replaces it) and the chosen file was discarded.
+        expect(getDownloadQueue().getSnapshot().items).toHaveLength(0);
+        expect(abort).toHaveBeenCalled();
+    });
+
+    it("without a fallback, the same case fails the row with the reason", async () => {
+        mockRange.mockRejectedValue(
+            new RangeDownloadUnsupportedError("Content-Range is not readable.")
+        );
+        await streamSingleFile(request());
+        await flush();
+        const [item] = getDownloadQueue().getSnapshot().items;
+        expect(item.state).toBe("failed");
+        expect(item.message).toBe("Content-Range is not readable.");
+    });
+
+    it("a failure after bytes were written still fails the row, with no fallback", async () => {
+        mockRange.mockRejectedValue(new Error("The response carried no readable Content-Range."));
+        const onUnsupported = jest.fn();
+        await streamSingleFile({ ...request(), onUnsupported });
+        await flush();
+        expect(onUnsupported).not.toHaveBeenCalled();
+        expect(getDownloadQueue().getSnapshot().items[0].state).toBe("failed");
+    });
+
     it("keeps a cancelled item cancelled", async () => {
         let started: () => void = () => undefined;
         const running = new Promise<void>((resolve) => (started = resolve));
