@@ -1258,31 +1258,31 @@ constant is a gate no command can name, and an extra one names a gate no deploym
 
 ## File Reference
 
-| File | Purpose |
-| --------------------------------------- | ------------------------------------------------------ |
+| File                                      | Purpose                                                |
 | ----------------------------------------- | ------------------------------------------------------ |
-| `vamscli/main.py` | CLI entry point, command registration, global options |
-| `vamscli/version.py` | Version constants (`__version__`, `CLI_VERSION`) |
-| `vamscli/constants.py` | All API endpoints, limits, config constants |
-| `vamscli/auth/base.py` | BaseAuthenticator abstract class |
-| `vamscli/auth/cognito.py` | Cognito SRP + USER_PASSWORD_AUTH implementation |
-| `vamscli/utils/api_client.py` | APIClient: HTTP, retries, error mapping |
-| `vamscli/utils/profile.py` | ProfileManager: multi-profile config management |
-| `vamscli/utils/exceptions.py` | Two-tier exception hierarchy (~140 classes) |
-| `vamscli/utils/global_exceptions.py` | `@handle_global_exceptions()` decorator |
-| `vamscli/utils/decorators.py` | `@requires_setup_and_auth`, `@requires_feature` |
-| `vamscli/utils/json_output.py` | `output_result()`, `output_error()`, `output_status()` |
-| `vamscli/utils/system_records.py` | Recognises the API's system-record refusals exactly |
-| `vamscli/utils/confirmation.py` | `confirm_destructive_action()` (Command rule 8) |
-| `vamscli/utils/bucket_registrations.py` | Bucket listing paging, text views, `validate --wait` |
-| `vamscli/utils/logging.py` | Rotating file logger, verbose mode support |
-| `vamscli/utils/retry_config.py` | Retry config with env var overrides |
-| `vamscli/utils/features.py` | Feature switch utilities |
-| `vamscli/utils/upload_manager.py` | Multi-part upload orchestration |
-| `vamscli/utils/upload_session_manager.py` | Resumable session uploads (`SessionUploader`) |
-| `vamscli/utils/download_manager.py` | Parallel download orchestration |
-| `vamscli/utils/file_processor.py` | File validation and processing |
-| `vamscli/utils/sync_engine.py` | Sync plan computation (local/remote diff) |
-| `vamscli/utils/vamsignore.py` | `.vamsignore` gitignore-style pattern matching |
-| `vamscli/utils/glb_combiner.py` | GLB binary file combination |
-| `tests/conftest.py` | Shared fixtures: mock_logging, generic_command_mocks |
+| ----------------------------------------- | ------------------------------------------------------ |
+| `vamscli/main.py`                         | CLI entry point, command registration, global options  |
+| `vamscli/version.py`                      | Version constants (`__version__`, `CLI_VERSION`)       |
+| `vamscli/constants.py`                    | All API endpoints, limits, config constants            |
+| `vamscli/auth/base.py`                    | BaseAuthenticator abstract class                       |
+| `vamscli/auth/cognito.py`                 | Cognito SRP + USER_PASSWORD_AUTH implementation        |
+| `vamscli/utils/api_client.py`             | APIClient: HTTP, retries, error mapping                |
+| `vamscli/utils/profile.py`                | ProfileManager: multi-profile config management        |
+| `vamscli/utils/exceptions.py`             | Two-tier exception hierarchy (~140 classes)            |
+| `vamscli/utils/global_exceptions.py`      | `@handle_global_exceptions()` decorator                |
+| `vamscli/utils/decorators.py`             | `@requires_setup_and_auth`, `@requires_feature`        |
+| `vamscli/utils/json_output.py`            | `output_result()`, `output_error()`, `output_status()` |
+| `vamscli/utils/system_records.py`         | Recognises the API's system-record refusals exactly    |
+| `vamscli/utils/confirmation.py`           | `confirm_destructive_action()` (Command rule 8)        |
+| `vamscli/utils/bucket_registrations.py`   | Bucket listing paging, text views, `validate --wait`   |
+| `vamscli/utils/logging.py`                | Rotating file logger, verbose mode support             |
+| `vamscli/utils/retry_config.py`           | Retry config with env var overrides                    |
+| `vamscli/utils/features.py`               | Feature switch utilities                               |
+| `vamscli/utils/upload_manager.py`         | Multi-part upload orchestration                        |
+| `vamscli/utils/upload_session_manager.py` | Resumable session uploads (`SessionUploader`)          |
+| `vamscli/utils/download_manager.py`       | Parallel download orchestration                        |
+| `vamscli/utils/file_processor.py`         | File validation and processing                         |
+| `vamscli/utils/sync_engine.py`            | Sync plan computation (local/remote diff)              |
+| `vamscli/utils/vamsignore.py`             | `.vamsignore` gitignore-style pattern matching         |
+| `vamscli/utils/glb_combiner.py`           | GLB binary file combination                            |
+| `tests/conftest.py`                       | Shared fixtures: mock_logging, generic_command_mocks   |
