@@ -305,7 +305,7 @@ The following web routes can be checked via the `web` object type with the `rout
 | `/auth/tags`                                                         | Tag management                           |
 | `/auth/tags/:databaseId`                                             | Tag management (database-scoped)         |
 | `/auth/userroles`                                                    | User-role assignment                     |
-| `/buckets`                                                           | Bucket Management                     |
+| `/buckets`                                                           | Bucket Management                        |
 | `/databases`                                                         | Database listing                         |
 | `/databases/:databaseId/assets`                                      | Database assets listing                  |
 | `/databases/:databaseId/assets/:assetId`                             | Asset detail (database-scoped)           |
