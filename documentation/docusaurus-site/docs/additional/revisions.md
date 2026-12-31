@@ -128,6 +128,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **GR00T N1.7 configuration values checked at launch** — The GR00T N1.7 pipeline's launch function holds each fine-tune and evaluation value it can see to the form the image accepts (a number within bounds, `true` or `false`, up to 16 plain action keys, an N1.7 embodiment tag, modality configuration and base model) before the AWS Batch job starts, and fails the run with a message that names the field. (issue #3170, PR #3205)
 -   **NVIDIA Cosmos 3 Edge tier** — Cosmos3-Edge (4B) runs on one GPU (`useNvidiaCosmos3.modelsOmni.edge4B`, pipeline `nvidia-cosmos3-edge`, off by default) with Text-to-Video, Text-to-Image, Image-to-Video and Reasoning templates (issue #3169)
 -   **NVIDIA Cosmos 3 reasoning mode** — Video or image in, text out on Edge and Nano: a Reasoning template on both and the reasoning-first pipelines `nvidia-cosmos3-edge-reason` (`edgeReason4B`) and `nvidia-cosmos3-nano-reason` (`nanoReason16B`), which write the Cosmos Reason JSON output (issue #3169)
+-   **Reserved system-owned folder names** — Folder names that a VAMS component writes its own data under inside an asset can be reserved through the add-on and custom constants lanes. Upload, copy, move, rename, create folder, ingest and the large-object copy engine refuse a file path with a reserved name as a path segment at any depth, and bucket sync and the indexers skip existing objects under it. (#3336)
 
 **Removed:**
 
