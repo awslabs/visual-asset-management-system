@@ -349,8 +349,8 @@ export class CoreVAMSStack extends cdk.Stack {
             //are not built (nor, for audit search, the handle table in the storage stack).
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
             const runtimeBucketsEnabled = Config.isRuntimeBucketsEnabled(props.config);
-            // The resumable upload session queues (app.uploadSessions.enabled), and in later slices their
-            // functions, are built in the same stack, so it exists when either feature is on.
+            // The resumable upload session service and its cleanup function (app.uploadSessions.enabled)
+            // are built in the same stack, so it exists when either feature is on.
             const uploadSessionsEnabled = Config.isUploadSessionsEnabled(props.config);
             let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
             if (auditSearchEnabled || runtimeBucketsEnabled || uploadSessionsEnabled) {
@@ -481,10 +481,13 @@ export class CoreVAMSStack extends cdk.Stack {
             // POST /search/nlp route exists only when it is on (SearchBuilderNestedStack). So is
             // run-time bucket registration (app.assetBuckets.runtimeRegistration.enabled): its
             // /buckets/register and /buckets/{bucketId} routes exist only when it is on (ApiBuilder3).
+            // Resumable upload sessions (app.uploadSessions.enabled) are the third: their /uploads/sessions
+            // routes leave the listings when the feature is off.
             const addonFeaturesEnabled = [
                 ...addonBuilderNestedStack.enabledFeatures,
                 ...(auditSearchEnabled ? [VAMS_APP_FEATURES.AUDITLOGSEARCH] : []),
                 ...(runtimeBucketsEnabled ? [VAMS_APP_FEATURES.RUNTIMEBUCKETS] : []),
+                ...(uploadSessionsEnabled ? [VAMS_APP_FEATURES.UPLOADSESSIONS] : []),
                 ...(props.config.app.vectorSearch.enabled ? [VAMS_APP_FEATURES.VECTORSEARCH] : []),
             ].join(",");
             for (const listingFunction of [

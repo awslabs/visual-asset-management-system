@@ -285,8 +285,19 @@ def _settle(table, record, resettle=False):
         logger.info(f"Upload {record.get('uploadId')} final status not written ({e.__class__.__name__})")
 
 
+# The legacy status strings a resumable session head's states read as through GET /uploads/{uploadId}
+# (so ``vamscli file upload --wait-async`` keeps working): COMPLETING is still processing.
+SESSION_STATUS_AS_LEGACY = {
+    "COMPLETING": STATUS_PROCESSING_ASYNC,
+    "COMPLETED": STATUS_COMPLETED,
+    "COMPLETED_WITH_ERRORS": STATUS_COMPLETED_WITH_ERRORS,
+}
+
+
 def status_view(record):
-    """The API view of an upload record: {uploadId, databaseId, assetId, status, asyncFiles}."""
+    """The API view of an upload record: {uploadId, databaseId, assetId, status, asyncFiles}.
+    The head of a resumable session shows its state under the legacy status strings; its files are
+    read through the session routes, so asyncFiles is empty."""
     files = []
     for key in sorted((record.get("asyncFiles") or {}).keys()):
         entry = record["asyncFiles"][key] or {}
@@ -300,6 +311,7 @@ def status_view(record):
         "uploadId": record.get("uploadId", ""),
         "databaseId": record.get("databaseId", ""),
         "assetId": record.get("assetId", ""),
-        "status": record.get("status", ""),
+        "status": (SESSION_STATUS_AS_LEGACY.get(record.get("status"), record.get("status", ""))
+                   if record.get("resumable") is True else record.get("status", "")),
         "asyncFiles": files,
     }

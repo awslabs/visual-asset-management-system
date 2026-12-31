@@ -44,13 +44,19 @@ _MODULE_PATH = os.path.join(
 
 
 class _RecordingLogger:
-    """Stand-in for the module's safeLogger; the helper only reports through ``error``."""
+    """Stand-in for the module's safeLogger; the helper reports a refusal through ``warning``.
+
+    An error would page the alarm owners for a user's file name.
+    """
 
     def __init__(self):
         self.errors = []
 
-    def error(self, message, *args, **kwargs):
+    def warning(self, message, *args, **kwargs):
         self.errors.append(message)
+
+    def error(self, message, *args, **kwargs):
+        raise AssertionError("a refused file type is logged as a warning, not an error")
 
 
 def _load_helper(logger):

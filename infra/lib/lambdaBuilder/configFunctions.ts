@@ -14,6 +14,7 @@ import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import * as Service from "../helper/service-helper";
 import * as Config from "../../config/config";
+import { uploadSessionEnvironment } from "./uploadSessionFunctions";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
@@ -59,6 +60,8 @@ export function buildConfigService(
                 ? { subnets: subnets }
                 : undefined,
         environment: {
+            // The client limits of resumable upload sessions /secure-config returns while the feature is on.
+            ...(Config.isUploadSessionsEnabled(config) ? uploadSessionEnvironment(config) : {}),
             LOCATION_SERVICE_API_KEY_ARN_SSM_PARAM: config.locationServiceApiKeyArnSSMParam,
             LOCATION_SERVICE_URL_FORMAT: urlFormat,
             // Set only when a web distribution is deployed: the static web stack, built for CloudFront

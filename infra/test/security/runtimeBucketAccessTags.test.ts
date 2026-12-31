@@ -62,6 +62,11 @@ const WRITERS: Array<[RegExp, string]> = [
         "the output step copies results into the asset",
     ],
     [/^sqsBucketSync(created|deleted)\d+ServiceRole$/, "bucket sync writes the VAMS object tags"],
+    [/^uploadSessionServiceServiceRole$/, "stages, completes and deletes staged upload objects"],
+    [
+        /^uploadSessionCleanupServiceRole$/,
+        "deletes staged upload objects and aborts their multipart uploads",
+    ],
 ];
 
 /** Roles of the run-time bucket functions: they name no configured bucket and carry the tags by design. */

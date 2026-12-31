@@ -3380,6 +3380,12 @@ def get_upload_status(event):
     if not casbin_enforcer.enforceAPI(event):
         return authorization_error()
 
+    # `sessions` is the literal segment of the /uploads/sessions routes, never an upload id. When those routes
+    # are not deployed (app.uploadSessions.enabled false) a GET /uploads/sessions lands here; answer it like any
+    # missing upload rather than as a malformed request.
+    if (event.get('pathParameters') or {}).get('uploadId') == 'sessions':
+        return general_error(status_code=404, body={'message': UPLOAD_NOT_FOUND_MESSAGE}, event=event)
+
     params = event.get('queryStringParameters') or {}
     request_model = parse({
         'uploadId': (event.get('pathParameters') or {}).get('uploadId', ''),
@@ -3396,6 +3402,10 @@ def get_upload_status(event):
     record = asset_upload_table.get_item(
         Key={'uploadId': request_model.uploadId, 'assetId': request_model.assetId}).get('Item')
     if not record or record.get('databaseId') != request_model.databaseId:
+        return not_found
+    # The record of a resumable upload session is the requester's alone: a reader of the asset does not
+    # learn that a session exists, who runs it or which files it holds (answered as a missing record).
+    if record.get('resumable') is True and record.get('UserId') != claims_and_roles["tokens"][0]:
         return not_found
     body = UploadStatusResponseModel(**uploadStatus.status_view(record)).dict()
     log_action(event, "uploadStatusGet", database_id=request_model.databaseId,
@@ -3580,7 +3590,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             'body': json.dumps({'message': str(v)})
         }
     except VAMSGeneralErrorResponse as v:
-        logger.exception(f"VAMS error: {v}")
+        if isinstance(v, UnsupportedFileExtensionError):
+            # A refused file type is the caller's input, not a fault: WARNING like the session path
+            logger.warning(f"Upload refused: {v}")
+        else:
+            logger.exception(f"VAMS error: {v}")
         
         # Check if this is a rate limit error
         if "Rate limit exceeded" in str(v):

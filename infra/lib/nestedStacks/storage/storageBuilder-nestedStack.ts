@@ -209,6 +209,12 @@ export interface storageResources {
         // not a second CloudFormation Output of this stack. PK uploadId, SK fileId; TTL expiresAt; stream (old
         // image); no GSIs. One item per session file.
         filesStorageTable: dynamodb.ITable;
+        // The unique id of the files table's own construct node. The stream cleanup function's event source
+        // mapping is named from it (`DynamoDBEventSource:<id>`), so building it from this string keeps the
+        // mapping's CloudFormation logical id what it was before the table became a handle: a changed id
+        // creates the new mapping before the old one is deleted, and Lambda allows one mapping per function
+        // and stream.
+        filesStorageTableNodeId: string;
         // A handle on the finaliser queue built from its fixed name (uploadSessionFinaliserQueueHandle), for the
         // stacks that only send to it. ApiBuilder3 builds the queue itself.
         finaliserQueue: sqs.IQueue;
