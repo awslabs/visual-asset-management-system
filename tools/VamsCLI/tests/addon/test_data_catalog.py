@@ -152,7 +152,7 @@ class TestDataCatalogCommands:
             mocks["api_client"].get_asset_data_catalog_status.return_value = body
             result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1"])
             assert result.exit_code == 0, result.output
-            assert "no live file outside catalog/" in result.output
+            assert "no live file outside .vams-catalog/" in result.output
 
     def test_database_schema_says_at_least_when_the_count_was_cut(self, cli_runner, generic_command_mocks):
         T = {"table": "file_index", "columns": [{"name": "asset_id", "type": "string"}]}

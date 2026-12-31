@@ -149,7 +149,7 @@ describe("the prune function", () => {
         expect(tableStatement.resources.some((r) => r.endsWith("/a_*"))).toBe(true);
         expect(partitionStatement.resources.some((r) => r.endsWith("/file_index"))).toBe(true);
         expect(tableStatement.actions.some((a) => a.includes("Partition"))).toBe(false);
-        // S3: ListBucketVersions with no condition; PutObject on */catalog/*; no write outside it.
+        // S3: ListBucketVersions with no condition; PutObject on */.vams-catalog/*; no write outside it.
         const listVersions = statements.filter((st) =>
             st.actions.includes("s3:ListBucketVersions")
         );
@@ -162,7 +162,8 @@ describe("the prune function", () => {
         );
         expect(writes.length).toBeGreaterThan(0); // the control for the loop below
         for (const st of writes) {
-            for (const resource of st.resources) expect(resource).toMatch(/\/\*\/catalog\/\*$/);
+            for (const resource of st.resources)
+                expect(resource).toMatch(/\/\*\/\.vams-catalog\/\*$/);
         }
         // DynamoDB: exact calls, no stream, no write beyond UpdateItem.
         const dynamo = statements

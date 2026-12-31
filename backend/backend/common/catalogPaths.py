@@ -9,7 +9,7 @@ row and its bucket registration row, never from a base prefix, so every layout (
 existing folder in an external bucket) gives the right key:
 
 - ``asset_root_key``: the key of the asset's root, as stored.
-- ``catalog_key``: the key of ``catalog/<relative>`` inside the asset.
+- ``catalog_key``: the key of ``.vams-catalog/<relative>`` inside the asset.
 - ``canonical_relative_key``: the asset-relative path of an object key, with nothing removed beyond the root.
 
 Pure: no client, no logger, no feature name. The location rules are those of ``common.assetLocations``.
@@ -21,8 +21,8 @@ backfill) and a single-file location both have no catalog folder, so ``catalog_k
 (a counted warning, never silence) and runs its catalog work only after the location backfill is complete.
 
 Writes. ``catalog_key`` is the one source of a catalog write target. The key it composes sits under the asset's
-own root, but the root of another asset can sit inside ``<root>/catalog/`` (a nested location), and the IAM
-grant of the catalog role is not asset-exact (it covers every key with a ``catalog/`` folder segment in the
+own root, but the root of another asset can sit inside ``<root>/.vams-catalog/`` (a nested location), and the IAM
+grant of the catalog role is not asset-exact (it covers every key with a ``.vams-catalog/`` folder segment in the
 bucket). A caller that writes or deletes a version passes the asset's ``NestedLocations``
 (``fileAttribution.nested_locations_of_asset(..., include_shared=True)``) so a key held by another asset is
 refused here, before any request is made.
@@ -71,7 +71,7 @@ def _plain_segment(segment: str) -> bool:
 
 def catalog_key(asset_row: Optional[Dict[str, Any]], relative: str,
                 registration: Optional[Dict[str, Any]], nested: Any) -> str:
-    """The object key of ``catalog/<relative>`` in the asset.
+    """The object key of ``.vams-catalog/<relative>`` in the asset.
 
     Raises CatalogPathError when the stored location is not a folder (a single-file asset, or a row with no
     stored location: see ``location_state``); when ``relative`` is empty, starts with ``/``, or has an empty,
@@ -84,7 +84,7 @@ def catalog_key(asset_row: Optional[Dict[str, Any]], relative: str,
     if not isinstance(relative, str) or not relative or relative.startswith("/") \
             or not all(_plain_segment(part) for part in relative.split("/")):
         raise CatalogPathError("the catalog path must be a plain relative path")
-    key = assetLocations.object_key_for_path(asset_root_key(asset_row, registration), "/catalog/" + relative)
+    key = assetLocations.object_key_for_path(asset_root_key(asset_row, registration), "/.vams-catalog/" + relative)
     if not key:
         raise CatalogPathError("the catalog path names no key")
     if len(key.encode("utf-8")) > MAX_KEY_BYTES:

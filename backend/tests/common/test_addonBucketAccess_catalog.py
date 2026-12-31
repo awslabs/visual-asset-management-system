@@ -6,7 +6,7 @@
 The contribution is read from backend/tests/fixtures/catalogRuntimeBucketContribution.json, which
 infra/test/addon/assetDataCatalog/catalogRuntimeBucketAccess.test.ts keeps equal to the CDK's entry, so the policy
 built here is the policy a deployment with the add-on on generates. Pinned:
-- every Sid is unique and starts with Vams; every object resource is `<bucket>/<registration prefix>*/catalog/...`;
+- every Sid is unique and starts with Vams; every object resource is `<bucket>/<registration prefix>*/.vams-catalog/...`;
 - the ACL condition is on the PutObject statements and on no other statement; no statement grants DeleteObject;
   DeleteObjectVersion appears once, for the write tier only;
 - every statement carries the account, the stack tag and the catalog tag, so a role without the catalog tag (a
@@ -62,16 +62,16 @@ class TestCatalogContribution:
                 continue
             resources = statement["Resource"] if isinstance(statement["Resource"], list) else [statement["Resource"]]
             for resource in resources:
-                assert resource in ("arn:aws:s3:::team-data/projects/*/catalog/*",
-                                    "arn:aws:s3:::team-data/projects/*/catalog/tables/*",
-                                    "arn:aws:s3:::team-data/projects/*/catalog/ros2/*",
-                                    "arn:aws:s3:::team-data/projects/*/catalog/schema.json"), resource
+                assert resource in ("arn:aws:s3:::team-data/projects/*/.vams-catalog/*",
+                                    "arn:aws:s3:::team-data/projects/*/.vams-catalog/tables/*",
+                                    "arn:aws:s3:::team-data/projects/*/.vams-catalog/ros2/*",
+                                    "arn:aws:s3:::team-data/projects/*/.vams-catalog/schema.json"), resource
 
     def test_a_root_registration_has_no_prefix(self):
         writes = [s for s in catalog_statements(prefix="") if s["Sid"].startswith("VamsCatalogWrite")]
         assert len(writes) == 2
         for statement in writes:
-            assert statement["Resource"] == "arn:aws:s3:::team-data/*/catalog/*"
+            assert statement["Resource"] == "arn:aws:s3:::team-data/*/.vams-catalog/*"
 
     def test_acl_condition_only_on_put_object(self):
         for statement in catalog_statements():
@@ -89,7 +89,7 @@ class TestCatalogContribution:
                 deletes.append(statement)
         assert len(deletes) == 1
         assert deletes[0]["Condition"]["StringEquals"][TAG] == "write"
-        assert deletes[0]["Resource"] == "arn:aws:s3:::team-data/projects/*/catalog/*"
+        assert deletes[0]["Resource"] == "arn:aws:s3:::team-data/projects/*/.vams-catalog/*"
 
     def test_every_statement_needs_the_account_the_stack_and_a_catalog_tier(self):
         for statement in catalog_statements():

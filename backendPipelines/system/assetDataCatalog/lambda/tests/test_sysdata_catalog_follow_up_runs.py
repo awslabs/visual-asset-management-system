@@ -28,7 +28,7 @@ def catalogued(pipeline):
 
 
 def test_two_runs_over_a_capped_asset_catalog_twice_the_cap(pipeline):
-    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json", Body=SCHEMA)
+    pipeline.raw.put_object(Bucket=BUCKET, Key=ROOT + ".vams-catalog/schema.json", Body=SCHEMA)
     for number in range(7):
         pipeline.put(f"/d/{number}.csv", f"v\n{number}\n".encode())
     first = pipeline.run("exec-1")

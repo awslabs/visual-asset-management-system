@@ -116,11 +116,11 @@ class TestManifestShape:
 class TestAssetWriteBackPath:
     def test_entries_become_direct_write_rows_after_the_staged_rows(self):
         kw, _reads, _nested = _run_with_manifest(_with_manifest(_manifest(
-            {"relativeFileKey": "/catalog/schema.json", "versionId": "v1", "bytes": 120},
+            {"relativeFileKey": "/.vams-catalog/schema.json", "versionId": "v1", "bytes": 120},
             {"relativeFileKey": "/catalog/parts/p-0.parquet", "versionId": "v2", "unchangedCopy": True})))
         assert kw["output_files"][-2:] == [
-            {"fileType": "directWrite", "relativeFilePath": "catalog/schema.json", "s3Bucket": ASSET_BUCKET,
-             "s3Key": "assets/asset1/catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1",
+            {"fileType": "directWrite", "relativeFilePath": ".vams-catalog/schema.json", "s3Bucket": ASSET_BUCKET,
+             "s3Key": "assets/asset1/.vams-catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1",
              "fileSize": 120},
             {"fileType": "directWriteCopy", "relativeFilePath": "catalog/parts/p-0.parquet",
              "s3Bucket": ASSET_BUCKET, "s3Key": "assets/asset1/catalog/parts/p-0.parquet", "s3VersionId": "v2",
@@ -130,16 +130,16 @@ class TestAssetWriteBackPath:
 
     def test_a_path_without_a_leading_slash_is_the_same_file(self):
         with_slash, _r, _n = _run_with_manifest(_with_manifest(_manifest(
-            {"relativeFileKey": "/catalog/schema.json", "versionId": "v1"})))
+            {"relativeFileKey": "/.vams-catalog/schema.json", "versionId": "v1"})))
         without, _r, _n = _run_with_manifest(_with_manifest(_manifest(
-            {"relativeFileKey": "catalog/schema.json", "versionId": "v1"})))
+            {"relativeFileKey": ".vams-catalog/schema.json", "versionId": "v1"})))
         assert _direct_rows(with_slash) == _direct_rows(without) and _direct_rows(without)
 
     def test_an_asset_of_a_database_layout_registration_is_keyed_under_its_stored_location(self):
         asset = {**DEFAULT_ASSET, "assetLocation": {"Key": "team1/db1/asset1/"}}
         kw, _r, _n = _run_with_manifest(_with_manifest(_manifest(
-            {"relativeFileKey": "/catalog/schema.json", "versionId": "v1"})), asset=asset)
-        assert [r["s3Key"] for r in _direct_rows(kw)] == ["team1/db1/asset1/catalog/schema.json"]
+            {"relativeFileKey": "/.vams-catalog/schema.json", "versionId": "v1"})), asset=asset)
+        assert [r["s3Key"] for r in _direct_rows(kw)] == ["team1/db1/asset1/.vams-catalog/schema.json"]
 
     def test_the_manifest_is_read_once_with_a_bounded_range(self):
         ranges = []
@@ -185,7 +185,7 @@ class TestAssetWriteBackPath:
         assert "/analysis-summary.json" in rows
 
     @pytest.mark.parametrize("path", [
-        "/../x.csv", "/catalog/../../x", "/", "/catalog/", "s3://other/x", "s3:other/x", "https://h/x",
+        "/../x.csv", "/.vams-catalog/../../x", "/", "/.vams-catalog/", "s3://other/x", "s3:other/x", "https://h/x",
         "/output-asset-bucket/x", "/run-io-bucket/x",
     ])
     def test_a_path_that_is_not_a_file_of_the_asset_is_dropped_and_counted(self, path):
@@ -224,7 +224,7 @@ class TestAssetWriteBackPath:
     def test_a_single_file_location_takes_no_direct_writes(self):
         asset = {**DEFAULT_ASSET, "assetLocation": {"Key": "assets/solo.glb"}}
         kw, _r, _n = _run_with_manifest(_with_manifest(_manifest(
-            {"relativeFileKey": "/catalog/schema.json", "versionId": "v1"})), asset=asset)
+            {"relativeFileKey": "/.vams-catalog/schema.json", "versionId": "v1"})), asset=asset)
         assert _direct_rows(kw) == []
         assert po.DIRECT_WRITES_DROPPED_NOTE.format(count=1) in kw["result_log"]
 
@@ -265,15 +265,15 @@ class TestResultsOnlyPath:
 class TestRowShape:
     def _row(self, file_size):
         return po.er.build_output_file_record(
-            pipeline_execution_id="P1", file_type="directWrite", relative_file_path="catalog/schema.json",
-            s3_bucket=ASSET_BUCKET, s3_key="assets/asset1/catalog/schema.json", file_size=file_size,
+            pipeline_execution_id="P1", file_type="directWrite", relative_file_path=".vams-catalog/schema.json",
+            s3_bucket=ASSET_BUCKET, s3_key="assets/asset1/.vams-catalog/schema.json", file_size=file_size,
             content_type="", s3_version_id="v1", asset_file_version_id="v1")
 
     def test_a_sizeless_row_has_no_file_size(self):
         row = self._row(None)
         assert "fileSize" not in row
         assert row["assetFileVersionId"] == "v1"
-        assert row["fileType:relativeFilePath"] == "directWrite:catalog/schema.json"
+        assert row["fileType:relativeFilePath"] == "directWrite:.vams-catalog/schema.json"
 
     def test_a_zero_size_is_kept(self):
         assert self._row(0)["fileSize"] == 0
@@ -290,14 +290,14 @@ class TestRowShape:
 class TestSortOrder:
     def test_direct_rows_sort_by_type_before_file_and_preview(self):
         keys = ["file:a.glb", "directWriteCopy:catalog/parts/p-0.parquet", "preview:a.glb.previewFile.png",
-                "directWrite:catalog/schema.json", "directWrite:catalog/parts/p-1.parquet"]
+                "directWrite:.vams-catalog/schema.json", "directWrite:catalog/parts/p-1.parquet"]
         ordered = sorted(keys, key=lambda k: k.encode("utf-8"))
         types_in_order = [k.split(":", 1)[0] for k in ordered]
         assert types_in_order == ["directWrite", "directWrite", "directWriteCopy", "file", "preview"]
 
     def test_a_hyphenated_type_would_not_keep_that_order(self):
         """Negative control: the order depends on the type name."""
-        assert "directWrite-copy:catalog/parts/p-0.parquet".encode() < "directWrite:catalog/schema.json".encode()
+        assert "directWrite-copy:catalog/parts/p-0.parquet".encode() < "directWrite:.vams-catalog/schema.json".encode()
 
     def test_the_copy_type_extends_the_write_type_past_the_separator(self):
         copy, write = po.er.OUTPUT_FILE_TYPE_DIRECT_WRITE_COPY, po.er.OUTPUT_FILE_TYPE_DIRECT_WRITE
