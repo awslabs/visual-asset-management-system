@@ -24,6 +24,7 @@ import { EmptyState } from "../../common/common-components";
 import { paginationLabels, tableSelectionLabels } from "../../common/helpers/labels";
 import { escapeRegExp } from "../../common/utils/escapeRegExp";
 import ListDefinition from "./list-definitions/types/ListDefinition";
+import { byText } from "./tableSorting";
 
 export default function TableList(props: any) {
     //props
@@ -61,6 +62,15 @@ export default function TableList(props: any) {
         emptyTitle,
         emptySubtitle,
     } = listDefinition;
+    // A row's value in a column: the column's own `value` for a column computed from the row, else
+    // the row's field of the column's id. The cell, the text filter and the sorting all read it.
+    const columnValues: Record<string, (item: any) => any> = Object.fromEntries(
+        columnDefinitions
+            .filter((column: any) => typeof column.value === "function")
+            .map((column: any) => [column.id, column.value])
+    );
+    const valueOf = (item: any, columnName: string) =>
+        columnValues[columnName] ? columnValues[columnName](item) : item?.[columnName];
     const columnPreferencesEnabled = Array.isArray(defaultHiddenColumns);
     const [hiddenColumns, setHiddenColumns] = useState<string[]>(defaultHiddenColumns || []);
     const offeredColumns = visibleColumns.filter((columnName: any) => {
@@ -166,7 +176,7 @@ export default function TableList(props: any) {
                         // Check if ANY offered column matches, shown or hidden by preference
                         for (let i = 0; i < offeredColumns.length; i++) {
                             const visibleColumnName = offeredColumns[i];
-                            const value = item[visibleColumnName];
+                            const value = valueOf(item, visibleColumnName);
                             // Handle null, undefined, and convert to string for comparison
                             if (
                                 value !== undefined &&
@@ -397,12 +407,12 @@ export default function TableList(props: any) {
                     </Header>
                 }
                 columnDefinitions={columnDefinitions.map(
-                    ({ id, header, CellWrapper, sortingField }: any) => {
+                    ({ id, header, CellWrapper, sortingField, value: computed }: any) => {
                         return {
                             id,
                             header,
                             cell: (e: any) => {
-                                const value = e[id];
+                                const value = valueOf(e, id);
                                 // Don't pass null or undefined to highlightMatches
                                 if (value === null || value === undefined) {
                                     return <CellWrapper item={e}>{""}</CellWrapper>;
@@ -425,6 +435,11 @@ export default function TableList(props: any) {
                                 );
                             },
                             sortingField,
+                            // A computed column sorts by the value it shows (`sortingField` stays
+                            // its key, which the table matches the sorted column by).
+                            ...(computed && sortingField
+                                ? { sortingComparator: byText(computed) }
+                                : {}),
                         };
                     }
                 )}

@@ -22,6 +22,7 @@ import {
     formatMetricDate,
 } from "../../usageMetrics/usageMetricsView";
 import { PathValue } from "../../../features/buckets/components/BucketTable";
+import { resolveAssetLocation } from "../../../features/buckets/bucketRegistrations";
 
 /**
  * Creates a DatabaseListDefinition with optional callbacks and map thumbnail support.
@@ -47,6 +48,10 @@ import { PathValue } from "../../../features/buckets/components/BucketTable";
 const BreakAnywhere = (props: any) => (
     <span style={{ overflowWrap: "anywhere" }}>{props.children}</span>
 );
+
+/** A database row's resolved new-asset location, or null (see `resolveAssetLocation`). */
+const assetLocationOf = (item: any): string | null =>
+    resolveAssetLocation(item?.baseAssetsPrefix, item?.bucketLayout, item?.databaseId);
 
 // A database name up to this length stays on one line; a longer one breaks at its separators.
 const NAME_KEPT_WHOLE = 20;
@@ -329,6 +334,20 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             ),
             sortingField: "bucketName",
         }),
+        // Where a new asset of the database is written: the registration's prefix and layout resolved
+        // for this database (`resolveAssetLocation`), `{assetId}` kept as the placeholder. Nothing when
+        // the API answers no layout (no bucket, or a server before 2.8.0). The text filter and sorting
+        // read the resolved value.
+        new ColumnDefinition({
+            id: "assetLocation",
+            header: `${Synonyms.Asset} Location`,
+            value: assetLocationOf,
+            cellWrapper: (props: any) => {
+                const location = assetLocationOf(props.item);
+                return location ? <PathValue value={location} /> : null;
+            },
+            sortingField: "assetLocation",
+        }),
         new ColumnDefinition({
             id: "baseAssetsPrefix",
             header: "Base Bucket Prefix",
@@ -357,6 +376,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         "restrictMetadataOutsideSchemas",
         "restrictFileUploadsToExtensions",
         "bucketName",
+        "assetLocation",
         "baseAssetsPrefix",
         "bucketLayout",
     ];
@@ -375,18 +395,19 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         deleteRoute: "database/{databaseId}",
         columnDefinitions,
         wrapLines: true,
-        // Without the usage columns, seven columns fit a 1280 px page beside the navigation (the table wraps
-        // its cells and the long tokens break). The bucket name, prefix and layout say where a database's
-        // files live, so they are shown; the two upload restrictions are settings of the database's edit
-        // form and start hidden. With the usage columns on, the prefix, the usage columns past the first
-        // one and the Metadata link column start hidden as well, so the default view is six columns
-        // and still fits. The column preferences show every hidden column.
+        // Seven columns fit a 1280 px page beside the navigation (the table wraps its cells and the long
+        // tokens break); nine are about 150 px too wide there. Six start shown: the bucket name and the
+        // resolved asset location say where a database's files live; the prefix and the layout the
+        // location is made of, and the two upload restrictions (settings of the database's edit form),
+        // start hidden. With the usage columns on, the usage columns past the first one and the
+        // Metadata link column start hidden as well, so the default view is still six columns. The
+        // column preferences show every hidden column.
         hiddenColumns: [
             "restrictMetadataOutsideSchemas",
             "restrictFileUploadsToExtensions",
-            ...(showUsageMetrics
-                ? ["baseAssetsPrefix", ...USAGE_HIDDEN_COLUMN_IDS, "metadata"]
-                : []),
+            "baseAssetsPrefix",
+            "bucketLayout",
+            ...(showUsageMetrics ? [...USAGE_HIDDEN_COLUMN_IDS, "metadata"] : []),
         ],
     });
 };
