@@ -80,21 +80,21 @@ def test_no_glue_or_bucket_names():
     s = state()
     s["commit"]["tables"][0]["glueTableName"] = glue_name
     assert BUCKET in json.dumps(s) and glue_name in json.dumps(s)  # control
-    text = report_module().serialise_report(build(s, [write("catalog/tables/imu/k/part-a-00000.parquet")])).decode()
+    text = report_module().serialise_report(build(s, [write(".vams-catalog/tables/imu/k/part-a-00000.parquet")])).decode()
     assert BUCKET not in text and "a_" + keys.asset_key("db1", "a1") not in text
 
 
 def test_writes_order_and_cap():
     m = report_module()
-    writes = [write("catalog/tables/t/k/part-b-00000.parquet", copy=True),
-              write("catalog/tables/t/k/part-a-00000.parquet"),
-              write("catalog/tables/file_index/k/part-all-00000.parquet")]
-    report = build(state(), writes, {"key": ROOT + "catalog/schema.json", "versionId": "s1", "bytes": 5})
-    assert [w["key"] for w in report["writes"]] == ["catalog/schema.json",
-                                                    "catalog/tables/file_index/k/part-all-00000.parquet",
-                                                    "catalog/tables/t/k/part-a-00000.parquet",
-                                                    "catalog/tables/t/k/part-b-00000.parquet"]
-    many = [write(f"catalog/tables/t/k/part-{n:012x}-00000.parquet") for n in range(m.WRITES_CAP + 1)]
+    writes = [write(".vams-catalog/tables/t/k/part-b-00000.parquet", copy=True),
+              write(".vams-catalog/tables/t/k/part-a-00000.parquet"),
+              write(".vams-catalog/tables/file_index/k/part-all-00000.parquet")]
+    report = build(state(), writes, {"key": ROOT + ".vams-catalog/schema.json", "versionId": "s1", "bytes": 5})
+    assert [w["key"] for w in report["writes"]] == [".vams-catalog/schema.json",
+                                                    ".vams-catalog/tables/file_index/k/part-all-00000.parquet",
+                                                    ".vams-catalog/tables/t/k/part-a-00000.parquet",
+                                                    ".vams-catalog/tables/t/k/part-b-00000.parquet"]
+    many = [write(f".vams-catalog/tables/t/k/part-{n:012x}-00000.parquet") for n in range(m.WRITES_CAP + 1)]
     big = build(state(), many)
     assert len(big["writes"]) == m.WRITES_CAP and big["writesOmitted"] == 1
     assert big["outputsManifestOmitted"] == m.WRITES_CAP + 1 - 10000
@@ -126,7 +126,7 @@ def test_recorded_skip_is_a_no_change_report():
     m = report_module()
     s = {"workflowExecutionId": "exec-1", "databaseId": "db1", "assetId": "a1", "relativeFileKey": "/",
          "outcome": {"status": "skipped", "reason": "bucketNotConnected"}}
-    report = build(s, [write("catalog/x")], {"key": ROOT + "catalog/schema.json", "versionId": "v", "bytes": 1})
+    report = build(s, [write("catalog/x")], {"key": ROOT + ".vams-catalog/schema.json", "versionId": "v", "bytes": 1})
     assert report["outcome"] == "noChange"
     assert report["skipped"] == [{"relativeFileKey": "/", "reason": "bucketNotConnected"}]
     assert all(value == 0 for value in report["files"].values())
@@ -136,9 +136,9 @@ def test_recorded_skip_is_a_no_change_report():
 
 
 def test_carry_over_copies():
-    writes = [write("catalog/tables/t/k/part-a-00000.parquet", copy=True),
-              write("catalog/tables/t/k/part-b-00000.parquet", copy=True),
-              write("catalog/tables/t/k/part-c-00000.parquet")]
+    writes = [write(".vams-catalog/tables/t/k/part-a-00000.parquet", copy=True),
+              write(".vams-catalog/tables/t/k/part-b-00000.parquet", copy=True),
+              write(".vams-catalog/tables/t/k/part-c-00000.parquet")]
     assert build(state(), writes)["carryOverCopies"] == 2
     assert build(state(), writes[2:])["carryOverCopies"] == 0
 

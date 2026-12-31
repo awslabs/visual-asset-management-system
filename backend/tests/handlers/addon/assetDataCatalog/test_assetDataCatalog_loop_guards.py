@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Loop guards of the file subscriber: the catalog's own writes under ``catalog/`` never start a run,
+"""Loop guards of the file subscriber: the catalog's own writes under ``.vams-catalog/`` never start a run,
 metadata and attribute changes never launch, and an asset archive's fan-out requests no whole-asset run."""
 
 import ast
@@ -101,8 +101,8 @@ def test_import_records_are_absorbed_by_a_pending_run_and_a_cataloged_version_la
 def test_lg4_equal_schema_hash_is_a_fixed_point(data_catalog_env):
     body = json.dumps({"schemaVersion": 1, "tables": []}).encode()
     seed_data_catalog_asset(schema_hash=schema_hash(json.loads(body)))
-    v = put_object("a1/catalog/schema.json", body, stamp("workflowExecution", SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID))
-    out = invoke_file_sync([s3_event("ObjectCreated:Put", "a1/catalog/schema.json", v)])
+    v = put_object("a1/.vams-catalog/schema.json", body, stamp("workflowExecution", SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID))
+    out = invoke_file_sync([s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", v)])
     assert out["batchItemFailures"] == [] and sent_messages() == []
 def test_lg5_metadata_and_attribute_records_never_launch(data_catalog_env):
     v = put_object("a1/x.csv", b"x", stamp("fileMetadataUpdate"))
@@ -125,7 +125,7 @@ def test_lg6_asset_archive_fan_out_requests_no_whole_asset_run(data_catalog_env,
 def test_run_folder_scope_prune_sweep_and_commit_deletions_launch_nothing(data_catalog_env, prune_stub):
     folder = seed_table_record("t", "aaaaaaaaaaaa"); catalog = stamp("workflowExecution",
                                                                      SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID)
-    old = "a1/catalog/tables/t/cccccccccccc/part-x-00000.parquet"; v_old = put_object(old, b"p", catalog)
+    old = "a1/.vams-catalog/tables/t/cccccccccccc/part-x-00000.parquet"; v_old = put_object(old, b"p", catalog)
     delete_object_version(old, v_old)                                  # prune or sweep deletion by VersionId
     assert route(s3_event("ObjectRemoved:Delete", old, v_old)).actions == [Ignore("nonCurrentRunFolderEvent")]
     cur = f"{folder}part-y-00000.parquet"; v_cur = put_object(cur, b"p", catalog)
@@ -137,7 +137,7 @@ def test_run_folder_scope_prune_sweep_and_commit_deletions_launch_nothing(data_c
 def test_stamped_append_copy_its_staging_write_and_staging_delete_launch_nothing(data_catalog_env, prune_stub):
     folder = seed_table_record("t", "aaaaaaaaaaaa"); catalog = stamp("workflowExecution",
                                                                      SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID)
-    staged = "a1/catalog/tables/t/eeeeeeeeeeee/part-z-00000.parquet"   # the run's own, unregistered folder
+    staged = "a1/.vams-catalog/tables/t/eeeeeeeeeeee/part-z-00000.parquet"   # the run's own, unregistered folder
     v_staged = put_object(staged, b"p", catalog)                       # staging write
     assert route(s3_event("ObjectCreated:Put", staged, v_staged)).actions == [Ignore("catalogSelfWrite")]
     appended = f"{folder}part-z-00000.parquet"

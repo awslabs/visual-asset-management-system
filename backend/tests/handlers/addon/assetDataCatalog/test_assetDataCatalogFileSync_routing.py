@@ -300,26 +300,26 @@ def test_failed_classification_read_fails_the_record_and_sends_nothing(data_cata
 
 def test_schema_json_hash_equal_unchanged_differs_launches_schema_change(data_catalog_env):
     body = json.dumps({"schemaVersion": 1, "tables": []}).encode()
-    v = put_object("a1/catalog/schema.json", body, UPLOAD_STAMP)
+    v = put_object("a1/.vams-catalog/schema.json", body, UPLOAD_STAMP)
     seed_data_catalog_asset(schema_hash=schema_hash(json.loads(body)))
-    assert route(s3_event("ObjectCreated:Put", "a1/catalog/schema.json", v)).actions == [Ignore("schemaUnchanged")]
+    assert route(s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", v)).actions == [Ignore("schemaUnchanged")]
     seed_data_catalog_asset(schema_hash="h0")
-    assert route(s3_event("ObjectCreated:Put", "a1/catalog/schema.json", v)).actions == [
+    assert route(s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", v)).actions == [
         RequestWholeAsset("schemaChange")]
-    bad = put_object("a1/catalog/schema.json", b"{not json", UPLOAD_STAMP)
-    assert route(s3_event("ObjectCreated:Put", "a1/catalog/schema.json", bad)).actions == [
+    bad = put_object("a1/.vams-catalog/schema.json", b"{not json", UPLOAD_STAMP)
+    assert route(s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", bad)).actions == [
         RequestWholeAsset("schemaChange")]
 
 def test_schema_json_archived_keeps_last_schema(data_catalog_env):
-    put_object("a1/catalog/schema.json", b"{}", UPLOAD_STAMP); marker = archive_object("a1/catalog/schema.json")
+    put_object("a1/.vams-catalog/schema.json", b"{}", UPLOAD_STAMP); marker = archive_object("a1/.vams-catalog/schema.json")
     before = asset_record()
-    d = route(s3_event("ObjectRemoved:DeleteMarkerCreated", "a1/catalog/schema.json", marker))
+    d = route(s3_event("ObjectRemoved:DeleteMarkerCreated", "a1/.vams-catalog/schema.json", marker))
     assert d.actions == [Ignore("schemaMissing")] and asset_record() == before
 
 def test_catalog_stamped_schema_json_is_not_skipped(data_catalog_env):
-    v = put_object("a1/catalog/schema.json", json.dumps({"schemaVersion": 1, "tables": []}).encode(),
+    v = put_object("a1/.vams-catalog/schema.json", json.dumps({"schemaVersion": 1, "tables": []}).encode(),
                    stamp("workflowExecution", SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID))
-    assert route(s3_event("ObjectCreated:Put", "a1/catalog/schema.json", v)).actions == [
+    assert route(s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", v)).actions == [
         RequestWholeAsset("schemaChange")]                             # seeded hash "h1" differs
 
 def test_current_run_folder_foreign_or_archived_part_launches_catalog_edit_per_source(data_catalog_env):
@@ -348,7 +348,7 @@ def test_current_run_folder_gone_part_marks_coverage_check_due(data_catalog_env)
     assert asset_record()["coverageCheckDue"] is True
 
 def test_non_current_run_folder_any_class_launches_nothing(data_catalog_env):
-    seed_table_record("t", "aaaaaaaaaaaa"); old = "a1/catalog/tables/t/cccccccccccc/part-x-00000.parquet"
+    seed_table_record("t", "aaaaaaaaaaaa"); old = "a1/.vams-catalog/tables/t/cccccccccccc/part-x-00000.parquet"
     v = put_object(old, b"p", UPLOAD_STAMP)
     assert route(s3_event("ObjectCreated:Put", old, v)).actions == [Ignore("nonCurrentRunFolderEvent")]     # LIVE
     marker = archive_object(old)
@@ -358,18 +358,18 @@ def test_non_current_run_folder_any_class_launches_nothing(data_catalog_env):
     assert route(s3_event("ObjectRemoved:Delete", old, v)).actions == [Ignore("nonCurrentRunFolderEvent")]  # GONE
 
 def test_byo_live_launches_catalog_edit_and_byo_removed_drops_rows(data_catalog_env, prune_stub):
-    seed_table_record("byo", None, source="catalog"); key = "a1/catalog/tables/byo/f.parquet"
-    v = put_object(key, b"p", UPLOAD_STAMP); seed_file_record("/catalog/tables/byo/f.parquet", v, ("byo",))
+    seed_table_record("byo", None, source="catalog"); key = "a1/.vams-catalog/tables/byo/f.parquet"
+    v = put_object(key, b"p", UPLOAD_STAMP); seed_file_record("/.vams-catalog/tables/byo/f.parquet", v, ("byo",))
     [a] = route(s3_event("ObjectCreated:Put", key, v)).actions
-    assert (a.relative_file_key, a.version_id, a.reason) == ("/catalog/tables/byo/f.parquet", v, "catalogEdit")
+    assert (a.relative_file_key, a.version_id, a.reason) == ("/.vams-catalog/tables/byo/f.parquet", v, "catalogEdit")
     marker = archive_object(key)
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", key, marker)).actions == [
-        DropFileRows("/catalog/tables/byo/f.parquet")]
+        DropFileRows("/.vams-catalog/tables/byo/f.parquet")]
     invoke_file_sync([s3_event("ObjectRemoved:DeleteMarkerCreated", key, marker)])
-    assert query_file_rows("/catalog/tables/byo/f.parquet") == [] and prune_stub.payloads == []
+    assert query_file_rows("/.vams-catalog/tables/byo/f.parquet") == [] and prune_stub.payloads == []
 
 def test_other_catalog_path_is_ignored(data_catalog_env):
-    for key in ("a1/catalog/notes.txt", "a1/catalog/tables/unknown/x.parquet"):   # the second has no TABLE# row
+    for key in ("a1/.vams-catalog/notes.txt", "a1/.vams-catalog/tables/unknown/x.parquet"):   # the second has no TABLE# row
         v = put_object(key, b"n", UPLOAD_STAMP)
         assert route(s3_event("ObjectCreated:Put", key, v)).actions == [Ignore("otherCatalogPathEvent")]
 
@@ -438,17 +438,17 @@ def test_identical_run_ids_in_one_invocation_are_sent_once(data_catalog_env):
 def test_whole_asset_request_goes_through_send_whole_asset_run(data_catalog_env, mocker):
     spy = mocker.patch.object(assetDataCatalogFileSync.dataCatalogState, "send_whole_asset_run",
                               return_value="sent")
-    v = put_object("a1/catalog/schema.json", b"{not json", UPLOAD_STAMP)
-    invoke_file_sync([s3_event("ObjectCreated:Put", "a1/catalog/schema.json", v)])
+    v = put_object("a1/.vams-catalog/schema.json", b"{not json", UPLOAD_STAMP)
+    invoke_file_sync([s3_event("ObjectCreated:Put", "a1/.vams-catalog/schema.json", v)])
     assert spy.call_count == 1
     assert spy.call_args.args[2:] == (os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], "db1", "a1",
                                       "schemaChange", "2026-11-07T10:00:00Z")
 
 def test_invocation_logs_one_metrics_line_with_counts_by_name(data_catalog_env, mocker):
     log = mocker.patch.object(assetDataCatalogFileSync, "logger", MagicMock())   # safeLogger is a no-op in tests
-    v = put_object("a1/catalog/notes.txt", b"n", UPLOAD_STAMP)
+    v = put_object("a1/.vams-catalog/notes.txt", b"n", UPLOAD_STAMP)
     invoke_file_sync([s3_event("ObjectCreated:Put", "a1/x.previewFile.png", "v0"),
-                      s3_event("ObjectCreated:Put", "a1/catalog/notes.txt", v)])
+                      s3_event("ObjectCreated:Put", "a1/.vams-catalog/notes.txt", v)])
     lines = [c.args[0] for c in log.info.call_args_list if "dataCatalogMetrics" in str(c.args[0])]
     assert [json.loads(line) for line in lines] == [{"dataCatalogMetrics": {"otherCatalogPathEvent": 1, "pathSkip": 1}}]
 

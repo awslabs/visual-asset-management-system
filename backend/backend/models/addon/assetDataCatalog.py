@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pydantic v1 models of the Asset Data Catalog add-on: the catalog schema (``catalog/schema.json`` v1),
+"""Pydantic v1 models of the Asset Data Catalog add-on: the catalog schema (``.vams-catalog/schema.json`` v1),
 the query DSL and request models, the paging token and the fixed error texts.
 
 Pydantic is 1.10.13 and the module follows the add-on model lane (``physnaViewer.py``): ``BaseModel`` comes from
@@ -115,7 +115,7 @@ ERROR_CODE_DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED = "DATA_CATALOG_BYTES_SCANN
 DATA_CATALOG_ERROR_MESSAGES: Dict[str, str] = {
     ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET: "Asset is not set for Data Catalog",
     ERROR_CODE_DATA_CATALOG_CATALOG_FOLDER_CONFLICT:
-        "The asset has a catalog/ folder without a valid catalog/schema.json.",
+        "The asset has a .vams-catalog/ folder without a valid .vams-catalog/schema.json.",
     ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED:
         "The asset's tables are not registered yet. Restore the asset's files so that the catalog is rebuilt.",
     ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE: "The query scope exceeds the maximum number of assets.",
@@ -191,7 +191,7 @@ _GLOB_PATTERN = r"^(?!/)(?!.*(^|/)\.\.(/|$))[^\u0000-\u001f]+$"
 _TYPE_PATTERN = (r"^(boolean|tinyint|smallint|int|bigint|float|double|string|binary|date|timestamp|"
                  r"decimal\([1-9][0-9]?,[0-9]{1,2}\)|(array|map|struct)<.+>)$")
 _ROLE_PATTERN = r"^[a-z][a-zA-Z0-9]{0,31}$"
-_CATALOG_LOCATION_PATTERN = r"^catalog/tables/[a-z][a-z0-9_]{0,62}/$"
+_CATALOG_LOCATION_PATTERN = r"^\.vams-catalog/tables/[a-z][a-z0-9_]{0,62}/$"
 
 _COMPILED = {pattern: re.compile(pattern) for pattern in (
     _IDENT_PATTERN, _TABLE_NAME_PATTERN, _FOLDER_PATTERN, _GLOB_PATTERN, _TYPE_PATTERN, _ROLE_PATTERN,
@@ -314,13 +314,13 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
                 raise ValueError("an inPlace table requires match")
             if fmt is not None and fmt not in ("parquet", "csv", "jsonl"):
                 raise ValueError("an inPlace table must be parquet, csv or jsonl")
-            if location is not None and location.startswith("catalog/"):
-                raise ValueError("an inPlace location must not start with catalog/")
+            if location is not None and location.startswith(".vams-catalog/"):
+                raise ValueError("an inPlace location must not start with .vams-catalog/")
         if source == "catalog":
             if fmt is not None and fmt != "parquet":
                 raise ValueError("a catalog table must be parquet")
             if location is not None and _COMPILED[_CATALOG_LOCATION_PATTERN].search(location) is None:
-                raise ValueError("a catalog table location must be catalog/tables/<name>/")
+                raise ValueError("a catalog table location must be .vams-catalog/tables/<name>/")
         if fmt in ("mcap", "bag") and source is not None and source != "extract":
             raise ValueError("an mcap or bag table must be an extract table")
         if values.get("timeColumn") is not None and values.get("timeUnit") is None:
@@ -329,7 +329,7 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
 
 
 class DataCatalogSchemaModel(BaseModel, extra="ignore"):
-    """``catalog/schema.json`` v1."""
+    """``.vams-catalog/schema.json`` v1."""
 
     schemaVersion: Any = Field(...)
     description: Optional[constr(strict=True, max_length=1024)] = None
@@ -374,8 +374,8 @@ def check_code_rules(document: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
     tables = document.get("tables", [])
     # catalogLocation
     for table in tables:
-        if table.get("source") == "catalog" and table.get("location") != f"catalog/tables/{table['name']}/":
-            return RULE_CATALOG_LOCATION, "a catalog table's location must be catalog/tables/<its own name>/"
+        if table.get("source") == "catalog" and table.get("location") != f".vams-catalog/tables/{table['name']}/":
+            return RULE_CATALOG_LOCATION, "a catalog table's location must be .vams-catalog/tables/<its own name>/"
     # duplicateTable
     names = [table["name"] for table in tables]
     if len(set(names)) != len(names):
@@ -405,7 +405,7 @@ def check_code_rules(document: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
     # registers its location as an Athena Location, which Athena reads recursively, so that folder holds no
     # object of another table: it overlaps no other table's location, whatever that table's source. Two extract
     # tables only name the folder their source files are read from (the Location Athena reads is a run folder
-    # under catalog/tables/), so extract tables may share a folder. MCAP inference writes one extract table per
+    # under .vams-catalog/tables/), so extract tables may share a folder. MCAP inference writes one extract table per
     # topic over the same files, and that inferred schema.json must stay valid.
     for index, first in enumerate(tables):
         for second in tables[index + 1:]:
@@ -415,8 +415,8 @@ def check_code_rules(document: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
                 return RULE_LOCATION_OVERLAP, "table locations must not overlap"
     # inPlaceLocation
     for table in tables:
-        if table.get("source") == "inPlace" and "catalog" in _segments(table["location"]):
-            return RULE_IN_PLACE_LOCATION, "an inPlace location must not contain a catalog/ folder"
+        if table.get("source") == "inPlace" and ".vams-catalog" in _segments(table["location"]):
+            return RULE_IN_PLACE_LOCATION, "an inPlace location must not contain a .vams-catalog/ folder"
     # timeColumn
     for table in tables:
         time_column = table.get("timeColumn")
@@ -1156,7 +1156,7 @@ class DataCatalogAssetStatusResponseModel(BaseModel, extra="ignore"):
     failureReason: Optional[StrictStr] = None
     # Set only when the catalog is ready and no table beyond file_index formed: data files sit directly at the asset
     # root (a root file never forms a table), data files in its folders were skipped by the last run (its catalog
-    # report says why), or the asset has no live file outside catalog/ (every file archived or deleted). The counts
+    # report says why), or the asset has no live file outside .vams-catalog/ (every file archived or deleted). The counts
     # come from the first ROOT_DATA_FILE_COUNT_CAP objects of the asset's folder.
     noTableReason: Optional[Literal["dataFilesAtAssetRoot", "dataFilesSkipped", "noLiveFiles"]] = None
     rootDataFileCount: Optional[StrictInt] = None
