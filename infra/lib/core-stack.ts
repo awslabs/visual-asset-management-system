@@ -200,6 +200,14 @@ export class CoreVAMSStack extends cdk.Stack {
             storageResourcesNestedStack.storageResources.dynamo,
             storageResources2NestedStack.storage2Resources.dynamo
         );
+        // The upload session files table handle (the `uploadSessions` object exists in both or in neither:
+        // both follow app.uploadSessions.enabled).
+        if (storageResources2NestedStack.storage2Resources.uploadSessions) {
+            Object.assign(
+                storageResourcesNestedStack.storageResources.uploadSessions!,
+                storageResources2NestedStack.storage2Resources.uploadSessions
+            );
+        }
 
         // Asset bucket registrations whose configured assetLayout differs from the stored layout, which
         // the deployment keeps (#1979). A root-stack output, so cdk deploy prints it.

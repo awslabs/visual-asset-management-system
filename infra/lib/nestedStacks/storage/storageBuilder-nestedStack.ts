@@ -53,7 +53,7 @@ import {
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
-import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
+import type { Storage2DynamoTables, Storage2UploadSessions } from "./storageBuilder2-nestedStack";
 import { uploadSessionFinaliserQueueHandle } from "../apiLambda/constructs/uploadSessionQueues";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
@@ -201,8 +201,9 @@ export interface storageResources {
         complianceJobDLQ: sqs.Queue;
     };
     // Resumable upload sessions (#1528). Present only when app.uploadSessions.enabled is true; nothing
-    // here exists otherwise. Only the files table is built in this stack; the queues are built in ApiBuilder3
-    // with their consumers (apiLambda/constructs/uploadSessionQueues.ts), so they cost this stack no Output.
+    // here exists otherwise. The files table is built in StorageResourcesBuilder2 (#3122) and merged in by
+    // core-stack.ts; the queues are built in ApiBuilder3 with their consumers
+    // (apiLambda/constructs/uploadSessionQueues.ts), so they cost this stack no Output.
     uploadSessions?: {
         // A handle (see where it is built): a reading stack builds the table ARN from the name, so the ARN is
         // not a second CloudFormation Output of this stack. PK uploadId, SK fileId; TTL expiresAt; stream (old
@@ -1996,53 +1997,16 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // Resumable upload sessions (#1528). The files table is built whether or not app.uploadSessions.enabled
-    // is true, so its name stays the same when the switch is turned off and on again (or a deployment rolls
-    // back and forward): a table that left the template with the switch would be orphaned (retained) and a new
-    // one created later, and sessions still open would have no file rows. It is empty and idle while the
-    // feature is off (on-demand billing, no consumer). The queues, functions, routes and alarms stay behind
-    // the switch, and with it off the asset bucket lifecycle rules keep their values (they depend only on
-    // expiryDays, whose default reproduces today's rules).
-    //
-    // UploadSessionFilesStorageTable: one item per file of a session (PK uploadId = the session id,
-    // SK fileId = derived from the normalised relative key). No GSIs: every read is by session. The
-    // session head stays in AssetUploadsStorageTable, which gets no index or other change. expiresAt
-    // (epoch seconds) is the TTL, the session's logical expiry plus UPLOAD_SESSIONS_TTL_GRACE_DAYS, so a
-    // record outlives the cleanup of its S3 state. The stream carries the old image so the cleanup
-    // function can abort the multipart upload and delete the staged object of an item DynamoDB removed.
-    // Encrypted with the shared CMK when app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN
-    // like every VAMS table, auto-named.
-    const uploadSessionFilesStorageTable = new dynamodb.Table(
-        scope,
-        "UploadSessionFilesStorageTable",
-        {
-            ...dynamodbDefaultProps,
-            partitionKey: { name: "uploadId", type: dynamodb.AttributeType.STRING },
-            sortKey: { name: "fileId", type: dynamodb.AttributeType.STRING },
-            timeToLiveAttribute: "expiresAt",
-            stream: dynamodb.StreamViewType.OLD_IMAGE,
-        }
-    );
-
-    let uploadSessionResources: storageResources["uploadSessions"] = undefined;
+    // Resumable upload sessions (#1528): the finaliser queue handle only. The files table, its handle and its
+    // SSM name are built in StorageResourcesBuilder2 (storageBuilder2-nestedStack.ts, #3122) and merged into
+    // `uploadSessions` by core-stack.ts. Nothing here may read the table (Storage never references Storage2).
+    // The finaliser queue handle is built from the queue's fixed name, so it is no cross-stack reference at
+    // all (limit in test/api/apiStackCeilings.test.ts). Grants and keys are unchanged.
+    let uploadSessionResources:
+        | Omit<NonNullable<storageResources["uploadSessions"]>, keyof Storage2UploadSessions>
+        | undefined = undefined;
     if (Config.isUploadSessionsEnabled(config)) {
-        // Handles for the other nested stacks. The files table handle is built from the table name (its Ref,
-        // already exported for its SSM name) and the stream ARN, so a reading stack formats the table ARN with
-        // its own partition, Region and account. The finaliser queue handle is built from the queue's fixed
-        // name, so it is no cross-stack reference at all (limit in test/api/apiStackCeilings.test.ts). Grants
-        // and keys are unchanged.
         uploadSessionResources = {
-            filesStorageTable: dynamodb.Table.fromTableAttributes(
-                scope,
-                "UploadSessionFilesStorageTableHandle",
-                {
-                    tableName: uploadSessionFilesStorageTable.tableName,
-                    tableStreamArn: uploadSessionFilesStorageTable.tableStreamArn,
-                    encryptionKey: config.app.useKmsCmkEncryption.enabled
-                        ? kmsEncryptionKey
-                        : undefined,
-                }
-            ),
             finaliserQueue: uploadSessionFinaliserQueueHandle(
                 scope,
                 "UploadSessionFinaliserQueueHandle",
@@ -3237,7 +3201,8 @@ export function storageResourcesBuilder(
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
         },
-        uploadSessions: uploadSessionResources,
+        // filesStorageTable is built in StorageResourcesBuilder2 and merged in by core-stack.ts.
+        uploadSessions: uploadSessionResources as storageResources["uploadSessions"],
         cloudWatchAuditLogGroups: auditLogGroups,
         eventBridge: {
             orchestrationBus: orchestrationBus,
@@ -4076,13 +4041,6 @@ export function storageResourcesBuilder(
             ? {
                   [RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage]:
                       storageResources.dynamo.auditLogQueriesStorageTable.tableName,
-              }
-            : {}),
-        // Only when upload sessions are enabled: the files table does not exist otherwise.
-        ...(storageResources.uploadSessions
-            ? {
-                  [RESOURCE_PARAM_KEYS.dynamoTables.uploadSessionFilesStorage]:
-                      storageResources.uploadSessions.filesStorageTable.tableName,
               }
             : {}),
         // Compliance tables
