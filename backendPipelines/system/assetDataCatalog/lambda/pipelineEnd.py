@@ -21,6 +21,7 @@ the token is still reported: the claims then expire, or the reconcile sweep rele
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
@@ -42,6 +43,28 @@ GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."
 # A token the workflow already ended (a timeout, an earlier report) raises one of these; the outcome is recorded
 # either way, so reporting it twice is not worth failing this state for.
 TOKEN_GONE_CODES = ("TaskDoesNotExist", "InvalidToken", "TaskTimedOut")
+
+# A write the run made into the asset's bucket was denied: the bucket's applied policy does not hold the statements
+# the catalog needs (for a bucket registered at run time, a policy applied before the add-on's statements were added).
+# Matched on the error text Lambda reports for a ClientError; nothing of the text is stored.
+_S3_WRITE_DENIED = re.compile(
+    r"\((?:AccessDenied|AllAccessDisabled)\) when calling the "
+    r"(?:PutObject|CopyObject|DeleteObject|DeleteObjects|CreateMultipartUpload|UploadPart|UploadPartCopy|"
+    r"CompleteMultipartUpload) operation")
+S3_WRITE_DENIED_DETAIL = (
+    "A write of the catalog into the asset's bucket was denied by Amazon S3. If the bucket was registered at run "
+    "time, its bucket policy is missing statements VAMS now generates for the registration: run the bucket "
+    "validation for that registration (its bucketPolicy check reports the missing statements), apply the "
+    "regenerated bucket policy, then reprocess the asset.")
+
+
+def failure_detail(error) -> str:
+    """The failure text stored with the generic code: a known cause gets an operator hint, any other cause none. The
+    error's own text is only matched, never stored or logged."""
+    cause = error.get("Cause") if isinstance(error, dict) else None
+    if isinstance(cause, str) and _S3_WRITE_DENIED.search(cause[:20000]):
+        return S3_WRITE_DENIED_DETAIL
+    return ""
 
 
 def _report(call, **kwargs):
@@ -88,7 +111,8 @@ def _record_failure(state) -> None:
     try:
         catalogState.set_failure_reason(state_table, database_id, asset_id, ERROR_CATALOG_RUN_FAILED,
                                         keep_existing=True,
-                                        failed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                                        failed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        detail=failure_detail(state.get("error")) or None)
     except Exception as error:  # never keeps the token from being reported; the sweep ends the run's entry instead
         logger.warning("Recording the run's failure failed", errorType=type(error).__name__)
 
