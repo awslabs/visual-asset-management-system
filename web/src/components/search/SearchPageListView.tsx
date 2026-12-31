@@ -34,6 +34,7 @@ import { SearchPageViewProps } from "./SearchPageTypes";
 import Synonyms from "../../synonyms";
 import { EmptyState } from "../../common/common-components";
 import { useNavigate } from "react-router-dom";
+import CapabilitiesCell from "./CapabilitiesCell";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { fetchtagTypes } from "../../services/APIService";
 import { formatFileSizeForDisplay } from "../../common/utils/fileSize";
@@ -585,13 +586,8 @@ function columnRender(
             </Box>
         );
     } else if (name === "list_assetcapabilities") {
-        // The capability ids the asset stores; a column the user turns on, hidden by default
-        const ids = Array.isArray(value) ? value.join(", ") : "";
-        return (
-            <Box>
-                <TruncatedCell text={ids || "-"} maxLength={60} />
-            </Box>
-        );
+        // The asset's capabilities, by the label the API reports; a column the user turns on, hidden by default
+        return <CapabilitiesCell value={value} />;
     } else if (name.startsWith("bool_")) {
         // Display all boolean fields as checkboxes, each named after its column header and value
         // ("Archived: yes") so a screen reader can tell what the box states
