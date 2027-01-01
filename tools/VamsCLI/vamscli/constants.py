@@ -479,6 +479,8 @@ UPLOAD_SESSION_DEFAULT_LIMITS = {
     "clientRequestsPerSecond": 5,
     "minPartSizeBytes": 5 * 1024 * 1024,
     "maxPartsPerFile": 10000,
+    # Files over this size are completed by the server's queue (202), which does not send a missing part back.
+    "syncFileCompleteMaxBytes": 1024 * 1024 * 1024,
 }
 UPLOAD_SESSION_MAX_PART_SIZE_BYTES = 5 * 1024 * 1024 * 1024
 UPLOAD_SESSION_SLOW_NETWORK_PART_SIZE_BYTES = 16 * 1024 * 1024

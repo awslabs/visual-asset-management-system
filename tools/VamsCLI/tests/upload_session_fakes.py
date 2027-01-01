@@ -119,6 +119,13 @@ class FakeSessionApi:
         self.creates = 0
         self.known_ids = set()
         self.cancelled_reason = None
+        # Files over this size are queued on complete (202) like the real API's files over
+        # syncFileCompleteMaxBytes; the fake finaliser then completes them when every part is stored and
+        # otherwise leaves them PENDING, as the real finaliser does on its 409. 0 = never queued.
+        self.sync_max_bytes = 0
+        # Files that another client's completion stores (state DONE) the moment the next several-files part
+        # request arrives: the race of a killed run's last file complete landing after a resume listed files.
+        self.stored_by_other_run: set = set()
 
     def _call(self, name: str):
         self.calls.append(name)
@@ -189,9 +196,17 @@ class FakeSessionApi:
         for n in numbers:
             self.s3.expected[(file_id, n)] = supplied[str(n)]
 
+    def _refuse_if_not_pending(self, file_id):
+        state = self.files[file_id]["state"]
+        if state != "PENDING":
+            raise UploadSessionConflictError("The file is not in a state that allows this", status_code=409,
+                                             body={"message": "The file is not in a state that allows this",
+                                                   "state": state})
+
     def get_upload_session_part_urls(self, session_id, file_id, selection):
         self._call("urls")
         self.selections.append(dict(selection))
+        self._refuse_if_not_pending(file_id)
         f = self.files[file_id]
         if "partNumbers" in selection:
             numbers = selection["partNumbers"]
@@ -223,11 +238,17 @@ class FakeSessionApi:
     def get_upload_session_files_part_urls(self, session_id, files):
         self._call("urls-many")
         self.selections.append({"files": [dict(e) for e in files]})
+        for file_id in list(self.stored_by_other_run):
+            self.files[file_id]["state"] = "DONE"
+            self.stored_by_other_run.discard(file_id)
         out = []
         for e in files:
             file_id = e["fileId"]
             assert bool(e.get("partNumbers")) != bool(e.get("missing")), "exactly one of partNumbers or missing"
             f = self.files[file_id]
+            if f["state"] != "PENDING":
+                out.append({"fileId": file_id, "error": "state"})   # as the API answers a file not PENDING
+                continue
             if e.get("missing"):
                 have = self.s3.parts.get(file_id, {})
                 start = int(e["nextToken"]) if e.get("nextToken") else 0
@@ -255,8 +276,13 @@ class FakeSessionApi:
         f = self.files[file_id]
         have = self.s3.parts.get(file_id, {})
         missing = [n for n in range(1, f["partCount"] + 1) if n not in have]
-        if f["state"] == "UPLOADED":
-            return {"fileId": file_id, "state": "UPLOADED", "status": "completed"}
+        if f["state"] in ("UPLOADED", "MOVING", "DONE"):
+            return {"fileId": file_id, "state": f["state"], "status": "completed"}
+        if self.sync_max_bytes and f["sizeBytes"] > self.sync_max_bytes:
+            self.calls.append("queued-complete")
+            if not missing:
+                f["state"] = "UPLOADED"
+            return {"fileId": file_id, "state": "PENDING", "status": "queued", "httpStatus": 202}
         if missing:
             raise UploadSessionConflictError("incomplete", status_code=409,
                                              body={"fileId": file_id, "status": "incomplete", "missingParts": len(missing)})

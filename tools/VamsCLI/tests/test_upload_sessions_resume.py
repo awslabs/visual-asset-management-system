@@ -138,6 +138,97 @@ def test_resume_asks_the_server_which_parts_are_missing(env, s3):
     assert "urls-many" in api.calls and "urls" not in api.calls and api.calls.count("register") == 0
 
 
+def _queue_one_part_files(api, profile):
+    """Files over 500 bytes complete through the server's queue, as files over 1 GiB do on a real stack
+    (the limit a resume reads is the one the profile stored from the server)."""
+    api.sync_max_bytes = 500
+    api.limits["syncFileCompleteMaxBytes"] = 500
+    profile.limits = dict(api.limits)
+
+
+def test_a_resumed_one_part_file_completed_by_the_queue_resends_its_missing_part(env, s3):
+    # ST-1: a one-part file over the synchronous completion size whose part never reached S3. The queue
+    # answers 202 before it lists the parts and then leaves the file PENDING, so completing it blind loops on
+    # every resume. The resume must ask which part is missing and send it first.
+    api, profile, root = env
+    _queue_one_part_files(api, profile)
+    data = _write(root, "one/big.bin", 900)
+    s3.fail_after = 0
+    first = _uploader(api, profile, completion_timeout=3).upload_new(_infos(root, ["one/big.bin"]), "db1", "a1", root)
+    assert first["resumable"] is True
+    s3.fail_after = None
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    api.calls.clear()
+    s3.attempts.clear()
+    result = _uploader(api, profile, completion_timeout=3).resume(state, root)
+    assert result["overall_success"] is True, result
+    assert len(s3.attempts) == 1                          # the missing part was sent
+    assert api.calls.index("urls-many") < api.calls.index("queued-complete")
+    assert api.assembled("/one/big.bin") == data
+    assert api.status == "COMPLETED"
+
+
+def test_a_resumed_one_part_file_whose_part_is_stored_is_completed_without_sending_it(env, s3):
+    api, profile, root = env
+    _queue_one_part_files(api, profile)
+    _write(root, "one/big.bin", 900)
+    api.raise_on["complete-files"] = UploadSessionError("stopped", status_code=503)
+    first = _uploader(api, profile, completion_timeout=3).upload_new(_infos(root, ["one/big.bin"]), "db1", "a1", root)
+    assert first["overall_success"] is False
+    del api.raise_on["complete-files"]
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    s3.attempts.clear()
+    result = _uploader(api, profile, completion_timeout=3).resume(state, root)
+    assert result["overall_success"] is True, result
+    assert s3.attempts == []                              # the stored part is not sent again
+    assert api.status == "COMPLETED"
+
+
+def test_a_file_the_killed_run_stored_after_the_resume_listed_it_counts_as_uploaded(env, s3):
+    # ST-4: the killed run's last file complete lands on the server after the resume read the file list. The
+    # several-files part request answers the file with error "state" and the one-file route with 409 and the
+    # file's state (DONE). The file is stored: the resume counts it as uploaded and completes the session.
+    api, profile, root = env
+    names = ["race/m1.bin", "race/m2.bin"]
+    for i, name in enumerate(names):
+        _write(root, name, 3500, i)                       # 4 parts each
+    s3.fail_after = 6                                     # 2 parts of one file are missing
+    first = _uploader(api, profile).upload_new(_infos(root, names), "db1", "a1", root)
+    assert first["resumable"] is True
+    s3.fail_after = None
+    raced = next(fid for fid, f in api.files.items() if len(s3.parts.get(fid, {})) < f["partCount"])
+    for n in range(1, 5):                                 # the other run stored the rest of the file
+        s3.parts.setdefault(raced, {})[n] = b"x"
+    api.stored_by_other_run.add(raced)
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    result = _uploader(api, profile).resume(state, root)
+    assert result["overall_success"] is True, result
+    assert result["failed_files"] == 0
+    assert api.status == "COMPLETED"
+
+
+def test_skip_missing_applies_to_a_resume_with_saved_state(env, s3):
+    # ST-2: with saved state, a file deleted from this machine was failed as changed and the session stayed
+    # OPEN whatever --skip-missing said. With the flag it is skipped in the session, which then completes.
+    api, profile, root = env
+    _write(root, "keep.bin", 3500, 1)
+    _write(root, "gone.bin", 3500, 2)
+    s3.fail_after = 0
+    first = _uploader(api, profile).upload_new(_infos(root, ["keep.bin", "gone.bin"]), "db1", "a1", root)
+    assert first["resumable"] is True
+    s3.fail_after = None
+    (root / "gone.bin").unlink()
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    without = _uploader(api, profile).resume(state, root)
+    assert without["session_status"] == "OPEN" and "skip" not in api.calls
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    result = _uploader(api, profile).resume(state, root, skip_missing=True)
+    assert api.calls.count("skip") == 1
+    assert api.status == "COMPLETED"
+    assert result["session_status"] != "OPEN"
+    assert api.assembled("/keep.bin") == (root / "keep.bin").read_bytes()
+
+
 def test_an_expired_sign_in_saves_state_and_carries_the_auth_failure_class(env):
     api, profile, root = env
     _write(root, "a.bin", 2500)
