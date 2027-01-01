@@ -336,6 +336,43 @@ describe("My Download Queue (Download as Zip)", () => {
     });
 });
 
+describe("Jobs", () => {
+    const jobsRoute = { path: "/jobs", methods: ["GET"] };
+
+    it("is a profile page with no feature switch, once the listing allows GET /jobs", () => {
+        cacheApiRoutes(jobsRoute);
+        expect(hrefsIn(entriesFor("side"))).not.toContain("#/jobs/");
+        expect(hrefsIn(entriesFor("profile"))).toContain("#/jobs/");
+        expect(webRouteChecksFor(["side", "profile"]).map((r) => r.route__path)).toContain("/jobs");
+    });
+
+    it("is hidden while the route listing is unknown or does not allow GET /jobs", () => {
+        expect(hrefsIn(entriesFor("profile"))).not.toContain("#/jobs/");
+        cacheApiRoutes({ path: "/jobs", methods: ["POST"] });
+        expect(hrefsIn(entriesFor("profile"))).not.toContain("#/jobs/");
+    });
+
+    it("sits between My Download Queue and API Key Management", () => {
+        cacheApiRoutes(jobsRoute);
+        const yourPages = entriesFor("profile", ["ZIPDOWNLOADS"]).find(
+            (entry) => entry.text === "Your pages"
+        );
+        expect(texts(yourPages?.items ?? [])).toEqual([
+            "My Download Queue",
+            "Jobs",
+            "API Key Management",
+        ]);
+    });
+
+    it("is shown only when the web route check allows /jobs", () => {
+        cacheApiRoutes(jobsRoute);
+        expect(hrefsIn(allowedEntriesFor("profile", ["/auth/api-keys"]))).not.toContain("#/jobs/");
+        expect(hrefsIn(allowedEntriesFor("profile", ["/auth/api-keys", "/jobs"]))).toContain(
+            "#/jobs/"
+        );
+    });
+});
+
 describe("filterNavItems", () => {
     const link = (text: string, href: string) => ({ type: "link", text, href });
 

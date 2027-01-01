@@ -1,0 +1,62 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+jest.mock("./apiClient", () => ({
+    ...jest.requireActual("./apiClient"),
+    apiClient: { get: jest.fn(), post: jest.fn() },
+}));
+
+import { apiClient } from "./apiClient";
+import { cancelJob, fetchJob, fetchJobKinds, fetchJobs, fetchJobsAllUsers } from "./APIService";
+
+const get = apiClient.get as jest.Mock;
+const post = apiClient.post as jest.Mock;
+
+describe("Jobs service calls", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it("lists own jobs with only the filters given", async () => {
+        get.mockResolvedValue({ Items: [{ jobId: "1" }], NextToken: "t" });
+        const result = await fetchJobs({ kind: "core.X", state: "RUNNING", pageSize: 50 });
+        expect(get).toHaveBeenCalledWith("jobs", {
+            queryStringParameters: { kind: "core.X", state: "RUNNING", pageSize: "50" },
+        });
+        expect(result).toEqual([true, { Items: [{ jobId: "1" }], NextToken: "t" }]);
+    });
+
+    it("scopes a list to an asset with both ids", async () => {
+        get.mockResolvedValue({ Items: [] });
+        await fetchJobs({ databaseId: "db", assetId: "a", startingToken: "tok" });
+        expect(get.mock.calls[0][1].queryStringParameters).toEqual({
+            databaseId: "db",
+            assetId: "a",
+            startingToken: "tok",
+        });
+    });
+
+    it("reads the shared view from /jobs/all-users", async () => {
+        get.mockResolvedValue({ Items: [] });
+        await fetchJobsAllUsers({ databaseId: "db", assetId: "a" });
+        expect(get.mock.calls[0][0]).toBe("jobs/all-users");
+    });
+
+    it("reads kinds and one job, encoding the id", async () => {
+        get.mockResolvedValueOnce({ Items: [{ kind: "core.X" }] });
+        expect(await fetchJobKinds()).toEqual([true, { Items: [{ kind: "core.X" }] }]);
+        get.mockResolvedValueOnce({ jobId: "a/b" });
+        await fetchJob({ jobId: "a/b" });
+        expect(get).toHaveBeenLastCalledWith("jobs/a%2Fb");
+    });
+
+    it("cancels through POST and reports the status of a refusal", async () => {
+        post.mockResolvedValueOnce({ jobId: "1", state: "CANCELLED" });
+        expect(await cancelJob({ jobId: "1" })).toEqual([true, { jobId: "1", state: "CANCELLED" }]);
+        expect(post.mock.calls[0][0]).toBe("jobs/1/cancel");
+        post.mockRejectedValueOnce({ status: 409, response: { data: { message: "x" } } });
+        const failed: any = await cancelJob({ jobId: "1" });
+        expect(failed[0]).toBe(false);
+        expect(failed[2]).toBe(409);
+    });
+});

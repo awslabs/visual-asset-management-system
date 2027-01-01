@@ -156,7 +156,8 @@ web/
     components/             # Domain/feature components (organized by domain)
       asset/                  # Asset viewing (ViewAsset.tsx is the main detail page)
         tabs/                 #   FileManager, Versions, AssetLinks, Comments, AssetExecutions,
-                              #   Compliance tabs, ZipDownloadsTab ("Download Queue", only with ZIPDOWNLOADS)
+                              #   Compliance tabs, JobsTab ("Jobs", every deployment), ZipDownloadsTab
+                              #   ("Download Queue", only with ZIPDOWNLOADS, always the last tab)
         versions/             # Asset version management (list, comparison, edit/archive modals)
       common/ createupdate/
       form/                   # DragDropFileUpload.tsx — the shared upload control (Add files, Add
@@ -235,6 +236,9 @@ web/
       table/
       auditLogs/              # Audit Log Search: filter bar, results table, detail panel, export dialog,
                               # URL state, validation, long-poll loop (see 'Audit Log Search' below)
+      jobs/                   # Jobs (core job framework): jobs.ts (types, JOB_ROUTES, state labels,
+                                #   polling, merge, search, progress, announcements), JobsTable.tsx (Jobs page +
+                                #   asset Jobs tab; kind/state filters, cancel, shared view) + tests
       zipDownloads/           # Download as Zip (Cloudscape): zipDownloads.ts (types, route templates,
                                 #   selection -> request entries, names, polling rule),
                                 #   CreateZipDownloadModal.tsx, ZipDownloadsTable.tsx (asset tab +
@@ -243,6 +247,8 @@ web/
 
     pages/                  # Thin page wrappers composing components
       AssetDownload.tsx AssetUpload/
+      JobsPage.tsx            # #/jobs "Jobs" (profile-menu item; every deployment, needs GET /jobs in the route listing)
+      JobDetailPage.tsx       # #/jobs/:jobId one job: status, params, progress, confirmed cancel; polls while open
       ZipDownloadsPage.tsx    # #/zipdownloads "My Download Queue" (profile-menu item only with ZIPDOWNLOADS)
       BucketManagement.tsx    # #/buckets "Bucket Management" route shell of features/buckets/ (Admin - Data; read-only without RUNTIMEBUCKETS)
       auth/                   # Constraints, Roles, UserRoles, CognitoUsers, ApiKeys (Create/Update),
@@ -1741,6 +1747,16 @@ Development targets: Latest Chrome, Firefox, Safari.
 ### 18.6 React Version
 
 This project uses **React 18.3** (upgraded from 17.0.2). The entry point (`index.tsx`) uses `createRoot` (React 18 style). React 18 APIs (`useId`, `useTransition`, `useDeferredValue`, automatic batching) are allowed in the orchestration module (`features/orchestration/`) but should be used sparingly elsewhere to maintain consistency with the existing codebase conventions.
+
+### Jobs (`pages/JobsPage.tsx`, `pages/JobDetailPage.tsx`, `components/jobs/`)
+
+The core job framework's web surface (`/jobs`, contract: `documentation/docusaurus-site/docs/api/jobs.md`). It is served in every deployment, so it has no feature switch. Three views share `components/jobs/JobsTable.tsx`, `jobs.ts` and the `fetchJobs`, `fetchJobsAllUsers`, `fetchJobKinds`, `fetchJob` and `cancelJob` calls in `APIService.ts` (tuple `[true, data]` or `[false, message, status?]`): the **Jobs** page (`#/jobs`, a profile-menu entry under "Your pages" with `requiresApiRoute: GET /jobs`), the job detail page (`#/jobs/:jobId`) and the asset page's **Jobs** tab (`jobs`, before the Download Queue tab, which stays last).
+
+-   **Authorization is the API's.** The table is shown only when `useAllowedRoutes().can("GET", "/jobs")` allows it, **Show all users** (asset tab only) only when it allows `GET /jobs/all-users`, and the cancel control only when the row's `capabilities.canCancel` is `true`, the job is open and the route listing allows `POST /jobs/{jobId}/cancel` (a denied route greys it with a reason). The client never derives a permission from a role, owner or kind. Another user's job and a hidden kind read `404`, shown as "Job not found" without saying why. A role needs the `/jobs` web route (added to the four shipped templates) for the page itself.
+-   **Kinds.** The kind filter is built from `GET /jobs/kinds` and left out when that call fails. `displayNameKey` is a key, not text, so `jobKindLabel` names a kind from its id ("core.ZipArchive" shows as "Zip Archive"). The detail page labels a job's `params` with the titles in the kind's `paramsSchema`. A kind's own create form is not part of this page.
+-   **Lists.** Kind and state filters go to the API (a change reloads the list and drops the page token); the search covers the rows loaded. The list polls every 5 s only while a job is open, the surface is active and the browser tab is visible (`jobRefetchInterval`), merges by `jobId` (`mergeJobs`), and announces a change of an already listed job's state in a polite live region (`describeStateChanges`). Opening the page announces nothing.
+-   **Progress** is a kind-defined object; only `percent`, `done`/`total` and `filesDone`/`filesTotal` become a progress bar (`progressPercent`), the rest shows as key and value on the detail page.
+-   Tests: `components/jobs/jobs.test.ts`, `JobsTable.test.tsx`, `pages/JobsPage.test.tsx`, `pages/JobDetailPage.test.tsx`, `services/APIService.jobs.test.ts`; Playwright `e2e/jobs.spec.ts` (read-only; creates no job).
 
 ### Audit Log Search (`pages/auth/AuditLogSearch.tsx`, `components/auditLogs/`)
 

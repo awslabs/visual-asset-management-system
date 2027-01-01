@@ -1,0 +1,215 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import JobsTable from "./JobsTable";
+import { Job, JOB_POLL_INTERVAL_MS } from "./jobs";
+
+const mockList = jest.fn();
+const mockAllUsers = jest.fn();
+const mockKinds = jest.fn();
+const mockCancel = jest.fn();
+jest.mock("../../services/APIService", () => ({
+    fetchJobs: (...a: any[]) => mockList(...a),
+    fetchJobsAllUsers: (...a: any[]) => mockAllUsers(...a),
+    fetchJobKinds: (...a: any[]) => mockKinds(...a),
+    cancelJob: (...a: any[]) => mockCancel(...a),
+}));
+
+let mockAllowed: Record<string, boolean> = {};
+let mockPermissionsFailed = false;
+jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
+    useAllowedRoutes: () => ({
+        loading: false,
+        failed: mockPermissionsFailed,
+        retry: jest.fn(),
+        can: (method: string, path: string) =>
+            !mockPermissionsFailed && !!mockAllowed[`${method} ${path}`],
+    }),
+}));
+
+const ALL = {
+    "GET /jobs": true,
+    "GET /jobs/all-users": true,
+    "POST /jobs/{jobId}/cancel": true,
+};
+
+const job = (jobId: string, state: string, over: Partial<Job> = {}): Job => ({
+    jobId,
+    kind: "core.ZipArchive",
+    state,
+    createdAt: "2026-12-31T00:00:00Z",
+    databaseId: "db1",
+    assetId: "a1",
+    expiresAt: "2099-01-01T00:00:00Z",
+    capabilities: { canCancel: state === "RUNNING" || state === "QUEUED" },
+    ...over,
+});
+
+const page = (items: Job[], NextToken: string | null = null) => [true, { Items: items, NextToken }];
+
+function renderTable(props: Partial<React.ComponentProps<typeof JobsTable>> = {}) {
+    return render(
+        <MemoryRouter>
+            <JobsTable {...props} />
+        </MemoryRouter>
+    );
+}
+
+describe("JobsTable", () => {
+    beforeEach(() => {
+        mockAllowed = { ...ALL };
+        mockPermissionsFailed = false;
+        mockList.mockReset();
+        mockAllUsers.mockReset();
+        mockCancel.mockReset();
+        mockKinds.mockReset();
+        mockKinds.mockResolvedValue([
+            true,
+            { Items: [{ kind: "core.ZipArchive" }, { kind: "core.Other" }] },
+        ]);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it("lists the caller's jobs across assets with the asset column", async () => {
+        mockList.mockResolvedValue(page([job("01AAAAAA", "SUCCEEDED")]));
+        renderTable();
+        expect(await screen.findByText("Job ID: 01AAAAAA")).toBeInTheDocument();
+        expect(mockList).toHaveBeenCalledWith(
+            expect.not.objectContaining({ databaseId: expect.anything() })
+        );
+        expect(screen.getByText("Succeeded")).toBeInTheDocument();
+        expect(screen.getByRole("columnheader", { name: /Asset/ })).toBeInTheDocument();
+    });
+
+    it("scopes the asset tab to one asset and hides the asset column", async () => {
+        mockList.mockResolvedValue(page([job("01AAAAAA", "SUCCEEDED")]));
+        renderTable({ databaseId: "db1", assetId: "a1" });
+        await screen.findByText("Job ID: 01AAAAAA");
+        expect(mockList).toHaveBeenCalledWith(
+            expect.objectContaining({ databaseId: "db1", assetId: "a1" })
+        );
+        expect(screen.queryByRole("columnheader", { name: /^Asset/ })).toBeNull();
+    });
+
+    it("offers cancel only where the API's row decision says so, and confirms first", async () => {
+        mockList.mockResolvedValue(
+            page([
+                job("01RUNNING", "RUNNING"),
+                job("01OTHERRR", "RUNNING", { capabilities: { canCancel: false } }),
+                job("01DONE000", "SUCCEEDED"),
+            ])
+        );
+        mockCancel.mockResolvedValue([true, { jobId: "01RUNNING", state: "CANCELLED" }]);
+        renderTable();
+        await screen.findByText("Job ID: 01RUNNING");
+        const buttons = screen.getAllByRole("button", { name: /^Cancel .* job / });
+        expect(buttons).toHaveLength(1);
+        await userEvent.click(buttons[0]);
+        expect(mockCancel).not.toHaveBeenCalled();
+        await userEvent.click(await screen.findByRole("button", { name: "Cancel job" }));
+        await waitFor(() => expect(mockCancel).toHaveBeenCalledWith({ jobId: "01RUNNING" }));
+        expect(await screen.findByText(/was cancelled/)).toBeInTheDocument();
+    });
+
+    it("disables cancel with a reason when the role's route listing denies it", async () => {
+        mockAllowed = { ...ALL, "POST /jobs/{jobId}/cancel": false };
+        mockList.mockResolvedValue(page([job("01RUNNING", "RUNNING")]));
+        renderTable();
+        await screen.findByText("Job ID: 01RUNNING");
+        const button = screen.getByRole("button", { name: /^Cancel .* job / });
+        expect(button).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("says so when the role may not list jobs and does not call the API", async () => {
+        mockAllowed = {};
+        renderTable();
+        expect(await screen.findByText("Jobs are not available")).toBeInTheDocument();
+        expect(mockList).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed permission check without listing", async () => {
+        mockPermissionsFailed = true;
+        renderTable();
+        expect(
+            await screen.findByText("Your permissions could not be checked")
+        ).toBeInTheDocument();
+        expect(mockList).not.toHaveBeenCalled();
+    });
+
+    it("offers the shared view only when the listing allows it, and hides cancel for others' jobs", async () => {
+        mockList.mockResolvedValue(page([]));
+        mockAllUsers.mockResolvedValue(
+            page([
+                job("01OTHERRR", "RUNNING", {
+                    ownerUserId: "bob",
+                    capabilities: { canCancel: false },
+                }),
+            ])
+        );
+        renderTable({ databaseId: "db1", assetId: "a1" });
+        await userEvent.click(await screen.findByText("Show all users"));
+        expect(await screen.findByText("bob")).toBeInTheDocument();
+        expect(mockAllUsers).toHaveBeenCalledWith(
+            expect.objectContaining({ databaseId: "db1", assetId: "a1" })
+        );
+        expect(screen.queryByRole("button", { name: /^Cancel .* job / })).toBeNull();
+    });
+
+    it("does not offer the shared view on the global page or without the route", async () => {
+        mockList.mockResolvedValue(page([]));
+        renderTable();
+        await screen.findByText("No jobs");
+        expect(screen.queryByText("Show all users")).toBeNull();
+    });
+
+    it("sends the state filter to the API", async () => {
+        mockList.mockResolvedValue(page([]));
+        renderTable();
+        await screen.findByText("No jobs");
+        await userEvent.click(screen.getByRole("button", { name: /Filter jobs by status/ }));
+        await userEvent.click(await screen.findByText("Failed"));
+        await waitFor(() =>
+            expect(mockList).toHaveBeenLastCalledWith(expect.objectContaining({ state: "FAILED" }))
+        );
+    });
+
+    it("polls an open job and announces its change of state", async () => {
+        jest.useFakeTimers();
+        mockList
+            .mockResolvedValueOnce(page([job("01AAAAAA", "RUNNING")]))
+            .mockResolvedValue(page([job("01AAAAAA", "SUCCEEDED")]));
+        renderTable();
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(await screen.findByText("Running")).toBeInTheDocument();
+        expect(screen.getByTestId("jobs-live-region")).toHaveTextContent("");
+        await act(async () => {
+            jest.advanceTimersByTime(JOB_POLL_INTERVAL_MS + 10);
+        });
+        await waitFor(() =>
+            expect(screen.getByTestId("jobs-live-region")).toHaveTextContent(
+                "Zip Archive job AAAAAA is now Succeeded."
+            )
+        );
+        expect(within(screen.getByRole("table")).getByText("Succeeded")).toBeInTheDocument();
+    });
+
+    it("loads more with the page token", async () => {
+        mockList
+            .mockResolvedValueOnce(page([job("01BBBBBB", "SUCCEEDED")], "tok"))
+            .mockResolvedValueOnce(page([job("01AAAAAA", "SUCCEEDED")]));
+        renderTable();
+        await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+        expect(await screen.findByText("Job ID: 01AAAAAA")).toBeInTheDocument();
+        expect(mockList).toHaveBeenLastCalledWith(
+            expect.objectContaining({ startingToken: "tok" })
+        );
+    });
+});

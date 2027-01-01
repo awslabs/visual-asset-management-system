@@ -14,6 +14,7 @@ jest.mock("./tabs/AssetLinksTab", () => ({ __esModule: true, default: () => <div
 jest.mock("./tabs/AssetExecutionsTab", () => ({ __esModule: true, default: () => <div /> }));
 jest.mock("./tabs/CommentsTab", () => ({ __esModule: true, default: () => <div /> }));
 jest.mock("./tabs/VersionsTab", () => ({ __esModule: true, default: () => <div /> }));
+jest.mock("./tabs/JobsTab", () => ({ __esModule: true, default: () => <div /> }));
 jest.mock("./tabs/ComplianceTab", () => ({
     __esModule: true,
     default: ({ isActive }: any) => <div data-testid="compliance-tab">{`${isActive}`}</div>,
@@ -45,14 +46,14 @@ describe("TabbedContainer — Download Queue tab", () => {
         appCache.setItem("config", { featuresEnabled: ["ZIPDOWNLOADS"] });
         renderContainer();
         const names = screen.getAllByRole("tab").map((tab) => tab.textContent);
-        expect(names.slice(-3)).toEqual(["Versions", "Compliance", "Download Queue"]);
+        expect(names.slice(-3)).toEqual(["Compliance", "Jobs", "Download Queue"]);
     });
 
-    it("leaves Compliance the last tab when the feature is off", () => {
+    it("leaves Jobs the last tab when the feature is off", () => {
         appCache.setItem("config", { featuresEnabled: [] });
         renderContainer();
         const names = screen.getAllByRole("tab").map((tab) => tab.textContent);
-        expect(names[names.length - 1]).toBe("Compliance");
+        expect(names.slice(-2)).toEqual(["Compliance", "Jobs"]);
     });
 
     it("is absent when the deployment has the feature off", () => {
