@@ -29,7 +29,8 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from models.addon.assetDataCatalog import (
-    DataCatalogAggregateProjectionModel, DataCatalogArrayContainsPredicateModel, DataCatalogBetweenPredicateModel,
+    BUCKET_UNITS, DataCatalogAggregateProjectionModel, DataCatalogArrayContainsPredicateModel,
+    DataCatalogBetweenPredicateModel, DataCatalogBucketProjectionModel,
     DataCatalogBoolPredicateModel, DataCatalogCmpPredicateModel, DataCatalogColumnProjectionModel,
     DataCatalogColumnRefModel, DataCatalogDateLiteralModel, DataCatalogDecimalLiteralModel,
     DataCatalogInPredicateModel, DataCatalogNotPredicateModel, DataCatalogNullPredicateModel,
@@ -71,7 +72,8 @@ TABLE_CACHE_SECONDS = 60
 
 # Function allow-list and the fixed keywords a compiled statement may hold.
 ALLOWED_FUNCTIONS = ("count", "sum", "min", "max", "avg", "approx_distinct", "contains", "element_at", "strpos",
-                     "substr", "length", "json_format", "CAST", "TRY_CAST", "to_iso8601", "from_utf8", "from_hex")
+                     "substr", "length", "json_format", "CAST", "TRY_CAST", "to_iso8601", "from_utf8", "from_hex",
+                     "date_trunc")
 ALLOWED_KEYWORDS = frozenset((
     "SELECT", "DISTINCT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "BETWEEN", "LIKE", "ESCAPE",
     "GROUP", "BY", "ORDER", "ASC", "DESC", "NULLS", "FIRST", "LAST", "LIMIT", "AS", "TRUE", "CAST", "TRY_CAST",
@@ -641,6 +643,7 @@ class _Compiler:
         self.map_key_positions: Dict[Tuple[Any, ...], List[int]] = {}  # 1-based select positions of each map-key projection
         self.hidden: Dict[str, str] = {}
         self.hidden_aliases: List[str] = []
+        self.bucket_positions: List[int] = []  # 1-based select positions of the bucket projections
 
     # -- helpers -----------------------------------------------------------------------------------------
 
@@ -747,6 +750,10 @@ class _Compiler:
                 name = item.as_ or _logical_name(item.ref)
                 if item.ref.mapKey is not None:
                     self.map_key_positions.setdefault(_ref_identity(item.ref), []).append(index + 1)
+            elif isinstance(item, DataCatalogBucketProjectionModel):
+                sql, type_text = self._bucket(item, where)
+                name = item.as_
+                self.bucket_positions.append(index + 1)
             else:
                 sql, type_text = self._aggregate(item, where)
                 name = item.as_
@@ -769,6 +776,26 @@ class _Compiler:
             self.columns.append({"name": UNION_ASSET_COLUMN, "type": "string"})
             parts.append(f"{_q(UNION_ASSET_COLUMN)} AS {_q(alias)}")
         return parts
+
+    def _bucket(self, item: DataCatalogBucketProjectionModel, where: str) -> Tuple[str, str]:
+        """The start of each row's time bucket: a floor to a multiple of ``width`` for an integer column (exact, in
+        integer arithmetic), ``date_trunc`` for a timestamp column. ``width`` is an integer the model bounded, written
+        as a number as ``LIMIT`` is; the unit is one of four fixed words."""
+        resolved = _resolve_ref(self.table, item.ref, where + ".ref")
+        kind = resolved.hive.kind
+        column = self._expr(resolved)
+        if kind in _INTEGER_RANGES:
+            if item.unit is not None:
+                raise _invalid(f"{where}: an integer time column takes a width, not a unit")
+            if item.width == 1:
+                return column, "bigint"
+            width = int(item.width)
+            return f"({column} - ((({column} % {width}) + {width}) % {width}))", "bigint"
+        if kind == "timestamp":
+            if item.unit is None:
+                raise _invalid(f"{where}: a timestamp column takes a unit")
+            return f"date_trunc('{item.unit}', {column})", "timestamp"
+        raise _invalid(f"{where}: a bucket needs an integer or timestamp column")
 
     def _aggregate(self, item: DataCatalogAggregateProjectionModel, where: str) -> Tuple[str, str]:
         if item.ref is None:
@@ -877,6 +904,7 @@ class _Compiler:
             if not positions:
                 raise _invalid(f"groupBy.{index}: grouping by a map key needs the same key in the select list")
             parts.extend(str(position) for position in positions)
+        parts.extend(str(position) for position in self.bucket_positions)
         return ", ".join(parts)
 
     def _order_by(self) -> str:
@@ -949,6 +977,34 @@ def _chunk_keys(scope: CompileScope) -> List[Optional[Tuple[str, ...]]]:
     if len(chunks) > MAX_CHUNKS_PER_QUERY:
         raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
     return chunks
+
+
+BUCKETS_OVER_LIMIT_WARNING = "buckets:overLimit"
+
+
+def _bucket_warnings(request: DataCatalogQueryRequestModel) -> List[str]:
+    """``buckets:overLimit`` when an integer bucket's ``timeRange`` on the same column (in the top-level conjunction)
+    spans more buckets than the limit returns, so a chart would miss its end. Advisory: the query still runs."""
+    buckets = [item for item in request.select or [] if isinstance(item, DataCatalogBucketProjectionModel)
+               and item.unit is None]
+    if not buckets:
+        return []
+    pending, ranges = [request.where], []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, DataCatalogBoolPredicateModel) and node.kind == "and":
+            pending.extend(node.args)
+        elif isinstance(node, DataCatalogTimeRangePredicateModel):
+            ranges.append(node)
+    for bucket in buckets:
+        for node in ranges:
+            if node.ref.path() != bucket.ref.path() or not all(
+                    isinstance(v, int) and not isinstance(v, bool) for v in (node.from_, node.to)):
+                continue
+            count = -(-(node.to - node.from_) // bucket.width) + 1
+            if count > request.limit:
+                return [BUCKETS_OVER_LIMIT_WARNING]
+    return []
 
 
 def _check_union(table: ResolvedTable, scope: CompileScope) -> None:
@@ -1028,7 +1084,7 @@ def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, s
             raise DataCatalogScopeTooLarge("the compiled statement is too large")
         chunks.append(CompiledChunk(index, text, tuple(compiler.emitter.parameters)))
 
-    warnings = list(dict.fromkeys(compiler.warnings))
+    warnings = list(dict.fromkeys(compiler.warnings + _bucket_warnings(request)))
     if len(chunks) > 1 and request.orderBy:
         warnings.append("order:perChunk")
     sql_sha256 = hashlib.sha256("\n".join(chunk.query_string for chunk in chunks).encode("utf-8")).hexdigest()
@@ -1086,7 +1142,7 @@ _ASCII_DIGITS = "0123456789"
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TYPED_WORDS = ("DATE", "TIMESTAMP", "DOUBLE", "DECIMAL")
 _TWO_CHARACTER_PUNCTUATION = ("<>", ">=", "<=")
-_ONE_CHARACTER_PUNCTUATION = "(),.=<>+-"
+_ONE_CHARACTER_PUNCTUATION = "(),.=<>+-%"
 
 
 class SqlTokenError(ValueError):
@@ -1255,6 +1311,7 @@ class _Expected:
         self.hidden: List[str] = []
         self.params: List[ParamExpectation] = []
         self.positions: Dict[Tuple[Any, ...], List[int]] = {}
+        self.bucket_positions: List[int] = []
 
     def _literal(self, value: Any, kind: str, cast: Optional[str] = None) -> None:
         """Record what the parameter of ``value`` must be for a column (or cast) of ``kind``."""
@@ -1306,6 +1363,18 @@ class _Expected:
             body = self._wrapped(self._column(item.ref), self._type(item.ref).kind)
             name = item.as_ or (".".join([item.ref.column] + list(item.ref.field or []))
                                 if item.ref.mapKey is None else f"{item.ref.column}['{item.ref.mapKey}']")
+        elif isinstance(item, DataCatalogBucketProjectionModel):
+            name = item.as_
+            column = self._column(item.ref)
+            if item.unit is not None:
+                body = [_word("date_trunc"), _OPEN, _string(item.unit), _COMMA, *column, _CLOSE]
+            elif item.width == 1:
+                body = column
+            else:
+                mod, width = SqlToken("PUNCT", "%"), _number(item.width)
+                body = [_OPEN, *column, SqlToken("PUNCT", "-"), _OPEN, _OPEN, _OPEN, *column, mod, width, _CLOSE,
+                        SqlToken("PUNCT", "+"), width, _CLOSE, mod, width, _CLOSE, _CLOSE]
+            self.bucket_positions.append(index + 1)
         else:
             name = item.as_
             if item.ref is None:
@@ -1514,18 +1583,20 @@ class _Expected:
         out += self._projections()
         out += [_word("FROM"), *self._source(), _word("WHERE"), _OPEN, *self._scope(), _CLOSE, _word("AND"), _OPEN,
                 *(self._predicate(request.where, True) if request.where is not None else [_word("TRUE")]), _CLOSE]
-        if request.groupBy:
+        if request.groupBy or self.bucket_positions:
             out += [_word("GROUP"), _word("BY")]
-            for index, ref in enumerate(request.groupBy):
+            pieces: List[List[SqlToken]] = []
+            for ref in request.groupBy or []:
+                if ref.mapKey is None:
+                    pieces.append(self._column(ref))
+                    continue
+                pieces.extend([_number(position)]
+                              for position in self.positions[(ref.column, tuple(ref.field or ()), ref.mapKey)])
+            pieces.extend([_number(position)] for position in self.bucket_positions)
+            for index, piece in enumerate(pieces):
                 if index:
                     out.append(_COMMA)
-                if ref.mapKey is None:
-                    out += self._column(ref)
-                    continue
-                for number, position in enumerate(self.positions[(ref.column, tuple(ref.field or ()), ref.mapKey)]):
-                    if number:
-                        out.append(_COMMA)
-                    out.append(_number(position))
+                out += piece
         out += self._order()
         out += [_word("LIMIT"), _number(request.limit)]
         return tuple(out)
@@ -1621,7 +1692,7 @@ def verify_compiled(compiled: CompiledQuery, table: ResolvedTable, scope: Compil
     allowed_identifiers = {segment for path in table.columns for segment in path.split(".")}
     allowed_identifiers.update(compiled.aliases)
     allowed_identifiers.update((table.glue_database, table.glue_table, "db_key", "asset_key", "$path"))
-    allowed_strings = {"", "\\"}
+    allowed_strings = {"", "\\"} | set(BUCKET_UNITS)
     if table.union is not None:
         allowed_identifiers.update(branch.glue_table for branch in table.union)
         allowed_strings.add(table.union_database_id.encode("utf-8").hex())

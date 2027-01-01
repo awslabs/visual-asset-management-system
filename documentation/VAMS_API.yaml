@@ -17929,7 +17929,7 @@ components:
                 select:
                     type: array
                     maxItems: 64
-                    description: "Column and aggregate projections (`kind`: `column` or `aggregate`). Ignored in `files` mode."
+                    description: "Column, aggregate and time-bucket projections (`kind`: `column`, `aggregate` or `bucket`). A `bucket` (`aggregate` mode, at most one) takes `ref`, `as` and either `width` (an integer column, 1 to 2^53 in the column's unit; buckets start at multiples of it) or `unit` (`second`, `minute`, `hour` or `day`, a timestamp column); it is grouped by itself. Ignored in `files` mode."
                     items:
                         type: object
                 where:

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from models.addon.assetDataCatalog import (
-    DataCatalogAggregateProjectionModel, DataCatalogBoolPredicateModel,
+    DataCatalogAggregateProjectionModel, DataCatalogBoolPredicateModel, DataCatalogBucketProjectionModel,
     DataCatalogColumnProjectionModel, DataCatalogNotPredicateModel, DataCatalogQueryRequestModel)
 
 from . import dataCatalogQueryCompiler as compiler  # the caps are read at call time, so one constant sets them
@@ -112,7 +112,8 @@ def referenced_columns(request: DataCatalogQueryRequestModel) -> Set[str]:
             add(getattr(node, "ref", None))
 
     for item in request.select or []:
-        if isinstance(item, (DataCatalogColumnProjectionModel, DataCatalogAggregateProjectionModel)):
+        if isinstance(item, (DataCatalogColumnProjectionModel, DataCatalogAggregateProjectionModel,
+                             DataCatalogBucketProjectionModel)):
             add(item.ref)
     walk(request.where)
     for ref in request.groupBy or []:
