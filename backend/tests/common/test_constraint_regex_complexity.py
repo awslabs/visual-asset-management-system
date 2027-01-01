@@ -85,7 +85,7 @@ SHIPPED_CRITERION_VALUES = [
     '/buckets',
     '/jobs',
     '/jobs/',
-    '/jobs/[^/]+',
+    '/jobs/[0-9A-HJKMNP-TV-Z]{26}',
     '/check-subscription',
     '/comments',
     '/compliance',

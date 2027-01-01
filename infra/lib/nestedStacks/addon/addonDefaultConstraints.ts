@@ -658,7 +658,7 @@ export function addonReadOnlyDefaultConstraints(
                                           S: "equals",
                                       },
                                       value: {
-                                          S: "/jobs/[^/]+",
+                                          S: "/jobs/[0-9A-HJKMNP-TV-Z]{26}",
                                       },
                                   },
                               },

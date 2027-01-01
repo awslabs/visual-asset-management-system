@@ -47,12 +47,15 @@ def _load_query_models():
 
 
 class FakeEnforcer:
-    def __init__(self, denied=()):
+    def __init__(self, denied=(), denied_routes=()):
         self.denied = set(denied)
+        self.denied_routes = set(denied_routes)
         self.checks = []
 
     def enforce(self, obj, act):
         self.checks.append((obj.get("object__type"), act))
+        if obj.get("object__type") == "api" and obj.get("route__path") in self.denied_routes:
+            return False
         return act not in self.denied
 
     def policy_has_object_type(self, name):
@@ -124,8 +127,9 @@ def world(monkeypatch):
         yield fake
 
 
-def ctx(user="alice", claims=None, denied=()):
-    return JobContext(user_id=user, enforcer=FakeEnforcer(denied), claims=claims or dict(CLAIMS, tokens=[user]))
+def ctx(user="alice", claims=None, denied=(), denied_routes=()):
+    return JobContext(user_id=user, enforcer=FakeEnforcer(denied, denied_routes),
+                      claims=claims or dict(CLAIMS, tokens=[user]))
 
 
 def create(world, params, user="alice"):
@@ -139,7 +143,8 @@ def _stale(world):
 def test_the_kind_names_its_hooks_and_the_add_on_switch():
     kind = kinds.ASSET_DATA_CATALOG_QUERY_JOB_KIND
     assert kind.id == KIND and kind.feature == "ASSET_DATA_CATALOG_ADDON"
-    assert kind.authorize is NO_EXTRA_CHECKS and kind.authorize_read is NO_EXTRA_CHECKS
+    assert kind.authorize is kinds._authorize and kind.authorize_read is NO_EXTRA_CHECKS
+    assert kind.shared_view is False  # creator-bound, as the add-on's queries were
     assert kind.outputs is None and kind.output_url is None  # results stay on the add-on routes
     assert kind.cancellable and kind.max_open_per_user == 50
 
@@ -315,3 +320,52 @@ def test_the_query_starts_on_its_two_add_on_create_routes():
     assert asset.params({"databaseId": "db1", "assetId": "a1"}, QUERY) == {
         "databaseId": "db1", "assetId": "a1", "query": QUERY}
     assert database.params({"databaseId": "db1"}, QUERY) == {"databaseId": "db1", "query": QUERY}
+
+
+ASSET_ROUTE = "/addon/data-catalog/database/db1/assets/a1/queries"
+DATABASE_ROUTE = "/addon/data-catalog/database/db1/queries"
+
+
+@pytest.mark.parametrize("params,route", [
+    ({"databaseId": "db1", "assetId": "a1", "query": QUERY}, ASSET_ROUTE),
+    ({"databaseId": "db1", "query": QUERY}, DATABASE_ROUTE),
+])
+def test_a_role_denied_the_add_on_query_route_cannot_start_the_query_through_jobs(world, params, route):
+    """Wave 2 S-1: asset or database GET and the jobs routes are allowed, the add-on query route is denied."""
+    with pytest.raises(JobError) as raised:
+        world.service.create_job(ctx(denied_routes={route}), KIND, params)
+    assert raised.value.status_code == 403 and raised.value.message == "Not Authorized"
+    assert world.calls == [] and world.table.scan()["Items"] == []
+    # The other scope's route is not the one checked.
+    other = DATABASE_ROUTE if route == ASSET_ROUTE else ASSET_ROUTE
+    job = world.service.create_job(ctx(denied_routes={other}), KIND, params)[0]
+    assert job["state"] == states.QUEUED
+
+
+def test_the_check_names_the_concrete_query_route():
+    model = kinds.DataCatalogQueryJobParamsModel
+    _load_query_models()
+    asset = kinds._authorize(None, model(databaseId="db1", assetId="a1", query=QUERY))
+    database = kinds._authorize(None, model(databaseId="db1", query=QUERY))
+    assert asset == [({"object__type": "api", "route__path": ASSET_ROUTE}, "POST")]
+    assert database == [({"object__type": "api", "route__path": DATABASE_ROUTE}, "POST")]
+
+
+@pytest.mark.parametrize("params", [
+    {"databaseId": "db1", "assetId": "a1", "query": QUERY},
+    {"databaseId": "db1", "query": QUERY},
+])
+def test_another_user_in_the_same_database_sees_nothing_of_a_query_job(world, params):
+    """Wave 2 S-3: bob has database and asset GET and the job grant, and still sees none of alice's queries."""
+    job = create(world, params)
+    items, _ = world.service.list_all_users(ctx("bob"), 25, None, "db1", params.get("assetId"))
+    assert items == []
+    for call in (world.service.get_job, world.service.cancel_job):
+        with pytest.raises(JobError) as raised:
+            call(ctx("bob"), job["jobId"])
+        assert raised.value.status_code == 404
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(ctx("bob"), job["jobId"], "o0")
+    assert raised.value.status_code == 404
+    assert [j["jobId"] for j in world.service.list_jobs(ctx(), 25, None)[0]] == [job["jobId"]]
+    assert world.service.list_jobs(ctx("bob"), 25, None)[0] == []

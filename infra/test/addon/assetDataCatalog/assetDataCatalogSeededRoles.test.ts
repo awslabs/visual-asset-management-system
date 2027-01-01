@@ -175,7 +175,7 @@ describe("the seeded roles and the Asset Data Catalog", () => {
         expect(permissions(row)).toEqual(["allow:GET"]);
         expect(criteria(row).map((c: any) => [c.operator, c.value])).toEqual([
             ["equals", "/jobs"],
-            ["equals", "/jobs/[^/]+"],
+            ["equals", "/jobs/[0-9A-HJKMNP-TV-Z]{26}"],
         ]);
     });
 

@@ -33,13 +33,16 @@ PARAMS = {"databaseId": "db1", "assetId": "asset1", "relativeFileKey": "/bags/ru
 class FakeEnforcer:
     """Allows everything but the actions in ``denied`` and records every check."""
 
-    def __init__(self, claims=CLAIMS, denied=()):
+    def __init__(self, claims=CLAIMS, denied=(), denied_routes=()):
         self.claims_and_roles = claims
         self.denied = set(denied)
+        self.denied_routes = set(denied_routes)
         self.checks = []
 
     def enforce(self, obj, act):
         self.checks.append((obj.get("object__type"), obj.get("assetId"), act))
+        if obj.get("object__type") == "api" and obj.get("route__path") in self.denied_routes:
+            return False
         return act not in self.denied
 
     def policy_has_object_type(self, name):
@@ -348,8 +351,8 @@ def _ended(world, refs=None):
     return job
 
 
-def _reader(user="bob", denied=()):
-    return JobContext(user_id=user, enforcer=FakeEnforcer(dict(CLAIMS, tokens=[user]), denied))
+def _reader(user="bob", denied=(), denied_routes=()):
+    return JobContext(user_id=user, enforcer=FakeEnforcer(dict(CLAIMS, tokens=[user]), denied, denied_routes))
 
 
 def test_an_ended_job_lists_its_output_references_to_every_reader(world):
@@ -404,3 +407,20 @@ def test_an_output_the_function_does_not_find_is_404_and_a_refusal_keeps_its_mes
     with pytest.raises(JobError) as raised:
         world.service.output_url(ctx(), job["jobId"], "o0")
     assert raised.value.status_code == 400 and raised.value.message == "Asset is quarantined and cannot be downloaded"
+
+
+def test_a_role_denied_the_add_on_outputs_route_gets_no_core_link(world):
+    """Wave 2 S-1: asset GET, asset PUT and the job grant are allowed, the job's add-on outputs route is denied:
+    another user gets 404 and the creator 403, and the function is never asked for a link."""
+    job = _ended(world)
+    route = f"/addon/data-catalog/database/db1/assets/asset1/jobs/{job['jobId']}/outputs"
+    assert kinds.outputs_route(job) == route
+    calls = len(world.calls)
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(_reader(denied_routes={route}), job["jobId"], "o0")
+    assert raised.value.status_code == 404
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(_reader("alice", denied_routes={route}), job["jobId"], "o0")
+    assert raised.value.status_code == 403
+    assert len(world.calls) == calls
+    assert world.service.output_url(_reader(), job["jobId"], "o0")["url"] == LINK["url"]

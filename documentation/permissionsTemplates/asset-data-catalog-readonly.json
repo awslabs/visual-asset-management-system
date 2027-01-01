@@ -84,7 +84,7 @@
                 {
                     "field": "route__path",
                     "operator": "equals",
-                    "value": "/jobs/[^/]+"
+                    "value": "/jobs/[0-9A-HJKMNP-TV-Z]{26}"
                 }
             ],
             "groupPermissions": [

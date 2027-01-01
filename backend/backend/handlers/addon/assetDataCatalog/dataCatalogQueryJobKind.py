@@ -29,9 +29,16 @@ jobs service invoke on that one function and passes its name in ``ADDON_DATA_CAT
 Results and file resolution stay on the add-on routes, ``/addon/data-catalog/queries/{jobId}/results`` and
 ``.../resolve``, which check the caller and the stored scope again on every page. The kind has no ``outputs``.
 
-``authorize`` adds nothing (``NO_EXTRA_CHECKS``): the framework checks asset GET or database GET, which is what a
-query start needs, and the function checks the asset (capability, distribution, quarantine) or builds the
-caller's database scope again at launch. The params may be as large as the old start body (``max_params_bytes``
+``authorize`` checks the add-on query route the kind replaces (``api_route_check``): ``POST`` on
+``/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries`` for an asset query, ``POST`` on
+``/addon/data-catalog/database/{databaseId}/queries`` for a database query, with the real ids. A role an
+administrator denied the query route cannot start the same query through ``POST /jobs``. The framework adds asset
+GET or database GET, and the function checks the asset (capability, distribution, quarantine) or builds the
+caller's database scope again at launch.
+
+The kind is creator-bound as the add-on's queries were (``shared_view=False``): another user never lists a query
+job in ``GET /jobs/all-users`` and never reads, cancels or links one, whatever their grants. ``authorize_read``
+therefore adds nothing (``NO_EXTRA_CHECKS``); it runs only for the owner's own reads. The params may be as large as the old start body (``max_params_bytes``
 64 KB). The stored params keep the scope, the query's table, mode and limit, and the literal texts the caller typed
 under ``searchText`` (``redact_params``, bounded to fit the job record; the log redaction writes that key as
 ``<redacted>``), never the filters themselves. ``audit_detail`` puts those texts in the ``jobCreate`` and
@@ -56,11 +63,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from aws_lambda_powertools.utilities.parser import BaseModel
 from pydantic import Field, StrictStr, validator
 
+from common.addonApiRoutes import API_ADDON_DATA_CATALOG_ASSET_QUERIES, API_ADDON_DATA_CATALOG_DATABASE_QUERIES
 from common.addonFeatures import ADDON_FEATURE_ASSET_DATA_CATALOG
 from common.jobs import states
 from common.jobs.kinds import (
     CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, JobKind, JobLaunchRejected,
-    LaunchContext,
+    LaunchContext, api_route_check,
 )
 
 FUNCTION_NAME_ENV = "ADDON_DATA_CATALOG_QUERY_FUNCTION_NAME"
@@ -167,6 +175,18 @@ def database_query_params(path_parameters: Dict[str, Any], body: Dict[str, Any])
 
 def _scope(params: DataCatalogQueryJobParamsModel) -> Tuple[Optional[str], Optional[str]]:
     return params.databaseId, params.assetId
+
+
+def query_route(database_id: str, asset_id: Optional[str]) -> str:
+    """The concrete add-on query route a start of this scope needs (the route the kind replaces)."""
+    if asset_id:
+        return API_ADDON_DATA_CATALOG_ASSET_QUERIES.path.format(databaseId=database_id, assetId=asset_id)
+    return API_ADDON_DATA_CATALOG_DATABASE_QUERIES.path.format(databaseId=database_id)
+
+
+def _authorize(ctx: Any, params: DataCatalogQueryJobParamsModel) -> List:
+    """The Tier 1 check of the add-on query route, with the real ids (wave 2 S-1)."""
+    return [api_route_check("POST", query_route(params.databaseId, params.assetId))]
 
 
 def _literal_texts(query: Dict[str, Any]) -> List[str]:
@@ -294,8 +314,9 @@ ASSET_DATA_CATALOG_QUERY_JOB_KIND = JobKind(
     display_name_key="jobs.kinds.assetDataCatalog.query",
     params_model=DataCatalogQueryJobParamsModel,
     launch=_launch,
-    authorize=NO_EXTRA_CHECKS,
+    authorize=_authorize,
     authorize_read=NO_EXTRA_CHECKS,
+    shared_view=False,
     redact_params=_redact,
     audit_detail=_audit_detail,
     max_params_bytes=MAX_PARAMS_BYTES,

@@ -9,8 +9,8 @@ row written before the launch) and the same ``jobCreate`` audit record. A create
 request arrives and how its params are put together from the path and the body; it decides nothing.
 
 Use one when the request must reach the API on a path of its own, for example a kind whose body carries text that a
-web ACL rule would read as an attack and that the operator exempts on that path only (the Asset Data Catalog query
-kind: its query literals). The route is declared in the kind's lane (``common/addonJobKinds.py``
+web ACL rule would read as an attack and that the operator exempts on that path only (for example a query kind
+whose body carries typed search literals). The route is declared in the kind's lane (``common/addonJobKinds.py``
 ``ADDON_JOB_CREATE_ROUTES``), and the lane's deploy side attaches it to the jobs service
 (``infra/common/jobKinds.ts`` ``JobKindDeployment.createRoutes``).
 """

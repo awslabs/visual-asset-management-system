@@ -98,12 +98,16 @@ def test_the_readonly_role_can_read_through_post_and_nothing_more(template_enfor
                  "/database/d/assets/a/revertFileVersion/resolve",
                  "/addon/data-catalog/database/d/assets/a/queries/x"):
         assert enforcer.enforce(_api_request(path), "POST") is False, path
-    # GET reads, the query's job included (GET /jobs/{jobId}); no cancel.
-    for path in ("/addon/data-catalog/queries/q/results", "/addon/data-catalog/database/d/schema", "/jobs/j", "/jobs"):
+    # GET reads, the query's job included (GET /jobs/{jobId}, a job id only); no cancel.
+    job = "/jobs/01KDZ3Q4R5S6T7V8W9XYZ0ABCD"
+    for path in ("/addon/data-catalog/queries/q/results", "/addon/data-catalog/database/d/schema", job, "/jobs"):
         assert enforcer.enforce(_api_request(path), "GET") is True, path
-    for path in ("/jobs", "/jobs/j/cancel"):
+    # Wave 2 S-7: the job grant names a job id, so the other /jobs/ routes stay out.
+    for path in ("/jobs/kinds", "/jobs/all-users", "/jobs/j", job + "x", job.lower()):
+        assert enforcer.enforce(_api_request(path), "GET") is False, path
+    for path in ("/jobs", job + "/cancel"):
         assert enforcer.enforce(_api_request(path), "POST") is False, path
-    assert enforcer.enforce(_api_request("/jobs/j/outputs/o0/url"), "GET") is False
+    assert enforcer.enforce(_api_request(job + "/outputs/o0/url"), "GET") is False
 
 
 def test_a_prefix_grant_would_allow_reprocess_so_the_deny_half_is_not_vacuous(template_enforcer):  # noqa: F811

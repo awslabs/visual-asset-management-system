@@ -36,6 +36,11 @@ the reconcile that saw the job end stored them; every reader the framework lets 
 paged outputs route lists every output with its name and id. ``output_url`` answers the core link route for any
 output id: only the job's creator or a holder of asset ``PUT`` (the rule of the add-on's outputs and promote routes)
 gets a link, decided here on the asset record the framework checked ``GET`` on; anyone else gets the route's 404.
+The link also needs ``GET`` on the job's add-on outputs route
+(``/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs``, ``require_api_route``), the
+route whose outputs it serves, so a role an administrator denied that route gets no file through the core link
+either (404 for another user, 403 for the creator). The kinds replace no other route: the launcher's own start,
+list, read and cancel routes were removed before release, so ``authorize`` checks the asset only.
 The add-on function then applies the distribution and quarantine checks of a core file download and presigns the
 GET.
 
@@ -48,6 +53,7 @@ import re
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
+from common.addonApiRoutes import API_ADDON_DATA_CATALOG_JOB_OUTPUTS
 from common.addonFeatures import (
     ADDON_FEATURE_ASSET_DATA_CATALOG_ROS2_CAMERA,
     ADDON_FEATURE_ASSET_DATA_CATALOG_ROS2_CONVERSION,
@@ -56,7 +62,7 @@ from common.addonFeatures import (
 from common.jobs import states
 from common.jobs.kinds import (
     CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE, JobActionRejected, JobContext,
-    JobKind, JobLaunchRejected, LaunchContext,
+    JobKind, JobLaunchRejected, LaunchContext, require_api_route,
 )
 from models.addon.assetDataCatalogRos2 import ROS2_JOB_PARAMS_MODELS
 
@@ -188,11 +194,18 @@ def _may_fetch_outputs(ctx: JobContext, job: Dict[str, Any]) -> bool:
     return bool(ctx.enforcer.enforce({**ctx.asset, "object__type": "asset"}, "PUT"))
 
 
+def outputs_route(job: Dict[str, Any]) -> str:
+    """The concrete add-on outputs route of one job (the route whose files the core link serves)."""
+    return API_ADDON_DATA_CATALOG_JOB_OUTPUTS.path.format(
+        databaseId=job.get("databaseId") or "", assetId=job.get("assetId") or "", jobId=job.get("jobId") or "")
+
+
 def _output_url(ctx: JobContext, job: Dict[str, Any], output_id: str) -> Optional[Dict[str, Any]]:
     """A link to one output for the creator or an asset ``PUT`` holder; ``None`` (404) for anyone else, an unknown
     id or an output the function does not find."""
     if output_index_of(output_id) is None or not _may_fetch_outputs(ctx, job):
         return None
+    require_api_route(ctx, "GET", outputs_route(job))
     answer = _call("outputUrl", {**_job_ref(job), "outputId": output_id})
     url, seconds = answer.get("url"), answer.get("expiresInSeconds")
     if isinstance(url, str) and isinstance(seconds, int) and not isinstance(seconds, bool):
