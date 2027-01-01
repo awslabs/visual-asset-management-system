@@ -91,7 +91,7 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
                 maxSecondsPerRun: 3600,
             },
             conversion: { enabled: false, maxBytesPerRun: 68719476736, maxSecondsPerRun: 7200 },
-            rangeReads: { enabled: false, maxBagBytes: 1099511627776, maxSecondsPerRun: 7200 },
+            rangeReads: { enabled: false, maxBagBytes: 256 * 1024 ** 3, maxSecondsPerRun: 6000 },
         },
     },
 };
@@ -112,11 +112,17 @@ export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShap
 const enabled = (c: ConfigShape): boolean => !!g(c, `${BLOCK}.enabled`);
 
 /** The ROS 2 sub-switches that run compute (assetDataCatalogRos2Config.ts: `ROS2_COMPUTE_SWITCHES`). */
-const ROS2_COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion"] as const;
+const ROS2_COMPUTE = [
+    "cameraExtraction",
+    "pointCloudExtraction",
+    "conversion",
+    "rangeReads",
+] as const;
 const ROS2_COMPUTE_LABELS: Record<(typeof ROS2_COMPUTE)[number], string> = {
     cameraExtraction: "camera extraction",
     pointCloudExtraction: "point-cloud extraction",
     conversion: "bag conversion",
+    rangeReads: "range reads of bags above 64 GiB",
 };
 
 /** Range checks: key, label, minimum, maximum (null: no fixed maximum), help. */
@@ -302,15 +308,6 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         })
     ),
     {
-        path: `${BLOCK}.ros2.rangeReads.enabled`,
-        label: "Data Catalog: ROS 2 range reads",
-        input: "boolean",
-        section: "addons",
-        advanced: true,
-        help: "Not available: ranged reads of bags above the whole-file download bound are not built yet. Leave this off. Its caps are edited in the downloaded config.json.",
-        visibleWhen: enabled,
-    },
-    {
         path: `${BLOCK}.query.scopedCredentials`,
         label: "Data Catalog: query-scoped read access",
         input: "select",
@@ -377,15 +374,6 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
             message: `addons.useAssetDataCatalog.ros2.${name}.enabled is true while addons.useAssetDataCatalog.enabled is false. A compute sub-switch needs the add-on. Set the sub-switch to false, or enable the add-on.`,
         })
     ),
-    // ----- Held sub-switch (assetDataCatalogRos2Config.ts: "has no feature in this release") -----
-    {
-        id: "data-catalog-ros2-rangeReads-unavailable",
-        severity: "error",
-        fieldPaths: [`${BLOCK}.ros2.rangeReads.enabled`],
-        appliesWhen: (c) => g(c, `${BLOCK}.ros2.rangeReads.enabled`) === true,
-        message:
-            "addons.useAssetDataCatalog.ros2.rangeReads.enabled is true, but rangeReads has no feature in this release (ranged reads of bags above the whole-file download bound are not built yet). Set it to false.",
-    },
     // ----- ROS 2 compute sub-switches (assetDataCatalogRos2Config.ts: "availability in the aws-eusc partition is unverified") -----
     {
         id: "data-catalog-ros2-compute-eusovereign",

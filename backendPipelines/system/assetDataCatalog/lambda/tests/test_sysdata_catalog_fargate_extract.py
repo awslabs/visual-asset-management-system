@@ -144,3 +144,28 @@ def test_extract_file_refuses_a_document_outside_the_auxiliary_bucket(world):
     event["schema"]["documentS3Key"] = "s3://other/pipelines/x.json"
     with pytest.raises(module.AuxiliaryKeyInvalid):
         module.lambda_handler(event)
+
+
+def _limits_the_job_runs_with(world, monkeypatch, environment):
+    for name in ("DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES", "DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    world.put_item(world.event())
+    module = fargate()
+    seen = {}
+    module.extractFile.run_item = lambda client, event, limits: seen.update(limits=limits) or {"status": "ok"}
+    assert module.main() == 0
+    return module, seen["limits"]
+
+
+def test_the_job_runs_with_the_ranged_read_limits_the_deployment_sets(world, monkeypatch):
+    module, limits = _limits_the_job_runs_with(world, monkeypatch, {
+        "DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES": str(256 * 1024 ** 3),
+        "DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS": "6000"})
+    assert limits.range_max_bytes == 256 * 1024 ** 3 and limits.range_seconds == 6000.0
+
+
+def test_the_job_has_no_ranged_reads_without_the_variables(world, monkeypatch):
+    module, limits = _limits_the_job_runs_with(world, monkeypatch, {})
+    assert limits == module.catalogExtract.FARGATE_LIMITS and limits.range_max_bytes == 0

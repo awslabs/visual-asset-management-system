@@ -32,7 +32,7 @@ _LOCAL_MODULES = ("catalogSchema", "catalogLayout", "dataCatalogGlueTypes", "dat
                   "fileIndex", "appendTables", "catalogCommit", "catalogState", "catalogPlan", "catalogOutcome",
                   "catalogClaims", "extractFile", "catalogFailures", "glueRegistration", "guardedCommit",
                   "delayedCleanup", "catalogReport", "outputsManifest", "executionStatus", "itemValidation",
-                  "catalogTransforms")
+                  "catalogRangeReader", "catalogTransforms")
 
 DEFAULT_ENV: Dict[str, str] = {
     "AWS_DEFAULT_REGION": "us-east-1",

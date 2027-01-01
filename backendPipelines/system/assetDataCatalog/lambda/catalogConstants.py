@@ -149,6 +149,9 @@ REASON_SOURCE_VERSION_MISSING = "sourceVersionMissing"
 REASON_EXTRACT_LIMIT_EXCEEDED = "extractLimitExceeded"
 # A file above the Fargate extractor's own download bound (fileTooLargeForLambda is the Lambda size limit).
 REASON_FILE_TOO_LARGE_FOR_EXTRACTOR = "fileTooLargeForExtractor"
+# A ranged read (bags above the whole-file bound) found the pinned version gone, or an answer from another version,
+# another ETag or another length: skipped like ``sourceVersionMissing`` (the coverage diff catalogs what is there now).
+REASON_OBJECT_CHANGED = "objectChanged"
 # Two files of one asset whose source keys (12 hex of the path hash) are equal: the second is left out.
 REASON_PART_NAME_COLLISION = "partNameCollision"
 # A ROS 2 bag whose folder's sidecar definitions file is no longer the file schema inference read (its SHA-256 is

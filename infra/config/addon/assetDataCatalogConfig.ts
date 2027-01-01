@@ -261,8 +261,8 @@ export function validateAssetDataCatalogConfig(config: Config): void {
         throw new Error(
             "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be set " +
                 "to true by hand. The isolated batch compute is turned on by a ROS 2 compute sub-switch " +
-                "(app.addons.useAssetDataCatalog.ros2.cameraExtraction, pointCloudExtraction or " +
-                "conversion). Set it to false, or enable one of them."
+                "(app.addons.useAssetDataCatalog.ros2.cameraExtraction, pointCloudExtraction, " +
+                "conversion or rangeReads). Set it to false, or enable one of them."
         );
     }
 
