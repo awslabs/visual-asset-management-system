@@ -139,7 +139,7 @@ def test_each_kind_names_its_hooks_explicitly():
         assert kind.authorize is kinds._authorize
         assert kind.authorize_read is NO_EXTRA_CHECKS  # the framework checks asset GET and the job grant
         assert kind.redact_params is PARAMS_NOT_SENSITIVE
-        assert kind.outputs is None  # reserved by the framework
+        assert kind.outputs is kinds._outputs and kind.output_url is kinds._output_url
         assert kind.scope is kinds._scope and kind.reconcile_timeout_seconds == kinds.RECONCILE_TIMEOUT_SECONDS
 
 
@@ -327,3 +327,80 @@ def test_the_shared_view_of_an_asset_the_framework_cannot_load_is_403(world):
     with pytest.raises(JobError) as raised:
         world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
     assert raised.value.status_code == 403
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Outputs and output links
+# --------------------------------------------------------------------------------------------------------------
+
+LINK = {"url": "https://vams-assets.s3.amazonaws.com/a/.vams-catalog/ros2/x/cam/frame_0.png?X-Amz-Signature=s",
+        "expiresInSeconds": 300}
+
+
+def _ended(world, refs=None):
+    job = create(world)
+    _stale(world)
+    world.answers["reconcile"] = {"state": "SUCCEEDED", "progress": {"outputCount": 2, "outputBytes": 6},
+                                  "outputs": refs if refs is not None else [{"id": "o0", "bytes": 3},
+                                                                           {"id": "o1", "bytes": 3}]}
+    world.service.get_job(ctx(), job["jobId"])
+    world.answers["outputUrl"] = dict(LINK)
+    return job
+
+
+def _reader(user="bob", denied=()):
+    return JobContext(user_id=user, enforcer=FakeEnforcer(dict(CLAIMS, tokens=[user]), denied))
+
+
+def test_an_ended_job_lists_its_output_references_to_every_reader(world):
+    job = _ended(world)
+    assert world.service.get_job(ctx(), job["jobId"])["outputs"] == [{"id": "o0", "bytes": 3},
+                                                                      {"id": "o1", "bytes": 3}]
+    items, _ = world.service.list_all_users(_reader(), 25, None, "db1", "asset1")
+    assert items[0]["outputs"] == [{"id": "o0", "bytes": 3}, {"id": "o1", "bytes": 3}]
+
+
+def test_the_listing_shows_ids_and_sizes_only_whatever_the_row_holds():
+    job = {"outputs": [{"id": "o0", "bytes": 3, "key": "cam/secret-name.png"}, {"id": "../x"}, "o2",
+                       {"id": "o3", "bytes": -1}]}
+    assert kinds._outputs(job) == [{"id": "o0", "bytes": 3}, {"id": "o3", "bytes": 0}]
+
+
+def test_the_owner_gets_a_link_through_the_function(world):
+    job = _ended(world)
+    link = world.service.output_url(ctx(), job["jobId"], "o1")
+    assert link == {"jobId": job["jobId"], "outputId": "o1", **LINK}
+    assert world.calls[-1][2] == {"op": "outputUrl", "jobId": job["jobId"], "databaseId": "db1",
+                                  "assetId": "asset1", "outputId": "o1"}
+
+
+def test_another_reader_needs_asset_put_for_a_link(world):
+    job = _ended(world)
+    reader = _reader(denied=("PUT",))
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(reader, job["jobId"], "o0")
+    assert raised.value.status_code == 404 and world.ops()[-1] != "outputUrl"
+    assert ("asset", "asset1", "PUT") in reader.enforcer.checks
+    link = world.service.output_url(_reader(), job["jobId"], "o0")
+    assert link["url"] == LINK["url"]
+
+
+@pytest.mark.parametrize("output_id", ["o01", "x", "o0.png"])
+def test_a_malformed_output_id_makes_no_call(world, output_id):
+    job = _ended(world)
+    calls = len(world.calls)
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(ctx(), job["jobId"], output_id)
+    assert raised.value.status_code == 404 and len(world.calls) == calls
+
+
+def test_an_output_the_function_does_not_find_is_404_and_a_refusal_keeps_its_message(world):
+    job = _ended(world)
+    world.answers["outputUrl"] = {}
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(ctx(), job["jobId"], "o7")
+    assert raised.value.status_code == 404
+    world.answers["outputUrl"] = {"status": 400, "message": "Asset is quarantined and cannot be downloaded"}
+    with pytest.raises(JobError) as raised:
+        world.service.output_url(ctx(), job["jobId"], "o0")
+    assert raised.value.status_code == 400 and raised.value.message == "Asset is quarantined and cannot be downloaded"

@@ -17867,6 +17867,7 @@ components:
                     items:
                         type: object
                         properties:
+                            id: {type: string, pattern: "^o(0|[1-9][0-9]{0,8})$", description: "The output id a download link takes (POST /jobs/{jobId}/outputs/{outputId}/url): o and the output's index in the job's order."}
                             key: {type: string, description: "The path under the job's output folder."}
                             bytes: {type: integer}
                 outputsNextStart: {type: integer}

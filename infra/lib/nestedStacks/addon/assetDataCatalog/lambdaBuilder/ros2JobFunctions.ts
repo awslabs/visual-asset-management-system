@@ -1,7 +1,7 @@
 /*
  * Asset Data Catalog add-on: the ROS 2 job function. It is the backend of the three ROS 2 job kinds of the core Jobs
- * framework (the core jobs service invokes it for authorize, launch, reconcile and cancel) and serves the two
- * add-on-only routes, a job's outputs page and its promotion.
+ * framework (the core jobs service invokes it for launch, reconcile, cancel and an output's download link) and
+ * serves the two add-on-only routes, a job's outputs page and its promotion.
  *
  * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
@@ -26,6 +26,7 @@ import { pipelineJobTags } from "../../../pipelines/constructs/pipelineJobTags";
 import {
     AssetDataCatalogFunctionProps,
     buildAssetDataCatalogBackendFunction,
+    dynamoStatement,
     grantCatalogTable,
 } from "./assetDataCatalogFunctions";
 
@@ -104,6 +105,16 @@ export function grantRos2JobFunction(
         indexes: false,
         write: true,
     });
+    // An output's download link is refused for a quarantined asset, as a core file download is: the guard reads
+    // the asset's compliance state row with one GetItem, only while the block is on.
+    if (config.app.compliance.quarantineBlocksDownload) {
+        fn.addToRolePolicy(
+            dynamoStatement(
+                ["dynamodb:GetItem"],
+                [dynamo.complianceAssetStateStorageTable.tableArn]
+            )
+        );
+    }
 
     // Asset buckets: read objects and versions (resolve the bag's version, read the outputs), and write new
     // objects anywhere under a registration's base prefix (a promoted file lands in a folder the user names). No

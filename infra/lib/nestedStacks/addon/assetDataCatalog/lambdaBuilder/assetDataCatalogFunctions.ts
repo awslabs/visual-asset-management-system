@@ -297,7 +297,9 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
 }
 
 /**
- * The compliance quarantine setting of the query function, which builds and filters query scopes (the service function counts assets and reads no quarantine state). The scope
+ * The compliance quarantine setting of the query function, which builds and filters query scopes, and of the ROS 2
+ * job function, which signs output download links under the core download's quarantine block (the service function
+ * counts assets and reads no quarantine state). The scope
  * module fails closed on an unset or invalid value (503), so the variable is always set, to exactly "true" or
  * "false", unlike the core download handlers, which read an unset variable as off. While it is "true" the
  * compliance asset-state table name is passed too, so the guard does not resolve it through the parameter store.
@@ -348,7 +350,7 @@ function buildBackendFunction(
         recursiveLoop,
         environment: {
             ...dataCatalogConfigEnvironment(config),
-            ...(name === "dataCatalogQueryService"
+            ...(name === "dataCatalogQueryService" || name === "dataCatalogRos2Jobs"
                 ? quarantineEnvironment(config, props.storageResources)
                 : {}),
             ...props.environment,

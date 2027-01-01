@@ -1514,7 +1514,11 @@ Two routes exist only for this add-on, deployed while a ROS 2 compute sub-switch
 
 #### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs
 
-The job's report: `kind` (`camera`, `pointCloud` or `conversion`), `state` (`submitted`, `running`, `succeeded`, `capped`, `failed` or `cancelled`), `reason` (a code), the bag, `caps`, `params`, `stats`, `outputCount`, `outputBytes`, `promotions`, and one page of `outputs` (`?outputsStart=` and `?outputsPageSize=` up to 1,000; `outputsNextStart` while more remain). Output keys are paths under the job's output folder.
+The job's report: `kind` (`camera`, `pointCloud` or `conversion`), `state` (`submitted`, `running`, `succeeded`, `capped`, `failed` or `cancelled`), `reason` (a code), the bag, `caps`, `params`, `stats`, `outputCount`, `outputBytes`, `promotions`, and one page of `outputs` (`?outputsStart=` and `?outputsPageSize=` up to 1,000; `outputsNextStart` while more remain). Output keys are paths under the job's output folder, and each output carries its `id` (`o<index>`, its place in the job's order).
+
+#### Downloading an output
+
+An ended job's core view lists its first 20 outputs by `id` and size (`outputs`, no names; every reader who may see the job sees them), and `POST /jobs/{jobId}/outputs/{outputId}/url` returns a 5-minute download link for any output id, the ids of the outputs page included. Only the job's creator, or a caller who holds update (`PUT`) permission on the asset, gets a link; anyone else gets `404`. The link follows the rules of a file download: the asset must be distributable (else `400`) and, while the compliance quarantine block is on, not quarantined (`400`, the quarantine message); an output with a blocked extension has no link (`404`).
 
 #### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote
 

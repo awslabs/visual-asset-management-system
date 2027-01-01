@@ -95,6 +95,10 @@ describe("conversion on", () => {
         expect(env.ASSET_DATA_CATALOG_ROS2_JOB_QUEUE_ARN).toBeDefined();
         expect(JSON.parse(text(env.ASSET_DATA_CATALOG_ROS2_JOB_TAGS))).toBeDefined();
         expect(env.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME).toBeDefined();
+        // Output links follow the core download's quarantine block, off here.
+        expect(env.COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD).toBe("false");
+        expect(env.COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME).toBeUndefined();
+        expect(text(statements())).not.toContain("ComplianceAssetState");
     });
 
     test("two add-on route-methods (outputs, promote), no ros2-jobs path", () => {
@@ -231,6 +235,27 @@ describe("conversion on", () => {
             .find((r) => r.logicalId === fn.properties.Role["Fn::GetAtt"][0]);
         expect(text(role!.properties.AssumeRolePolicyDocument)).toContain("lambda.amazonaws.com");
         expect(text(role!.properties.AssumeRolePolicyDocument)).not.toContain('"*"');
+    });
+});
+
+describe("conversion on with the quarantine block on", () => {
+    const s = assetDataCatalogSynth("commercial", {
+        mutate: (c: any) => {
+            withSubswitches("conversion")(c);
+            c.app.compliance.quarantineBlocksDownload = true;
+        },
+        mutateKey: "ros2Launcher-conversion-quarantine",
+    });
+
+    test("output links read the compliance state row with one GetItem", () => {
+        const env = launcherFunctions(s)[0].properties.Environment.Variables;
+        expect(env.COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD).toBe("true");
+        expect(env.COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME).toBeDefined();
+        const compliance = launcherStatements(s).filter((st) =>
+            text(st.Resource).includes("ComplianceAssetState")
+        );
+        expect(compliance).toHaveLength(1);
+        expect(asArray(compliance[0].Action)).toEqual(["dynamodb:GetItem"]);
     });
 });
 

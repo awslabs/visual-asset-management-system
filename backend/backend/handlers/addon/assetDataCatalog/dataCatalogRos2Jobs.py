@@ -13,6 +13,9 @@ internal event ``{"jobKindCall": {"op": ...}}`` (no ``requestContext``), which o
   ``GET`` and ``POST``) is decided by the service before it calls; the job id is the idempotency token.
 * ``reconcile``  bring the job row to what Batch says and answer in framework terms.
 * ``cancel``     terminate the Batch job of an active job.
+* ``outputUrl``  a short-lived download link to one output of an ended job (output id ``o<index>``, the index in
+  the job's own order), after the distribution and quarantine checks of a core file download. The kind decided the
+  caller (the job's creator or a holder of asset ``PUT``) before it calls.
 
 API routes (on one asset, behind the ``ASSET_DATA_CATALOG_ROS2_JOBS`` switch, deployed only while a ROS 2 compute
 sub-switch is on):
@@ -51,6 +54,8 @@ from botocore.exceptions import ClientError
 
 from common import assetLocations
 from common.addonApiRoutes import API_ADDON_DATA_CATALOG_JOB_OUTPUTS, API_ADDON_DATA_CATALOG_JOB_PROMOTE
+from common.compliance.quarantineGuard import QuarantineBlockedResponse, check_quarantine_block
+from common.downloadEligibility import require_distributable_asset
 from common.auth.apiEvent import normalize_event
 from common.catalogPaths import LOCATION_FOLDER, asset_root_key, location_state
 from common.dynamodb import get_asset_record
@@ -59,7 +64,11 @@ from common.jobs.store import is_valid_job_id
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
-from common.s3 import s3_client_for_bucket, validateUnallowedFileExtensionAndContentType
+from common.s3 import (
+    presigned_get_object_params,
+    s3_client_for_bucket,
+    validateUnallowedFileExtensionAndContentType,
+)
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
     DATABASE_ID_METADATA_KEY,
@@ -124,7 +133,7 @@ from .dataCatalogAuthzScope import (
     authorize_asset,
     has_data_catalog_capability,
 )
-from .dataCatalogJobKinds import FRAMEWORK_STATE
+from .dataCatalogJobKinds import FRAMEWORK_STATE, OUTPUT_REFS_LIMIT, output_id_of, output_index_of
 from .dataCatalogState import asset_bucket_details, catalog_state_key, catalog_state_table_name
 
 logger = safeLogger(service_name="AssetDataCatalogRos2Jobs")
@@ -149,6 +158,8 @@ OUTPUTS_PAGE_LIMIT = 1000
 # A promotion call copies at most this many objects and stops early near the API timeout; the answer says where to
 # continue. An object above 5 GiB (the CopyObject bound) is not copied by this route and is reported.
 PROMOTE_BATCH_LIMIT = 200
+# The lifetime of an output download link (the core jobs link route allows at most an hour).
+OUTPUT_LINK_SECONDS = 300
 PROMOTE_SECONDS_BUDGET = 20.0
 COPY_OBJECT_LIMIT = 5 * 1024 ** 3
 AUX_PREFIX = "pipelines/system-asset-data-catalog/ros2/"
@@ -631,8 +642,49 @@ def _job_outputs(row: Dict[str, Any]) -> List[Dict[str, Any]]:
         if isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"].startswith(prefix):
             relative = entry["key"][len(prefix):]
             if relative and ".." not in relative.split("/"):
-                out.append({"key": relative, "bytes": int(entry.get("bytes") or 0)})
+                out.append({"id": output_id_of(len(out)), "key": relative, "bytes": int(entry.get("bytes") or 0)})
     return out
+
+
+def output_refs(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The references the framework row keeps for an ended job: the first outputs, by id and size, no names (the
+    shared view shows them to other readers). Every output has a link; the page route lists them all."""
+    return [{"id": entry["id"], "bytes": entry["bytes"]} for entry in _job_outputs(row)[:OUTPUT_REFS_LIMIT]]
+
+
+def output_link(row: Dict[str, Any], output_id: Any) -> Dict[str, Any]:
+    """The ``outputUrl`` call: a presigned GET of one output of an ended job, or ``{}`` (the route's 404), or a
+    refusal ``{"status", "message"}``. The asset must be distributable and not quarantined, as for a core file
+    download; a key with a blocked extension gets no link."""
+    index = output_index_of(output_id)
+    if index is None or row.get("state") not in (STATE_SUCCEEDED, STATE_CAPPED, STATE_FAILED, STATE_CANCELLED):
+        return {}
+    database_id, asset_id = row["databaseId"], row["assetId"]
+    asset_row = get_asset_record(asset_table, database_id, asset_id)
+    try:
+        require_distributable_asset(asset_row, check_quarantine_block, database_id, asset_id)
+    except QuarantineBlockedResponse as refusal:
+        return {"status": 400, "message": refusal.user_message}
+    except VAMSGeneralErrorResponse as refusal:
+        if not asset_row:
+            return {}
+        return {"status": 400, "message": refusal.user_message}
+    try:
+        details, _, s3 = _asset_location({}, _checked_asset({}, asset_row))
+    except _Refusal:
+        return {}
+    outputs = _job_outputs(row)
+    if index >= len(outputs):
+        return {}
+    key = row["outputPrefix"] + outputs[index]["key"]
+    if not validateUnallowedFileExtensionAndContentType(key, ""):
+        return {}
+    url = s3.generate_presigned_url(
+        "get_object",
+        Params=presigned_get_object_params({"Bucket": details["bucketName"], "Key": key}, attachment=True),
+        ExpiresIn=OUTPUT_LINK_SECONDS,
+    )
+    return {"url": url, "expiresInSeconds": OUTPUT_LINK_SECONDS}
 
 
 def _outputs(event, claims_and_roles, database_id, asset_id, job_id):
@@ -814,7 +866,7 @@ def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested,
 # --------------------------------------------------------------------------------------------------------------
 
 INTERNAL_KEY = "jobKindCall"
-_INTERNAL_OPS = ("launch", "reconcile", "cancel")
+_INTERNAL_OPS = ("launch", "reconcile", "cancel", "outputUrl")
 
 
 def _refusal_of(response: APIGatewayProxyResponseV2) -> Dict[str, Any]:
@@ -857,8 +909,11 @@ def _internal(call: Dict[str, Any]) -> Dict[str, Any]:
         if response.get("statusCode") == 202:
             return json.loads(response["body"])
         return _refusal_of(response)
-    if op in ("reconcile", "cancel"):
+    if op in ("reconcile", "cancel", "outputUrl"):
         row = _internal_job(call)
+        if op == "outputUrl":
+            # Brought to what Batch says first: a link is for an ended job's outputs only.
+            return {} if row is None else output_link(reconcile(row), call.get("outputId"))
         if row is None:
             # The framework row outlived the job row (or the ids do not match): the job cannot be followed.
             return {"state": "FAILED", "stateReason": "jobRecordGone"} if op == "reconcile" else {
@@ -872,6 +927,9 @@ def _internal(call: Dict[str, Any]) -> Dict[str, Any]:
         reason = "capped" if row.get("state") == STATE_CAPPED else row.get("reason")
         if isinstance(reason, str) and REASON_CODE.match(reason):
             answer["stateReason"] = reason
+        if answer["state"] != FRAMEWORK_STATE[STATE_SUBMITTED] and answer["state"] != FRAMEWORK_STATE[STATE_RUNNING]:
+            # Ended: the framework row keeps the first output references (one result read, once).
+            answer["outputs"] = output_refs(row)
         return answer
     return {"status": 400, "message": "Unknown job kind call"}
 

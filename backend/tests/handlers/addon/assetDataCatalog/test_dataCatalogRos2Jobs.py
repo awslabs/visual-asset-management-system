@@ -971,3 +971,104 @@ def test_a_repeated_launch_after_a_failed_submission_is_503_and_submits_nothing(
     world.batch.fail_submit = False
     assert _launch(job_id)["status"] == 503 and world.batch.submitted == []
 
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Output references and links (the outputs / output_url pair of the kinds)
+# --------------------------------------------------------------------------------------------------------------
+
+def _linking(world, monkeypatch, quarantined=False):
+    signed = []
+
+    def presign(operation, Params, ExpiresIn):
+        signed.append((operation, Params, ExpiresIn))
+        return f"https://{Params['Bucket']}.s3.amazonaws.com/{Params['Key']}?X-Amz-Signature=s"
+
+    world.s3.generate_presigned_url = presign
+    monkeypatch.setattr(jobs, "presigned_get_object_params", lambda params, attachment=False: dict(params))
+
+    def quarantine(database_id, asset_id):
+        if quarantined:
+            raise jobs.QuarantineBlockedResponse(database_id, asset_id, "Asset is quarantined and cannot be downloaded")
+
+    monkeypatch.setattr(jobs, "check_quarantine_block", quarantine)
+    return signed
+
+
+def test_an_ended_reconcile_answers_the_first_output_references_by_id_and_size_only(world):
+    world.asset()
+    job = started(world)
+    world.finish(job["jobId"], outputs=[f"cam/frame_{i}.png" for i in range(25)])
+    answer = internal("reconcile", databaseId=D, assetId=A, jobId=job["jobId"])
+    assert answer["outputs"] == [{"id": f"o{i}", "bytes": 3} for i in range(20)]
+
+
+def test_an_active_reconcile_answers_no_output_references(world):
+    world.asset()
+    started(world)
+    world.batch.status["batch-1"] = "RUNNING"
+    job_id = _job_rows(world)[0]["jobId"]
+    assert "outputs" not in internal("reconcile", databaseId=D, assetId=A, jobId=job_id)
+
+
+def test_the_outputs_page_carries_the_id_each_link_takes(world):
+    world.asset()
+    job = started(world)
+    world.finish(job["jobId"], outputs=[f"cam/frame_{i}.png" for i in range(30)])
+    body = _body(run(job_event("GET", job["jobId"], {"outputsStart": "24", "outputsPageSize": "2"})))
+    assert [(o["id"], o["key"]) for o in body["outputs"]] == [("o24", "cam/frame_24.png"), ("o25", "cam/frame_25.png")]
+
+
+def test_an_output_link_presigns_a_get_of_that_output_for_any_index(world, monkeypatch):
+    signed = _linking(world, monkeypatch)
+    world.asset(isDistributable=True)
+    job = started(world)
+    world.finish(job["jobId"], outputs=[f"cam/frame_{i}.png" for i in range(25)])
+    answer = internal("outputUrl", databaseId=D, assetId=A, jobId=job["jobId"], outputId="o22")
+    assert answer["url"].startswith("https://") and answer["expiresInSeconds"] == jobs.OUTPUT_LINK_SECONDS
+    operation, params, seconds = signed[0]
+    prefix = world.row(job["jobId"])["outputPrefix"]
+    assert operation == "get_object" and params == {"Bucket": BUCKET, "Key": prefix + "cam/frame_22.png"}
+    assert seconds == jobs.OUTPUT_LINK_SECONDS <= 3600
+
+
+@pytest.mark.parametrize("output_id", ["o25", "o-1", "0", "o01", "x1", "", None, "o1/../o2"])
+def test_an_unknown_or_malformed_output_id_gets_no_link(world, monkeypatch, output_id):
+    signed = _linking(world, monkeypatch)
+    world.asset(isDistributable=True)
+    job = started(world)
+    world.finish(job["jobId"], outputs=[f"cam/frame_{i}.png" for i in range(25)])
+    assert internal("outputUrl", databaseId=D, assetId=A, jobId=job["jobId"], outputId=output_id) == {}
+    assert signed == []
+
+
+def test_an_active_job_or_a_job_with_no_row_gets_no_link(world, monkeypatch):
+    signed = _linking(world, monkeypatch)
+    world.asset(isDistributable=True)
+    job = started(world)
+    assert internal("outputUrl", databaseId=D, assetId=A, jobId=job["jobId"], outputId="o0") == {}
+    assert internal("outputUrl", databaseId=D, assetId=A, jobId=NO_JOB, outputId="o0") == {}
+    assert signed == []
+
+
+def test_a_link_follows_the_distribution_and_quarantine_rules_of_a_file_download(world, monkeypatch):
+    signed = _linking(world, monkeypatch)
+    world.asset(isDistributable=False)
+    job = started(world)
+    world.finish(job["jobId"])
+    refused = internal("outputUrl", databaseId=D, assetId=A, jobId=job["jobId"], outputId="o0")
+    assert refused["status"] == 400 and "distributable" in refused["message"].lower()
+    signed = _linking(world, monkeypatch, quarantined=True)
+    world.asset(isDistributable=True)
+    refused = internal("outputUrl", databaseId=D, assetId=A, jobId=job["jobId"], outputId="o0")
+    assert refused == {"status": 400, "message": "Asset is quarantined and cannot be downloaded"}
+    assert signed == []
+
+
+def test_an_output_with_a_blocked_extension_gets_no_link(world, monkeypatch):
+    signed = _linking(world, monkeypatch)
+    world.asset(isDistributable=True)
+    job = started(world)
+    world.finish(job["jobId"], outputs=["cam/run.exe"])
+    assert internal("outputUrl", databaseId=D, assetId=A, jobId=job["jobId"], outputId="o0") == {}
+    assert signed == []
