@@ -30,7 +30,11 @@ SERVICE = {routes.API_ADDON_DATA_CATALOG_ASSET_STATUS, routes.API_ADDON_DATA_CAT
 # its shell: the results and resolve routes answer their own 404 for an id that is not a query id.
 QUERY_START = set()
 QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY_RESULTS, routes.API_ADDON_DATA_CATALOG_QUERY_RESOLVE}
-PAIRS = [(route, method) for route in routes.ADDON_ASSET_DATA_CATALOG_ROUTES for method in route.methods]
+# The two query start routes are the query kind's create routes, served by the core jobs service
+# (tests/handlers/jobs/test_jobsService.py), not by the catalog's functions.
+CREATE_ROUTES = {routes.API_ADDON_DATA_CATALOG_ASSET_QUERIES, routes.API_ADDON_DATA_CATALOG_DATABASE_QUERIES}
+PAIRS = [(route, method) for route in routes.ADDON_ASSET_DATA_CATALOG_ROUTES for method in route.methods
+         if route not in CREATE_ROUTES]
 
 
 def _module(route):

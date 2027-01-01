@@ -213,26 +213,26 @@ export function queryFromJob(job: CoreJob): DataCatalogQueryStatus {
     };
 }
 
+/**
+ * Starts a query job on one of the add-on's two query routes (the core jobs service serves them as the kind's create
+ * routes; the body is the query), so the query literals stay under the add-on path the web ACL exemption covers.
+ */
 const startQueryJob = async (
-    params: Record<string, unknown>
+    path: string,
+    body: DataCatalogQueryBody
 ): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
     mapResult(
-        await call<CoreJob>(() =>
-            apiClient.post("jobs", {
-                body: { kind: DATA_CATALOG_QUERY_JOB_KIND, params },
-                retryOnThrottle: false,
-            })
-        ),
+        await call<CoreJob>(() => apiClient.post(path, { body, retryOnThrottle: false })),
         (job) => ({ queryId: job.jobId, status: job.state, warnings: [] as string[] })
     );
 
-/** Start a query on one asset (a core job with asset scope, `POST /jobs`): no retry on a 429, the user decides. */
+/** Start a query on one asset (a core job with asset scope): no retry on a 429, the user decides. */
 export const startAssetDataCatalogQuery = (
     databaseId: string,
     assetId: string,
     body: DataCatalogQueryBody
 ): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
-    startQueryJob({ databaseId, assetId, query: body });
+    startQueryJob(assetPath(databaseId, assetId, "queries"), body);
 
 /** The database schema route */
 export const getDatabaseDataCatalogSchema = (
@@ -247,12 +247,12 @@ export const getDatabaseDataCatalogSchema = (
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
-/** Start a query across a database (a core job with database scope, `POST /jobs`): no retry on a 429. */
+/** Start a query across a database (a database-level core job): no retry on a 429. */
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
 ): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
-    startQueryJob({ databaseId, query: body });
+    startQueryJob(databasePath(databaseId, "queries"), body);
 
 /** A query's status: its job (`GET /jobs/{jobId}`), which the API brings up to date. */
 export const getDataCatalogQuery = async (

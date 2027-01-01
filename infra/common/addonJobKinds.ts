@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
 import { grantInvokeJobKindFunction } from "./jobKinds";
 import type { JobKindDeployment } from "./jobKinds";
 
@@ -54,5 +55,25 @@ export const ADDON_JOB_KIND_DEPLOYMENTS: ReadonlyArray<JobKindDeployment> = [
     { kindId: "addon.assetDataCatalog.ros2.camera", grant: assetDataCatalogRos2Grant },
     { kindId: "addon.assetDataCatalog.ros2.pointCloud", grant: () => undefined },
     { kindId: "addon.assetDataCatalog.ros2.conversion", grant: () => undefined },
-    { kindId: "addon.assetDataCatalog.query", grant: assetDataCatalogQueryGrant },
+    {
+        kindId: "addon.assetDataCatalog.query",
+        grant: assetDataCatalogQueryGrant,
+        // The query starts on the add-on path (backend common/addonJobKinds.py ADDON_JOB_CREATE_ROUTES), served by
+        // the jobs service like POST /jobs, so the query literals stay under the one path the add-on exempts from
+        // the web ACL's SQL injection body rules (assetDataCatalogWafExclusions.ts).
+        createRoutes: (config) =>
+            config.app.addons.useAssetDataCatalog.enabled
+                ? [
+                      {
+                          routePath:
+                              "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
+                          method: apigateway.HttpMethod.POST,
+                      },
+                      {
+                          routePath: "/addon/data-catalog/database/{databaseId}/queries",
+                          method: apigateway.HttpMethod.POST,
+                      },
+                  ]
+                : [],
+    },
 ];

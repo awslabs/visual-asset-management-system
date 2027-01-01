@@ -256,8 +256,10 @@ export default function QueryBuilder({
     const permissionReason = routeDisabledReason(
         loading,
         failed,
-        // A query is a core job on the asset or the database: starting one is POST /jobs.
-        can("POST", DATA_CATALOG_API_ROUTES.jobs),
+        can(
+            "POST",
+            isAsset ? DATA_CATALOG_API_ROUTES.assetQueries : DATA_CATALOG_API_ROUTES.databaseQueries
+        ),
         isAsset ? ASSET_QUERY_DENIED_MESSAGE : DATABASE_QUERY_DENIED_MESSAGE
     );
     const notDistributableReason =

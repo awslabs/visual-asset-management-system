@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Asset Data Catalog Read Only",
-        "description": "Read the Asset Data Catalog add-on: GET on every /addon/data-catalog/ route (asset status and schema, database schema, query results) and POST on the query resolve route (resolve query results to files), plus the login-profile calls the web app and CLI use at sign-in. A query is a core job (kind addon.assetDataCatalog.query): this template grants its start (POST /jobs) and its read (GET /jobs/{jobId}), as the seeded read-only role holds them; a core template grants the other /jobs routes. A read-only role cannot reprocess an asset. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
+        "description": "Read the Asset Data Catalog add-on: GET on every /addon/data-catalog/ route (asset status and schema, database schema, query results), POST on the three query-read routes (start an asset query, start a database query, resolve query results to files) and GET on /jobs and /jobs/{jobId} (a catalog query is a core job: this reads it), plus the login-profile calls the web app and CLI use at sign-in. A read-only role cannot reprocess an asset or cancel a query. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
         "version": "1.0"
     },
     "variables": [
@@ -14,7 +14,7 @@
     "constraints": [
         {
             "name": "{{ROLE_NAME}}-data-catalog-api-routes-get",
-            "description": "Allow GET on the Asset Data Catalog routes, a query's job (GET /jobs/{jobId}) and the login profile for {{ROLE_NAME}}",
+            "description": "Allow GET on the Asset Data Catalog routes and the login profile for {{ROLE_NAME}}",
             "objectType": "api",
             "criteriaAnd": [],
             "criteriaOr": [
@@ -27,11 +27,6 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/addon/data-catalog/"
-                },
-                {
-                    "field": "route__path",
-                    "operator": "equals",
-                    "value": "/jobs/[^/]+"
                 }
             ],
             "groupPermissions": [
@@ -43,7 +38,7 @@
         },
         {
             "name": "{{ROLE_NAME}}-data-catalog-api-routes-post",
-            "description": "Allow POST on the query start (POST /jobs: a catalog query is a core job, and each kind checks its own permissions), the Asset Data Catalog query resolve route and the login profile for {{ROLE_NAME}}; reprocess is not granted",
+            "description": "Allow POST on the three Asset Data Catalog query-read routes and the login profile for {{ROLE_NAME}}; reprocess is not granted",
             "objectType": "api",
             "criteriaAnd": [],
             "criteriaOr": [
@@ -55,7 +50,12 @@
                 {
                     "field": "route__path",
                     "operator": "equals",
-                    "value": "/jobs"
+                    "value": "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/data-catalog/database/[^/]+/queries"
                 },
                 {
                     "field": "route__path",
@@ -66,6 +66,30 @@
             "groupPermissions": [
                 {
                     "action": "POST",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-query-jobs",
+            "description": "Allow GET on the caller's own jobs (a catalog query's job, GET /jobs/{jobId}) for {{ROLE_NAME}}, as the seeded read-only role holds it",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/jobs"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/jobs/[^/]+"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "GET",
                     "type": "allow"
                 }
             ]

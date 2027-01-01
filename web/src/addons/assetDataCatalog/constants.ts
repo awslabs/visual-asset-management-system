@@ -103,10 +103,14 @@ export function nextPollDelayMs(attempt: number): number {
 export const DATA_CATALOG_API_ROUTES = {
     assetStatus: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status",
     reprocess: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess",
+    // A query starts on these two routes (the core jobs service serves them as the query kind's create routes);
+    // its job is read and cancelled with the core routes below, and its results and resolution stay here.
+    assetQueries: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
     databaseSchema: "/addon/data-catalog/database/{databaseId}/schema",
+    databaseQueries: "/addon/data-catalog/database/{databaseId}/queries",
     queryResolve: "/addon/data-catalog/queries/{queryId}/resolve",
-    // A catalog query and the ROS 2 jobs are job kinds of the core Jobs framework: start (POST /jobs), read and
-    // cancel are the core routes; a query's results and file resolution stay on the add-on routes.
+    // The ROS 2 jobs are job kinds of the core Jobs framework too: start (POST /jobs), read and cancel are the
+    // core routes.
     jobs: "/jobs",
     jobCancel: "/jobs/{jobId}/cancel",
     jobOutputUrl: "/jobs/{jobId}/outputs/{outputId}/url",

@@ -14,17 +14,18 @@ import {
  * the API stage and, with CloudFront, the CloudFront one, which evaluates a request to
  * `<distribution>/api/*` first on the same path.
  *
- * A catalog query is a core job (kind `addon.assetDataCatalog.query`): its JSON query arrives in the body of
- * `POST /jobs`, and its literals are caller text, so a literal that looks like SQL is ordinary data in a body. The query compiler never concatenates a literal into SQL as written: every
+ * The query start routes take a JSON query whose literals are caller text, so a literal that looks like SQL is
+ * ordinary data in a body. A catalog query is a core job (kind `addon.assetDataCatalog.query`); it starts on the
+ * add-on's two query routes, which the core jobs service serves as the kind's create routes, and not on
+ * `POST /jobs`, so that the exemption stays on this prefix and every other job create keeps the rules. The query compiler never concatenates a literal into SQL as written: every
  * literal is rendered, quoted and escaped as one Athena execution parameter, and each compiled statement is
  * re-read and checked against the request before it runs. The SQL injection managed rule group looks at the
  * body for the shape of an injection and cannot tell a quoted literal from an attack, so an operator who
  * adds `AWSManagedRulesSQLiRuleSet` in block mode would block valid queries.
- * The two body rules, `SQLi_BODY` and `SQLiExtendedPatterns_BODY`, are therefore relaxed under `/jobs` (the job
- * create route, which every job kind shares; each kind validates its params with its own model, and no other kind
- * builds SQL) and under the catalog's database routes (`/addon/data-catalog/database`, whose bodies carry file
- * paths), and re-blocked on every other path, including the query routes under `/addon/data-catalog/queries`
- * (results and file resolution), which take no caller literal. The group's other rules (query arguments, header, cookie, URI path) keep their
+ * The two body rules, `SQLi_BODY` and `SQLiExtendedPatterns_BODY`, are therefore relaxed under the
+ * database routes (`/addon/data-catalog/database`, the asset and database routes) and re-blocked
+ * on every other path, including `/jobs` and the query routes under `/addon/data-catalog/queries` (results and file resolution), which
+ * take no caller literal. The group's other rules (query arguments, header, cookie, URI path) keep their
  * action everywhere.
  *
  * The shipped policy carries no SQL injection group, so the exclusion changes nothing there: the web ACLs
@@ -46,10 +47,7 @@ export function buildAssetDataCatalogWafRuleExclusions(
                 { name: "SQLi_BODY", label: labels.SQLi_BODY },
                 { name: "SQLiExtendedPatterns_BODY", label: labels.SQLiExtendedPatterns_BODY },
             ],
-            uriPathPrefixes: [
-                `/${Config.API_GATEWAY_STAGE_NAME}/jobs`,
-                `/${Config.API_GATEWAY_STAGE_NAME}/addon/data-catalog/database`,
-            ],
+            uriPathPrefixes: [`/${Config.API_GATEWAY_STAGE_NAME}/addon/data-catalog/database`],
             reapplyRuleName: "AssetDataCatalogSqliBodyReblock",
         },
     ];

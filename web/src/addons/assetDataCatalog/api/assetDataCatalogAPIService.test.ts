@@ -90,13 +90,11 @@ describe("paths", () => {
         const [started, start] = await startAssetDataCatalogQuery("db1", "a1", body);
         expect(started).toBe(true);
         expect(start).toEqual({ queryId: jobView.jobId, status: "QUEUED", warnings: [] });
-        expect(mockPost.mock.calls[0][0]).toBe("jobs");
-        expect(mockPost.mock.calls[0][1].body).toEqual({
-            kind: "addon.assetDataCatalog.query",
-            params: { databaseId: "db1", assetId: "a1", query: body },
-        });
+        expect(mockPost.mock.calls[0][0]).toBe("addon/data-catalog/database/db1/assets/a1/queries");
+        expect(mockPost.mock.calls[0][1].body).toEqual(body);
         await startDatabaseDataCatalogQuery("db1", body);
-        expect(mockPost.mock.calls[1][1].body.params).toEqual({ databaseId: "db1", query: body });
+        expect(mockPost.mock.calls[1][0]).toBe("addon/data-catalog/database/db1/queries");
+        expect(mockPost.mock.calls[1][1].body).toEqual(body);
         const [, status] = await getDataCatalogQuery(jobView.jobId);
         expect(mockGet.mock.calls[0][0]).toBe(`jobs/${jobView.jobId}`);
         expect(status).toEqual({

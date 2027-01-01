@@ -41,7 +41,6 @@ jest.setTimeout(300_000);
 const SQLI_GROUP = "AWSManagedRulesSQLiRuleSet";
 const REBLOCK = "AssetDataCatalogSqliBodyReblock";
 const PREFIX = "/api/addon/data-catalog/database";
-const JOBS_PREFIX = "/api/jobs";
 const LABELS = [
     "awswaf:managed:aws:sql-database:SQLi_Body",
     "awswaf:managed:aws:sql-database:SQLiExtendedPatterns_Body",
@@ -173,8 +172,7 @@ describe("the exclusion module", () => {
                     { name: "SQLi_BODY", label: LABELS[0] },
                     { name: "SQLiExtendedPatterns_BODY", label: LABELS[1] },
                 ],
-                // A catalog query is a core job: its literals arrive in the POST /jobs body.
-                uriPathPrefixes: [JOBS_PREFIX, PREFIX],
+                uriPathPrefixes: [PREFIX],
                 reapplyRuleName: REBLOCK,
             },
         ]);

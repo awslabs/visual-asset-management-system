@@ -127,6 +127,5 @@ class TestSeededRolesOnTheCatalogRoutes:
 
     def test_the_add_on_criteria_are_found(self):
         # Control: the parse reads the four criteria the seed appends.
-        # GET: the catalog routes and a query's job; POST: a query start (POST /jobs) and the resolve route.
-        assert len(_catalog_criteria("addonReadOnlyApiRouteCriteria")) == 2
-        assert len(_catalog_criteria("addonReadOnlyApiPostRouteCriteria")) == 2
+        assert len(_catalog_criteria("addonReadOnlyApiRouteCriteria")) == 1
+        assert len(_catalog_criteria("addonReadOnlyApiPostRouteCriteria")) == 3

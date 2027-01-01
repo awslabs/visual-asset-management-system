@@ -1401,29 +1401,19 @@ Path rules for a single file: a path with an empty folder name (such as `//x.csv
 
 Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: the catalogued assets that are live (not archived) and that the caller may read, counted up to the deployment's per-query asset cap and within five seconds, so on a very large database the count is a lower bound. When more readable assets exist than the cap (or the time budget ran out), the response also carries `catalogedAssetCountTruncated: true` and the count is the cap; exactly the cap is not flagged. The field is absent otherwise. It never counts an asset the caller may not read. A quarantined asset stays in the count.
 
-### Queries are core jobs
+### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries and POST /addon/data-catalog/database/{databaseId}/queries
 
-A catalog query is a job of the core Jobs framework, kind `addon.assetDataCatalog.query`, offered while the add-on is on. Start it with `POST /jobs`, read it with `GET /jobs/{jobId}` and cancel it with `POST /jobs/{jobId}/cancel` ([Jobs API](jobs.md)); the query id is the job id. Its results and file resolution stay on the two routes below.
+A catalog query is a job of the core Jobs framework, kind `addon.assetDataCatalog.query`, offered while the add-on is on. These two routes start one: the core jobs service serves them as the kind's create routes, with the same checks, the same job record and the same `jobCreate` audit record as `POST /jobs`. The body is the query, in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference); the path is the scope. Read the job with `GET /jobs/{jobId}` and cancel it with `POST /jobs/{jobId}/cancel` ([Jobs API](jobs.md)); the query id is the job id. Its results and file resolution stay on the two routes below.
 
 ```json
-{
-    "kind": "addon.assetDataCatalog.query",
-    "params": {
-        "databaseId": "my-database",
-        "assetId": "my-asset",
-        "query": {
-            "table": "file_index",
-            "select": [{ "kind": "column", "ref": { "column": "file_name" } }]
-        }
-    }
-}
+{ "table": "file_index", "select": [{ "kind": "column", "ref": { "column": "file_name" } }] }
 ```
 
-`query` is a query in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference). With `assetId` the job is on one asset and the query may name any table of the asset or `file_index`; without it the job is a database-level job and the query searches the `file_index` of the assets of that database the caller may read. The create answers `202` with the job (`QUEUED`) and never waits for Athena. The params hold at most 8 KB; the job record keeps the scope and the query's `table`, `mode` and `limit`, never its filters.
+The asset route queries one asset: any table of the asset, or `file_index`. The database route is a database-level job that searches the `file_index` of the assets of that database the caller may read. Both answer `202` with the job (`QUEUED`) and never wait for Athena. A query starts here rather than on `POST /jobs` so that its literals arrive under `/addon/data-catalog/database`, the only path the add-on exempts from the SQL injection body rules of an operator-added AWS WAF group (`POST /jobs` with the kind works too, but keeps those rules). The params hold at most 8 KB; the job record keeps the scope and the query's `table`, `mode` and `limit`, never its filters.
 
 The query is started with the caller's own permissions at that moment (an MFA-less or API-key session keeps its narrowed roles), and nothing of them is stored. In the order they are made:
 
--   `403` without `POST /jobs` or the asset (or database) `GET`; `404` for a missing asset or database.
+-   `403` without the route or the asset (or database) `GET`; `404` for a missing asset or database.
 -   `400` for a query the DSL refuses (the job is not created).
 -   `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` "Asset not distributable" (the asset's `isDistributable` flag is not true), `400` "Asset is quarantined and cannot be queried" (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (a table the asset has not registered, or a table that reads a folder another asset is stored in). For a database query, `400 DATA_CATALOG_SCOPE_TOO_LARGE` for an `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery`; quarantined assets are left out with the warning `excluded:quarantined`.
 -   `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED` once the caller's queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour (wait for the next hour), and `429 DATA_CATALOG_CONCURRENCY_LIMIT` while the caller's or the deployment's query slots are all held (retry in a few seconds). A caller already at the cap is refused before a database's scope is enumerated.
@@ -1536,4 +1526,4 @@ The answer lists the keys this call copied (relative to the job's output folder)
 
 ### Read-only roles
 
-A read-only role reaches the status, schema and database schema routes, starts queries (`POST /jobs`) and reads their job, results and file identities. Reprocess needs write access and is denied to it. Cancelling a query is `POST /jobs/{jobId}/cancel`, which the core templates grant with the other job routes; the seeded read-only role does not hold it.
+A read-only role reaches the status, schema and database schema routes, starts queries (the two query routes) and reads their job (`GET /jobs/{jobId}`), results and file identities. Reprocess needs write access and is denied to it. Cancelling a query is `POST /jobs/{jobId}/cancel`, which the core templates grant with the other job routes; the seeded read-only role does not hold it.

@@ -559,8 +559,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         afterInvokePermission(sweepRule);
         afterInvokePermission(reaperRule);
 
-        // Routes (six catalog routes, six route-methods). A query is started, read and cancelled as a core job (kind
-        // addon.assetDataCatalog.query): the core jobs service invokes the query function (infra/common/addonJobKinds.ts).
+        // Routes (six catalog routes, six route-methods). A query starts on the two query routes, which the core jobs
+        // service serves as the query kind's create routes (infra/common/addonJobKinds.ts createRoutes).
         const base_ = "/addon/data-catalog";
         const asset = `${base_}/database/{databaseId}/assets/{assetId}`;
         const routes: [lambda.Function, string, apigwv2.HttpMethod][] = [

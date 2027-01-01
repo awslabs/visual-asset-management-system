@@ -18,7 +18,7 @@ a kind registers (``common/jobKinds.py``, ``common/addonJobKinds.py``, ``custom/
 """
 
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import boto3
 from botocore.config import Config
@@ -27,6 +27,7 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from common.apiRoutes import (
     API_JOB_BY_ID, API_JOB_CANCEL, API_JOB_OUTPUT_URL, API_JOBS, API_JOBS_ALL_USERS, API_JOBS_KINDS,
 )
+from common.jobs.createRoutes import job_create_routes
 from common.jobs.kinds import JobContext
 from common.jobs.registry import get_registry
 from common.jobs.service import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, JobError, JobService
@@ -132,6 +133,28 @@ def _page_response(event: Dict[str, Any], items, next_key) -> Dict[str, Any]:
     return body
 
 
+def _json_body(event: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
+    """The parsed JSON object of a create and None, or None and the 400 to answer."""
+    body = event.get("body")
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except (ValueError, RecursionError):
+            # A deeply nested body raises RecursionError, not ValueError.
+            return None, validation_error(body={'message': "Invalid request body"}, event=event)
+    if not isinstance(body, dict):
+        return None, validation_error(body={'message': "Request body is required"}, event=event)
+    return body, None
+
+
+def _create(event: Dict[str, Any], ctx: JobContext, kind_id: Any, params: Any) -> APIGatewayProxyResponseV2:
+    job, kind = service.create_job(ctx, kind_id, params)
+    log_action(event, "jobCreate", jobId=job["jobId"], database_id=job.get("databaseId"),
+               asset_id=job.get("assetId"),
+               changes={"kind": kind.id, "params": job.get("params", {})})
+    return success(status_code=202, body=job)
+
+
 def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, method: str, path: str
             ) -> APIGatewayProxyResponseV2:
     params = event.get("queryStringParameters") or {}
@@ -157,20 +180,19 @@ def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, me
         log_action(event, "jobList", item_count=len(items))
         return success(body=_page_response(event, items, key))
     if method == "POST" and API_JOBS.matches(path):
-        body = event.get("body")
-        if isinstance(body, str):
-            try:
-                body = json.loads(body)
-            except (ValueError, RecursionError):
-                # A deeply nested body raises RecursionError, not ValueError.
-                return validation_error(body={'message': "Invalid request body"}, event=event)
-        if not isinstance(body, dict):
-            return validation_error(body={'message': "Request body is required"}, event=event)
-        job, kind = service.create_job(ctx, body.get("kind"), body.get("params"))
-        log_action(event, "jobCreate", jobId=job["jobId"], database_id=job.get("databaseId"),
-                   asset_id=job.get("assetId"),
-                   changes={"kind": kind.id, "params": job.get("params", {})})
-        return success(status_code=202, body=job)
+        body, refusal = _json_body(event)
+        if refusal is not None:
+            return refusal
+        return _create(event, ctx, body.get("kind"), body.get("params"))
+    if method == "POST":
+        # A kind's own create route (common/jobs/createRoutes.py): the same create as POST /jobs, with the params put
+        # together from the path and the body. Tier 1 was decided on this route's own path.
+        for create_route in job_create_routes():
+            if create_route.route.matches(path):
+                body, refusal = _json_body(event)
+                if refusal is not None:
+                    return refusal
+                return _create(event, ctx, create_route.kind_id, create_route.params(path_params, body))
     if method == "GET" and API_JOB_BY_ID.matches(path):
         job = service.get_job(ctx, path_params.get("jobId", ""))
         log_action(event, "jobGet", jobId=job["jobId"])

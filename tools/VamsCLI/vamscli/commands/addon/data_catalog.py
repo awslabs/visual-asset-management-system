@@ -6,7 +6,8 @@
 follows, cancels and pages queries and resolves their files. A query is a JSON document (the query DSL):
 no command sends SQL. ``--where`` is a shorthand that compiles to that DSL here. A query is a core job (kind
 ``addon.assetDataCatalog.query``, the query id is the job id), so ``vamscli job list`` and ``vamscli job get`` show it
-too; ``query start``, ``status`` and ``cancel`` call the job routes and print the query fields.
+too; ``query start`` calls the add-on's query route (served by the jobs service), ``status`` and ``cancel`` call the
+job routes, and all three print the query fields.
 """
 
 import functools

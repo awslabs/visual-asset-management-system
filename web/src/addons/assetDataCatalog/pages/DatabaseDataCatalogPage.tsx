@@ -122,7 +122,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
     const loadReason = routeDisabledReason(
         loading,
         failed,
-        can("POST", DATA_CATALOG_API_ROUTES.jobs),
+        can("POST", DATA_CATALOG_API_ROUTES.databaseQueries),
         DATABASE_QUERY_DENIED_MESSAGE
     );
     const tooManySelected = selectedAssets.length > ASSET_FILTER_MAX;

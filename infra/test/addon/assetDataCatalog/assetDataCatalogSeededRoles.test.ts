@@ -95,11 +95,6 @@ const catalogValues = (row: any): string[] =>
     criteria(row)
         .map((c: any) => c.value)
         .filter((v: string) => v.includes("/addon/data-catalog/"));
-/** The core job routes a read-only row names (the add-on adds the catalog query's start and read). */
-const jobValues = (row: any): string[] =>
-    criteria(row)
-        .map((c: any) => c.value)
-        .filter((v: string) => v === "/jobs" || v.startsWith("/jobs/"));
 
 describe("the seeded roles and the Asset Data Catalog", () => {
     test("admin: the api row matches every path for every method, with the add-on on or off", () => {
@@ -126,10 +121,11 @@ describe("the seeded roles and the Asset Data Catalog", () => {
         const get = [...on.values()].find((r) => r.constraintId.S.includes("_allow_get_apis"));
         const post = [...on.values()].find((r) => r.constraintId.S.includes("_allow_post_apis"));
         expect(catalogValues(get)).toEqual(["/addon/data-catalog/"]);
-        // A catalog query is a core job: the add-on's read-only rows also hold its start and its read.
-        expect(jobValues(get)).toEqual(["/jobs/[^/]+"]);
-        expect(catalogValues(post)).toEqual(["/addon/data-catalog/queries/[^/]+/resolve"]);
-        expect(jobValues(post)).toEqual(["/jobs"]);
+        expect(catalogValues(post)).toEqual([
+            "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries",
+            "/addon/data-catalog/database/[^/]+/queries",
+            "/addon/data-catalog/queries/[^/]+/resolve",
+        ]);
         expect(permissions(get)).toEqual(["allow:GET"]);
         expect(permissions(post)).toEqual(["allow:POST"]);
 
@@ -137,8 +133,50 @@ describe("the seeded roles and the Asset Data Catalog", () => {
         for (const row of off.values()) expect(catalogValues(row)).toEqual([]);
         // Control: the GET row exists with the add-on off too.
         expect([...off.keys()].some((id) => id.includes("_allow_get_apis"))).toBe(true);
-        // The add-on adds no constraint row; it only adds criteria to the existing rows.
-        expect([...on.keys()].sort()).toEqual([...off.keys()].sort());
+        // The add-on adds one constraint row (a catalog query's job, below) and criteria to the existing rows.
+        const added = [...on.keys()].filter((id) => !off.has(id));
+        expect(added).toEqual([
+            "initial_basicro_allow_data_catalog_query_jobs#group#basicReadOnly",
+        ]);
+        expect([...off.keys()].filter((id) => !on.has(id))).toEqual([]);
+    });
+
+    test("read-only: a catalog query's job is a new seed item, appended last, so no earlier seed row moves", () => {
+        // A catalog query is a core job: the role reads it with GET /jobs/{jobId}. The row is its own seed item
+        // after every other constraint, so its deploy creates one resource and updates none
+        // (AUTH_DEFAULTS_SEED_TIMESTAMP is unchanged).
+        const indexed = (template: Template): Map<number, string> => {
+            const byIndex = new Map<number, string>();
+            for (const resource of Object.values(template.findResources("Custom::AWS")) as any[]) {
+                const call = JSON.parse(resource.Properties.Create ?? resource.Properties.Update);
+                // The seed's physical id ends with the item's position: <table>_initialization<role>_<index>.
+                const match = /_initializationbasicro_(\d+)$/.exec(
+                    call.physicalResourceId?.id ?? ""
+                );
+                const item = call.parameters?.Item;
+                if (match && item?.constraintId) byIndex.set(Number(match[1]), item.constraintId.S);
+            }
+            return byIndex;
+        };
+        const on = indexed(synth("ro", true));
+        const off = indexed(synth("ro", false));
+        expect(off.size).toBeGreaterThan(0);
+        for (const [index, id] of off) expect(on.get(index)).toBe(id);
+        const last = Math.max(...on.keys());
+        expect(on.get(last)).toBe(
+            "initial_basicro_allow_data_catalog_query_jobs#group#basicReadOnly"
+        );
+        expect(on.size).toBe(off.size + 1);
+
+        const row = seededRows(synth("ro", true)).get(
+            "initial_basicro_allow_data_catalog_query_jobs#group#basicReadOnly"
+        );
+        expect(row.objectType.S).toBe("api");
+        expect(permissions(row)).toEqual(["allow:GET"]);
+        expect(criteria(row).map((c: any) => [c.operator, c.value])).toEqual([
+            ["equals", "/jobs"],
+            ["equals", "/jobs/[^/]+"],
+        ]);
     });
 
     test("read-only: no seeded row allows DELETE on a catalog path, so a query cannot be cancelled", () => {

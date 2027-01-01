@@ -521,6 +521,8 @@ export class CoreVAMSStack extends cdk.Stack {
                 config: props.config,
                 storageResources: storageResourcesNestedStack.storageResources,
                 resources: jobKindResources,
+                // A kind's own create routes (JobKindDeployment.createRoutes) go on the jobs service.
+                registry: apiRouteRegistry,
             });
 
             // Deadline Cloud pipeline execution-type support (createJob workflow task

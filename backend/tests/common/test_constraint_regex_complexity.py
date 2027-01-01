@@ -62,6 +62,8 @@ SHIPPED_CRITERION_VALUES = [
     '/permanent',
     '/api/amplify-config',
     '/addon/data-catalog/',
+    '/addon/data-catalog/database/[^/]+/assets/[^/]+/queries',
+    '/addon/data-catalog/database/[^/]+/queries',
     '/addon/data-catalog/queries/[^/]+/resolve',
     '/addon/edh/admin',
     '/addon/edh/catalog',

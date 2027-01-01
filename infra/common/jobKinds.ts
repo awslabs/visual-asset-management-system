@@ -12,6 +12,8 @@ import type * as Config from "../config/config";
 import type { storageResources } from "../lib/nestedStacks/storage/storageBuilder-nestedStack";
 import { ADDON_JOB_KIND_DEPLOYMENTS } from "./addonJobKinds";
 import { CUSTOM_JOB_KIND_DEPLOYMENTS } from "./customJobKinds";
+import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
+import { RouteRegistry, attachFunctionToApi } from "../lib/nestedStacks/apiLambda/apiRouteRegistry";
 
 /**
  * The deploy side of a job kind of the core Jobs framework (backend `common/jobs`).
@@ -47,6 +49,14 @@ export interface JobKindDeployment {
     kindId: string;
     /** Adds the IAM statements and environment variables the kind's launch, reconcile and cancel need. */
     grant: (fn: lambda.Function, deployment: JobKindDeploymentContext) => void;
+    /**
+     * The kind's own create routes (backend `common/jobs/createRoutes.py`, declared in the same lane), attached
+     * to the jobs service beside `POST /jobs`. The jobs service serves them with the same create. Each route must
+     * also be an `ApiRoute` of the backend registry. Return none while the kind's switch is off.
+     */
+    createRoutes?: (
+        config: Config.Config
+    ) => ReadonlyArray<{ routePath: string; method: apigateway.HttpMethod }>;
 }
 
 export interface JobKindDeploymentContext {
@@ -54,6 +64,8 @@ export interface JobKindDeploymentContext {
     storageResources: storageResources;
     /** The resources other stacks published for job kinds, by key. */
     resources: JobKindResources;
+    /** The API route registry the kinds' create routes are attached to (required when an entry declares one). */
+    registry?: RouteRegistry;
 }
 
 type Kind = "function" | "table" | "bucket";
@@ -219,6 +231,18 @@ export function applyJobKindDeployments(
 ): Stack[] {
     for (const deployment of deployments) {
         deployment.grant(jobsService, context);
+        for (const route of deployment.createRoutes?.(context.config) ?? []) {
+            if (!context.registry) {
+                throw new Error(
+                    `Job kind deployment ${deployment.kindId} declares a create route but no route registry was passed`
+                );
+            }
+            attachFunctionToApi(Stack.of(jobsService), jobsService, {
+                routePath: route.routePath,
+                method: route.method,
+                registry: context.registry,
+            });
+        }
     }
     const jobsStack = Stack.of(jobsService);
     const added: Stack[] = [];

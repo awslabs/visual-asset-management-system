@@ -261,3 +261,17 @@ def test_a_query_that_already_finished_is_not_cancellable(world):
     with pytest.raises(JobError) as raised:
         world.service.cancel_job(ctx(), job["jobId"])
     assert raised.value.status_code == 409
+
+
+def test_the_query_starts_on_its_two_add_on_create_routes():
+    """The add-on path keeps the query literals under the one prefix the web ACL exemption covers."""
+    lane = sys.modules["common.addonJobKinds"]
+    routes = {route.route.path: route for route in lane.ADDON_JOB_CREATE_ROUTES}
+    asset = routes["/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries"]
+    database = routes["/addon/data-catalog/database/{databaseId}/queries"]
+    assert set(routes) == {asset.route.path, database.route.path}
+    assert asset.kind_id == database.kind_id == KIND
+    assert all(tuple(route.route.methods) == ("POST",) for route in routes.values())
+    assert asset.params({"databaseId": "db1", "assetId": "a1"}, QUERY) == {
+        "databaseId": "db1", "assetId": "a1", "query": QUERY}
+    assert database.params({"databaseId": "db1"}, QUERY) == {"databaseId": "db1", "query": QUERY}

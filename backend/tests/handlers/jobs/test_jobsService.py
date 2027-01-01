@@ -238,3 +238,44 @@ def test_launch_gets_the_claims_the_authorizer_passed(harness, monkeypatch, clai
     assert "key-9" not in json.dumps(body) and "roles" not in json.dumps(body)
     action, kw = harness[-1]
     assert action == "jobCreate" and "key-9" not in json.dumps(kw, default=str)
+
+
+# ----- kind create routes (common/jobs/createRoutes.py) -----
+
+def _create_route(monkeypatch):
+    from common.apiRouteTypes import POST
+    from common.apiRoutes import ApiRoute
+    from common.jobs.createRoutes import JobCreateRoute
+
+    route = ApiRoute("/addon/test/database/{databaseId}/things", (POST,), "addons")
+    created = JobCreateRoute(route, "core.Test", lambda path_params, body: {"databaseId": path_params.get("databaseId"),
+                                                                         "assetId": body.get("value")})
+    monkeypatch.setattr(svc, "job_create_routes", lambda: (created,))
+    return route
+
+
+def test_a_kind_create_route_creates_like_post_jobs_and_records_job_create(harness, monkeypatch):
+    _create_route(monkeypatch)
+    status, body = call("POST", "/addon/test/database/db1/things", body={"value": "x"},
+                        path_params={"databaseId": "db1"})
+    assert status == 202 and body["kind"] == "core.Test" and body["state"] == "QUEUED"
+    assert body["databaseId"] == "db1" and body["assetId"] == "x"
+    action, kw = harness[-1]
+    assert action == "jobCreate" and kw["jobId"] == body["jobId"] and kw["changes"]["kind"] == "core.Test"
+
+
+def test_a_kind_create_route_runs_tier1_on_its_own_path_and_validates_the_params(harness, monkeypatch):
+    _create_route(monkeypatch)
+    FakeEnforcer.allow_route = False
+    assert call("POST", "/addon/test/database/db1/things", body={"value": "x"},
+                path_params={"databaseId": "db1"})[0] == 403
+    FakeEnforcer.allow_route = True
+    # The kind's params model refuses what the route builds from a bad body, before any row.
+    assert call("POST", "/addon/test/database/db1/things", body={"other": "x"},
+                path_params={"databaseId": "db1"})[0] == 400
+    assert call("POST", "/addon/test/database/db1/things", body=None, path_params={"databaseId": "db1"})[0] == 400
+
+
+def test_an_unknown_post_path_is_still_refused(harness, monkeypatch):
+    _create_route(monkeypatch)
+    assert call("POST", "/addon/test/elsewhere", body={"value": "x"})[0] == 400

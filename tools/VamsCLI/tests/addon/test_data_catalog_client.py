@@ -47,10 +47,10 @@ JOB = {"jobId": "01KDA1B2C3D4E5F6G7H8J9K0MN", "kind": "addon.assetDataCatalog.qu
        "progress": {"mode": "rows", "assetCount": 1, "dataScannedInBytes": 42, "warnings": ["w"]}}
 KIND = "addon.assetDataCatalog.query"
 QUERY_JOB_CALLS = [  # A catalog query is a core job: start, status and cancel are the job routes.
-    ("query_asset_data_catalog", ("db1", "a1", QUERY), "post", "/jobs",
-     {"json": {"kind": KIND, "params": {"databaseId": "db1", "assetId": "a1", "query": QUERY}}}),
-    ("query_database_data_catalog", ("db1", QUERY), "post", "/jobs",
-     {"json": {"kind": KIND, "params": {"databaseId": "db1", "query": QUERY}}}),
+    # A query starts on the add-on's own create routes (the body is the query), not on POST /jobs.
+    ("query_asset_data_catalog", ("db1", "a1", QUERY), "post", f"{A}/queries", {"json": QUERY}),
+    ("query_database_data_catalog", ("db1", QUERY), "post", "/addon/data-catalog/database/db1/queries",
+     {"json": QUERY}),
     ("get_data_catalog_query", (JOB["jobId"],), "get", f"/jobs/{JOB['jobId']}", {}),
     ("cancel_data_catalog_query", (JOB["jobId"],), "post", f"/jobs/{JOB['jobId']}/cancel", {}),
 ]

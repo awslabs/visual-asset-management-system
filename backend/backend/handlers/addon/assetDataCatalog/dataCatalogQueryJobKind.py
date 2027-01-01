@@ -34,6 +34,13 @@ query start needs, and the function checks the asset (capability, distribution, 
 caller's database scope again at launch. The stored params keep the scope and the query's table, mode and limit only
 (``redact_params``): the filters hold the caller's search literals, which the row does not need.
 
+A query starts on the kind's two create routes (``common/addonJobKinds.py`` ``ADDON_JOB_CREATE_ROUTES``):
+``POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries`` and
+``POST /addon/data-catalog/database/{databaseId}/queries``, served by the core jobs service exactly like ``POST
+/jobs`` (same checks, same row, same ``jobCreate`` audit) with the query as the body. They keep the query literals
+under the one path the add-on exempts from the web ACL's SQL injection body rules. ``POST /jobs`` with this kind
+works as well.
+
 This module imports nothing that reads the add-on's tables at import, so the core service can load it.
 """
 
@@ -132,6 +139,17 @@ class DataCatalogQueryJobParamsModel(BaseModel, extra="forbid"):
         except DataCatalogQueryBodyError as error:
             raise ValueError(str(error)) from None
         return value
+
+
+def asset_query_params(path_parameters: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
+    """The params of a create on ``POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries``: the
+    scope from the path, the body is the query (as the start route took it before the move)."""
+    return {"databaseId": path_parameters.get("databaseId"), "assetId": path_parameters.get("assetId"), "query": body}
+
+
+def database_query_params(path_parameters: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
+    """The params of a create on ``POST /addon/data-catalog/database/{databaseId}/queries`` (a database-level job)."""
+    return {"databaseId": path_parameters.get("databaseId"), "query": body}
 
 
 def _scope(params: DataCatalogQueryJobParamsModel) -> Tuple[Optional[str], Optional[str]]:

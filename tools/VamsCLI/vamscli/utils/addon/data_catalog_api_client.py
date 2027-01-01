@@ -8,8 +8,9 @@ aggregates, so each method here is an ordinary ``APIClient`` method that the ``d
 imports this module before it has finished loading.
 
 Every method returns the parsed response body unchanged, except the query start, status and cancel: a catalog
-query is a core job (kind ``addon.assetDataCatalog.query``; the query id is the job id), so those three call
-``POST /jobs``, ``GET /jobs/{jobId}`` and ``POST /jobs/{jobId}/cancel`` and answer in the query shape the commands
+query is a core job (kind ``addon.assetDataCatalog.query``; the query id is the job id): it starts on the two query
+routes (the jobs service's create routes for the kind) and is read and cancelled with ``GET /jobs/{jobId}`` and
+``POST /jobs/{jobId}/cancel``, and those three answer in the query shape the commands
 and the MCP tools print (``queryId``, ``status``, ``scope``, ``mode``, ...), with ``jobId`` beside it. Result cells
 keep every digit because nothing here converts a number (the API sends integers beyond 2^53 as strings, and Python
 ints have no bound).
@@ -21,13 +22,12 @@ import requests
 
 from ...addon_constants import (
     API_ADDON_DATA_CATALOG_ASSET_STATUS, API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
-    API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
-    API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
+    API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_ASSET_QUERIES,
+    API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS, API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
     API_ADDON_DATA_CATALOG_JOB_OUTPUTS, API_ADDON_DATA_CATALOG_JOB_PROMOTE,
-    DATA_CATALOG_QUERY_JOB_KIND,
 )
-from ...constants import API_JOBS, API_JOB_BY_ID, API_JOB_CANCEL
+from ...constants import API_JOB_BY_ID, API_JOB_CANCEL
 from ..exceptions import APIError, GlobalInfrastructureError, RateLimitExceededError
 from ..request_paths import route_path
 from .data_catalog_exceptions import DATA_CATALOG_ERROR_CLASSES, DataCatalogQueryNotFoundError
@@ -140,15 +140,14 @@ class DataCatalogAPIClientMixin:
                 raise DataCatalogQueryNotFoundError("Query not found", None) from error
             raise
 
-    def _start_query_job(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        return self._query_job("post", API_JOBS, json={"kind": DATA_CATALOG_QUERY_JOB_KIND, "params": params})
-
     def query_asset_data_catalog(self, database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Start a JSON-DSL query on one asset's tables: a core job of kind ``addon.assetDataCatalog.query`` with
-        asset scope (``POST /jobs``). The answer's ``queryId`` is the job id.
+        """Start a JSON-DSL query on one asset's tables (``POST .../assets/{assetId}/queries``): a core job of kind
+        ``addon.assetDataCatalog.query`` with asset scope. The answer's ``queryId`` is the job id.
 
         A query is billed for the data it scans."""
-        return self._start_query_job({"databaseId": database_id, "assetId": asset_id, "query": query})
+        return self._query_job(
+            "post", route_path(API_ADDON_DATA_CATALOG_ASSET_QUERIES, databaseId=database_id, assetId=asset_id),
+            json=query)
 
     def get_database_data_catalog_schema(self, database_id: str) -> Dict[str, Any]:
         """Read the combined catalog schema of a database (route A5, GET .../database/{databaseId}/schema)."""
@@ -156,11 +155,12 @@ class DataCatalogAPIClientMixin:
             "get", route_path(API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, databaseId=database_id))
 
     def query_database_data_catalog(self, database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Start a JSON-DSL query across a database's cataloged assets: a core job of kind
-        ``addon.assetDataCatalog.query`` with database scope (``POST /jobs``). The answer's ``queryId`` is the job id.
+        """Start a JSON-DSL query across a database's cataloged assets (``POST .../database/{databaseId}/queries``): a
+        core job of kind ``addon.assetDataCatalog.query`` with database scope. The answer's ``queryId`` is the job id.
 
         A query is billed for the data it scans."""
-        return self._start_query_job({"databaseId": database_id, "query": query})
+        return self._query_job(
+            "post", route_path(API_ADDON_DATA_CATALOG_DATABASE_QUERIES, databaseId=database_id), json=query)
 
     def get_data_catalog_query(self, query_id: str) -> Dict[str, Any]:
         """Read a query's status: the query's job (``GET /jobs/{jobId}``), which the API brings up to date."""

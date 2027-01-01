@@ -7,7 +7,8 @@ of them. Each tool still opens with ``client.require_feature``, which answers th
 message after the profile signs in to a deployment that dropped the add-on while the server ran.
 
 A catalog query is a core job (kind ``addon.assetDataCatalog.query``; the query id is the job id): the query tools
-start it, read it and cancel it through the job routes, and the core job tools list and read it too.
+start it on the add-on's query routes, read it and cancel it through the job routes, and the core job tools list and
+read it too.
 ``query_asset_data_catalog`` and ``query_database_data_catalog`` change no catalog or asset data, but each
 creates a short-lived query job and runs an Amazon Athena query billed for the data it scans, so they
 are not read-only (``BILLED_QUERY``) and stay out of ``autoApprove`` as ``search_nlp`` does. ``reprocess_asset_data_catalog`` and ``cancel_data_catalog_query`` are compute
