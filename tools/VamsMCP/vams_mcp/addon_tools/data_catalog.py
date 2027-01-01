@@ -116,9 +116,11 @@ def register(
     def query_asset_data_catalog(database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
         """Use to start a query on one asset's data catalog tables. It creates a short-lived query record and is
         billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is
-        ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as}], where,
-        groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`; `where` nests `and`/`or`/`not`/`cmp`/`in`/
-        `between`/`null`/`text`/`timeRange` nodes. Name tables and columns from get_asset_data_catalog_schema.
+        ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as} |
+        {kind: "bucket", ref, width | unit, as}], where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`;
+        `where` nests `and`/`or`/`not`/`cmp`/`in`/`between`/`null`/`text`/`timeRange` nodes. A bucket (aggregate
+        mode, at most one) gives one row per time bucket: `width` in an integer column's own unit, or `unit`
+        second|minute|hour|day for a timestamp; it is grouped by itself, never in groupBy. Name tables and columns from get_asset_data_catalog_schema.
         Returns `queryId` (the query's job id) and `status`: poll get_data_catalog_query, which also carries the
         `warnings`, then read get_data_catalog_query_results (or resolve_data_catalog_query_files for `files`
         mode). A warning describes what the scope left out and withholds no row the tool returns. Errors:
