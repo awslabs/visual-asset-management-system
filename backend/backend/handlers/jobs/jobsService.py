@@ -114,6 +114,9 @@ def _error(error: JobError, event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
     if error.retry_after_seconds:
         # A kind's retry hint, already bounded to 1-900 s and kept on a 429 or a 503 only.
         body['retryAfterSeconds'] = error.retry_after_seconds
+    if error.details and error.status_code in (400, 404, 409, 429, 503):
+        # A kind's refusal details (common/jobs/kinds.py bounded_details), beside the message and code.
+        body['details'] = error.details
     if error.status_code == 400:
         return validation_error(body=body, event=event)
     response = general_error(status_code=error.status_code, body=body, event=event)

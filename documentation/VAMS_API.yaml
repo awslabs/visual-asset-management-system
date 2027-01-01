@@ -18162,6 +18162,16 @@ components:
                     minimum: 1
                     maximum: 900
                     description: "Present only on a 429 or 503 job refusal (POST /jobs, an output link) whose kind named a wait; the same value is in the Retry-After header."
+                details:
+                    type: object
+                    maxProperties: 8
+                    additionalProperties:
+                        oneOf:
+                            - type: string
+                              maxLength: 256
+                            - type: number
+                            - type: boolean
+                    description: "Present only on a job refusal (POST /jobs, an output link; 400, 404, 409, 429 or 503) whose kind named details: a flat object of at most 8 keys and 2 KB, for example the reason or the limit a request passed."
             required:
                 - message
         executionLockConflictError:

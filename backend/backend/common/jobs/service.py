@@ -39,7 +39,8 @@ from common.jobs import states
 from common.jobs.kinds import (
     AUDIT_DETAIL_KEY_PATTERN, AUDIT_DETAIL_OMITTED_KEY, CANCEL_ACCEPTED, CANCEL_CANCELLED, DEFAULT_MAX_PARAMS_BYTES,
     ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES, MAX_AUDIT_DETAIL_BYTES, MAX_AUDIT_DETAIL_KEYS,
-    JobAccessDenied, JobActionRejected, JobContext, JobKind, JobLaunchRejected, LaunchContext, bounded_retry_after,
+    JobAccessDenied, JobActionRejected, JobContext, JobKind, JobLaunchRejected, LaunchContext, bounded_details,
+    bounded_retry_after,
 )
 from common.jobs.store import (
     REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
@@ -99,13 +100,15 @@ DatabaseLoader = Callable[[str], Optional[Dict[str, Any]]]
 
 class JobError(Exception):
     def __init__(self, status_code: int, message: str, code: Optional[str] = None,
-                 retry_after_seconds: Optional[int] = None):
+                 retry_after_seconds: Optional[int] = None, details: Optional[Dict[str, Any]] = None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.code = code
         # Whole seconds, already bounded (kinds.bounded_retry_after); only on a 429 or a 503.
         self.retry_after_seconds = retry_after_seconds
+        # A kind's refusal details, already bounded (kinds.bounded_details); never on a 500.
+        self.details = details
 
 
 def _rejection(rejected: JobActionRejected, default_message: str, what: str) -> JobError:
@@ -118,8 +121,13 @@ def _rejection(rejected: JobActionRejected, default_message: str, what: str) -> 
     code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(rejected.code) else None
     message = rejected.message if isinstance(rejected.message, str) and 0 < len(
         rejected.message) <= 256 else default_message
+    raw_details = getattr(rejected, "details", None)
+    details = bounded_details(raw_details)
+    if raw_details is not None and details is None:
+        # The shape only: a value may be anything the kind put there.
+        logger.warning(f"Job kind refusal details are outside the contract ({what}); dropped")
     return JobError(status, message, code,
-                    bounded_retry_after(status, getattr(rejected, "retry_after_seconds", None)))
+                    bounded_retry_after(status, getattr(rejected, "retry_after_seconds", None)), details)
 
 
 def _size_message(limit: int) -> str:
