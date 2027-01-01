@@ -143,8 +143,9 @@ def list(ctx: click.Context, kind: Optional[str], state: Optional[str], database
             kind=kind, state=state, database_id=database_id, asset_id=asset_id,
             page_size=page_size, starting_token=starting_token, all_users=all_users)
         items = builtin_list(result.get('Items') or []) if isinstance(result, dict) else []
+        more = isinstance(result, dict) and result.get('NextToken')
         output_result(result, json_output,
-                      success_message=f"Found {len(items)} job(s)",
+                      success_message=f"Found {len(items)} job(s)" + (" on this page (more follow)" if more else ""),
                       cli_formatter=format_job_list)
         return result
     except _HANDLED_ERRORS as e:
