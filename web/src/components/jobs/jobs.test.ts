@@ -15,6 +15,7 @@ import {
     humanizeKindId,
     isTerminalState,
     Job,
+    JobKind,
     jobKindLabel,
     jobRefetchInterval,
     JOB_POLL_INTERVAL_MS,
