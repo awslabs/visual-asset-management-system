@@ -37,7 +37,7 @@ def test_the_job_type_is_a_core_type_with_its_fields():
 def test_zip_holding_templates_grant_the_jobs_routes_and_the_shared_view(name):
     items = _constraints(name)
     api = [c for c in items if c["objectType"] == "api" and
-           any(x["value"] == "/jobs" for x in c["criteriaAnd"])]
+           any(x["value"] == "/jobs" for x in c["criteriaOr"])]
     assert len(api) == 1
     assert {g["action"] for g in api[0]["groupPermissions"]} == {"GET", "POST"}
     jobs = [c for c in items if c["objectType"] == "job"]
@@ -52,9 +52,10 @@ def test_no_other_template_grants_the_job_type():
         assert not [c for c in _constraints(path.name) if c["objectType"] == "job"], path.name
 
 
-def test_the_admin_seed_is_admin_only():
+def test_the_admin_seed_is_get_only_and_admin_only():
     source = (REPO_ROOT / "infra/lib/nestedStacks/auth/constructs/"
               "dynamodb-authdefaults-admin-construct.ts").read_text()
     start = source.index('S: "initial_admin_allow_all_jobs"')
     segment = source[start:source.index('S: "job"', start)]
-    assert segment.count("groupId: {") == 4 and "roleNameAdmin" in segment
+    assert segment.count("groupId: {") == 1 and "roleNameAdmin" in segment
+    assert 'S: "GET"' in segment and 'S: "PUT"' not in segment and 'S: "DELETE"' not in segment
