@@ -7,6 +7,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as cxapi from "aws-cdk-lib/cx-api";
 import { expectAbsent, synthTemplate, SynthResult, TemplateName } from "../support/templateSynth";
+import { enableAssetDataCatalog } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
 import { enableRouteContributingAddons } from "../addon/support/addonTestHooks";
 
 /**
@@ -86,6 +87,8 @@ const WORST_CASE_CELLS: WorstCaseCell[] = [
             c.app.useGlobalVpc.enabled = true;
             c.app.useGlobalVpc.useForAllLambdas = true;
             c.app.pipelines.useZipDownloads.enabled = true;
+            // The worst case includes the Asset Data Catalog add-on, which the shipped config leaves off.
+            enableAssetDataCatalog(c);
         },
     },
     {
