@@ -63,6 +63,17 @@ work:
   the contract, or a hook that raises, is left out and the record says so (:data:`AUDIT_DETAIL_OMITTED_KEY`);
   the create or cancel is not failed by it. Never put a secret, a credential or the caller's claims in it.
 
+* A kind that replaces a feature with routes of its own also checks those routes: :func:`api_route_check` in
+  ``authorize`` and ``authorize_read``, :func:`require_api_route` in ``output_url``. Otherwise a role an
+  administrator denied the old route reaches the same work through ``/jobs``. The shipped permission templates
+  grant ``POST /jobs`` to read-only roles, so a kind that writes checks a write action in ``authorize``.
+* ``shared_view``: ``False`` keeps every job of the kind creator-bound (never in ``GET /jobs/all-users``, no
+  link for another user). Another user never reaches a deployment-level job.
+* A launch cut short: the row is written before ``launch``, so a request stopped after the backend started leaves
+  an open row without ``backendRef``. The framework leaves such a row alone for ``service.LAUNCH_SETTLE_SECONDS``,
+  then calls ``reconcile(job)`` with the job id only; the kind finds its run by ``jobId`` (its idempotency token)
+  and may answer ``backendRef`` to adopt it, or reports what became of it. ``cancel`` may get such a row too.
+
 Hooks that are not authorization (``reconcile``, ``cancel``, ``visible``, ``scope``, ``audit_detail``) may be
 left out.
 """

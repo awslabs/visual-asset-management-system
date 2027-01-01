@@ -128,7 +128,8 @@ def _size_message(limit: int) -> str:
     return f"params must be an object of at most {limit} bytes"
 
 
-def audit_detail_of(kind: Optional[JobKind], job: Dict[str, Any]) -> Dict[str, Any]:
+def audit_detail_of(kind: Optional[JobKind], job: Dict[str, Any],
+                    params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The fields a kind adds to its job's jobCreate or jobCancel audit record (``details``), from its
     ``audit_detail`` hook with the stored row and the stored (redacted) params. A result outside the contract,
     or a hook that raises, gives ``{kindDetailOmitted: <why>}`` instead; nothing of the result is logged. The
@@ -137,7 +138,9 @@ def audit_detail_of(kind: Optional[JobKind], job: Dict[str, Any]) -> Dict[str, A
     if hook is None:
         return {}
     try:
-        detail = hook(dict(job), _load_params(job))
+        # A create passes the full redacted params it just built: the stored copy is cut to a marker above
+        # 4 KB (store.MAX_PARAMS_JSON_BYTES), and a kind with a larger cap would lose what it records.
+        detail = hook(dict(job), dict(params) if params is not None else _load_params(job))
     except Exception as error:
         # The type only: an exception text may carry a params value.
         logger.error(f"Job kind audit detail failed ({type(error).__name__})")
@@ -615,8 +618,9 @@ class JobService:
 
         plain_params = json.loads(params.json())
         job_id = new_job_id()
+        redacted = kind.redact_params(dict(plain_params))
         record = build_record(job_id, kind.id, kind.version, ctx.user_id, states.QUEUED,
-                              kind.redact_params(dict(plain_params)), database_id, asset_id,
+                              redacted, database_id, asset_id,
                               now=self._clock())
         # The row first: a backend run never exists without one, and the job id is the run's
         # idempotency token.
@@ -654,7 +658,7 @@ class JobService:
             except JobNotUpdated:
                 # Cancelled or reconciled in the instant since the row was written: show what is stored.
                 record = self.store.get(job_id, consistent=True) or record
-        return self.view(record, ctx.user_id), kind, audit_detail_of(kind, record)
+        return self.view(record, ctx.user_id), kind, audit_detail_of(kind, record, json.loads(json.dumps(redacted, default=str)))
 
     # ----- output links -----
 
