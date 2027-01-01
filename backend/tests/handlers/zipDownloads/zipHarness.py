@@ -165,8 +165,11 @@ class FakeTable:
         page, more = (rows[:Limit], len(rows) > Limit) if Limit else (rows, False)
         if FilterExpression is not None:
             expr = FilterExpression.get_expression()
-            allowed = expr["values"][1]
-            page_out = [r for r in page if r.get("status") in allowed]
+            name, value = expr["values"][0].name, expr["values"][1]
+            if expr["operator"] == "=":
+                page_out = [r for r in page if r.get(name) == value]
+            else:
+                page_out = [r for r in page if r.get(name) in value]
         else:
             page_out = page
         response = {"Items": json.loads(json.dumps(page_out))}

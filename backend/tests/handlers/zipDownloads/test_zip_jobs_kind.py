@@ -101,6 +101,24 @@ class TestJobCreateAction:
         # The framework writes the job row after launch, so this function writes none.
         assert env.jobs.items == {}
 
+    def test_a_repeated_create_of_the_same_job_starts_nothing(self, env):
+        first = _job_create(env)
+        launches = [c for c in env.lam.calls if c[0] == "executeFn"]
+        again = _job_create(env)
+        assert again == first
+        assert len(env.zip.items) == 1
+        assert [c for c in env.lam.calls if c[0] == "executeFn"] == launches
+
+    def test_a_create_of_another_job_id_is_a_new_job(self, env):
+        first = _job_create(env)
+        second = _job_create(env, job_id="01KDA1B2C3D4E5F6G7H8J9K0MP")
+        assert first["requestId"] != second["requestId"] and len(env.zip.items) == 2
+
+    def test_the_same_job_id_of_another_user_is_not_their_job(self, env):
+        first = _job_create(env)
+        other = _job_create(env, user="bob")
+        assert other["result"] == "created" and other["requestId"] != first["requestId"]
+
     def test_the_selection_checks_are_the_shipped_ones(self, env):
         env.s3.add("xasset1/bad.exe", size=5, version="vx", content_type="application/x-msdownload")
         result = _job_create(env, params={"databaseId": "db1", "assetId": "asset1",

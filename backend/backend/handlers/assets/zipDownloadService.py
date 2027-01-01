@@ -1697,12 +1697,29 @@ def _job_owner_row(event):
     return None if not row or zd.is_expired(row) else row
 
 
+def _zip_row_of_job(user_id, job_id):
+    """The owner's zip row created for ``job_id``, or None. One query of the owner's partition (their
+    jobs of the last 7 days), keys and status only."""
+    rows = query_all_items(
+        zip_table,
+        KeyConditionExpression=Key("userId").eq(user_id),
+        FilterExpression=Attr("jobId").eq(job_id),
+        ProjectionExpression="requestId, jobId, expiresAt",
+    )
+    return next((r for r in rows if r.get("jobId") == job_id and not zd.is_expired(r)), None)
+
+
 def _job_create(event):
+    """Idempotent on the job id (the framework's idempotency token): a repeated create of a job this
+    function already created answers that job's request id and starts nothing."""
     user_id, job_id = event.get("userId"), event.get("jobId")
     params = event.get("params")
     if (not isinstance(user_id, str) or not user_id or not is_valid_job_id(job_id)
             or not isinstance(params, dict)):
         return _job_refused(400, "Invalid request")
+    existing = _zip_row_of_job(user_id, job_id)
+    if existing:
+        return {"result": "created", "requestId": existing["requestId"]}
     database_id, asset_id = params.get("databaseId"), params.get("assetId")
     message = _validate_path(database_id, asset_id)
     if message:
