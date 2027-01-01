@@ -35,7 +35,8 @@ from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_ACCEPTED, CANCEL_CANCELLED, KIND_ID_PATTERN, JobContext, JobKind, JobLaunchRejected,
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
+    JobContext, JobKind, JobLaunchRejected,
 )
 from common.jobs.store import (
     REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
@@ -75,10 +76,11 @@ AssetLoader = Callable[[str, str], Optional[Dict[str, Any]]]
 
 
 class JobError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, code: Optional[str] = None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.code = code
 
 
 def _iso(epoch: Any) -> Optional[str]:
@@ -172,8 +174,9 @@ class JobService:
 
     # ----- asset check -----
 
-    def _require_asset_read(self, ctx: JobContext, database_id: str, asset_id: str) -> None:
-        """GET on the asset, decided by the framework. Any failure is the same generic 403."""
+    def _require_asset_read(self, ctx: JobContext, database_id: str, asset_id: str) -> Dict[str, Any]:
+        """GET on the asset, decided by the framework, and the asset record. Any failure is the same
+        generic 403."""
         try:
             asset = self._asset_loader(database_id, asset_id) if self._asset_loader else None
             if not asset or ctx.enforcer is None:
@@ -182,6 +185,7 @@ class JobService:
             obj["object__type"] = "asset"
             if not ctx.enforcer.enforce(obj, "GET"):
                 raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            return asset
         except JobError:
             raise
         except Exception:
@@ -323,7 +327,8 @@ class JobService:
         has_type = getattr(ctx.enforcer, "policy_has_object_type", None)
         if ctx.enforcer is None or has_type is None or not has_type("job"):
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
-        self._require_asset_read(ctx, database_id, asset_id)
+        asset = self._require_asset_read(ctx, database_id, asset_id)
+        ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
         size = max(1, min(page_size, MAX_PAGE_SIZE))
         items, key = self.store.list_by_scope(scope_key(database_id, asset_id), size, start_key,
                                               kind=kind, state=state)
@@ -422,8 +427,10 @@ class JobService:
         if database_id or asset_id:
             if not (is_valid_scope_id(database_id) and is_valid_scope_id(asset_id)):
                 raise JobError(400, "Invalid databaseId or assetId")
-            # The framework checks the asset itself; a kind cannot forget it.
-            self._require_asset_read(ctx, database_id, asset_id)
+            # The framework checks the asset itself; a kind cannot forget it. The kind's own checks get
+            # the record, so it can add an asset check of its own (POST, say) without reading the table.
+            asset = self._require_asset_read(ctx, database_id, asset_id)
+            ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
         try:
             for obj, action in kind.authorize(ctx, params):
                 if not ctx.enforcer.enforce(obj, action):
@@ -453,7 +460,14 @@ class JobService:
             launched = kind.launch({**record, "params": plain_params, "idempotencyToken": job_id}) or {}
         except JobLaunchRejected as rejected:
             self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
-            raise JobError(rejected.status_code, rejected.message)
+            if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
+                logger.error("Job kind refused a launch with a status it may not use")
+                raise JobError(500, MESSAGE_INTERNAL)
+            code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(
+                rejected.code) else None
+            message = rejected.message if isinstance(rejected.message, str) and 0 < len(
+                rejected.message) <= 256 else "Job could not be started"
+            raise JobError(rejected.status_code, message, code)
         except Exception:
             logger.exception("Job launch failed")
             self.store.end_refused(job_id, REASON_LAUNCH_FAILED)

@@ -14,7 +14,7 @@ from moto import mock_aws
 from pydantic import BaseModel
 
 from backend.backend.handlers.jobs import jobsService as svc
-from common.jobs.kinds import CANCEL_CANCELLED, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE, JobKind
+from common.jobs.kinds import CANCEL_CANCELLED, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE, JobKind, JobLaunchRejected
 from common.jobs.service import JobService
 from common.jobs.store import JobStore
 
@@ -174,3 +174,18 @@ def test_a_denied_kind_check_is_a_generic_403(harness):
     svc.service._registry = lambda: {kind_with_check.id: kind_with_check}
     status, body = create()
     assert status == 403
+
+
+def test_a_refusal_code_is_returned_beside_the_message(harness):
+    def refuse(job):
+        raise JobLaunchRejected("Too many active jobs", 409, code="ACTIVE_JOB_LIMIT")
+    kind = JobKind(**{**KIND.__dict__, "launch": refuse})
+    svc.service._registry = lambda: {kind.id: kind}
+    status, body = create()
+    assert status == 409
+    assert body == {"message": "Too many active jobs", "code": "ACTIVE_JOB_LIMIT"}
+
+
+def test_an_error_without_a_code_has_no_code_key(harness):
+    status, body = call("POST", "/jobs", body={"kind": "core.Nope", "params": {}})
+    assert status == 404 and "code" not in body

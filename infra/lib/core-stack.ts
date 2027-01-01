@@ -484,7 +484,9 @@ export class CoreVAMSStack extends cdk.Stack {
             for (const listingFunction of [
                 ...apiBuilderNestedStack.addonFeatureListingFunctions,
                 ...apiBuilder2NestedStack.addonFeatureListingFunctions,
-                ...apiBuilder3NestedStack.addonFeatureListingFunctions,
+                // The jobs service offers an add-on job kind only while its switch is listed here
+                // (common/jobs/registry.py); with no variable none is offered.
+                apiBuilder3NestedStack.jobsService,
             ]) {
                 listingFunction.addEnvironment(ADDON_FEATURES_ENABLED_ENV, addonFeaturesEnabled);
             }
