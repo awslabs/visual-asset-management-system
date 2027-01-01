@@ -6,6 +6,8 @@ The Jobs API is the one set of routes for long-running operations that register 
 The route check allows `/jobs` (GET, POST). A user's own jobs are decided by that route check and the owner binding: the owner is the authenticated user, never a request field. Creating a job runs the checks of its kind on existing permission objects (for example GET on an asset). The shared view, `GET /jobs/all-users`, also needs the `job` permission object type (`GET`, with the fields `databaseId`, `jobId`, `jobKind`, `jobAssetId` and `jobOwnerUserId`), and the checks of the kind. For a job that has an asset, the framework itself checks `GET` on that asset, on create and on the shared view, before any check of the kind. The API decides every one of these. A web or CLI control shown from `capabilities` is advisory, and each route checks again.
 :::
 
+The command line client for these routes is [`vamscli job`](../cli/commands/jobs.md).
+
 ## Routes
 
 | Method | Path                   | Purpose                                                        |

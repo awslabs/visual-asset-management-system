@@ -19,6 +19,7 @@ The following options appear on nearly every command and are not repeated in ind
 
 | Command Group                                                                                | Description                                                                                                         | Detailed Reference                                                          |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `setup`, `auth`, `features`, `profile`                                                       | Initial configuration, authentication, feature switches, and profile management                                     | [Setup and Authentication](commands/setup-and-auth.md)                      |
 | `database`                                                                                   | Create, update, delete, and list databases and bucket configurations                                                | [Database](commands/database.md)                                            |
 | `bucket`                                                                                     | List bucket registrations; register, update, set up, validate, enable, disable and delete buckets added at run time | [Bucket](commands/bucket.md)                                                |
@@ -37,6 +38,7 @@ The following options appear on nearly every command and are not repeated in ind
 | `user cognito`, `api-key`                                                                    | Amazon Cognito user management and API key management                                                               | [Users and API Keys](commands/users-and-keys.md)                            |
 | `compliance`, `compliance schema`, `compliance quarantine`, `compliance cascade`             | Compliance schemas, bindings, evaluation, quarantine, cascades, and the audit trail                                 | [Compliance](commands/compliance.md)                                        |
 | `audit`                                                                                      | Search the audit logs: groups, search, results, show, stop, and CSV or NDJSON export                                | [Audit Log Search](commands/audit.md)                                       |
+| `job`                                                                                        | List job kinds, create, list, get, and cancel jobs of the core Jobs framework                                       | [Jobs](commands/jobs.md)                                                    |
 | `industry engineering bom`, `industry engineering plm`, `industry spatial`                   | BOM assembly, PLM XML import, and spatial GLB combination                                                           | [Industry](commands/industry.md)                                            |
 | `version`                                                                                    | Print the installed VamsCLI version (`vamscli version`, or `vamscli --version`); needs no setup or login            | This page                                                                   |
 | `edh workstation`, `edh catalog`, `edh admin`, `edh container`                               | EDH Workstations add-on: workstations, images, administration, AMI recipes, and container jobs                      | [EDH Workstations](../developer/addon/edh-workstations/cli-commands.md)     |
@@ -141,6 +143,16 @@ vamscli audit search --user carol --outcome denied --from 24h --json-output
 vamscli audit results --handle <queryId> --all --max-rows 500
 vamscli audit export --handle <queryId> --format csv -o audit.csv
 vamscli audit stop --handle <queryId>
+```
+
+### Jobs
+
+```bash
+vamscli job kinds
+vamscli job create --kind core.Example --param databaseId=my-db
+vamscli job list --state RUNNING
+vamscli job get -j <jobId>
+vamscli job cancel -j <jobId> --confirm
 ```
 
 ### Industry Commands

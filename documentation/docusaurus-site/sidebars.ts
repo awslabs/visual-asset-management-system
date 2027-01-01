@@ -238,6 +238,7 @@ const sidebars: SidebarsConfig = {
                                 "cli/commands/assets",
                                 "cli/commands/files",
                                 "cli/commands/zip-downloads",
+                                "cli/commands/jobs",
                                 "cli/commands/sync",
                                 "cli/commands/tags",
                                 "cli/commands/metadata",

@@ -1,0 +1,133 @@
+---
+sidebar_label: Jobs
+title: Jobs Commands
+---
+
+# Jobs Commands
+
+List the job kinds a deployment offers, start a job, follow it and cancel it. The commands use the core [Jobs API](../../api/jobs.md), the same routes the web app uses. Jobs are part of core VAMS and need no feature switch.
+
+A job belongs to the user who created it. Another user's job cannot be read by its ID: the answer is the same `Job not found` as for an unknown ID. A job is removed after its kind's retention period (1 to 90 days after it ends).
+
+The API decides what you may see, create and cancel. The commands never work out a permission on their own, and a job's `capabilities.canCancel` value is the API's advice for you, which the cancel route checks again.
+
+Every command below takes `--json-output`; the JSON is the API response unchanged. The full set of job states is `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` and `EXPIRED`.
+
+---
+
+## job kinds
+
+List the job kinds you may use, each with the JSON schema of its `params`.
+
+```bash
+vamscli job kinds [OPTIONS]
+```
+
+| Option          | Type | Required | Description              |
+| --------------- | ---- | -------- | ------------------------ |
+| `--json-output` | FLAG | No       | Output raw JSON response |
+
+```bash
+vamscli job kinds
+vamscli job kinds --json-output
+```
+
+The list is empty until a kind registers. A kind of a disabled add-on is not listed.
+
+---
+
+## job list
+
+List jobs, newest first: your own jobs, your own jobs of one asset, or (`--all-users`) every user's jobs of one asset.
+
+```bash
+vamscli job list [OPTIONS]
+```
+
+| Option              | Type   | Required | Description                                                                                                                                        |
+| ------------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--kind`            | TEXT   | No       | Only jobs of this kind                                                                                                                             |
+| `--state`           | CHOICE | No       | Only jobs in this state: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`                                                      |
+| `-d, --database-id` | TEXT   | No       | Database ID. Give it with `-a`, or neither                                                                                                         |
+| `-a, --asset-id`    | TEXT   | No       | Asset ID. Give it with `-d`, or neither                                                                                                            |
+| `--all-users`       | FLAG   | No       | List every user's jobs of the asset. Needs `-d` and `-a`. The API allows it only for a role with that permission, and lists only jobs you may read |
+| `--page-size`       | INT    | No       | Jobs per page, 1 to 100 (default 25)                                                                                                               |
+| `--starting-token`  | TEXT   | No       | The `NextToken` of the previous page                                                                                                               |
+| `--json-output`     | FLAG   | No       | Output raw JSON response                                                                                                                           |
+
+```bash
+vamscli job list
+vamscli job list --kind core.Example --state RUNNING
+vamscli job list -d my-db -a my-asset
+vamscli job list -d my-db -a my-asset --all-users
+vamscli job list --page-size 50 --starting-token <token>
+```
+
+A page can hold fewer jobs than the page size and still carry a `NextToken`. The token belongs to you, the route and the filters, and expires after 24 hours. With `--all-users`, each job also carries `ownerUserId`, and another user's job shows empty `params` and `canCancel: false`.
+
+---
+
+## job get
+
+Show one of your jobs, with its state, progress and outputs. The API brings an open job up to date with its backend when it was not touched for 30 seconds.
+
+```bash
+vamscli job get -j <jobId> [OPTIONS]
+```
+
+| Option          | Type | Required | Description              |
+| --------------- | ---- | -------- | ------------------------ |
+| `-j, --job-id`  | TEXT | Yes      | Job ID                   |
+| `--json-output` | FLAG | No       | Output raw JSON response |
+
+```bash
+vamscli job get -j 01KDA1B2C3D4E5F6G7H8J9K0MN
+vamscli job get -j 01KDA1B2C3D4E5F6G7H8J9K0MN --json-output
+```
+
+---
+
+## job create
+
+Create a job of a registered kind. The job is owned by you.
+
+```bash
+vamscli job create --kind <kind> [OPTIONS]
+```
+
+| Option          | Type | Required | Description                                                                                                                                                                |
+| --------------- | ---- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--kind`        | TEXT | Yes      | Kind ID, for example `core.Example` (see `job kinds`)                                                                                                                      |
+| `--params-file` | PATH | No       | JSON file holding the params object                                                                                                                                        |
+| `--param`       | TEXT | No       | One param as `KEY=VALUE`. Repeatable. The value is read as JSON when it is valid JSON (`5`, `true`, `["a"]`), otherwise as text. Overrides the same key in `--params-file` |
+| `--json-output` | FLAG | No       | Output raw JSON response                                                                                                                                                   |
+
+```bash
+vamscli job create --kind core.Example --param databaseId=my-db --param assetId=my-asset
+vamscli job create --kind core.Example --params-file params.json
+vamscli job create --kind core.Example --params-file params.json --param limit=10
+```
+
+The params object is at most 8 KB and is checked by the kind. A refused request lists up to five `field: reason` pairs. A kind that is unknown, belongs to an add-on that is off, or is not offered to your role answers `Job kind not found`. A `429` means you hold the most open jobs of the kind, or the backend refused the launch; no job was created.
+
+---
+
+## job cancel
+
+Stop one of your jobs.
+
+```bash
+vamscli job cancel -j <jobId> --confirm [OPTIONS]
+```
+
+| Option          | Type | Required | Description                |
+| --------------- | ---- | -------- | -------------------------- |
+| `-j, --job-id`  | TEXT | Yes      | Job ID                     |
+| `--confirm`     | FLAG | Yes      | Confirm cancelling the job |
+| `--json-output` | FLAG | No       | Output raw JSON response   |
+
+```bash
+vamscli job cancel -j 01KDA1B2C3D4E5F6G7H8J9K0MN --confirm
+```
+
+A kind that cancels at once ends `CANCELLED`. For the others the job stays open with `cancelRequestedAt` set until its backend confirms the end; follow it with `job get`. A job that already ended, or whose kind cannot be cancelled, is refused.
