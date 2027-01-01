@@ -228,7 +228,8 @@ def _invoke(event: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def launch(job: Dict[str, Any]) -> Dict[str, Any]:
+def launch(job: Dict[str, Any], caller: Any = None) -> Dict[str, Any]:
+    # The caller context is not used by the zip kind and is never stored.
     params = job["params"]
     result = _invoke({
         "action": ACTION_CREATE, "userId": job["ownerUserId"], "jobId": job["jobId"],

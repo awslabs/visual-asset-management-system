@@ -519,11 +519,11 @@ class TestKindPieces:
         job = {"ownerUserId": "u", "jobId": JOB_ID, "params": {}}
         if allowed:
             with pytest.raises(zjk.JobLaunchRejected) as rejected:
-                zjk.launch(job)
+                zjk.launch(job, object())
             assert rejected.value.status_code == status
         else:
             with pytest.raises(RuntimeError):
-                zjk.launch(job)
+                zjk.launch(job, object())
 
     def test_a_function_error_is_not_a_result(self, zjk, monkeypatch):
         class Client:
