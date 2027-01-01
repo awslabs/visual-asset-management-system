@@ -279,3 +279,95 @@ def test_a_kind_create_route_runs_tier1_on_its_own_path_and_validates_the_params
 def test_an_unknown_post_path_is_still_refused(harness, monkeypatch):
     _create_route(monkeypatch)
     assert call("POST", "/addon/test/elsewhere", body={"value": "x"})[0] == 400
+
+def raw_create(params=None):
+    event = {"user": "alice", "requestContext": {"http": {"method": "POST", "path": "/jobs"}},
+             "queryStringParameters": None, "pathParameters": None,
+             "body": json.dumps({"kind": "core.Test", "params": params or {"databaseId": "db1", "assetId": "a1"}})}
+    return svc.lambda_handler.__wrapped__(event, None) if hasattr(
+        svc.lambda_handler, "__wrapped__") else svc.lambda_handler(event, None)
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_retry_hint_is_answered_in_the_body_and_the_header(harness, status):
+    def refuse(job, caller):
+        raise JobLaunchRejected("Busy", status, code="BUSY", retry_after_seconds=12.5)
+    kind = JobKind(**{**KIND.__dict__, "launch": refuse})
+    svc.service._registry = lambda: {kind.id: kind}
+    response = raw_create()
+    assert response["statusCode"] == status
+    assert json.loads(response["body"]) == {"message": "Busy", "code": "BUSY", "retryAfterSeconds": 13}
+    assert response["headers"]["Retry-After"] == "13"
+    assert "Retry-After" in response["headers"]["Access-Control-Expose-Headers"]
+
+
+def test_a_retry_hint_on_another_status_is_not_answered(harness):
+    def refuse(job, caller):
+        raise JobLaunchRejected("Conflict", 409, retry_after_seconds=30)
+    kind = JobKind(**{**KIND.__dict__, "launch": refuse})
+    svc.service._registry = lambda: {kind.id: kind}
+    response = raw_create()
+    assert response["statusCode"] == 409
+    assert json.loads(response["body"]) == {"message": "Conflict"}
+    assert "Retry-After" not in response["headers"]
+
+
+def test_the_framework_cap_refusal_has_no_retry_hint(harness):
+    kind = JobKind(**{**KIND.__dict__, "max_open_per_user": 1})
+    svc.service._registry = lambda: {kind.id: kind}
+    assert raw_create()["statusCode"] == 202
+    response = raw_create()
+    assert response["statusCode"] == 429 and "Retry-After" not in response["headers"]
+    assert "retryAfterSeconds" not in json.loads(response["body"])
+
+
+class BigParams(BaseModel):
+    databaseId: str
+    assetId: str
+    terms: list = []
+
+
+def test_a_kind_with_a_64_kb_cap_takes_a_large_body_through_the_handler(harness):
+    kind = JobKind(**{**KIND.__dict__, "params_model": BigParams, "max_params_bytes": 65536})
+    svc.service._registry = lambda: {kind.id: kind}
+    params = {"databaseId": "db1", "assetId": "a1", "terms": ["t" * 100] * 400}
+    assert raw_create(params)["statusCode"] == 202
+    small = JobKind(**{**KIND.__dict__, "params_model": BigParams})
+    svc.service._registry = lambda: {small.id: small}
+    response = raw_create(params)
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"])["message"] == "params must be an object of at most 8 KB"
+
+
+def test_the_kind_audit_detail_is_in_the_create_and_cancel_records(harness):
+    kind = JobKind(**{**KIND.__dict__,
+                      "audit_detail": lambda job, params: {"literals": ["needle"], "assetId": params["assetId"]}})
+    svc.service._registry = lambda: {kind.id: kind}
+    status, job = create()
+    assert status == 202
+    action, kw = harness[-1]
+    assert action == "jobCreate" and kw["details"] == {"literals": ["needle"], "assetId": "a1"}
+    assert kw["changes"]["kind"] == "core.Test"
+    job_id = job["jobId"]
+    status, _ = call("POST", f"/jobs/{job_id}/cancel", path_params={"jobId": job_id})
+    assert status == 200
+    action, kw = harness[-1]
+    assert action == "jobCancel" and kw["details"] == {"literals": ["needle"], "assetId": "a1"}
+    assert kw["changes"] == {"cancelRequested": True}
+
+
+def test_a_kind_without_audit_detail_writes_no_details(harness):
+    status, job = create()
+    action, kw = harness[-1]
+    assert action == "jobCreate" and kw["details"] is None
+
+
+def test_a_failing_audit_detail_does_not_fail_the_create(harness):
+    def audit_detail(job, params):
+        raise RuntimeError("boom")
+    kind = JobKind(**{**KIND.__dict__, "audit_detail": audit_detail})
+    svc.service._registry = lambda: {kind.id: kind}
+    status, _ = create()
+    assert status == 202
+    action, kw = harness[-1]
+    assert action == "jobCreate" and kw["details"] == {"kindDetailOmitted": "failed"}

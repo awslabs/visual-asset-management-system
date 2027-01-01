@@ -111,9 +111,15 @@ def _error(error: JobError, event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
     if error.code:
         # A kind's refusal code (common/jobs/kinds.py ERROR_CODE_PATTERN), for clients that branch on it.
         body['code'] = error.code
+    if error.retry_after_seconds:
+        # A kind's retry hint, already bounded to 1-900 s and kept on a 429 or a 503 only.
+        body['retryAfterSeconds'] = error.retry_after_seconds
     if error.status_code == 400:
         return validation_error(body=body, event=event)
-    return general_error(status_code=error.status_code, body=body, event=event)
+    response = general_error(status_code=error.status_code, body=body, event=event)
+    if error.retry_after_seconds:
+        response['headers']['Retry-After'] = str(error.retry_after_seconds)
+    return response
 
 
 def _page_size(params: Dict[str, Any]) -> int:
@@ -148,10 +154,13 @@ def _json_body(event: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optiona
 
 
 def _create(event: Dict[str, Any], ctx: JobContext, kind_id: Any, params: Any) -> APIGatewayProxyResponseV2:
-    job, kind = service.create_job(ctx, kind_id, params)
+    job, kind, kind_detail = service.create_job_audited(ctx, kind_id, params)
+    # The kind's audit detail (JobKind.audit_detail, bounded by the framework) goes in details; the
+    # audit writer redacts and cuts each value.
     log_action(event, "jobCreate", jobId=job["jobId"], database_id=job.get("databaseId"),
                asset_id=job.get("assetId"),
-               changes={"kind": kind.id, "params": job.get("params", {})})
+               changes={"kind": kind.id, "params": job.get("params", {})},
+               details=kind_detail or None)
     return success(status_code=202, body=job)
 
 
@@ -203,8 +212,9 @@ def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, me
         log_action(event, "jobOutputUrl", jobId=link["jobId"], details={"outputId": link["outputId"]})
         return success(body=link)
     if method == "POST" and API_JOB_CANCEL.matches(path):
-        job = service.cancel_job(ctx, path_params.get("jobId", ""))
-        log_action(event, "jobCancel", jobId=job["jobId"], changes={"cancelRequested": True})
+        job, kind_detail = service.cancel_job_audited(ctx, path_params.get("jobId", ""))
+        log_action(event, "jobCancel", jobId=job["jobId"], changes={"cancelRequested": True},
+                   details=kind_detail or None)
         return success(body=job)
     return validation_error(body={'message': "Method not allowed"}, event=event)
 

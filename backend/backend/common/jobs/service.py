@@ -37,8 +37,9 @@ from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, JobActionRejected, LaunchContext, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
-    JobContext, JobKind, JobLaunchRejected,
+    AUDIT_DETAIL_KEY_PATTERN, AUDIT_DETAIL_OMITTED_KEY, CANCEL_ACCEPTED, CANCEL_CANCELLED, DEFAULT_MAX_PARAMS_BYTES,
+    ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES, MAX_AUDIT_DETAIL_BYTES, MAX_AUDIT_DETAIL_KEYS,
+    JobActionRejected, JobContext, JobKind, JobLaunchRejected, LaunchContext, bounded_retry_after,
 )
 from common.jobs.store import (
     REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
@@ -50,7 +51,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
-MAX_PARAMS_REQUEST_BYTES = 8192
+# The default params cap; a kind may declare its own (JobKind.max_params_bytes, at most 64 KB).
+MAX_PARAMS_REQUEST_BYTES = DEFAULT_MAX_PARAMS_BYTES
 # Reconcile bounds. Only open rows idle this long; at most this many rows per request (a list, and
 # the cap check of a create) or one (a get); all of it inside one wall-clock budget, each kind call
 # inside the kind's own timeout.
@@ -90,11 +92,66 @@ DatabaseLoader = Callable[[str], Optional[Dict[str, Any]]]
 
 
 class JobError(Exception):
-    def __init__(self, status_code: int, message: str, code: Optional[str] = None):
+    def __init__(self, status_code: int, message: str, code: Optional[str] = None,
+                 retry_after_seconds: Optional[int] = None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.code = code
+        # Whole seconds, already bounded (kinds.bounded_retry_after); only on a 429 or a 503.
+        self.retry_after_seconds = retry_after_seconds
+
+
+def _rejection(rejected: JobActionRejected, default_message: str, what: str) -> JobError:
+    """The answer to a kind's refusal: its status when the contract allows it (else a 500), its message when
+    it is short, its code when it matches the pattern and its retry hint when the status takes one."""
+    status = rejected.status_code
+    if status not in LAUNCH_REJECTED_STATUSES:
+        logger.error(f"Job kind refused {what} with a status it may not use")
+        return JobError(500, MESSAGE_INTERNAL)
+    code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(rejected.code) else None
+    message = rejected.message if isinstance(rejected.message, str) and 0 < len(
+        rejected.message) <= 256 else default_message
+    return JobError(status, message, code,
+                    bounded_retry_after(status, getattr(rejected, "retry_after_seconds", None)))
+
+
+def _size_message(limit: int) -> str:
+    if limit % 1024 == 0:
+        return f"params must be an object of at most {limit // 1024} KB"
+    return f"params must be an object of at most {limit} bytes"
+
+
+def audit_detail_of(kind: Optional[JobKind], job: Dict[str, Any]) -> Dict[str, Any]:
+    """The fields a kind adds to its job's jobCreate or jobCancel audit record (``details``), from its
+    ``audit_detail`` hook with the stored row and the stored (redacted) params. A result outside the contract,
+    or a hook that raises, gives ``{kindDetailOmitted: <why>}`` instead; nothing of the result is logged. The
+    audit writer still redacts each value and cuts it to its value cap."""
+    hook = getattr(kind, "audit_detail", None) if kind is not None else None
+    if hook is None:
+        return {}
+    try:
+        detail = hook(dict(job), _load_params(job))
+    except Exception as error:
+        # The type only: an exception text may carry a params value.
+        logger.error(f"Job kind audit detail failed ({type(error).__name__})")
+        return {AUDIT_DETAIL_OMITTED_KEY: "failed"}
+    if detail is None:
+        return {}
+    if (not isinstance(detail, dict) or len(detail) > MAX_AUDIT_DETAIL_KEYS
+            or any(not isinstance(key, str) or not AUDIT_DETAIL_KEY_PATTERN.match(key)
+                   or key == AUDIT_DETAIL_OMITTED_KEY for key in detail)):
+        logger.error("Job kind audit detail is outside the contract")
+        return {AUDIT_DETAIL_OMITTED_KEY: "invalid"}
+    try:
+        size = len(json.dumps(detail, default=str))
+    except (RecursionError, ValueError, TypeError):
+        logger.error("Job kind audit detail is outside the contract")
+        return {AUDIT_DETAIL_OMITTED_KEY: "invalid"}
+    if size > MAX_AUDIT_DETAIL_BYTES:
+        logger.error("Job kind audit detail is too large")
+        return {AUDIT_DETAIL_OMITTED_KEY: "tooLarge"}
+    return json.loads(json.dumps(detail, default=str))
 
 
 def _iso(epoch: Any) -> Optional[str]:
@@ -469,6 +526,12 @@ class JobService:
 
     def create_job(self, ctx: JobContext, kind_id: Any, raw_params: Any
                    ) -> Tuple[Dict[str, Any], JobKind]:
+        view, kind, _ = self.create_job_audited(ctx, kind_id, raw_params)
+        return view, kind
+
+    def create_job_audited(self, ctx: JobContext, kind_id: Any, raw_params: Any
+                           ) -> Tuple[Dict[str, Any], JobKind, Dict[str, Any]]:
+        """A create, with the kind's audit detail for the jobCreate record (see :func:`audit_detail_of`)."""
         kind = self._registry().get(kind_id) if isinstance(kind_id, str) else None
         if kind is None:
             raise JobError(404, MESSAGE_KIND_NOT_FOUND)
@@ -481,17 +544,20 @@ class JobService:
             raise JobError(404, MESSAGE_KIND_NOT_FOUND)
         if raw_params is None:
             raw_params = {}
+        # The kind's cap (8 KB unless it declares up to 64 KB), before the params model and any
+        # authorization hook run.
+        limit = kind.max_params_bytes
         try:
             too_big = (not isinstance(raw_params, dict)
-                       or len(json.dumps(raw_params, default=str)) > MAX_PARAMS_REQUEST_BYTES)
+                       or len(json.dumps(raw_params, default=str)) > limit)
         except (RecursionError, ValueError, TypeError):
             too_big = True
         if too_big:
-            raise JobError(400, "params must be an object of at most 8 KB")
+            raise JobError(400, _size_message(limit))
         try:
             params = kind.params_model.parse_obj(raw_params)
         except RecursionError:
-            raise JobError(400, "params must be an object of at most 8 KB")
+            raise JobError(400, _size_message(limit))
         except Exception as error:
             raise JobError(400, _validation_message(error, kind))
         try:
@@ -542,14 +608,7 @@ class JobService:
                                    caller) or {}
         except JobLaunchRejected as rejected:
             self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
-            if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
-                logger.error("Job kind refused a launch with a status it may not use")
-                raise JobError(500, MESSAGE_INTERNAL)
-            code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(
-                rejected.code) else None
-            message = rejected.message if isinstance(rejected.message, str) and 0 < len(
-                rejected.message) <= 256 else "Job could not be started"
-            raise JobError(rejected.status_code, message, code)
+            raise _rejection(rejected, "Job could not be started", "a launch")
         except Exception:
             logger.exception("Job launch failed")
             self.store.end_refused(job_id, REASON_LAUNCH_FAILED)
@@ -565,7 +624,7 @@ class JobService:
             except JobNotUpdated:
                 # Cancelled or reconciled in the instant since the row was written: show what is stored.
                 record = self.store.get(job_id) or record
-        return self.view(record, ctx.user_id), kind
+        return self.view(record, ctx.user_id), kind, audit_detail_of(kind, record)
 
     # ----- output links -----
 
@@ -601,14 +660,7 @@ class JobService:
         try:
             link = kind.output_url(ctx, dict(job), output_id)
         except JobActionRejected as rejected:
-            if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
-                logger.error("Job kind refused an output link with a status it may not use")
-                raise JobError(500, MESSAGE_INTERNAL)
-            code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(
-                rejected.code) else None
-            message = rejected.message if isinstance(rejected.message, str) and 0 < len(
-                rejected.message) <= 256 else "Output not available"
-            raise JobError(rejected.status_code, message, code)
+            raise _rejection(rejected, "Output not available", "an output link")
         except Exception:
             logger.exception("Job kind output link failed")
             raise JobError(500, MESSAGE_INTERNAL)
@@ -626,13 +678,17 @@ class JobService:
     # ----- cancel -----
 
     def cancel_job(self, ctx: JobContext, job_id: str) -> Dict[str, Any]:
+        return self.cancel_job_audited(ctx, job_id)[0]
+
+    def cancel_job_audited(self, ctx: JobContext, job_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """A cancel, with the kind's audit detail for the jobCancel record (see :func:`audit_detail_of`)."""
         job = self._own_job(ctx, job_id)
         kind = self._registry().get(job.get("kind", ""))
         if kind is None or kind.cancel is None or not states.is_open(job.get("state", "")):
             raise JobError(409, MESSAGE_NOT_CANCELLABLE)
         if job.get("cancelRequestedAt"):
             # A stop was already requested: repeating the call does not call the backend again.
-            return self.view(job, ctx.user_id)
+            return self.view(job, ctx.user_id), audit_detail_of(kind, job)
         try:
             outcome = kind.cancel(job)
         except Exception:
@@ -654,4 +710,4 @@ class JobService:
             if current and current.get("state") in states.TERMINAL_STATES:
                 raise JobError(409, MESSAGE_NOT_CANCELLABLE)
             raise JobError(404, MESSAGE_NOT_FOUND)
-        return self.view(updated, ctx.user_id)
+        return self.view(updated, ctx.user_id), audit_detail_of(kind, updated)
