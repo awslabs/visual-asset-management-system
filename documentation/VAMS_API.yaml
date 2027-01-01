@@ -12668,101 +12668,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs:
-        parameters:
-            - name: databaseId
-              in: path
-              required: true
-              description: "The database id."
-              schema:
-                  $ref: "#/components/schemas/id_regex"
-            - name: assetId
-              in: path
-              required: true
-              description: "The asset id."
-              schema:
-                  $ref: "#/components/schemas/asset_id_regex"
-        get:
-            summary: "List the asset's ROS 2 jobs."
-            description: "The asset's ROS 2 jobs, newest first (at most 200; `truncated` is true when there are more). Needs `GET` on the asset and the Data Catalog capability. An active job is brought up to date from AWS Batch when it is listed (at most 10 per call). A job record is kept 30 days after it ends. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
-            responses:
-                "200":
-                    description: "The jobs."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogRos2JobList"
-                "400":
-                    description: "The asset is not set for Data Catalog."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "403":
-                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "The asset does not exist (`Asset not found`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-        post:
-            summary: "Start a ROS 2 job on a bag of the asset."
-            description: "Starts a camera extraction, point-cloud extraction or conversion (convert, split, merge) of one MCAP or ROS 2 bag (`.mcap`, `.db3`, `.db3.zstd`) on the isolated batch compute and answers 202 with the job. Needs `POST` on the asset and the Data Catalog capability. `versionId` defaults to the file's current version. `caps` may only lower the deployment's caps of the kind. A kind whose sub-switch is off answers 400 `ROS2_KIND_NOT_ENABLED`. An asset may have 4 active jobs (429 `ROS2_ACTIVE_JOB_LIMIT`). The job writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder and never changes the bag; promote copies its outputs into the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: "#/components/schemas/DataCatalogRos2JobStartRequest"
-            responses:
-                "202":
-                    description: "The job was submitted."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogRos2Job"
-                "400":
-                    description: "The body is invalid, the file is not a bag, a cap is above the deployment's, the kind is not enabled (`ROS2_KIND_NOT_ENABLED`), or the asset is not set for Data Catalog."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "403":
-                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "The asset does not exist, or the file or version does not exist or belongs to a nested asset (`File not found`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "409":
-                    $ref: "#/components/responses/BucketNotConnected"
-                "429":
-                    description: "The asset has 4 active ROS 2 jobs (`ROS2_ACTIVE_JOB_LIMIT`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "503":
-                    description: "The job could not be submitted; it is recorded as failed with the reason `submitFailed`."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}:
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs:
         parameters:
             - name: databaseId
               in: path
@@ -12779,13 +12685,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
             - name: jobId
               in: path
               required: true
-              description: "The job id (32 lower-case hexadecimal characters)."
+              description: "The job id of the core Jobs framework (26 characters, Crockford base32)."
               schema:
                   type: string
-                  pattern: "^[0-9a-f]{32}$"
+                  pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
         get:
-            summary: "Read a ROS 2 job, its report and a page of its outputs."
-            description: "Reads the job, bringing an active one up to date from AWS Batch and the job's result. `outputs` holds one page of the job's output files, as paths relative to the job's output folder; `outputsNextStart` is present while more remain. Needs `GET` on the asset. A job of another asset answers 404. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            summary: "Read a ROS 2 job's report and a page of its outputs."
+            description: "The Asset Data Catalog report of a ROS 2 job (a job of kind `addon.assetDataCatalog.ros2.*`; start, list, read and cancel it with the core `/jobs` routes): its kind, bag, caps, parameters, statistics and promotions, an active job brought up to date from AWS Batch and the job's result, and one page of its output files, as paths relative to the job's output folder; `outputsNextStart` is present while more remain. Needs `GET` on the asset, and the caller must be the job's creator or hold `PUT` on the asset (404 otherwise). A job of another asset answers 404. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
             parameters:
                 - name: outputsStart
                   in: query
@@ -12829,37 +12735,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
-        delete:
-            summary: "Cancel an active ROS 2 job."
-            description: "Terminates the job's AWS Batch job and marks it `cancelled` (reason `cancelledByUser`). Files the job wrote stay in its output folder and cannot be promoted. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
-            responses:
-                "200":
-                    description: "The cancelled job."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogRos2Job"
-                "403":
-                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "The asset or the job does not exist."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "409":
-                    description: "The job has already ended."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote:
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote:
         parameters:
             - name: databaseId
               in: path
@@ -12876,10 +12752,10 @@ Several triggers of one type are supported: address each with its own key ('<typ
             - name: jobId
               in: path
               required: true
-              description: "The job id (32 lower-case hexadecimal characters)."
+              description: "The job id of the core Jobs framework (26 characters, Crockford base32)."
               schema:
                   type: string
-                  pattern: "^[0-9a-f]{32}$"
+                  pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
         post:
             summary: "Copy a ROS 2 job's outputs into a folder of the asset."
             description: "Copies a `succeeded` or `capped` job's outputs into `destinationFolder` (default a folder beside the bag named `<bag stem>-<kind>-<first 8 characters of the job id>`), keeping their paths under the job's output folder. Each copy is an ordinary file copy (change source `fileCopy`), so versions, file indexing, compliance and distribution apply as for any copy. A call copies up to 200 files and answers `nextStart` while more remain; send the same `destinationFolder` with `?start=<nextStart>` to continue. A first call into a folder that already holds a file answers 409 and copies nothing. A file whose name is blocked, reserved for previews, too long, held by a nested asset, already present, or larger than 5 GiB is skipped and listed with its reason. The destination cannot be under `.vams-catalog/`. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
@@ -17931,53 +17807,6 @@ components:
                 stats: {type: object, description: "The job's counters (frames written, skipped by reason, and so on)."}
                 outputCount: {type: integer}
                 outputBytes: {type: integer}
-        job:
-            type: object
-            description: "One job of the core Jobs framework. The backend reference never appears."
-            properties:
-                jobId:
-                    type: string
-                    description: "26 characters, time-sortable, opaque."
-                kind:
-                    type: string
-                    description: "core.*, addon.* or custom.*; `unknown` when the stored kind is no longer registered."
-                kindVersion:
-                    type: integer
-                state:
-                    type: string
-                    enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
-                stateReason:
-                    type: string
-                    nullable: true
-                    description: "A generic code, never error text."
-                createdAt:
-                    type: string
-                    format: date-time
-                updatedAt:
-                    type: string
-                    format: date-time
-                endedAt:
-                    type: string
-                    format: date-time
-                    nullable: true
-                expiresAt:
-                    type: string
-                    format: date-time
-                    nullable: true
-                databaseId:
-                    type: string
-                    nullable: true
-                assetId:
-                    type: string
-                    nullable: true
-                ownerUserId:
-                    type: string
-                    description: "Only in the shared view."
-                params:
-                    type: object
-                    description: "The kind's redacted copy; the owner's jobs only, empty for another user's."
-                progress:
-                    type: object
                 outputs:
                     type: array
                     items:
@@ -18277,6 +18106,57 @@ components:
                     nullable: true
             required:
                 - files
+        job:
+            type: object
+            description: "One job of the core Jobs framework. The backend reference never appears."
+            properties:
+                jobId:
+                    type: string
+                    description: "26 characters, time-sortable, opaque."
+                kind:
+                    type: string
+                    description: "core.*, addon.* or custom.*; `unknown` when the stored kind is no longer registered."
+                kindVersion:
+                    type: integer
+                state:
+                    type: string
+                    enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                stateReason:
+                    type: string
+                    nullable: true
+                    description: "A generic code, never error text."
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+                endedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                expiresAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                databaseId:
+                    type: string
+                    nullable: true
+                assetId:
+                    type: string
+                    nullable: true
+                ownerUserId:
+                    type: string
+                    description: "Only in the shared view."
+                params:
+                    type: object
+                    description: "The kind's redacted copy; the owner's jobs only, empty for another user's."
+                progress:
+                    type: object
+                outputs:
+                    type: array
+                    items:
+                        type: object
                 cancelRequestedAt:
                     type: string
                     format: date-time

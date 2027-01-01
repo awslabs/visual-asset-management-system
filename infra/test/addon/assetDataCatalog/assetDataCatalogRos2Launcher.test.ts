@@ -5,8 +5,8 @@
 
 /**
  * The ROS 2 job launcher (`dataCatalogRos2Jobs`): with every compute sub-switch off there is no launcher function,
- * no route and no `ASSET_DATA_CATALOG_ROS2_JOBS` switch; with one on there is one function and role, five
- * route-methods, the job environment the launcher reads, and grants that name their resources: SubmitJob on the
+ * no route and no `ASSET_DATA_CATALOG_ROS2_JOBS` switch; with one on there is one function and role, two add-on
+ * route-methods (outputs, promote; the rest is the core /jobs service, which may invoke this function only), the job environment the launcher reads, and grants that name their resources: SubmitJob on the
  * ROS 2 job definition and queue only, TerminateJob and TagResource only for this deployment's catalog jobs, the
  * auxiliary bucket under the ROS 2 job prefix only, asset-bucket writes without a delete.
  */
@@ -54,12 +54,26 @@ describe("every compute sub-switch off", () => {
         mutate: withSubswitches(),
         mutateKey: "ros2Launcher-off",
     });
-    test("no launcher function, no ROS 2 job route", () => {
+    test("no launcher function, no add-on job route", () => {
         expect(launcherFunctions(s)).toEqual([]);
         const apis = s.ofType("AWS::ApiGateway::RestApi");
         expect(
-            Object.keys(apis[0].properties.Body.paths).filter((p) => p.includes("ros2-jobs"))
+            Object.keys(apis[0].properties.Body.paths).filter(
+                (p) =>
+                    p.includes("ros2-jobs") ||
+                    p.startsWith("/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs")
+            )
         ).toEqual([]);
+    });
+
+    test("the jobs service has no job kind function and the add-on switches list no ROS 2 kind", () => {
+        const jobs = s
+            .ofType("AWS::Lambda::Function")
+            .filter((f) => f.properties.Handler === "handlers.jobs.jobsService.lambda_handler");
+        expect(jobs).toHaveLength(1);
+        const env = jobs[0].properties.Environment.Variables;
+        expect(env.ADDON_JOB_KIND_FUNCTION_NAME).toBeUndefined();
+        expect(text(env.ADDON_FEATURES_ENABLED)).not.toContain("ROS2_CONVERSION");
     });
 });
 
@@ -83,28 +97,49 @@ describe("conversion on", () => {
         expect(env.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME).toBeDefined();
     });
 
-    test("five route-methods on the asset's ros2-jobs paths", () => {
+    test("two add-on route-methods (outputs, promote), no ros2-jobs path", () => {
         const apis = s.ofType("AWS::ApiGateway::RestApi");
         expect(apis).toHaveLength(1);
         const paths = apis[0].properties.Body.paths;
+        expect(Object.keys(paths).filter((p) => p.includes("ros2-jobs"))).toEqual([]);
+        const asset = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs";
         const pairs = Object.entries(paths)
-            .filter(([p]) => p.includes("ros2-jobs"))
+            .filter(([p]) => p.startsWith(asset))
             .flatMap(([p, ops]: [string, any]) =>
                 Object.keys(ops)
                     .filter((m) => m !== "options")
                     .map((m) => `${m.toUpperCase()} ${p}`)
             )
             .sort();
-        const asset = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs";
         expect(pairs).toEqual(
-            [
-                `DELETE ${asset}/{jobId}`,
-                `GET ${asset}`,
-                `GET ${asset}/{jobId}`,
-                `POST ${asset}`,
-                `POST ${asset}/{jobId}/promote`,
-            ].sort()
+            [`GET ${asset}/{jobId}/outputs`, `POST ${asset}/{jobId}/promote`].sort()
         );
+    });
+
+    test("the jobs service may invoke the job function only, and knows its name and the switches", () => {
+        const jobs = s
+            .ofType("AWS::Lambda::Function")
+            .filter((f) => f.properties.Handler === "handlers.jobs.jobsService.lambda_handler");
+        expect(jobs).toHaveLength(1);
+        const env = jobs[0].properties.Environment.Variables;
+        expect(env.ADDON_JOB_KIND_FUNCTION_NAME).toBeDefined();
+        expect(text(env.ADDON_FEATURES_ENABLED)).toContain("ASSET_DATA_CATALOG_ROS2_CONVERSION");
+        const roleRef = jobs[0].properties.Role["Fn::GetAtt"][0];
+        const statements = s
+            .ofType("AWS::IAM::Policy")
+            .filter((p) => (p.properties.Roles || []).some((r: any) => r.Ref === roleRef))
+            .flatMap((p) => p.properties.PolicyDocument.Statement);
+        const invoke = statements.filter((st) =>
+            asArray(st.Action).includes("lambda:InvokeFunction")
+        );
+        expect(invoke).toHaveLength(1);
+        expect(asArray(invoke[0].Action)).toEqual(["lambda:InvokeFunction"]);
+        expect(text(invoke[0].Resource)).not.toContain('"*"');
+        // No add-on permission besides the invoke reaches the jobs service.
+        const actions = statements.flatMap((st) => asArray(st.Action));
+        for (const forbidden of ["batch:SubmitJob", "batch:TerminateJob", "s3:PutObject"]) {
+            expect(actions).not.toContain(forbidden);
+        }
     });
 
     test("SubmitJob names the ROS 2 job definition and queue only", () => {

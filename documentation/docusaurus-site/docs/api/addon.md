@@ -1483,49 +1483,53 @@ For a `files`-mode query. The body is optional: `{"startingToken": "<token>", "p
 
 ### ROS 2 jobs
 
-The five routes below run the ROS 2 processing jobs of an asset's bags on the add-on's isolated batch compute. They are deployed only while at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`); the web app and the CLI see the `ASSET_DATA_CATALOG_ROS2_JOBS` feature switch then. Each route checks API-tier access, then `GET` (list, read) or `POST` (start, cancel, promote) on the asset, then the Data Catalog capability. A job id of another asset answers `404` like a missing one.
+ROS 2 processing jobs on an asset's bags run on the add-on's isolated batch compute as job kinds of the core Jobs framework. A kind is offered only while its ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`), and the web app and the CLI see the `ASSET_DATA_CATALOG_ROS2_JOBS` feature switch then.
 
-A job reads one version of a bag and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder; the bag is never changed. Its state is `submitted`, `running`, `succeeded`, `capped` (a cap ended it; what it wrote is kept), `failed` or `cancelled`. An active job is brought up to date from AWS Batch whenever it is read. A job record is kept for 30 days after it ends. Any role that may read the asset lists and reads its jobs. Only the user who started a job, or a caller who also holds update (`PUT`) permission on the asset, may cancel or promote it; anyone else gets the same `404` as for a job that does not exist.
+| Kind                                     | Sub-switch             |
+| ---------------------------------------- | ---------------------- |
+| `addon.assetDataCatalog.ros2.camera`     | `cameraExtraction`     |
+| `addon.assetDataCatalog.ros2.pointCloud` | `pointCloudExtraction` |
+| `addon.assetDataCatalog.ros2.conversion` | `conversion`           |
 
-#### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs
+Start, list, read and cancel a job with the core routes ([Jobs API](jobs.md)): `POST /jobs`, `GET /jobs` (filter `databaseId` and `assetId` for one asset), `GET /jobs/{jobId}` and `POST /jobs/{jobId}/cancel`. A start needs `POST` on the asset; the asset must have the Data Catalog capability.
 
 ```json
 {
-    "kind": "conversion",
-    "relativeFileKey": "/recordings/run_0.db3",
-    "params": { "operation": "split", "topics": ["/imu"], "segmentSeconds": 60 },
-    "caps": { "maxSecondsPerRun": 1800 }
+    "kind": "addon.assetDataCatalog.ros2.conversion",
+    "params": {
+        "databaseId": "my-database",
+        "assetId": "my-asset",
+        "relativeFileKey": "/recordings/run_0.db3",
+        "params": { "operation": "split", "topics": ["/imu"], "segmentSeconds": 60 },
+        "caps": { "maxSecondsPerRun": 1800 }
+    }
 }
 ```
 
-`kind` is `camera`, `pointCloud` or `conversion`. `versionId` defaults to the bag's current version. `caps` can only lower the deployment's caps of the kind. `params`: camera takes `topics`; pointCloud takes `topics` and `intervalSeconds`; conversion needs `operation` (`convert`, `split` or `merge`), and split takes `topics`, `startNs`, `endNs` and `segmentSeconds`, merge takes `mergeWith`, 1 to 15 bags of the same asset as `{"relativeFileKey", "versionId"}`. Answers `202` with the job. Codes: `ROS2_KIND_NOT_ENABLED` (400, the kind's sub-switch is off), `ROS2_ACTIVE_JOB_LIMIT` (429, the asset has 4 active jobs). A bag that is missing, of another version, or held by a nested asset answers `404 File not found`; a submission that fails answers `503` and the job is recorded as `failed` with `submitFailed`.
+`versionId` defaults to the bag's current version. `caps` can only lower the deployment's caps of the kind. The inner `params`: camera takes `topics`; pointCloud takes `topics` and `intervalSeconds`; conversion needs `operation` (`convert`, `split` or `merge`), and split takes `topics`, `startNs`, `endNs` and `segmentSeconds`, merge takes `mergeWith`, 1 to 15 bags of the same asset as `{"relativeFileKey", "versionId"}`. `GET /jobs/kinds` returns each kind's JSON schema. A start answers `202` with the job. A kind whose sub-switch is off is `404 Job kind not found`; a cap above the deployment's, a file that is not a bag and an asset without the capability are `400`; a bag that is missing, of another version, or held by a nested asset is `404 File not found`; an asset that already runs 4 jobs is `429`; a submission that fails is `503`. No job is recorded for a refused start.
 
-#### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs
+A job reads one version of a bag and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder; the bag is never changed. Its state is the framework's: `QUEUED` until AWS Batch runs it, `RUNNING`, then `SUCCEEDED` (with `stateReason: "capped"` when a cap ended it; what it wrote is kept), `FAILED` (with the reason code) or `CANCELLED`. An open job is brought up to date from AWS Batch when it is read. `progress` carries `outputCount` and `outputBytes`. A job record is kept for 30 days after it ends. Only the user who started a job cancels it. Another user's jobs on an asset show in `GET /jobs/all-users?databaseId=&assetId=` to a role that holds the `job` permission and may read the asset.
 
-The asset's jobs, newest first, at most 200 (`truncated: true` when there are more).
+Two routes exist only for this add-on, deployed while a ROS 2 compute sub-switch is on. Each checks API-tier access, then `GET` (outputs) or `POST` (promote) on the asset, then the Data Catalog capability. Only the job's creator, or a caller who also holds update (`PUT`) permission on the asset, reaches a job through them; anyone else, and a job id of another asset, gets the same `404` as a job that does not exist.
 
-#### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}
+#### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs
 
-The job, with `reason` (a code), `stats`, `outputCount`, `outputBytes` and one page of `outputs` (`?outputsStart=` and `?outputsPageSize=` up to 1,000; `outputsNextStart` while more remain). Output keys are paths under the job's output folder.
+The job's report: `kind` (`camera`, `pointCloud` or `conversion`), `state` (`submitted`, `running`, `succeeded`, `capped`, `failed` or `cancelled`), `reason` (a code), the bag, `caps`, `params`, `stats`, `outputCount`, `outputBytes`, `promotions`, and one page of `outputs` (`?outputsStart=` and `?outputsPageSize=` up to 1,000; `outputsNextStart` while more remain). Output keys are paths under the job's output folder.
 
-#### DELETE /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}
-
-Cancels an active job (`409` once it has ended). Its files stay in its output folder and cannot be promoted. Only the job's creator, or a caller with update permission on the asset, may cancel it (`404` otherwise).
-
-#### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote
+#### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote
 
 ```json
 { "destinationFolder": "/recordings/run_0-split/" }
 ```
 
-Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<first 8 characters of the job id>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `.vams-catalog/` and cannot be the asset root. Only the job's creator, or a caller with update permission on the asset, may promote it (`404` otherwise).
+Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<last 8 characters of the job id, lower case>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `.vams-catalog/` and cannot be the asset root.
 
 The answer lists the keys this call copied (relative to the job's output folder), the outputs it skipped with their reason, and `total`, the number of outputs the promotion covers across all calls. `copied` is a list, not a count:
 
 ```json
 {
-    "jobId": "dda03d65938f44bc8e4524bcb57183b2",
-    "destinationFolder": "/rec/sensors-conversion-dda03d65/",
+    "jobId": "01KDA1B2C3D4E5F6G7H8J9K0MN",
+    "destinationFolder": "/rec/sensors-conversion-h8j9k0mn/",
     "copied": ["converted/sensors.mcap", "index.json"],
     "skipped": [],
     "total": 2

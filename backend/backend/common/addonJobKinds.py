@@ -7,9 +7,14 @@ The job kinds of the optional add-ons, registered with the core Jobs framework (
 Each entry is a ``JobKind`` (``common/jobs/kinds.py``) whose id starts with ``addon.`` and whose
 ``feature`` names the add-on switch it is offered under (``common/addonFeatures.py``). The registry
 leaves a kind out while its switch is off, so its jobs are hidden and no job of the kind can be
-created. Shipped empty until an add-on registers a kind.
+created.
+
+* Asset Data Catalog: the three ROS 2 job kinds (``addon.assetDataCatalog.ros2.camera``, ``.pointCloud``,
+  ``.conversion``), one per compute sub-switch (``handlers/addon/assetDataCatalog/dataCatalogJobKinds.py``).
 """
 
 from typing import Tuple
 
-ADDON_JOB_KINDS: Tuple = ()
+from handlers.addon.assetDataCatalog.dataCatalogJobKinds import ASSET_DATA_CATALOG_JOB_KINDS
+
+ADDON_JOB_KINDS: Tuple = (*ASSET_DATA_CATALOG_JOB_KINDS,)

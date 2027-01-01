@@ -18,7 +18,7 @@ Request bodies:
   beside the bag named ``<bag stem>-<kind>-<job id prefix>``); ``keys`` limits the copy to some of the job's outputs.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel
 from pydantic import StrictInt, StrictStr, conint, conlist, constr
@@ -177,19 +177,87 @@ class Ros2JobStartRequestModel(BaseModel, extra="forbid"):
 
     @root_validator(skip_on_failure=True)
     def _kind_fields(cls, values):
-        kind = values["kind"]
-        caps = values.get("caps")
-        if caps is not None:
-            if len(caps) > 8 or any(name not in ROS2_KIND_CAPS[kind] for name in caps):
-                raise ValueError("caps names a cap the kind does not take")
-            if any(isinstance(value, bool) or value < 1 for value in caps.values()):
-                raise ValueError("a cap must be a whole number of at least 1")
-        params = values.get("params")
-        if kind == "conversion" and params is None:
-            raise ValueError("a conversion needs params.operation")
-        if params is not None:
-            values["params"] = _PARAMS_MODELS[kind].parse_obj(params).dict(exclude_none=True)
-        return values
+        return _check_kind_fields(values["kind"], values)
+
+
+def _check_kind_fields(kind: str, values: Dict[str, Any]) -> Dict[str, Any]:
+    """The caps and params rules of one kind, shared by the start model and the job-kind params models."""
+    caps = values.get("caps")
+    if caps is not None:
+        if len(caps) > 8 or any(name not in ROS2_KIND_CAPS[kind] for name in caps):
+            raise ValueError("caps names a cap the kind does not take")
+        if any(isinstance(value, bool) or value < 1 for value in caps.values()):
+            raise ValueError("a cap must be a whole number of at least 1")
+    params = values.get("params")
+    if kind == "conversion" and params is None:
+        raise ValueError("a conversion needs params.operation")
+    if params is not None:
+        values["params"] = _PARAMS_MODELS[kind].parse_obj(params).dict(exclude_none=True)
+    return values
+
+
+class _Ros2JobKindParamsModel(BaseModel, extra="forbid"):
+    """The ``params`` of a ``POST /jobs`` for one ROS 2 job kind (``addon.assetDataCatalog.ros2.<kind>``): the
+    asset, the bag and the kind's caps and parameters. Each subclass fixes ``ros2_kind``; the kind itself is the
+    job kind, so it is not a field."""
+
+    ros2_kind: ClassVar[str] = ""
+    databaseId: constr(strict=True, min_length=1, max_length=256)
+    assetId: constr(strict=True, min_length=1, max_length=256)
+    relativeFileKey: StrictStr
+    versionId: Optional[_Version] = None
+    caps: Optional[Dict[StrictStr, StrictInt]] = None
+    params: Optional[Dict[StrictStr, Any]] = None
+
+    @validator("databaseId")
+    def _database(cls, value):
+        return _checked_id("databaseId", value, "ID")
+
+    @validator("assetId")
+    def _asset(cls, value):
+        return _checked_id("assetId", value, "ASSET_ID")
+
+    @validator("relativeFileKey")
+    def _path(cls, value):
+        validate_asset_file_path("relativeFileKey", value, new_object=False, file_only=True)
+        _bag_path_rules("relativeFileKey", value)
+        if not is_bag_path(value):
+            raise ValueError(MESSAGE_NOT_A_BAG)
+        return value
+
+    @root_validator(skip_on_failure=True)
+    def _kind_fields(cls, values):
+        return _check_kind_fields(cls.ros2_kind, values)
+
+    def start_request(self) -> "Ros2JobStartRequestModel":
+        """The same request as the add-on's start model, which the launcher validates again."""
+        return Ros2JobStartRequestModel(kind=self.ros2_kind, relativeFileKey=self.relativeFileKey,
+                                        versionId=self.versionId, caps=self.caps, params=self.params)
+
+
+def _checked_id(name: str, value: str, validator_name: str) -> str:
+    from common.validators import validate
+
+    valid, message = validate({name: {"value": value, "validator": validator_name}})
+    if not valid:
+        raise ValueError(message)
+    return value
+
+
+class Ros2CameraJobParamsModel(_Ros2JobKindParamsModel):
+    ros2_kind: ClassVar[str] = "camera"
+
+
+class Ros2PointCloudJobParamsModel(_Ros2JobKindParamsModel):
+    ros2_kind: ClassVar[str] = "pointCloud"
+
+
+class Ros2ConversionJobParamsModel(_Ros2JobKindParamsModel):
+    ros2_kind: ClassVar[str] = "conversion"
+
+
+ROS2_JOB_PARAMS_MODELS = {"camera": Ros2CameraJobParamsModel, "pointCloud": Ros2PointCloudJobParamsModel,
+                          "conversion": Ros2ConversionJobParamsModel}
 
 
 class Ros2JobPromoteRequestModel(BaseModel, extra="forbid"):

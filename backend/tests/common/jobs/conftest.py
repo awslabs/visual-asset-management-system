@@ -33,7 +33,14 @@ def _register(name, relative, package=False):
 
 _register("common.addonFeatures", ("common", "addonFeatures.py"))
 _register("common.jobKinds", ("common", "jobKinds.py"))
-_register("common.addonJobKinds", ("common", "addonJobKinds.py"))
 _register("common.jobs", ("common", "jobs", "__init__.py"), package=True)
 if "common" in sys.modules:
     setattr(sys.modules["common"], "jobs", sys.modules["common.jobs"])
+# The add-on lane imports the Asset Data Catalog kinds and their params models; the root harness mocks
+# ``handlers`` and ``models`` as non-packages, so both modules are registered by path too.
+_register("common.jobs.states", ("common", "jobs", "states.py"))
+_register("common.jobs.kinds", ("common", "jobs", "kinds.py"))
+_register("models.addon.assetDataCatalogRos2", ("models", "addon", "assetDataCatalogRos2.py"))
+_register("handlers.addon.assetDataCatalog.dataCatalogJobKinds",
+          ("handlers", "addon", "assetDataCatalog", "dataCatalogJobKinds.py"))
+_register("common.addonJobKinds", ("common", "addonJobKinds.py"))

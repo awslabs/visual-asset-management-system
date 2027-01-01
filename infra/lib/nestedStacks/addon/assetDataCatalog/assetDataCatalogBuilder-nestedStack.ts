@@ -571,8 +571,9 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             [queryService, `${base_}/queries/{queryId}/results`, apigwv2.HttpMethod.GET],
             [queryService, `${base_}/queries/{queryId}/resolve`, apigwv2.HttpMethod.POST],
         ];
-        // The ROS 2 job launcher: its function and its five route-methods exist only while a ROS 2 compute
-        // sub-switch is on (the pipeline then builds the ROS 2 job definition).
+        // The ROS 2 job function: it and its two add-on routes (outputs, promote) exist only while a ROS 2 compute
+        // sub-switch is on (the pipeline then builds the ROS 2 job definition). The core jobs service invokes it for
+        // the three ROS 2 job kinds; the core stack grants that invoke (core-stack.ts).
         if (this.catalogPipeline.ros2Job) {
             this.ros2JobFunction = buildRos2JobFunction(this, {
                 ...base,

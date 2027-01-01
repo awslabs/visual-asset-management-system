@@ -6,6 +6,7 @@
 import { Construct } from "constructs";
 import { NestedStack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
@@ -61,20 +62,23 @@ export interface ApiBuilder3NestedStackProps {
  * where a function is built.
  */
 export class ApiBuilder3NestedStack extends NestedStack {
+    /** The core jobs service; the core stack gives it the add-on switches and an add-on's job kind function. */
+    public readonly jobsService: lambda.Function;
+
     constructor(parent: Construct, name: string, props: ApiBuilder3NestedStackProps) {
         super(parent, name);
 
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
 
         // The core Jobs framework's service: every deployment, no switch (inert until a kind registers).
-        const jobsService = buildJobsService(
+        const jobsService = (this.jobsService = buildJobsService(
             this,
             lambdaCommonBaseLayer,
             storageResources,
             config,
             vpc,
             subnets
-        );
+        ));
         for (const route of JOB_ROUTES) {
             attachFunctionToApi(this, jobsService, {
                 routePath: route.routePath,

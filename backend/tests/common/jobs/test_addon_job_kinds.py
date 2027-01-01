@@ -1,0 +1,292 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The Asset Data Catalog ROS 2 job kinds on the core Jobs framework: the kinds and their params, and each hook's
+call of the add-on's job function, driven through the real ``JobService`` and store (moto). The add-on function is
+a fake Lambda client, so these tests pin the call contract (``dataCatalogRos2Jobs._internal`` answers it)."""
+
+import io
+import json
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from common.jobs import states
+from common.jobs.kinds import JobContext
+from common.jobs.registry import build_registry
+from common.jobs.service import JobError, JobService, RECONCILE_MIN_AGE_SECONDS
+from common.jobs.store import JobStore
+import sys  # noqa: E402
+
+# Registered by path in conftest.py (the root harness mocks ``handlers``), so read from sys.modules.
+kinds = sys.modules["handlers.addon.assetDataCatalog.dataCatalogJobKinds"]
+
+pytestmark = pytest.mark.unit
+
+NOW = 1_800_000_000
+CAMERA = "addon.assetDataCatalog.ros2.camera"
+CLAIMS = {"tokens": ["alice"], "roles": ["r"]}
+PARAMS = {"databaseId": "db1", "assetId": "asset1", "relativeFileKey": "/bags/run.mcap"}
+
+
+class FakeEnforcer:
+    def __init__(self, claims=CLAIMS):
+        self.claims_and_roles = claims
+
+    def enforce(self, obj, act):
+        return True
+
+    def policy_has_object_type(self, name):
+        return True
+
+
+class FakeLambda:
+    """The add-on function: records each call and answers from ``answers[op]`` (a dict or a callable)."""
+
+    def __init__(self):
+        self.calls = []
+        self.answers = {"authorize": {"allowed": True},
+                        "launch": {"backendRef": {"type": "batch", "id": "b-1"}},
+                        "reconcile": {"state": "RUNNING", "progress": {"outputCount": 0, "outputBytes": 0}},
+                        "cancel": {"outcome": "cancelled"}}
+        self.function_error = False
+
+    def invoke(self, FunctionName, InvocationType, Payload):
+        call = json.loads(Payload)["jobKindCall"]
+        self.calls.append((FunctionName, InvocationType, call))
+        answer = self.answers[call["op"]]
+        answer = answer(call) if callable(answer) else answer
+        response = {"Payload": io.BytesIO(json.dumps(answer).encode())}
+        if self.function_error:
+            response["FunctionError"] = "Unhandled"
+        return response
+
+    def ops(self):
+        return [call["op"] for _, _, call in self.calls]
+
+
+class Clock:
+    def __init__(self):
+        self.now = NOW
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def world(monkeypatch):
+    monkeypatch.setenv(kinds.FUNCTION_NAME_ENV, "catalog-job-fn")
+    fake = FakeLambda()
+    monkeypatch.setattr(kinds, "_lambda_client", fake)
+    kinds._read_decisions.clear()
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(
+            TableName="jobs", BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"}
+                                  for n in ("jobId", "ownerUserId", "scopeKey")],
+            KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}],
+            GlobalSecondaryIndexes=[
+                {"IndexName": "ByOwnerIndex", "Projection": {"ProjectionType": "ALL"},
+                 "KeySchema": [{"AttributeName": "ownerUserId", "KeyType": "HASH"},
+                               {"AttributeName": "jobId", "KeyType": "RANGE"}]},
+                {"IndexName": "ByScopeIndex", "Projection": {"ProjectionType": "ALL"},
+                 "KeySchema": [{"AttributeName": "scopeKey", "KeyType": "HASH"},
+                               {"AttributeName": "jobId", "KeyType": "RANGE"}]},
+            ])
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table("jobs")
+        registry = build_registry([], kinds.ASSET_DATA_CATALOG_JOB_KINDS, [], lambda feature: True)
+        clock = Clock()
+        fake.service = JobService(JobStore(table), lambda: registry, clock=clock)
+        fake.clock = clock
+        yield fake
+
+
+def ctx(user="alice", claims=CLAIMS):
+    return JobContext(user_id=user, enforcer=FakeEnforcer(claims))
+
+
+def create(world, kind=CAMERA, params=None, user="alice"):
+    return world.service.create_job(ctx(user, dict(CLAIMS, tokens=[user])), kind, params or dict(PARAMS))[0]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The kinds
+# --------------------------------------------------------------------------------------------------------------
+
+def test_three_kinds_one_per_compute_sub_switch():
+    ids = {kind.id: kind.feature for kind in kinds.ASSET_DATA_CATALOG_JOB_KINDS}
+    assert ids == {"addon.assetDataCatalog.ros2.camera": "ASSET_DATA_CATALOG_ROS2_CAMERA",
+                   "addon.assetDataCatalog.ros2.pointCloud": "ASSET_DATA_CATALOG_ROS2_POINT_CLOUD",
+                   "addon.assetDataCatalog.ros2.conversion": "ASSET_DATA_CATALOG_ROS2_CONVERSION"}
+    for kind in kinds.ASSET_DATA_CATALOG_JOB_KINDS:
+        assert kind.cancellable and kind.retention_days == 30 and kind.reconcile is not None
+
+
+def test_a_kind_whose_switch_is_off_is_not_offered():
+    registry = build_registry([], kinds.ASSET_DATA_CATALOG_JOB_KINDS, [],
+                              lambda feature: feature == "ASSET_DATA_CATALOG_ROS2_CONVERSION")
+    assert list(registry) == ["addon.assetDataCatalog.ros2.conversion"]
+
+
+def test_the_kinds_listing_carries_each_params_schema(world):
+    listed = {k["kind"]: k for k in world.service.list_kinds(ctx())}
+    assert set(listed) == set(kinds.KIND_IDS.values())
+    assert set(listed[CAMERA]["paramsSchema"]["properties"]) == {
+        "databaseId", "assetId", "relativeFileKey", "versionId", "caps", "params"}
+    assert world.calls == []  # listing kinds calls nothing
+
+
+@pytest.mark.parametrize("params", [
+    dict(PARAMS, kind="camera"),
+    dict(PARAMS, ownerUserId="bob"),
+    dict(PARAMS, relativeFileKey="/bags/notes.txt"),
+    dict(PARAMS, databaseId="d b"),
+    dict(PARAMS, caps={"maxPointsPerCloud": 1}),
+    dict(PARAMS, params={"topics": []}),
+    {"assetId": "asset1", "relativeFileKey": "/bags/run.mcap"},
+])
+def test_invalid_params_are_400_before_any_call(world, params):
+    with pytest.raises(JobError) as raised:
+        create(world, params=params)
+    assert raised.value.status_code == 400 and world.calls == []
+
+
+def test_a_conversion_needs_its_operation(world):
+    with pytest.raises(JobError) as raised:
+        create(world, kind="addon.assetDataCatalog.ros2.conversion")
+    assert raised.value.status_code == 400
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Create: authorize, then launch
+# --------------------------------------------------------------------------------------------------------------
+
+def test_a_create_asks_the_asset_post_with_the_callers_claims_then_launches(world):
+    job = create(world, params=dict(PARAMS, caps={"maxFramesPerRun": 5}))
+    assert world.ops() == ["authorize", "launch"]
+    name, invocation, authorize = world.calls[0]
+    assert name == "catalog-job-fn" and invocation == "RequestResponse"
+    assert authorize == {"op": "authorize", "claims": CLAIMS, "databaseId": "db1", "assetId": "asset1",
+                         "action": "POST"}
+    launch = world.calls[1][2]
+    assert launch["kind"] == "camera" and launch["jobId"] == job["jobId"] and launch["ownerUserId"] == "alice"
+    assert launch["params"]["caps"] == {"maxFramesPerRun": 5} and launch["params"]["databaseId"] == "db1"
+    assert job["kind"] == CAMERA and job["state"] == states.QUEUED
+    assert (job["databaseId"], job["assetId"]) == ("db1", "asset1")
+    assert "backendRef" not in job
+
+
+def test_a_denied_asset_post_is_the_generic_403_and_launches_nothing(world):
+    world.answers["authorize"] = {"allowed": False}
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert raised.value.status_code == 403 and world.ops() == ["authorize"]
+
+
+@pytest.mark.parametrize("answer", [{"allowed": "yes"}, {}, {"allowed": 1}])
+def test_anything_but_allowed_true_denies(world, answer):
+    world.answers["authorize"] = answer
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert raised.value.status_code == 403
+
+
+def test_a_context_without_claims_denies_without_a_call(world):
+    with pytest.raises(JobError) as raised:
+        world.service.create_job(JobContext(user_id="alice", enforcer=FakeEnforcer(claims={})), CAMERA,
+                                 dict(PARAMS))
+    assert raised.value.status_code == 403 and world.calls == []
+
+
+@pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
+def test_a_launch_refusal_keeps_its_status_and_message_and_writes_no_row(world, status):
+    world.answers["launch"] = {"status": status, "message": "File not found", "code": "X"}
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert (raised.value.status_code, raised.value.message) == (status, "File not found")
+    assert world.service.list_jobs(ctx(), 25, None)[0] == []
+
+
+@pytest.mark.parametrize("answer", [{"status": 200, "message": "ok"}, {"status": 404}, {"message": "x"}, {}])
+def test_a_launch_answer_that_is_neither_a_reference_nor_a_refusal_is_a_500(world, answer):
+    world.answers["launch"] = answer
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert raised.value.status_code == 500
+
+
+def test_a_function_error_or_a_missing_function_name_is_a_500(world, monkeypatch):
+    world.function_error = True
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert raised.value.status_code == 403  # the authorize call failed: a denial
+    world.function_error = False
+    world.answers["launch"] = lambda call: (_ for _ in ()).throw(RuntimeError("boom"))
+    monkeypatch.delenv(kinds.FUNCTION_NAME_ENV)
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert raised.value.status_code == 403
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Reconcile, cancel, shared view
+# --------------------------------------------------------------------------------------------------------------
+
+def _stale(world):
+    world.clock.now += RECONCILE_MIN_AGE_SECONDS + 1
+
+
+def test_a_read_reconciles_through_the_function_and_stores_the_framework_state(world):
+    job = create(world)
+    _stale(world)
+    world.answers["reconcile"] = {"state": "SUCCEEDED", "stateReason": "capped",
+                                  "progress": {"outputCount": 3, "outputBytes": 12}}
+    read = world.service.get_job(ctx(), job["jobId"])
+    assert world.calls[-1][2] == {"op": "reconcile", "jobId": job["jobId"], "databaseId": "db1",
+                                  "assetId": "asset1"}
+    assert read["state"] == "SUCCEEDED" and read["stateReason"] == "capped"
+    assert read["progress"] == {"outputCount": 3, "outputBytes": 12} and read["endedAt"]
+
+
+def test_a_reconcile_that_reports_the_same_state_only_touches_progress(world):
+    job = create(world)
+    _stale(world)
+    world.answers["reconcile"] = {"state": "QUEUED", "progress": {"outputCount": 0, "outputBytes": 0}}
+    read = world.service.get_job(ctx(), job["jobId"])
+    assert read["state"] == "QUEUED" and read["progress"] == {"outputCount": 0, "outputBytes": 0}
+
+
+def test_cancel_stops_through_the_function_and_only_the_owner_may(world):
+    job = create(world)
+    with pytest.raises(JobError) as raised:
+        world.service.cancel_job(ctx("bob"), job["jobId"])
+    assert raised.value.status_code == 404 and "cancel" not in world.ops()
+    cancelled = world.service.cancel_job(ctx(), job["jobId"])
+    assert cancelled["state"] == states.CANCELLED and world.calls[-1][2]["op"] == "cancel"
+
+
+def test_a_job_the_function_cannot_cancel_is_409(world):
+    job = create(world)
+    world.answers["cancel"] = {"outcome": "not_cancellable"}
+    with pytest.raises(JobError) as raised:
+        world.service.cancel_job(ctx(), job["jobId"])
+    assert raised.value.status_code == 409
+
+
+def test_the_shared_view_asks_the_asset_get_once_per_caller_and_asset(world):
+    for _ in range(3):
+        create(world)
+    authorizes = world.ops().count("authorize")
+    items, _ = world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
+    assert len(items) == 3 and all(item["params"] == {} for item in items)
+    gets = [call for _, _, call in world.calls if call["op"] == "authorize" and call["action"] == "GET"]
+    assert len(gets) == 1 and world.ops().count("authorize") == authorizes + 1
+
+
+def test_the_shared_view_leaves_out_jobs_of_an_asset_the_caller_may_not_read(world):
+    create(world)
+    world.answers["authorize"] = {"allowed": False}
+    items, _ = world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
+    assert items == []

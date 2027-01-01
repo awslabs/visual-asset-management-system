@@ -23,6 +23,7 @@ import { ApiNestedStack } from "./nestedStacks/apiLambda/api-nestedStack";
 import { RestApiGatewayConstruct } from "./nestedStacks/apiLambda/constructs/rest-api-gateway-construct";
 import { configureApiCloudWatchRoleReuse } from "./nestedStacks/apiLambda/constructs/api-cloudwatch-role-reuse";
 import { Construct } from "constructs";
+import * as iam from "aws-cdk-lib/aws-iam";
 import { NagSuppressions } from "cdk-nag";
 import { CustomFeatureEnabledConfigNestedStack } from "./nestedStacks/featureEnabled/custom-featureEnabled-config-nestedStack";
 import { LocationServiceNestedStack } from "./nestedStacks/locationService/location-service-nestedStack";
@@ -483,8 +484,32 @@ export class CoreVAMSStack extends cdk.Stack {
             for (const listingFunction of [
                 ...apiBuilderNestedStack.addonFeatureListingFunctions,
                 ...apiBuilder2NestedStack.addonFeatureListingFunctions,
+                // The jobs service offers an add-on job kind only while its switch is listed here
+                // (common/jobs/registry.py); without the variable every add-on kind would be offered.
+                apiBuilder3NestedStack.jobsService,
             ]) {
                 listingFunction.addEnvironment(ADDON_FEATURES_ENABLED_ENV, addonFeaturesEnabled);
+            }
+
+            // The job kind function: the add-on function the core jobs service invokes for the add-on lane's
+            // job kinds (common/addonJobKinds.py). The service may invoke that one function only; it holds no
+            // other add-on permission. The grant and the name are set here, in the jobs service's
+            // stack, so ApiBuilder3 depends on AddonBuilder and never the other way round.
+            if (addonBuilderNestedStack.jobKindFunction) {
+                const jobKindFunction = addonBuilderNestedStack.jobKindFunction;
+                // The unqualified function ARN only (no `:*` for versions or aliases; none is published),
+                // so the statement names exactly one resource.
+                apiBuilder3NestedStack.jobsService.addToRolePolicy(
+                    new iam.PolicyStatement({
+                        effect: iam.Effect.ALLOW,
+                        actions: ["lambda:InvokeFunction"],
+                        resources: [jobKindFunction.functionArn],
+                    })
+                );
+                apiBuilder3NestedStack.jobsService.addEnvironment(
+                    "ADDON_JOB_KIND_FUNCTION_NAME",
+                    jobKindFunction.functionName
+                );
             }
 
             ///Fork extension point (Nested Stack; resources defined in custom/customResources.ts)

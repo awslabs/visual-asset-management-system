@@ -34,6 +34,8 @@ const LISTING_HANDLERS = [
     "handlers.auth.routes.lambda_handler",
     "handlers.auth.authConstraintsService.lambda_handler",
     "handlers.auth.authConstraintsTemplateService.lambda_handler",
+    // The jobs service offers an add-on job kind only while the variable names its switch.
+    "handlers.jobs.jobsService.lambda_handler",
 ];
 
 const ADDON_FEATURES_PY = path.resolve(

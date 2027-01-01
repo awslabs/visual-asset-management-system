@@ -106,8 +106,21 @@ def create(service, user="alice", kind="core.Test", enforcer=None, **params):
 
 
 class TestRegistry:
-    def test_the_shipped_lanes_are_empty_and_merge(self):
-        assert get_registry() == {}
+    def test_the_shipped_lanes_merge_and_offer_no_addon_kind_without_the_switch_list(self, monkeypatch):
+        """Core and custom lanes ship empty. The add-on lane holds the Asset Data Catalog ROS 2 kinds, offered
+        only when the switch list names their switch; with no list (a function that was not told) none is
+        offered, so the registry fails closed."""
+        from common.jobs import registry as registry_module
+
+        monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
+        registry_module.reset_registry_cache()
+        try:
+            assert get_registry() == {}
+            registry_module.reset_registry_cache()
+            monkeypatch.setenv("ADDON_FEATURES_ENABLED", "ASSET_DATA_CATALOG_ROS2_CAMERA,OTHER")
+            assert list(get_registry()) == ["addon.assetDataCatalog.ros2.camera"]
+        finally:
+            registry_module.reset_registry_cache()
 
     def test_lanes_merge_in_order(self):
         registry = build_registry([make_kind("core.A")], [make_kind("addon.B", feature="X")],

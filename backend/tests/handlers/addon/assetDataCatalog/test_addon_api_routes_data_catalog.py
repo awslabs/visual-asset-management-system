@@ -48,7 +48,9 @@ def test_addon_routes_end_with_the_data_catalog_routes():
     # paths, five methods), which carry their own feature switch.
     ros2 = routes.ADDON_ASSET_DATA_CATALOG_ROS2_ROUTES
     assert len(routes.ADDON_ASSET_DATA_CATALOG_ROUTES) == 9
-    assert sum(len(route.methods) for route in ros2) == 5
+    # The two add-on job actions (outputs, promote); start, list, read and cancel are the core /jobs routes.
+    assert sum(len(route.methods) for route in ros2) == 2
+    assert not any("ros2-jobs" in route.path for route in routes.ADDON_ROUTES)
     assert routes.ADDON_ROUTES[-len(ros2):] == ros2
     assert routes.ADDON_ROUTES[-(9 + len(ros2)):-len(ros2)] == routes.ADDON_ASSET_DATA_CATALOG_ROUTES
     assert routes.ADDON_ROUTES[0] is routes.API_ADDON_PHYSNA_VIEWER

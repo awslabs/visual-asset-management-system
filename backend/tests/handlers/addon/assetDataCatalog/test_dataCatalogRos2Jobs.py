@@ -1,9 +1,10 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ROS 2 job launcher routes: authorization order, request validation, the kind and cap gates, the job request
-the batch job receives, read-time reconcile, cancel and promote, and the audit records. Tables and the auxiliary
-bucket are moto; the asset bucket and Batch are fakes."""
+"""The ROS 2 job function: the core jobs service's calls (authorize, launch, reconcile, cancel) and the two add-on
+routes (outputs, promote): authorization order, request validation, the kind and cap gates, the job request the batch
+job receives, read-time reconcile, cancel and promote. Tables and the auxiliary bucket are moto; the asset bucket and
+Batch are fakes. A launch and a cancel are driven through the internal call the core jobs service sends."""
 
 import json
 import os
@@ -14,6 +15,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from backend.backend.common.jobs.store import new_job_id
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogAuthzScope as scope
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogRos2Jobs as jobs
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogState as st
@@ -39,7 +41,9 @@ ENV = {
     "CATALOG_ROS2_CONVERSION_MAX_BYTES": "1000000",
     "CATALOG_ROS2_CONVERSION_MAX_SECONDS": "600",
 }
-BASE = f"/addon/data-catalog/database/{D}/assets/{A}/ros2-jobs"
+BASE = f"/addon/data-catalog/database/{D}/assets/{A}/jobs"
+# A well-formed framework job id that names no job.
+NO_JOB = "0" * 26
 
 
 def _event(method, path, parameters, body=None, query=None):
@@ -49,20 +53,51 @@ def _event(method, path, parameters, body=None, query=None):
 
 
 def start_event(body):
-    return _event("POST", BASE, {"databaseId": D, "assetId": A}, body)
-
-
-def list_event():
-    return _event("GET", BASE, {"databaseId": D, "assetId": A})
+    """A start as the core jobs service sends it: a launch call (the framework validated the params and decided
+    Tier 2 before it)."""
+    return {"_call": "launch", "body": body}
 
 
 def job_event(method, job_id, query=None):
-    return _event(method, f"{BASE}/{job_id}", {"databaseId": D, "assetId": A, "jobId": job_id}, query=query)
+    if method == "DELETE":
+        return {"_call": "cancel", "jobId": job_id}
+    return _event("GET", f"{BASE}/{job_id}/outputs", {"databaseId": D, "assetId": A, "jobId": job_id}, query=query)
 
 
 def promote_event(job_id, body=None, query=None):
     return _event("POST", f"{BASE}/{job_id}/promote", {"databaseId": D, "assetId": A, "jobId": job_id},
                   body if body is not None else {}, query=query)
+
+
+def internal(op, **fields):
+    return jobs.lambda_handler({"jobKindCall": {"op": op, **fields}}, None)
+
+
+def _job_row(job_id):
+    return jobs.catalog_state_table.get_item(Key=jobs._job_key(D, A, job_id)).get("Item")
+
+
+def _as_response(status, body):
+    return {"statusCode": status, "body": json.dumps(body)}
+
+
+def _run_call(event):
+    """A launch or a cancel call, answered like the old routes so the assertions read the same."""
+    if event["_call"] == "launch":
+        body = dict(event["body"])
+        kind = body.pop("kind", None)
+        job_id = new_job_id()
+        user = jobs.request_to_claims({})["tokens"][0]
+        answer = internal("launch", kind=kind, jobId=job_id, ownerUserId=user,
+                          params={"databaseId": D, "assetId": A, **body})
+        if answer.get("backendRef"):
+            assert answer["backendRef"]["type"] == "batch"
+            return _as_response(202, jobs._public(_job_row(job_id)))
+        return _as_response(answer["status"], {k: answer[k] for k in ("message", "code") if k in answer})
+    answer = internal("cancel", databaseId=D, assetId=A, jobId=event["jobId"])
+    if answer["outcome"] == "cancelled":
+        return _as_response(200, jobs._public(_job_row(event["jobId"])))
+    return _as_response(409, {"message": "The job has already ended."})
 
 
 def _body(response):
@@ -231,6 +266,8 @@ def _real_extension_check():
 
 
 def run(event):
+    if "_call" in event:
+        return _run_call(event)
     return jobs.lambda_handler(event, None)
 
 
@@ -244,9 +281,7 @@ def started(world, body=None):
 # Authorization
 # --------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("event", [start_event({"kind": "camera", "relativeFileKey": BAG}), list_event(),
-                                   job_event("GET", "0" * 32), job_event("DELETE", "0" * 32),
-                                   promote_event("0" * 32)])
+@pytest.mark.parametrize("event", [job_event("GET", NO_JOB), promote_event(NO_JOB)])
 def test_tier1_denied_is_the_generic_403_before_anything_else(world, event):
     world.enforcer.tier1 = False
     world.asset()
@@ -254,9 +289,7 @@ def test_tier1_denied_is_the_generic_403_before_anything_else(world, event):
     assert world.enforcer.calls == [] and world.batch.submitted == []
 
 
-@pytest.mark.parametrize("event,action", [
-    (start_event({"kind": "camera", "relativeFileKey": BAG}), "POST"), (list_event(), "GET"),
-    (job_event("GET", "0" * 32), "GET"), (job_event("DELETE", "0" * 32), "POST"), (promote_event("0" * 32), "POST")])
+@pytest.mark.parametrize("event,action", [(job_event("GET", NO_JOB), "GET"), (promote_event(NO_JOB), "POST")])
 def test_tier2_decides_on_the_asset_with_get_for_reads_and_post_for_writes(world, event, action):
     world.asset()
     run(event)
@@ -268,15 +301,16 @@ def test_tier2_denied_answers_403_whether_or_not_the_asset_exists(world, asset_e
     if asset_exists:
         world.asset()
     world.enforcer.tier2 = False
-    for event in (start_event({"kind": "camera", "relativeFileKey": BAG}), list_event(), job_event("GET", "0" * 32)):
+    for event in (job_event("GET", NO_JOB), promote_event(NO_JOB)):
         assert run(event)["statusCode"] == 403
     assert world.batch.submitted == []
 
 
 def test_missing_and_archived_assets_answer_404_and_no_capability_400(world):
-    assert run(list_event())["statusCode"] == 404
+    assert run(job_event("GET", NO_JOB))["statusCode"] == 404
     world.asset(status="archived")
-    assert run(list_event())["statusCode"] == 404
+    assert run(job_event("GET", NO_JOB))["statusCode"] == 404
+    assert run(start_event({"kind": "camera", "relativeFileKey": BAG}))["statusCode"] == 404
     world.asset(caps=())
     response = run(start_event({"kind": "camera", "relativeFileKey": BAG}))
     assert response["statusCode"] == 400 and _body(response)["code"] == "DATA_CATALOG_NOT_ENABLED_FOR_ASSET"
@@ -285,14 +319,14 @@ def test_missing_and_archived_assets_answer_404_and_no_capability_400(world):
 def test_a_job_of_another_asset_is_not_found(world):
     world.asset()
     job = started(world)
-    other = _event("GET", f"/addon/data-catalog/database/{D}/assets/a2/ros2-jobs/{job['jobId']}",
+    other = _event("GET", f"/addon/data-catalog/database/{D}/assets/a2/jobs/{job['jobId']}/outputs",
                    {"databaseId": D, "assetId": "a2", "jobId": job["jobId"]})
     world.assets.put_item(Item={"databaseId": D, "assetId": "a2", "assetCapabilities": [CAP], "bucketId": "b1",
                                 "assetLocation": {"Key": "a2/"}})
     assert run(other)["statusCode"] == 404
 
 
-@pytest.mark.parametrize("job_id", ["../x", "0" * 31, "Z" * 32, "0" * 33, ""])
+@pytest.mark.parametrize("job_id", ["../x", "0" * 25, "U" * 26, "0" * 27, "0" * 32, ""])
 def test_a_malformed_job_id_is_not_found(world, job_id):
     world.asset()
     assert run(job_event("GET", job_id))["statusCode"] == 404
@@ -320,8 +354,8 @@ def test_a_start_writes_the_job_request_submits_one_job_and_records_it(world):
                        "outputBucket": BUCKET, "outputPrefix": f"{A}/.vams-catalog/ros2/{job['jobId']}/",
                        "caps": {"maxFramesPerRun": 10}, "params": {"topics": ["/cam"]}}
     assert world.row(job["jobId"])["batchJobId"] == "batch-1"
-    action = world.audit.call_args_list[-1]
-    assert action.args[1] == "dataCatalogRos2JobStart" and action.kwargs["details"]["kind"] == "camera"
+    assert submitted["jobName"] == f"vams-ros2-camera-{job['jobId'][-12:]}"
+    world.audit.assert_not_called()
 
 
 def test_a_kind_that_is_off_is_refused_before_any_write(world):
@@ -452,19 +486,6 @@ def test_a_failed_batch_job_without_a_result_is_failed_and_a_hostile_reason_is_d
     assert "reason" not in _body(run(job_event("GET", job2["jobId"])))
 
 
-def test_the_list_is_newest_first_and_reconciles_active_jobs(world):
-    world.asset()
-    first = started(world)
-    second = started(world)
-    world.finish(first["jobId"])
-    body = _body(run(list_event()))
-    ids = [j["jobId"] for j in body["jobs"]]
-    assert set(ids) == {first["jobId"], second["jobId"]}
-    states = {j["jobId"]: j["state"] for j in body["jobs"]}
-    assert states[first["jobId"]] == "succeeded" and states[second["jobId"]] == "submitted"
-    assert all("outputPrefix" not in j and "batchJobId" not in j and "resultKey" not in j for j in body["jobs"])
-
-
 # --------------------------------------------------------------------------------------------------------------
 # Cancel
 # --------------------------------------------------------------------------------------------------------------
@@ -476,7 +497,7 @@ def test_cancel_terminates_an_active_job_and_refuses_an_ended_one(world):
     assert response["statusCode"] == 200 and _body(response)["state"] == "cancelled"
     assert world.batch.terminated == ["batch-1"]
     assert run(job_event("DELETE", job["jobId"]))["statusCode"] == 409
-    assert world.audit.call_args_list[-1].args[1] == "dataCatalogRos2JobCancel"
+    world.audit.assert_not_called()
 
 
 def test_a_cancelled_job_stays_cancelled_when_batch_reports_failed(world):
@@ -497,7 +518,7 @@ def test_promote_copies_outputs_beside_the_bag_as_ordinary_file_copies(world):
     response = run(promote_event(job["jobId"]))
     body = _body(response)
     assert response["statusCode"] == 200
-    folder = f"/bags/run_0-camera-{job['jobId'][:8]}/"
+    folder = f"/bags/run_0-camera-{job['jobId'][-8:].lower()}/"
     assert body["destinationFolder"] == folder and body["copied"] == ["cam-0011aabb/frame_1.png",
                                                                        "cam-0011aabb/thumbnail.png"]
     copy = world.s3.copies[0]
@@ -577,9 +598,9 @@ def test_promote_continues_in_batches_into_the_same_folder_only(world, monkeypat
 
 
 def test_default_destination_is_beside_the_bag():
-    assert jobs.default_destination("/a/b/run.db3.zstd", "conversion", "0123456789abcdef" * 2) == \
-        "/a/b/run-conversion-01234567/"
-    assert jobs.default_destination("/r e!.mcap", "camera", "f" * 32) == "/r_e-camera-ffffffff/"
+    assert jobs.default_destination("/a/b/run.db3.zstd", "conversion", "01KDA1B2C3D4E5F6G7H8J9K0MN") == \
+        "/a/b/run-conversion-h8j9k0mn/"
+    assert jobs.default_destination("/r e!.mcap", "camera", "Z" * 26) == "/r_e-camera-zzzzzzzz/"
 
 
 def test_deployment_caps_need_every_variable_and_the_kind_listed():
@@ -656,7 +677,7 @@ def test_concurrent_claims_never_exceed_the_limit(world):
     def racing_put(key, job_id, held_by):
         if not raced["done"] and held_by is None and key["recordKey"].endswith("#3"):
             raced["done"] = True
-            other = "e" * 32
+            other = new_job_id()
             world.catalog.put_item(Item={**jobs._job_key(D, A, other), "databaseId": D, "assetId": A, "jobId": other,
                                          "state": "running", "batchJobId": "batch-x"})
             world.batch.status["batch-x"] = "RUNNING"
@@ -673,7 +694,7 @@ def test_concurrent_claims_never_exceed_the_limit(world):
 
 def test_five_direct_claims_take_four_slots(world):
     world.asset()
-    ids = [f"{i:032x}" for i in range(5)]
+    ids = [new_job_id() for _ in range(5)]
     for job_id in ids:
         world.catalog.put_item(Item={**jobs._job_key(D, A, job_id), "databaseId": D, "assetId": A, "jobId": job_id,
                                      "state": "submitted"})
@@ -688,38 +709,31 @@ def _as_other():
     return patch.object(jobs, "request_to_claims", return_value=OTHER)
 
 
-def test_another_user_without_update_permission_cannot_cancel_or_promote_and_sees_a_404(world):
+def test_another_user_without_update_permission_cannot_read_outputs_or_promote_and_sees_a_404(world):
     world.asset()
     job = started(world)
-    missing = _body(run(job_event("DELETE", "f" * 32)))
+    missing = _body(run(job_event("GET", NO_JOB)))
     world.enforcer.denied_actions = {"PUT"}
-    with _as_other():
-        cancel = run(job_event("DELETE", job["jobId"]))
-        assert cancel["statusCode"] == 404 and _body(cancel) == missing
-        assert world.batch.terminated == []
     world.finish(job["jobId"])
     with _as_other():
         promote = run(promote_event(job["jobId"]))
-        assert promote["statusCode"] == 404 and _body(promote)["message"] == missing["message"]
-        # Reading the job stays open to anyone who may read the asset.
-        assert run(job_event("GET", job["jobId"]))["statusCode"] == 200
+        assert promote["statusCode"] == 404 and _body(promote) == missing
+        outputs = run(job_event("GET", job["jobId"]))
+        assert outputs["statusCode"] == 404 and _body(outputs) == missing
     assert world.s3.copies == []
 
 
-def test_the_creator_or_a_caller_with_update_permission_may_cancel_and_promote(world):
+def test_the_creator_or_a_caller_with_update_permission_may_read_outputs_and_promote(world):
     world.asset()
     world.enforcer.denied_actions = {"PUT"}
     mine = started(world)
-    assert run(job_event("DELETE", mine["jobId"]))["statusCode"] == 200  # the creator, without PUT
-    theirs = started(world)
+    world.finish(mine["jobId"])
+    assert run(job_event("GET", mine["jobId"]))["statusCode"] == 200  # the creator, without PUT
     world.enforcer.denied_actions = set()
     with _as_other():
-        assert run(job_event("DELETE", theirs["jobId"]))["statusCode"] == 200
+        assert run(job_event("GET", mine["jobId"]))["statusCode"] == 200
         assert (A, "PUT") in world.enforcer.calls
-    done = started(world)
-    world.finish(done["jobId"])
-    with _as_other():
-        assert run(promote_event(done["jobId"], {"destinationFolder": "/o/"}))["statusCode"] == 200
+        assert run(promote_event(mine["jobId"], {"destinationFolder": "/o/"}))["statusCode"] == 200
 
 
 @pytest.mark.parametrize("bag,folder", [("/run_root.mcap", None), (BAG, None), (BAG, "/x/"), (BAG, "/a/b/c/")])
@@ -788,8 +802,6 @@ def test_a_cancelled_job_without_a_result_reads_as_no_outputs_not_a_500(world):
     assert response["statusCode"] == 200, response["body"]
     body = _body(response)
     assert body["state"] == "cancelled" and body["outputs"] == [] and "outputsNextStart" not in body
-    listed = run(list_event())
-    assert listed["statusCode"] == 200
 
 
 def test_a_failed_batch_job_whose_result_cannot_be_read_is_failed_not_a_500(world):
@@ -828,3 +840,107 @@ def test_another_s3_error_on_the_result_still_fails_loudly(world):
 
     world.aux.get_object = get_object
     assert run(job_event("GET", job["jobId"]))["statusCode"] == 500
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The core jobs service's calls
+# --------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("action", ["GET", "POST"])
+def test_authorize_decides_tier2_on_the_live_asset_with_the_claims_it_is_sent(world, action):
+    world.asset()
+    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action=action) == {"allowed": True}
+    assert world.enforcer.calls[-1] == (A, action)
+    world.enforcer.tier2 = False
+    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action=action) == {"allowed": False}
+
+
+@pytest.mark.parametrize("fields", [
+    {"claims": {"tokens": []}, "databaseId": D, "assetId": A, "action": "POST"},
+    {"claims": CLAIMS, "databaseId": "d b", "assetId": A, "action": "POST"},
+    {"claims": CLAIMS, "databaseId": D, "assetId": A, "action": "DELETE"},
+    {"databaseId": D, "assetId": A, "action": "GET"},
+])
+def test_authorize_denies_without_tokens_a_bad_id_or_another_action(world, fields):
+    world.asset()
+    assert internal("authorize", **fields) == {"allowed": False}
+
+
+def test_a_missing_asset_is_denied_like_a_denied_one(world):
+    world.enforcer.tier2 = False
+    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action="POST") == {"allowed": False}
+
+
+def test_a_launch_answers_the_batch_reference_and_writes_the_job_row_under_the_framework_id(world):
+    world.asset()
+    job_id = new_job_id()
+    answer = internal("launch", kind="camera", jobId=job_id, ownerUserId="u1",
+                      params={"databaseId": D, "assetId": A, "relativeFileKey": BAG})
+    assert answer == {"backendRef": {"type": "batch", "id": "batch-1"}}
+    row = world.row(job_id)
+    assert row["createdBy"] == "u1" and row["state"] == "submitted"
+    assert row["outputPrefix"] == f"{A}/.vams-catalog/ros2/{job_id}/"
+
+
+@pytest.mark.parametrize("fields", [
+    {"jobId": "0" * 32, "ownerUserId": "u1"},
+    {"jobId": NO_JOB, "ownerUserId": ""},
+    {"jobId": NO_JOB, "ownerUserId": "u1", "extra": {"databaseId": "d b"}},
+])
+def test_a_launch_with_a_bad_id_or_no_owner_is_refused_and_submits_nothing(world, fields):
+    world.asset()
+    params = {"databaseId": D, "assetId": A, "relativeFileKey": BAG, **fields.pop("extra", {})}
+    answer = internal("launch", kind="camera", params=params, **fields)
+    assert answer["status"] == 400 and world.batch.submitted == []
+
+
+def test_a_launch_refuses_fields_the_start_model_does_not_take(world):
+    world.asset()
+    answer = internal("launch", kind="camera", jobId=new_job_id(), ownerUserId="u1",
+                      params={"databaseId": D, "assetId": A, "relativeFileKey": BAG, "ownerUserId": "u9"})
+    assert answer["status"] == 400 and world.batch.submitted == []
+
+
+@pytest.mark.parametrize("batch_status,result,expected", [
+    ("RUNNABLE", None, {"state": "QUEUED"}),
+    ("RUNNING", None, {"state": "RUNNING"}),
+    ("SUCCEEDED", ("succeeded", ""), {"state": "SUCCEEDED"}),
+    ("SUCCEEDED", ("capped", "maxFramesPerRun"), {"state": "SUCCEEDED", "stateReason": "capped"}),
+    ("SUCCEEDED", ("failed", "decodeError"), {"state": "FAILED", "stateReason": "decodeError"}),
+])
+def test_reconcile_answers_in_framework_states(world, batch_status, result, expected):
+    world.asset()
+    job = started(world)
+    if result:
+        world.finish(job["jobId"], status=result[0], reason=result[1], batch_status=batch_status)
+    else:
+        world.batch.status["batch-1"] = batch_status
+    answer = internal("reconcile", databaseId=D, assetId=A, jobId=job["jobId"])
+    assert {k: answer[k] for k in ("state", "stateReason") if k in answer} == expected
+    assert set(answer["progress"]) == {"outputCount", "outputBytes"}
+
+
+def test_reconcile_and_cancel_of_a_job_with_no_row(world):
+    world.asset()
+    assert internal("reconcile", databaseId=D, assetId=A, jobId=NO_JOB) == {"state": "FAILED",
+                                                                           "stateReason": "jobRecordGone"}
+    assert internal("cancel", databaseId=D, assetId=A, jobId=NO_JOB) == {"outcome": "not_cancellable"}
+    assert internal("cancel", databaseId=D, assetId=A, jobId="../x") == {"outcome": "not_cancellable"}
+
+
+def test_an_unknown_call_is_refused_and_an_api_event_never_takes_the_internal_path(world):
+    world.asset()
+    assert internal("promote", databaseId=D, assetId=A)["status"] == 400
+    event = job_event("GET", NO_JOB)
+    event["jobKindCall"] = {"op": "authorize", "claims": CLAIMS, "databaseId": D, "assetId": A, "action": "GET"}
+    world.enforcer.tier1 = False
+    assert run(event)["statusCode"] == 403
+
+
+def test_a_failing_call_raises_a_generic_error(world):
+    world.asset()
+    job = started(world)
+    world.batch.describe_jobs = MagicMock(side_effect=_client_error("ServerException"))
+    with pytest.raises(RuntimeError) as raised:
+        internal("reconcile", databaseId=D, assetId=A, jobId=job["jobId"])
+    assert "vams-assets" not in str(raised.value) and "ServerException" not in str(raised.value)
