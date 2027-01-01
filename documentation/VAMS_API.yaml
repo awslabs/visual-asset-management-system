@@ -13787,7 +13787,23 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "429":
-                    description: Too many open jobs of this kind (jobs that already finished in their backend do not count), or the backend refused the launch (a hidden failed record expires in a day).
+                    description: "Too many open jobs of this kind (jobs that already finished in their backend do not count), or the backend refused the launch (a hidden failed record expires in a day). A kind's refusal can carry `retryAfterSeconds` and a `Retry-After` header."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait (1-900), when the kind named a wait."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The kind's backend cannot take the launch now (the body can carry a `code` and `retryAfterSeconds`)."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait (1-900), when the kind named a wait."
+                            schema:
+                                type: integer
                     content:
                         application/json:
                             schema:
@@ -17042,7 +17058,7 @@ components:
                     type: string
                 params:
                     type: object
-                    description: "At most 8 KB; validated by the kind's params model."
+                    description: "At most 8 KB as JSON unless the kind accepts more (up to 64 KB); validated by the kind's params model."
         jobKindList:
             type: object
             properties:
@@ -17073,6 +17089,11 @@ components:
                 code:
                     type: string
                     description: "Present only on a job launch a kind refused (POST /jobs): a machine-readable reason, ^[A-Z][A-Z0-9_]{1,63}$."
+                retryAfterSeconds:
+                    type: integer
+                    minimum: 1
+                    maximum: 900
+                    description: "Present only on a 429 or 503 job refusal (POST /jobs, an output link) whose kind named a wait; the same value is in the Retry-After header."
             required:
                 - message
         initializeUploadError:

@@ -16,8 +16,10 @@ from pydantic import BaseModel, Extra
 from common.jobs import states
 from common.jobs.kinds import (
     CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE,
+    AUDIT_DETAIL_OMITTED_KEY, DEFAULT_MAX_PARAMS_BYTES, MAX_AUDIT_DETAIL_BYTES, MAX_AUDIT_DETAIL_KEYS,
+    MAX_PARAMS_BYTES_CEILING, MAX_RETRY_AFTER_SECONDS, MIN_RETRY_AFTER_SECONDS,
     JobActionRejected, LaunchContext,
-    JobContext, JobKind, JobKindError, JobLaunchRejected, validate_kind,
+    JobContext, JobKind, JobKindError, JobLaunchRejected, bounded_retry_after, validate_kind,
 )
 from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
 from common.jobs.service import (
@@ -938,6 +940,181 @@ class TestLaunchContext:
             validate_kind(make_kind(launch=lambda job: {}))
         assert "launch takes (job, caller)" in str(error.value)
 
+
+class TestParamsCap:
+    """Contract item 24: a kind may raise the params cap up to 64 KB; the default stays 8 KB; the cap is
+    checked before the params model and any authorization hook."""
+
+    def test_the_default_stays_8_kb_and_is_checked_before_authorize(self, table):
+        calls = []
+        kind = make_kind(authorize=lambda c, p: calls.append(p) or [])
+        service = make_service(table, [kind])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1", "note": "x" * 9000})
+        assert error.value.status_code == 400 and error.value.message == "params must be an object of at most 8 KB"
+        assert calls == []
+
+    def test_a_kind_may_raise_its_cap_to_64_kb(self, table):
+        calls = []
+        kind = make_kind(max_params_bytes=MAX_PARAMS_BYTES_CEILING, authorize=lambda c, p: calls.append(1) or [])
+        service = make_service(table, [kind])
+        job, _ = service.create_job(ctx(), "core.Test",
+                                    {"databaseId": "db1", "assetId": "a1", "note": "x" * 60000})
+        assert job["state"] == "QUEUED" and calls == [1]
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1", "note": "x" * 66000})
+        assert error.value.status_code == 400 and error.value.message == "params must be an object of at most 64 KB"
+        assert calls == [1]
+
+    def test_a_cap_that_is_not_whole_kilobytes_is_named_in_bytes(self, table):
+        service = make_service(table, [make_kind(max_params_bytes=100)])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1", "note": "x" * 100})
+        assert error.value.message == "params must be an object of at most 100 bytes"
+
+    def test_the_shipped_default_is_8_kb(self):
+        assert DEFAULT_MAX_PARAMS_BYTES == 8192 and MAX_PARAMS_BYTES_CEILING == 65536
+        assert make_kind().max_params_bytes == 8192
+
+    @pytest.mark.parametrize("bad", [0, -1, MAX_PARAMS_BYTES_CEILING + 1, True, "8192", 8192.0])
+    def test_a_cap_outside_the_bounds_fails_at_import(self, bad):
+        with pytest.raises(JobKindError) as error:
+            validate_kind(make_kind(max_params_bytes=bad))
+        assert "max_params_bytes" in str(error.value)
+        validate_kind(make_kind(max_params_bytes=MAX_PARAMS_BYTES_CEILING))
+
+
+class TestRetryHint:
+    """Contract item 25: a refusal may carry retry_after_seconds, answered on a 429 or a 503 only, 1-900 s."""
+
+    @pytest.mark.parametrize("status,value,expected", [
+        (429, 30, 30), (503, 60, 60), (429, 2.2, 3), (429, 1, 1), (429, 900, 900), (503, 5000, 900),
+        (429, float("inf"), 900), (429, 0, None), (429, 0.5, None), (429, -5, None), (429, True, None),
+        (429, "10", None), (429, float("nan"), None), (429, None, None), (409, 30, None), (400, 30, None),
+        (404, 30, None),
+    ])
+    def test_a_launch_refusal_carries_its_bounded_hint(self, table, status, value, expected):
+        def refuse(job, caller):
+            raise JobLaunchRejected("Queue is full", status, retry_after_seconds=value)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.status_code == status and error.value.retry_after_seconds == expected
+
+    def test_a_refusal_without_a_hint_has_none(self, table):
+        def refuse(job, caller):
+            raise JobLaunchRejected("Queue is full", 429)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.retry_after_seconds is None
+
+    def test_a_refusal_with_a_status_it_may_not_use_drops_the_hint(self, table):
+        def refuse(job, caller):
+            raise JobLaunchRejected("Queue is full", 418, retry_after_seconds=30)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.status_code == 500 and error.value.retry_after_seconds is None
+
+    def test_an_output_link_refusal_carries_its_hint(self, table):
+        def output_url(c, job, output_id):
+            raise JobActionRejected("Archive not ready", 503, code="NOT_READY", retry_after_seconds=45)
+        service = make_service(table, [make_kind(outputs=lambda j: [{"id": "archive"}], output_url=output_url)])
+        job = create(service)
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx(), job["jobId"], "archive")
+        assert (error.value.status_code, error.value.code, error.value.retry_after_seconds) == (503, "NOT_READY", 45)
+
+    def test_the_helper_bounds(self):
+        assert (MIN_RETRY_AFTER_SECONDS, MAX_RETRY_AFTER_SECONDS) == (1, 900)
+        assert bounded_retry_after(429, 12) == 12 and bounded_retry_after(200, 12) is None
+
+
+class TestAuditDetail:
+    """Contract item 26: a kind's audit_detail(job, params) goes into the jobCreate and jobCancel records,
+    from the stored (redacted) params, bounded by the framework; a bad result or a failing hook is left out
+    and never fails the create or the cancel."""
+
+    def test_no_hook_adds_nothing(self, table):
+        service = make_service(table, [make_kind()])
+        _, _, detail = service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert detail == {}
+
+    def test_the_create_detail_comes_from_the_stored_redacted_params(self, table):
+        seen = {}
+
+        def audit_detail(job, params):
+            seen["job"], seen["params"] = job, params
+            return {"literals": ["a", "b"], "note": params.get("note"), "assetId": params["assetId"]}
+        service = make_service(table, [make_kind(audit_detail=audit_detail)])
+        job, kind, detail = service.create_job_audited(
+            ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1", "note": "secret-ish"})
+        # redact_params of the test kind drops note: the hook never sees it.
+        assert detail == {"literals": ["a", "b"], "note": None, "assetId": "a1"}
+        assert "note" not in seen["params"] and seen["job"]["jobId"] == job["jobId"]
+        assert kind.id == "core.Test"
+
+    def test_the_cancel_detail_uses_the_stored_row(self, table):
+        kind = make_kind(audit_detail=lambda job, params: {"stage": job["state"], "assetId": params["assetId"]})
+        service = make_service(table, [kind])
+        job = create(service)
+        view, detail = service.cancel_job_audited(ctx(), job["jobId"])
+        assert view["state"] == "CANCELLED" and detail == {"stage": "CANCELLED", "assetId": "a1"}
+
+    def test_a_failing_hook_is_left_out_and_its_error_is_not_logged(self, table, caplog):
+        def audit_detail(job, params):
+            raise ValueError("literal-value-xyz")
+        service = make_service(table, [make_kind(audit_detail=audit_detail)])
+        job, _, detail = service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert job["state"] == "QUEUED" and detail == {AUDIT_DETAIL_OMITTED_KEY: "failed"}
+        assert "literal-value-xyz" not in caplog.text
+        view, detail = service.cancel_job_audited(ctx(), job["jobId"])
+        assert view["state"] == "CANCELLED" and detail == {AUDIT_DETAIL_OMITTED_KEY: "failed"}
+
+    @pytest.mark.parametrize("answer", [
+        "text", ["a"], {"Bad": 1}, {"with space": 1}, {"a" * 49: 1}, {1: "x"}, {AUDIT_DETAIL_OMITTED_KEY: "x"},
+        {f"k{i}": i for i in range(MAX_AUDIT_DETAIL_KEYS + 1)},
+    ])
+    def test_an_answer_outside_the_contract_is_left_out(self, table, answer):
+        service = make_service(table, [make_kind(audit_detail=lambda job, params: answer)])
+        _, _, detail = service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert detail == {AUDIT_DETAIL_OMITTED_KEY: "invalid"}
+
+    def test_a_too_large_answer_is_left_out(self, table):
+        big = {"literals": "x" * (MAX_AUDIT_DETAIL_BYTES + 1)}
+        service = make_service(table, [make_kind(audit_detail=lambda job, params: big)])
+        _, _, detail = service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert detail == {AUDIT_DETAIL_OMITTED_KEY: "tooLarge"}
+
+    def test_the_largest_allowed_answer_is_kept_for_the_audit_writer_to_cut(self, table):
+        answer = {f"k{i}": "x" for i in range(MAX_AUDIT_DETAIL_KEYS)}
+        answer["k0"] = "x" * (MAX_AUDIT_DETAIL_BYTES - 400)
+        service = make_service(table, [make_kind(audit_detail=lambda job, params: answer)])
+        _, _, detail = service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert detail == answer
+
+    def test_none_adds_nothing_and_the_plain_create_and_cancel_keep_their_shape(self, table):
+        service = make_service(table, [make_kind(audit_detail=lambda job, params: None)])
+        _, _, detail = service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert detail == {}
+        job, kind = service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert service.cancel_job(ctx(), job["jobId"])["state"] == "CANCELLED"
+
+    def test_a_refused_create_writes_no_detail(self, table):
+        calls = []
+
+        def refuse(job, caller):
+            raise JobLaunchRejected("Queue is full", 429)
+        service = make_service(table, [make_kind(launch=refuse, audit_detail=lambda j, p: calls.append(1) or {})])
+        with pytest.raises(JobError):
+            service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert calls == []
+
+    def test_a_hook_that_is_not_callable_fails_at_import(self):
+        with pytest.raises(JobKindError) as error:
+            validate_kind(make_kind(audit_detail="nope"))
+        assert "audit_detail" in str(error.value)
 
 class TestOpenJobCap:
     def test_the_cap_is_enforced_per_user_and_kind(self, table):
