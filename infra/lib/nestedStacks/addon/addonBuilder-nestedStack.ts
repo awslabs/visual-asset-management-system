@@ -24,6 +24,8 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_NODE_RUNTIME } from "../../../config/config";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
+import type { JobKindResources } from "../../../common/jobKinds";
+import { ASSET_DATA_CATALOG_ROS2_JOB_FUNCTION_KEY } from "../../../common/addonJobKinds";
 import { suppressCdkNagLambda } from "../../helper/security";
 import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
 import { assetDataCatalogRos2FeatureSwitches } from "../../../config/addon/assetDataCatalogRos2Config";
@@ -47,6 +49,11 @@ export interface AddonBuilderNestedStackProps extends cdk.StackProps {
     executeWorkflowV2FunctionName: string;
     executionAbortFunctionName: string;
     executionDetailsFunctionName: string;
+    /**
+     * Where an add-on publishes the resources its job kinds grant on (a function the jobs service
+     * invokes), by a key the add-on owns; read by its entry in infra/common/addonJobKinds.ts.
+     */
+    jobKindResources?: JobKindResources;
 }
 
 /**
@@ -58,11 +65,6 @@ export class AddonBuilderNestedStack extends NestedStack {
     public pipelineVamsLambdaFunctionNames: string[] = [];
     /** Feature switches for the enabled add-ons, pushed by the core stack. */
     public readonly enabledFeatures: string[] = [];
-    /**
-     * The add-on function the core jobs service invokes for an add-on's job kinds (common/addonJobKinds.py), or
-     * undefined when no enabled add-on registers a kind. The core stack grants the invoke and passes the name.
-     */
-    public jobKindFunction?: lambda.IFunction;
     /**
      * True when an enabled add-on invokes `apiKeyServiceFunction`, so the core stack deploys this
      * stack after ApiBuilder. With no such add-on the stack keeps the dependencies it has without one.
@@ -237,8 +239,14 @@ export class AddonBuilderNestedStack extends NestedStack {
             this.enabledFeatures.push(ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON);
             // One switch per ROS 2 sub-switch that is on, so the web shows a control only for what runs.
             this.enabledFeatures.push(...assetDataCatalogRos2FeatureSwitches(props.config));
-            // The ROS 2 job kinds' backend (exists only while a ROS 2 compute sub-switch is on).
-            this.jobKindFunction = assetDataCatalogBuilderNestedStack.ros2JobFunction;
+            // The ROS 2 job kinds' backend (exists only while a ROS 2 compute sub-switch is on), published for the
+            // kinds' entries in infra/common/addonJobKinds.ts, which grant the jobs service invoke on it.
+            if (assetDataCatalogBuilderNestedStack.ros2JobFunction) {
+                props.jobKindResources?.addFunction(
+                    ASSET_DATA_CATALOG_ROS2_JOB_FUNCTION_KEY,
+                    assetDataCatalogBuilderNestedStack.ros2JobFunction
+                );
+            }
         }
 
         // Add-on switches are declared in ADDON_APP_FEATURES (common/addonAppFeatures.ts). A core

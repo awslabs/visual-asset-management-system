@@ -64,8 +64,8 @@ export interface ApiBuilder3NestedStackProps {
 export class ApiBuilder3NestedStack extends NestedStack {
     /**
      * The core jobs service. core-stack.ts gives it ADDON_FEATURES_ENABLED: it registers an add-on job kind
-     * only while the kind's switch is listed, and with no variable none is registered. It also grants the
-     * service invoke on an add-on's job kind function and passes its name.
+     * only while the kind's switch is listed, and with no variable none is registered. The job kind lanes
+     * (infra/common/*JobKinds.ts, applied by core-stack.ts) add the grants each kind needs.
      */
     public readonly jobsService: lambda.Function;
 

@@ -37,6 +37,7 @@ from backend.backend.common.apiRoutes import (  # noqa: E402
     API_SEARCH_SIMPLE,
     API_JOBS,
     API_JOB_CANCEL,
+    API_JOB_OUTPUT_URL,
     API_ZIP_DOWNLOADS_ASSET,
     API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
     POST,
@@ -73,6 +74,8 @@ READ_ONLY_POST_ROUTES = {
     # Jobs: creating a job and cancelling one's own (each kind then checks its own permissions).
     API_JOBS,
     API_JOB_CANCEL,
+    # A link to an output is a read the kind re-checks, signed through a POST like the file download.
+    API_JOB_OUTPUT_URL,
 }
 DOWNLOAD_CONSTRAINT_NAME = "{{ROLE_NAME}}-api-routes-download"
 
