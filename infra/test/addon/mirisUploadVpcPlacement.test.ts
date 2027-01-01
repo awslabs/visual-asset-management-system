@@ -78,7 +78,8 @@ describe("the Miris upload pipeline runs Fargate in private subnets", () => {
 });
 
 test("with the Miris add-on off, the add-on stack does not depend on ApiBuilder2", () => {
-    // The Asset Data Catalog add-on ships on in the commercial template and does invoke ApiBuilder2.
+    // The Asset Data Catalog add-on is off in the shipped template; it invokes ApiBuilder2 when on, so the
+    // control below turns it off explicitly and stays a true baseline.
     const synth = synthTemplate("commercial", {
         mutate: disableAssetDataCatalog,
         mutateKey: "mirisOffCatalogOff",
