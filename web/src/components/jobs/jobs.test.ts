@@ -59,11 +59,11 @@ describe("jobs helpers", () => {
             kind: "core.ZipArchive",
             paramsSchema: {
                 properties: {
-                    archiveFormat: { title: "Archiveformat", type: "string" },
-                    assetId: { title: "Assetid", type: "string" },
-                    databaseId: { title: "Databaseid", type: "string" },
-                    file_names: { title: "File Names", type: "array" },
-                    depth: { title: "Search depth", type: "integer" },
+                    archiveFormat: { title: "Archiveformat" },
+                    assetId: { title: "Assetid" },
+                    databaseId: { title: "Databaseid" },
+                    file_names: { title: "File Names" },
+                    depth: { title: "Search depth" },
                 },
             },
         };
