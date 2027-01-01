@@ -9,10 +9,12 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Checkbox from "@cloudscape-design/components/checkbox";
 import FormField from "@cloudscape-design/components/form-field";
+import Input from "@cloudscape-design/components/input";
 import Multiselect from "@cloudscape-design/components/multiselect";
 import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
+import Synonyms from "../../synonyms";
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import {
@@ -62,6 +64,14 @@ import {
     summaryText,
     type SeriesModel,
 } from "./timeSeriesModel";
+import {
+    deleteView,
+    linkWithState,
+    readSavedViews,
+    saveView,
+    type SavedView,
+    type TimeSeriesViewState,
+} from "./timeSeriesState";
 import { useDataCatalogQuery } from "./useDataCatalogQuery";
 
 const MAX_PAGES = 11;
@@ -131,6 +141,11 @@ export interface TimeSeriesViewProps {
     transformRequest?: (
         request: import("./dslTypes").DataCatalogQueryRequest
     ) => import("./dslTypes").DataCatalogQueryRequest;
+    /** A state from a link: the view opens filled in; Plot still has to be selected. */
+    initial?: TimeSeriesViewState;
+    /** Names of the assets of a database query's lines; an id without a name shows as the id. */
+    assetNames?: Record<string, { name?: string }>;
+    requestAssetNames?: (assetIds: string[]) => void;
 }
 
 /**
@@ -142,10 +157,13 @@ export default function TimeSeriesView({
     scope,
     table,
     transformRequest,
+    initial,
+    assetNames,
+    requestAssetNames,
 }: TimeSeriesViewProps): JSX.Element {
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const queryScope = { databaseId: scope.databaseId, assetId };
-    const { loading, failed, can } = useAllowedRoutes(queryScope);
+    const { loading, failed, can, userId } = useAllowedRoutes(queryScope);
     const { state, start, cancel, retry } = useDataCatalogQuery(queryScope, {
         recordHistory: false,
     });
@@ -156,27 +174,56 @@ export default function TimeSeriesView({
     const extentPending = useRef(false);
 
     const timeChoices = useMemo(() => timeAxisColumns(table), [table]);
-    const [timePath, setTimePath] = useState(() => defaultTimeAxisColumn(timeChoices));
+    // A link or a saved view is applied only where the table still has what it names.
+    const seed = useMemo(
+        () => seedFrom(initial, table, scope.kind === "database"),
+        [initial, table, scope.kind]
+    );
+    const [timePath, setTimePath] = useState(() => seed.time ?? defaultTimeAxisColumn(timeChoices));
     const valueChoices = useMemo(() => valueColumns(table, timePath), [table, timePath]);
     const groupChoices = useMemo(
         () => groupColumns(table, scope.kind === "database"),
         [table, scope.kind]
     );
-    const [valuePaths, setValuePaths] = useState<string[]>(() =>
-        valueColumns(table, defaultTimeAxisColumn(timeChoices))
-            .slice(0, 1)
-            .map((c) => c.path)
+    const [valuePaths, setValuePaths] = useState<string[]>(
+        () =>
+            seed.values ??
+            valueColumns(table, defaultTimeAxisColumn(timeChoices))
+                .slice(0, 1)
+                .map((c) => c.path)
     );
-    const [groupPath, setGroupPath] = useState("");
-    const [band, setBand] = useState(true);
-    const [rangeId, setRangeId] = useState("24h");
-    const [bucketChoice, setBucketChoice] = useState("auto");
-    // How an integer time column counts: a guess from its name, which the user can change.
-    const [integerUnit, setIntegerUnit] = useState<IntegerTimeUnit>(() =>
-        guessIntegerUnit(defaultTimeAxisColumn(timeChoices))
+    const [groupPath, setGroupPath] = useState(seed.group ?? "");
+    const [band, setBand] = useState(seed.band ?? true);
+    const [rangeId, setRangeId] = useState<string>(seed.range ?? "24h");
+    const [bucketChoice, setBucketChoice] = useState(seed.bucket ?? "auto");
+    // The window of a link is used for the first Plot only.
+    const linkWindow = useRef(seed.window);
+    const [fromLink, setFromLink] = useState(Boolean(initial));
+    const [saved, setSaved] = useState<SavedView[]>(() => readSavedViews(userId));
+    const [saveName, setSaveName] = useState("");
+    const [shareMessage, setShareMessage] = useState<string | undefined>();
+    const [shareLink, setShareLink] = useState<string | undefined>();
+    // How an integer time column counts: from a link, else a guess from its name; the user can change it.
+    const [integerUnit, setIntegerUnit] = useState<IntegerTimeUnit>(
+        () => seed.timeUnit ?? guessIntegerUnit(seed.time ?? defaultTimeAxisColumn(timeChoices))
     );
     const [view, setView] = useState<{ from: number; to: number } | null>(null);
-    const [model, setModel] = useState<SeriesModel | undefined>();
+    const [rawModel, setModel] = useState<SeriesModel | undefined>();
+    // Lines of an asset overlay carry the asset's name; keys stay the ids.
+    const model = useMemo(
+        () =>
+            rawModel
+                ? relabel(rawModel, groupPath === "asset_id" ? assetNames : undefined)
+                : rawModel,
+        [rawModel, groupPath, assetNames]
+    );
+    useEffect(() => {
+        if (!rawModel || groupPath !== "asset_id" || !requestAssetNames) return;
+        const ids = rawModel.series.map((s) => s.group).filter((g): g is string => Boolean(g));
+        if (ids.length > 0) requestAssetNames(ids);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [rawModel, groupPath]);
+    useEffect(() => setSaved(readSavedViews(userId)), [userId]);
     const [visible, setVisible] = useState<string[]>([]);
     const [truncated, setTruncated] = useState(false);
     const [reading, setReading] = useState(false);
@@ -211,8 +258,13 @@ export default function TimeSeriesView({
         []
     );
 
-    // A new table starts from its own defaults.
+    // A new table starts from its own defaults (the first run keeps what a link set).
+    const firstTable = useRef(true);
     useEffect(() => {
+        if (firstTable.current) {
+            firstTable.current = false;
+            return;
+        }
         const t = defaultTimeAxisColumn(timeAxisColumns(table));
         setTimePath(t);
         setValuePaths(
@@ -356,7 +408,11 @@ export default function TimeSeriesView({
         setPlotErrorHidden(true);
         setZoomQueries(0);
         setModel(undefined);
-        if (rangeId === "data") {
+        setFromLink(false);
+        // A link's window is used once, whatever its range; it asks the table for nothing.
+        const fromLinkWindow = linkWindow.current;
+        linkWindow.current = undefined;
+        if (!fromLinkWindow && rangeId === "data") {
             if (!timeColumn) return;
             setReadError(undefined);
             const request = buildExtentRequest(table.table, timeColumn.ref);
@@ -366,10 +422,83 @@ export default function TimeSeriesView({
         }
         const to = Date.now();
         const from = to - (RANGES.find((r) => r.id === rangeId)?.ms ?? 86_400_000);
-        base.current = { from, to };
+        base.current = fromLinkWindow ?? { from, to };
         setView(base.current);
         run(base.current);
     };
+
+    const currentState = (): TimeSeriesViewState => ({
+        v: 1,
+        table: table.table,
+        time: timePath,
+        values: valuePaths,
+        group: groupPath,
+        band,
+        range: rangeId as TimeSeriesViewState["range"],
+        bucket: bucketChoice,
+        ...(isTimestampColumn(timeColumn) ? {} : { timeUnit: integerUnit }),
+        ...(view ? { window: view } : {}),
+    });
+
+    const copyLink = async () => {
+        const link = linkWithState(window.location.href, currentState());
+        setShareLink(undefined);
+        try {
+            await navigator.clipboard.writeText(link);
+            setShareMessage("Link copied. It opens this view; whoever opens it selects Plot.");
+        } catch {
+            setShareMessage("Copy the link below.");
+            setShareLink(link);
+        }
+    };
+
+    const saveCurrent = () => {
+        const result = saveView(userId, {
+            name: saveName,
+            databaseId: scope.databaseId,
+            assetId,
+            state: currentState(),
+        });
+        setSaved(result.views);
+        setShareMessage(
+            result.ok
+                ? `Saved "${saveName.trim()}" in this browser.`
+                : result.reason ?? "The view could not be saved."
+        );
+        if (result.ok) setSaveName("");
+    };
+
+    const [loadedId, setLoadedId] = useState<string | undefined>();
+    const applySaved = (id: string) => {
+        const entry = saved.find((v) => v.id === id);
+        if (!entry) return;
+        const next = seedFrom(entry.state, table, scope.kind === "database");
+        if (next.time) setTimePath(next.time);
+        if (next.values) setValuePaths(next.values);
+        setGroupPath(next.group ?? "");
+        setBand(next.band ?? true);
+        setRangeId(next.range ?? "24h");
+        setBucketChoice(next.bucket ?? "auto");
+        setIntegerUnit(next.timeUnit ?? guessIntegerUnit(next.time ?? timePath));
+        setModel(undefined);
+        setView(null);
+        setLoadedId(id);
+        setShareMessage(`Loaded "${entry.name}". Select Plot to run it.`);
+    };
+
+    const removeSaved = (id: string) => {
+        setSaved(deleteView(userId, id));
+        setLoadedId(undefined);
+        setShareMessage("Saved view deleted.");
+    };
+
+    const savedHere = saved.filter(
+        (v) =>
+            v.databaseId === scope.databaseId &&
+            v.assetId === assetId &&
+            v.state.table === table.table
+    );
+    const loadedView = savedHere.find((v) => v.id === loadedId);
 
     // The extent query finished: read its one row, then plot that window.
     useEffect(() => {
@@ -606,6 +735,65 @@ export default function TimeSeriesView({
             <Checkbox checked={band} onChange={({ detail }) => setBand(detail.checked)}>
                 Show the minimum and maximum of each bucket as a band
             </Checkbox>
+            {scope.kind === "database" && groupChoices.some((c) => c.path === "asset_id") && (
+                <Checkbox
+                    checked={groupPath === "asset_id"}
+                    onChange={({ detail }) => setGroupPath(detail.checked ? "asset_id" : "")}
+                >
+                    {`Overlay the ${Synonyms.assets}: one line per ${Synonyms.asset}`}
+                </Checkbox>
+            )}
+            {fromLink && (
+                <Alert type="info" statusIconAriaLabel="Info">
+                    This view was opened from a link. Check the settings, then select Plot to run
+                    it.
+                </Alert>
+            )}
+            <SpaceBetween size="xs" direction="horizontal" alignItems="end">
+                <Button onClick={() => void copyLink()}>Copy link</Button>
+                <FormField label="Save this view">
+                    <Input
+                        value={saveName}
+                        onChange={({ detail }) => setSaveName(detail.value)}
+                        placeholder="Name"
+                        ariaLabel="Name of the view to save"
+                    />
+                </FormField>
+                <Button onClick={saveCurrent} disabled={saveName.trim() === ""}>
+                    Save view
+                </Button>
+                {savedHere.length > 0 && (
+                    <FormField label="Saved views" description="Kept in this browser only">
+                        <Select
+                            selectedOption={loadedView ? opt(loadedView.id, loadedView.name) : null}
+                            placeholder="Choose a view"
+                            options={savedHere.map((v) => opt(v.id, v.name))}
+                            onChange={({ detail }) =>
+                                applySaved(detail.selectedOption.value as string)
+                            }
+                            ariaLabel="Saved views"
+                        />
+                    </FormField>
+                )}
+                {loadedView && (
+                    <Button onClick={() => removeSaved(loadedView.id)}>
+                        {`Delete "${loadedView.name}"`}
+                    </Button>
+                )}
+            </SpaceBetween>
+            {shareMessage && (
+                <Box color="text-body-secondary" data-testid="timeseries-share-message">
+                    {shareMessage}
+                </Box>
+            )}
+            {shareLink && (
+                <Input
+                    value={shareLink}
+                    readOnly
+                    ariaLabel="Link to this view"
+                    onChange={() => undefined}
+                />
+            )}
             <SpaceBetween size="xs" direction="horizontal" alignItems="center">
                 <Button
                     variant="primary"
@@ -839,4 +1027,54 @@ function DataTable({ model, visible }: { model: SeriesModel; visible: string[] }
             </table>
         </div>
     );
+}
+
+/** The settings of a state that the table can still honour; the rest keep their defaults. */
+function seedFrom(
+    state: TimeSeriesViewState | undefined,
+    table: DataCatalogSchemaTable,
+    databaseScope: boolean
+): Partial<Omit<TimeSeriesViewState, "v" | "table">> {
+    if (!state || state.table !== table.table) return {};
+    const times = timeAxisColumns(table);
+    const time = times.some((c) => c.path === state.time) ? state.time : undefined;
+    const values = valueColumns(table, time ?? defaultTimeAxisColumn(times))
+        .map((c) => c.path)
+        .filter((p) => state.values.includes(p));
+    const group = groupColumns(table, databaseScope).some((c) => c.path === state.group)
+        ? state.group
+        : "";
+    return {
+        time,
+        values: values.length > 0 ? values : undefined,
+        group,
+        band: state.band,
+        range: state.range,
+        bucket: state.bucket,
+        timeUnit: state.timeUnit,
+        window: state.window,
+    };
+}
+
+/** The lines of an asset overlay named by the asset's name (the id when there is none). */
+function relabel(
+    model: SeriesModel,
+    names: Record<string, { name?: string }> | undefined
+): SeriesModel {
+    if (!names) return model;
+    const count = new Map<string, number>();
+    for (const s of model.series) {
+        const name = s.group ? names[s.group]?.name : undefined;
+        if (name) count.set(name, (count.get(name) ?? 0) + 1);
+    }
+    return {
+        ...model,
+        series: model.series.map((s) => {
+            const name = s.group ? names[s.group]?.name : undefined;
+            if (!name || !s.group) return s;
+            const label = s.label.replace(s.group, name);
+            // Two assets with one name stay apart: the id follows the name.
+            return { ...s, label: (count.get(name) ?? 0) > 1 ? `${label} (${s.group})` : label };
+        }),
+    };
 }
