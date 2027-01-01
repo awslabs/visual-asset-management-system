@@ -75,15 +75,20 @@ The viewer is automatically installed when you run `npm install` in the web dire
 
 The installation process:
 
-1. Downloads the Needle USD viewer bundle from npm
-2. Copies viewer files to `web/public/viewers/needletools_usd_viewer/`
-3. Makes the viewer available to VAMS
+1. Clones the Needle USD viewer repository at a pinned commit into `source/`
+2. Copies its WebAssembly bindings and Three.js render delegate to `web/public/viewers/needletools_usd_viewer/`
+3. Builds `usd-viewer-bundle.js` with webpack from the `package.json`, `package-lock.json` and `.npmrc` in this directory, installed with `npm ci`, so the same commit builds the same bundle
+
+To update the bundle's webpack or three.js version, change it in `package.json` and run `npm install --package-lock-only` in this directory with npm 11. The directory's `.npmrc` keeps the 7-day `min-release-age` floor of `web/.npmrc`.
 
 ## File Structure
 
 ```
 needletools-usd-viewer/
 ├── usdViewerInstall.js    # Installation script
+├── package.json           # Exact versions of the bundle's build dependencies (three, webpack)
+├── package-lock.json      # Their lockfile, installed with npm ci
+├── .npmrc                 # The release-age floor of web/.npmrc
 ├── README.md              # This file
 └── source/                # Needle USD viewer source files
 ```

@@ -7,6 +7,7 @@
 const { simpleGit, SimpleGit, SimpleGitOptions } = require("simple-git");
 const { execSync } = require("child_process");
 const fs = require("fs-extra");
+const path = require("path");
 const { checkViewerEnabled } = require("../utility/checkViewerEnabled");
 
 // Configurations
@@ -16,6 +17,9 @@ const gitRepoUrl = "https://github.com/needle-tools/usd-viewer.git";
 const gitRepoCommitHash = "aab170a";
 
 const destinationDir = "./public/viewers/needletools_usd_viewer"; //Relative to base web directory where npm is run
+
+// The bundle project files committed beside this script (#3253).
+const bundleProjectFiles = ["package.json", "package-lock.json", ".npmrc"];
 
 // Function to cleanup previous git source and build binaries
 const previousCleanUp = async () => {
@@ -64,24 +68,18 @@ const bundleWithWebpack = async () => {
         const bundleDir = gitRepoSourceDestDir + "/bundle_build";
         await fs.mkdir(bundleDir, { recursive: true });
 
-        // Create package.json with webpack and three.js
-        const packageJson = {
-            name: "usd-viewer-bundle",
-            version: "1.0.0",
-            dependencies: {
-                three: "^0.160.0",
-            },
-            devDependencies: {
-                webpack: "^5.89.0",
-                "webpack-cli": "^5.1.4",
-            },
-        };
-        await fs.writeJson(bundleDir + "/package.json", packageJson);
+        // The bundle project's package.json, package-lock.json and .npmrc are committed beside this
+        // script and copied in, so `npm ci` installs the exact webpack and three.js versions the
+        // lockfile records and the same commit builds the same bundle (#3253). To update them, edit
+        // the versions in package.json and run `npm install --package-lock-only` in this directory
+        // with npm 11; its .npmrc keeps the 7-day release-age floor (#334).
+        for (const file of bundleProjectFiles) {
+            await fs.copy(path.join(__dirname, file), path.join(bundleDir, file));
+        }
 
         // Install dependencies
         console.log("NeedleTools-USDViewer: Installing webpack and Three.js...");
-        // The generated bundle project sits inside the clone, outside web/.npmrc's reach (#334).
-        execSync("npm install --min-release-age=7", { cwd: bundleDir, stdio: "inherit" });
+        execSync("npm ci --no-audit --no-fund", { cwd: bundleDir, stdio: "inherit" });
 
         // Copy ThreeJsRenderDelegate to bundle directory for easier import
         const renderDelegateSource =
