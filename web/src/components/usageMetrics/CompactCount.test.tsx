@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import CompactCount from "./CompactCount";
 import AssetUsagePanel, { usageGroups } from "./AssetUsagePanel";
@@ -42,6 +42,32 @@ describe("CompactCount", () => {
         const full = (2500000).toLocaleString();
         expect((await screen.findAllByText(full)).length).toBeGreaterThan(0);
         expect(await screen.findByTestId("compact-count-full")).toHaveTextContent(full);
+    });
+
+    it("shows the full value on hover", async () => {
+        const user = userEvent.setup();
+        render(<CompactCount value={5500} />);
+        await user.hover(screen.getByTestId("compact-count"));
+        expect(await screen.findByTestId("compact-count-full")).toHaveTextContent(
+            (5500).toLocaleString()
+        );
+    });
+
+    it("shows the full value on a tap and closes it on a tap outside", async () => {
+        const user = userEvent.setup();
+        render(
+            <div>
+                <CompactCount value={5500} />
+                <button>other</button>
+            </div>
+        );
+        expect(screen.queryByTestId("compact-count-full")).toBeNull();
+        await user.click(screen.getByTestId("compact-count"));
+        expect(await screen.findByTestId("compact-count-full")).toHaveTextContent(
+            (5500).toLocaleString()
+        );
+        await user.click(screen.getByRole("button", { name: "other" }));
+        await waitFor(() => expect(screen.queryByTestId("compact-count-full")).toBeNull());
     });
 
     it("shows a value of 2^53 - 1 without losing a digit in the full text", () => {

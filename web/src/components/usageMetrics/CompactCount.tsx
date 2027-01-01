@@ -13,21 +13,23 @@ const TOOLTIP_Z_INDEX = 3500;
 
 /**
  * A usage count in its short form (`5.5k`). A count of 1,000 or more shows the full number with digit
- * grouping on hover and on keyboard focus, and a screen reader reads the full number instead of the
+ * grouping on hover, on keyboard focus and on a tap or click (a touch screen has no hover), and a screen reader reads the full number instead of the
  * short one. A count under 1,000 is plain text: it has nothing to expand. Use it wherever the app
  * shows a download, upload, favorite or workflow count (the File Manager usage popovers, the
  * databases list, the asset list and the Search columns).
  */
 export const CompactCount: React.FC<{ value: number; testId?: string }> = ({ value, testId }) => {
+    const [open, setOpen] = React.useState(false);
     const short = formatCompactNumber(value);
     const full = formatFullNumber(value);
     if (Math.abs(value) < 1000) return <span data-testid={testId}>{full}</span>;
     return (
         <Tooltip.Provider delayDuration={0}>
-            <Tooltip.Root>
+            <Tooltip.Root open={open} onOpenChange={setOpen}>
                 <Tooltip.Trigger asChild>
                     <span
                         tabIndex={0}
+                        onClick={() => setOpen(true)}
                         data-testid={testId ?? "compact-count"}
                         data-full-value={full}
                         className="cursor-help underline decoration-dotted underline-offset-2"
