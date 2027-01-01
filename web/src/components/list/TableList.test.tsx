@@ -217,3 +217,68 @@ describe("TableList hidden-by-default columns", () => {
         expect(headers()).toEqual(["ID", "Bucket Name"]);
     });
 });
+
+describe("TableList computed columns", () => {
+    // A column whose value is computed from the row (`value`), not read from its field `id`.
+    const computedDefinition = () =>
+        listDefinition({
+            columnDefinitions: [
+                {
+                    id: "databaseId",
+                    header: "ID",
+                    CellWrapper: ({ children }: any) => <>{children}</>,
+                    sortingField: "databaseId",
+                },
+                {
+                    id: "path",
+                    header: "Path",
+                    CellWrapper: ({ children }: any) => <span data-testid="path">{children}</span>,
+                    sortingField: "path",
+                    value: (item: any) =>
+                        item.folder ? `${item.folder}/${item.databaseId}/` : null,
+                },
+            ],
+            visibleColumns: ["databaseId", "path"],
+        });
+    const mountRows = (rows: any[]) => {
+        const tableList = (allItems: any[]) => (
+            <TableList
+                allItems={allItems}
+                loading={false}
+                listDefinition={computedDefinition()}
+                setReload={jest.fn()}
+                editEnabled={false}
+            />
+        );
+        const utils = render(tableList([]));
+        utils.rerender(tableList(rows));
+        return utils;
+    };
+    // Neither in the order of the computed value nor in that of the ids.
+    const rows = [
+        { databaseId: "c-db" },
+        { databaseId: "a-db", folder: "z" },
+        { databaseId: "b-db", folder: "a" },
+    ];
+    const paths = () => screen.getAllByTestId("path").map((cell) => cell.textContent);
+
+    it("shows the computed value in the cell", () => {
+        mountRows(rows);
+        expect(paths()).toEqual(["", "z/a-db/", "a/b-db/"]);
+    });
+
+    it("finds a row by its computed value", () => {
+        mountRows(rows);
+        createWrapper(document.body).findTextFilter()!.findInput().setInputValue("z/a-");
+        expect(paths()).toEqual(["z/a-db/"]);
+    });
+
+    it("sorts by the computed value, not the field of its id", () => {
+        mountRows(rows);
+        const table = createWrapper(document.body).findTable()!;
+        table.findColumnSortingArea(3)!.click();
+        expect(paths()).toEqual(["a/b-db/", "z/a-db/", ""]);
+        table.findColumnSortingArea(3)!.click();
+        expect(paths()).toEqual(["", "z/a-db/", "a/b-db/"]);
+    });
+});
