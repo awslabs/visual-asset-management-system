@@ -429,9 +429,8 @@ describe("SSM integration surface", () => {
         // Service, the map key ARN), plus one reindexer name per enabled search engine.
         const searchOffCount = searchOff ? 1 : 0;
         const deployTimeValues = locationOff ? 4 : 5;
-        // The Asset Data Catalog add-on ships on in the commercial template and publishes the name of
-        // its query results bucket.
-        const addonNames = name === "commercial" ? 1 : 0;
+        // No add-on ships on, so no add-on name is published.
+        const addonNames = 0;
         expect(names.length).toBeGreaterThanOrEqual(
             83 + deployTimeValues + addonNames - searchOffCount
         );
