@@ -9,6 +9,8 @@ import { BucketDisconnectedContext } from "../../context/BucketDisconnectedConte
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { PERMISSIONS_FAILED_REASON } from "../../features/orchestration/permissions/routeDisabledReason";
 import { appCache } from "../../services/appCache";
+import { getJobOutputUrl } from "../../services/APIService";
+import { triggerBrowserDownload } from "../../components/zipDownloads/zipDownloads";
 import {
     cancelRos2Job,
     getRos2Job,
@@ -42,10 +44,6 @@ jest.mock("../../services/APIService", () => ({ getJobOutputUrl: jest.fn() }));
 jest.mock("../../components/zipDownloads/zipDownloads", () => ({
     triggerBrowserDownload: jest.fn(),
 }));
-// eslint-disable-next-line import/first
-import { getJobOutputUrl } from "../../services/APIService";
-// eslint-disable-next-line import/first
-import { triggerBrowserDownload } from "../../components/zipDownloads/zipDownloads";
 const mockOutputUrl = getJobOutputUrl as jest.Mock;
 const mockTrigger = triggerBrowserDownload as jest.Mock;
 jest.mock("./api/assetDataCatalogAPIService", () => ({
