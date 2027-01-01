@@ -1055,6 +1055,13 @@ In the commercial Regions an AWS account has enabled by default, `cdk synth` als
 -   **An `instanceTypes` list in your configuration that names at least one type the Region offers loses the types it does not offer**, with a synth warning per type, and its compute environment updates in place. The lists in `config.template.commercial.json` name G6e, G6, G5 or P5 types that several Regions do not offer: in `eu-west-1`, for example, Isaac Lab and Image to 3D now run on their G5 types alone. Remove the types from your configuration to silence the warnings. The Region table is a dated read of the offerings: a family AWS has started to offer in a Region since then is left out until VAMS updates the table. The change of a compute environment's instance types is an AWS Batch infrastructure update under its default update policy: jobs running at the time continue for up to 30 minutes and are then stopped, so update when no GPU job runs.
 -   **A list that names no type the Region offers is used as given**, with a synth warning, because AWS may offer the types there by now. If AWS does not, its compute environment turns `INVALID` at the first job: list types of the GPU families the warning names, or turn the pipeline or model off.
 
+### v2.8.0 and later: presigned URL IP ranges that never match
+
+`aws:SourceIp` holds only a public address, and a request through a VPC endpoint carries none, so a private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), loopback (`127.0.0.0/8`, `::1/128`) or link-local (`169.254.0.0/16`, `fe80::/10`) entry in `app.assetBuckets.presignedUrlNetworkRestrictions.allowedIpRanges` never matches. A list made only of such entries denies every presigned URL.
+
+-   **A list made only of private, loopback or link-local ranges stops the synthesis** with an error that names the ranges. List the public ranges your clients use, or restrict clients inside a VPC with `allowedVpceIds` instead.
+-   **Each such entry in a list that also names another range synthesizes with a warning.** The entry has no effect; remove it.
+
 ### v2.8.0 and later: tags on workflow state machines and asset subscription topics
 
 From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow carries the tags `VAMS:createdBy` (`VAMS workflow`) and `VAMS:stack` (the core stack name), and so does the Amazon SNS topic VAMS creates on an asset's first subscription (`VAMS:createdBy` is `VAMS asset subscription`). Neither is a stack resource, so the tags are how they are found once the stack is deleted; see [Uninstall](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics).

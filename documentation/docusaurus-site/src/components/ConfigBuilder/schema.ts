@@ -469,7 +469,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "presigned-url-restrictions",
         section: "essentials",
         advanced: true,
-        help: "Restrict presigned URLs on the VAMS-created and auxiliary buckets to IP ranges or VPC endpoint IDs. The two lists are mutually exclusive; empty allows all.",
+        help: "Restrict presigned URLs on the VAMS-created and auxiliary buckets to public IP ranges or VPC endpoint IDs. The two lists are mutually exclusive; empty allows all.",
     },
     {
         path: "env.loadContextIgnoreVPCStacks",
