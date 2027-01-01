@@ -35,6 +35,8 @@ READ_PATHS = {
         "an existing bag of the asset that a ROS 2 merge job reads",
     "models/addon/assetDataCatalogRos2.py::Ros2JobStartRequestModel.relativeFileKey":
         "an existing bag of the asset that a ROS 2 job reads",
+    "models/addon/assetDataCatalogRos2.py::_Ros2JobKindParamsModel.relativeFileKey":
+        "an existing bag of the asset that a ROS 2 job kind of the core Jobs framework reads",
     "models/assetsV3.py::ExternalFileModel.tempKey": "temp object the completion copies from",
     "models/assetsV3.py::FileInfoRequestModel.filePath": "describes a stored object",
     "models/assetsV3.py::MoveFileRequestModel.sourcePath": "object being moved; destinationPath is created",

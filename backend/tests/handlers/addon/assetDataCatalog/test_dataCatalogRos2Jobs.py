@@ -944,3 +944,53 @@ def test_a_failing_call_raises_a_generic_error(world):
     with pytest.raises(RuntimeError) as raised:
         internal("reconcile", databaseId=D, assetId=A, jobId=job["jobId"])
     assert "vams-assets" not in str(raised.value) and "ServerException" not in str(raised.value)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Launch is idempotent on the framework's job id
+# --------------------------------------------------------------------------------------------------------------
+
+def _launch(job_id, user="u1", kind="camera"):
+    return internal("launch", kind=kind, jobId=job_id, ownerUserId=user,
+                    params={"databaseId": D, "assetId": A, "relativeFileKey": BAG})
+
+
+def test_a_repeated_launch_of_the_same_job_submits_once_and_answers_the_same_reference(world):
+    world.asset()
+    job_id = new_job_id()
+    first = _launch(job_id)
+    again = _launch(job_id)
+    assert first == again == {"backendRef": {"type": "batch", "id": "batch-1"}}
+    assert len(world.batch.submitted) == 1 and len(_slots(world)) == 1
+
+
+def test_a_launch_that_stopped_before_submitting_goes_on_with_its_row_and_slot(world):
+    world.asset()
+    job_id = new_job_id()
+    real_submit = world.batch.submit_job
+    world.batch.submit_job = MagicMock(side_effect=RuntimeError("the function timed out here"))
+    with pytest.raises(RuntimeError):
+        _launch(job_id)
+    world.batch.submit_job = real_submit
+    assert world.row(job_id)["state"] == "submitted" and "batchJobId" not in world.row(job_id)
+    assert _launch(job_id) == {"backendRef": {"type": "batch", "id": "batch-1"}}
+    assert len(world.batch.submitted) == 1 and [job for _, job in _slots(world)] == [job_id]
+
+
+def test_a_job_id_in_use_by_another_user_or_kind_is_refused(world):
+    world.asset()
+    job_id = new_job_id()
+    _launch(job_id)
+    assert _launch(job_id, user="u2")["status"] == 409
+    assert _launch(job_id, kind="conversion")["status"] == 409
+    assert len(world.batch.submitted) == 1
+
+
+def test_a_repeated_launch_after_a_failed_submission_is_503_and_submits_nothing(world):
+    world.asset()
+    world.batch.fail_submit = True
+    job_id = new_job_id()
+    assert _launch(job_id)["status"] == 503
+    world.batch.fail_submit = False
+    assert _launch(job_id)["status"] == 503 and world.batch.submitted == []
+

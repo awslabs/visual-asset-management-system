@@ -448,6 +448,14 @@ def _put_slot(key: Dict[str, str], job_id: str, held_by: Optional[str]) -> bool:
         raise
 
 
+def _holds_slot(database_id: str, asset_id: str, job_id: str) -> bool:
+    for index in range(MAX_ACTIVE_JOBS_PER_ASSET):
+        slot = catalog_state_table.get_item(Key=_slot_key(database_id, asset_id, index), ConsistentRead=True).get("Item")
+        if slot and slot.get("jobId") == job_id:
+            return True
+    return False
+
+
 def claim_active_slot(database_id: str, asset_id: str, job_id: str) -> bool:
     """Takes one of the asset's ``MAX_ACTIVE_JOBS_PER_ASSET`` slots for ``job_id`` (whose row already exists).
 
@@ -496,6 +504,17 @@ def _launch(event, payload: Dict[str, Any]):
                                "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
     if not valid or not is_valid_job_id(job_id) or not isinstance(user, str) or not user:
         return validation_error(body={"message": message or "The job request is not valid."}, event=event)
+    # The job id is the idempotency token: a repeated launch of the same job starts nothing twice.
+    existing = catalog_state_table.get_item(Key=_job_key(database_id, asset_id, job_id),
+                                            ConsistentRead=True).get("Item")
+    if existing is not None:
+        if existing.get("createdBy") != user or existing.get("kind") != payload.get("kind"):
+            return general_error(status_code=409, body={"message": "The job id is already in use."}, event=event)
+        if existing.get("batchJobId"):
+            return success(status_code=202, body={"backendRef": {"type": "batch", "id": existing["batchJobId"]}})
+        if existing.get("state") not in ACTIVE_STATES:
+            return service_unavailable(body={"message": "The job could not be submitted. Try again later."},
+                                       event=event)
     row = _live_asset(event, database_id, asset_id)
     # Every field but the scope goes to the start model, which refuses one it does not take (the framework's
     # params model did the same; this function does not rely on it).
@@ -550,8 +569,10 @@ def _launch(event, payload: Dict[str, Any]):
         item["params"] = json.loads(json.dumps(stored_params))
     # The row first, then the slot: a slot always names a job whose row exists, so a slot is taken over only when
     # that job has really ended. A start refused for the limit removes its row again.
-    catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
-    if not claim_active_slot(database_id, asset_id, job_id):
+    # A launch that stopped after writing its row (no Batch job yet) goes on from here with the same row and slot.
+    if existing is None:
+        catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
+    if not _holds_slot(database_id, asset_id, job_id) and not claim_active_slot(database_id, asset_id, job_id):
         catalog_state_table.delete_item(Key=_job_key(database_id, asset_id, job_id))
         return general_error(status_code=429, body={"message": MESSAGE_TOO_MANY_ACTIVE,
                                                     "code": ERROR_CODE_ROS2_ACTIVE_JOB_LIMIT}, event=event)

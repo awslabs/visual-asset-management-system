@@ -79,13 +79,12 @@ def world(monkeypatch):
     monkeypatch.setenv(kinds.FUNCTION_NAME_ENV, "catalog-job-fn")
     fake = FakeLambda()
     monkeypatch.setattr(kinds, "_lambda_client", fake)
-    kinds._read_decisions.clear()
     with mock_aws():
         client = boto3.client("dynamodb", region_name="us-east-1")
         client.create_table(
             TableName="jobs", BillingMode="PAY_PER_REQUEST",
             AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"}
-                                  for n in ("jobId", "ownerUserId", "scopeKey")],
+                                  for n in ("jobId", "ownerUserId", "scopeKey", "ownerOpenKey")],
             KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}],
             GlobalSecondaryIndexes=[
                 {"IndexName": "ByOwnerIndex", "Projection": {"ProjectionType": "ALL"},
@@ -94,11 +93,16 @@ def world(monkeypatch):
                 {"IndexName": "ByScopeIndex", "Projection": {"ProjectionType": "ALL"},
                  "KeySchema": [{"AttributeName": "scopeKey", "KeyType": "HASH"},
                                {"AttributeName": "jobId", "KeyType": "RANGE"}]},
+                {"IndexName": "ByOwnerOpenIndex", "Projection": {"ProjectionType": "KEYS_ONLY"},
+                 "KeySchema": [{"AttributeName": "ownerOpenKey", "KeyType": "HASH"},
+                               {"AttributeName": "jobId", "KeyType": "RANGE"}]},
             ])
         table = boto3.resource("dynamodb", region_name="us-east-1").Table("jobs")
         registry = build_registry([], kinds.ASSET_DATA_CATALOG_JOB_KINDS, [], lambda feature: True)
         clock = Clock()
-        fake.service = JobService(JobStore(table), lambda: registry, clock=clock)
+        fake.assets = {("db1", "asset1"): {"databaseId": "db1", "assetId": "asset1", "assetName": "a"}}
+        fake.service = JobService(JobStore(table), lambda: registry, clock=clock,
+                                  asset_loader=lambda d, a: fake.assets.get((d, a)))
         fake.clock = clock
         yield fake
 
@@ -122,6 +126,32 @@ def test_three_kinds_one_per_compute_sub_switch():
                    "addon.assetDataCatalog.ros2.conversion": "ASSET_DATA_CATALOG_ROS2_CONVERSION"}
     for kind in kinds.ASSET_DATA_CATALOG_JOB_KINDS:
         assert kind.cancellable and kind.retention_days == 30 and kind.reconcile is not None
+
+
+def test_each_kind_names_its_hooks_explicitly():
+    from common.jobs.kinds import NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE
+
+    for kind in kinds.ASSET_DATA_CATALOG_JOB_KINDS:
+        assert kind.authorize is kinds._authorize
+        assert kind.authorize_read is NO_EXTRA_CHECKS  # the framework checks asset GET and the job grant
+        assert kind.redact_params is PARAMS_NOT_SENSITIVE
+        assert kind.outputs is None  # reserved by the framework
+        assert kind.scope is kinds._scope and kind.reconcile_timeout_seconds == kinds.RECONCILE_TIMEOUT_SECONDS
+
+
+def test_the_shipped_registry_offers_a_kind_only_while_its_switch_is_listed(monkeypatch):
+    from common.jobs import registry as registry_module
+
+    try:
+        monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
+        registry_module.reset_registry_cache()
+        assert not [k for k in registry_module.get_registry() if k.startswith(kinds.KIND_PREFIX)]
+        monkeypatch.setenv("ADDON_FEATURES_ENABLED", "ASSET_DATA_CATALOG_ROS2_POINT_CLOUD")
+        registry_module.reset_registry_cache()
+        assert [k for k in registry_module.get_registry() if k.startswith(kinds.KIND_PREFIX)] == [
+            "addon.assetDataCatalog.ros2.pointCloud"]
+    finally:
+        registry_module.reset_registry_cache()
 
 
 def test_a_kind_whose_switch_is_off_is_not_offered():
@@ -163,6 +193,13 @@ def test_a_conversion_needs_its_operation(world):
 # Create: authorize, then launch
 # --------------------------------------------------------------------------------------------------------------
 
+def test_the_framework_checks_the_asset_before_any_call(world):
+    world.assets.clear()
+    with pytest.raises(JobError) as raised:
+        create(world)
+    assert raised.value.status_code == 403 and world.calls == []
+
+
 def test_a_create_asks_the_asset_post_with_the_callers_claims_then_launches(world):
     job = create(world, params=dict(PARAMS, caps={"maxFramesPerRun": 5}))
     assert world.ops() == ["authorize", "launch"]
@@ -171,6 +208,7 @@ def test_a_create_asks_the_asset_post_with_the_callers_claims_then_launches(worl
     assert authorize == {"op": "authorize", "claims": CLAIMS, "databaseId": "db1", "assetId": "asset1",
                          "action": "POST"}
     launch = world.calls[1][2]
+    # The framework's job id is the idempotency token the function keys its job on.
     assert launch["kind"] == "camera" and launch["jobId"] == job["jobId"] and launch["ownerUserId"] == "alice"
     assert launch["params"]["caps"] == {"maxFramesPerRun": 5} and launch["params"]["databaseId"] == "db1"
     assert job["kind"] == CAMERA and job["state"] == states.QUEUED
@@ -201,7 +239,7 @@ def test_a_context_without_claims_denies_without_a_call(world):
 
 
 @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
-def test_a_launch_refusal_keeps_its_status_and_message_and_writes_no_row(world, status):
+def test_a_launch_refusal_keeps_its_status_and_message_and_the_row_is_hidden(world, status):
     world.answers["launch"] = {"status": status, "message": "File not found", "code": "X"}
     with pytest.raises(JobError) as raised:
         create(world)
@@ -217,7 +255,7 @@ def test_a_launch_answer_that_is_neither_a_reference_nor_a_refusal_is_a_500(worl
     assert raised.value.status_code == 500
 
 
-def test_a_function_error_or_a_missing_function_name_is_a_500(world, monkeypatch):
+def test_a_function_error_or_a_missing_function_name_denies_the_create(world, monkeypatch):
     world.function_error = True
     with pytest.raises(JobError) as raised:
         create(world)
@@ -275,18 +313,19 @@ def test_a_job_the_function_cannot_cancel_is_409(world):
     assert raised.value.status_code == 409
 
 
-def test_the_shared_view_asks_the_asset_get_once_per_caller_and_asset(world):
+def test_the_shared_view_makes_no_kind_call_and_shows_state_only(world):
     for _ in range(3):
         create(world)
-    authorizes = world.ops().count("authorize")
+    calls = len(world.calls)
     items, _ = world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
-    assert len(items) == 3 and all(item["params"] == {} for item in items)
-    gets = [call for _, _, call in world.calls if call["op"] == "authorize" and call["action"] == "GET"]
-    assert len(gets) == 1 and world.ops().count("authorize") == authorizes + 1
+    assert len(items) == 3 and all(item["params"] == {} and item["progress"] == {} for item in items)
+    # No authorization call: the framework decides the shared view (asset GET and the job grant).
+    assert "authorize" not in [call["op"] for _, _, call in world.calls[calls:]]
 
 
-def test_the_shared_view_leaves_out_jobs_of_an_asset_the_caller_may_not_read(world):
+def test_the_shared_view_of_an_asset_the_framework_cannot_load_is_403(world):
     create(world)
-    world.answers["authorize"] = {"allowed": False}
-    items, _ = world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
-    assert items == []
+    world.assets.clear()
+    with pytest.raises(JobError) as raised:
+        world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
+    assert raised.value.status_code == 403
