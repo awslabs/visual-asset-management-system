@@ -266,7 +266,7 @@ asymmetry other callers rely on):
    The core job tools (#3344, the generic Jobs API; the `JOB_TOOLS` set has its own description
    total): `create_job` starts a job of a registered kind and stays out of `autoApprove`
    (`COMPUTE`, write tier; a kind may start billed compute); `cancel_job` is destructive tier
-   (`DESTRUCTIVE_COMPUTE`); the reads `list_job_kinds`, `list_jobs` (`all_users=True`: one asset's
+   (`DESTRUCTIVE_COMPUTE`); the reads `list_job_kinds`, `list_jobs` (`all_users=True`: one database's or asset's
    jobs of every user, the API decides who may ask) and `get_job` may be auto-approved. No tool
    derives a permission: `canCancel` and the rows come back as the API returned them. `create_job`
    is checked with `list_jobs` and `cancel_job` with `get_job` (`_CORE_OUTCOME_CHECKS`). `get_job_output_url` (write tier,

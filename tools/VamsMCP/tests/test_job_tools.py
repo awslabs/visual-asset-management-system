@@ -193,3 +193,15 @@ def test_readme_autoapprove_sample_has_only_the_reads():
     for name in ("list_job_kinds", "list_jobs", "get_job"):
         assert f'"{name}"' in sample
     assert '"create_job"' not in sample and '"cancel_job"' not in sample
+
+
+def test_the_job_result_model_names_what_an_agent_needs():
+    """Q-5: the typed Job shape tells an agent where output ids come from and what the reason is."""
+    from vams_mcp import results
+
+    fields = results.Job.model_fields if hasattr(results.Job, "model_fields") else results.Job.__fields__
+    for name in ("stateReason", "outputs", "capabilities", "databaseId", "assetId"):
+        assert name in fields
+    outputs = fields["outputs"]
+    description = getattr(outputs, "description", None) or outputs.field_info.description
+    assert "get_job_output_url" in description
