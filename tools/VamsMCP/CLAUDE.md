@@ -120,6 +120,8 @@ tools/VamsMCP/
     test_zip_download_tools.py
                              # the Download as Zip tools: gate tiers, the body create builds (the CLI's
                              # own selection helpers), errors as data, the URL tool out of autoApprove
+    test_job_tools.py        # the core job tools: gate tiers, annotations, the requests they send,
+                             # typed errors as data, the outcome checks, docstring contracts
     test_compliance_tools.py # the compliance tools: the maxItems-keyed pages (schemas, cascades,
                              # evaluations, audit, quarantine), the
                              # page-returning overview/bindings reads, the write/destructive
@@ -269,6 +271,15 @@ asymmetry other callers rely on):
    are destructive tier; the reads `list_zip_downloads` (with `all_users=True`, every user's
    jobs for one asset; the API decides who may call it) and `get_zip_download` may be
    auto-approved.
+   The core job tools (#3344, the generic Jobs API; the `JOB_TOOLS` set has its own description
+   total): `create_job` starts a job of a registered kind and stays out of `autoApprove`
+   (`COMPUTE`, write tier; a kind may start billed compute); `cancel_job` is destructive tier
+   (`DESTRUCTIVE_COMPUTE`); the reads `list_job_kinds`, `list_jobs` (`all_users=True`: one asset's
+   jobs of every user, the API decides who may ask) and `get_job` may be auto-approved. No tool
+   derives a permission: `canCancel` and the rows come back as the API returned them. `create_job`
+   is checked with `list_jobs` and `cancel_job` with `get_job` (`_CORE_OUTCOME_CHECKS`). There is no
+   `get_job_output_url` yet: the outputs link route is not in the contract, and the first kind with
+   outputs adds it (write tier, out of `autoApprove`, a presigned URL).
    The asset bucket registration writes (`register_bucket`, `update_bucket`, `validate_bucket`,
    `delete_bucket`) are destructive tier, register and validate included: they change which Amazon S3
    locations VAMS reads, writes and syncs, and a validation writes and removes a test object in the

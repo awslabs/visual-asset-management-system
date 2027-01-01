@@ -75,7 +75,7 @@ ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downl
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
 from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED, BUCKET_QUERY_SHOW_INACTIVE  # noqa: E402
-from vamscli.constants import FEATURE_RUNTIMEBUCKETS  # noqa: E402
+from vamscli.constants import FEATURE_RUNTIMEBUCKETS, JOB_PAGE_SIZE_MAX  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
 from vamscli.utils.bucket_registrations import runtime_buckets_off_message  # noqa: E402
@@ -402,6 +402,9 @@ def _timed_out(exc: BaseException) -> bool:
 _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     # Before "file": a zip job is checked with its own list (a create's request id is not yet known).
     ("zip_download", "list_zip_downloads"),
+    # A create's job id is not yet known, so a created job is checked with the caller's list.
+    ("create_job", "list_jobs"),
+    ("cancel_job", "get_job"),
     # The one non-read audit tool (stops the caller's own search): checked with the results read.
     ("vams_audit_stop", "vams_audit_results"),
     # The compliance writes, each checked with a read of the compliance set (before the generic
@@ -2446,6 +2449,56 @@ def get_zip_download(database_id: str, asset_id: str, request_id: str) -> result
     return CLIENT.api.get_zip_download(database_id, asset_id, request_id)
 
 
+@mcp.tool(title="List job kinds", annotations=READ)
+@tool_result
+def list_job_kinds() -> results.JobKindList:
+    """Use before create_job to see which job kinds the caller may use. Each row has `kind`,
+    `version`, `cancellable`, `maxOpenPerUser`, `retentionDays` and `paramsSchema` (the JSON schema
+    of the `params` create_job takes). Empty until a kind is registered."""
+    return CLIENT.api.list_job_kinds()
+
+
+@mcp.tool(title="List jobs", annotations=READ)
+@tool_result
+def list_jobs(
+    kind: Optional[str] = None,
+    state: Optional[str] = None,
+    database_id: Optional[str] = None,
+    asset_id: Optional[str] = None,
+    all_users: bool = False,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> results.JobPage:
+    """Use to list jobs, newest first: the caller's own, optionally of one `kind`, one `state`
+    (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED) or one asset (database_id + asset_id
+    together). With all_users=True (both ids required) every user's jobs for that asset, each with
+    `ownerUserId`; the API decides who may ask and leaves out what the caller may not read. A page
+    can hold fewer rows than asked and still carry a token. `truncated`: pass `NextToken` as
+    `starting_token`."""
+    return CLIENT.paginate(
+        lambda params: CLIENT.api.list_jobs(
+            kind=kind,
+            state=state,
+            database_id=database_id,
+            asset_id=asset_id,
+            page_size=min(params["pageSize"], JOB_PAGE_SIZE_MAX),
+            starting_token=params.get("startingToken"),
+            all_users=all_users,
+        ),
+        max_items=max_items,
+        page_size=JOB_PAGE_SIZE_MAX,
+        starting_token=starting_token,
+    )
+
+
+@mcp.tool(title="Get a job", annotations=READ)
+@tool_result
+def get_job(job_id: str) -> results.Job:
+    """Use to poll one of the caller's own jobs until `state` is SUCCEEDED, FAILED, CANCELLED or
+    EXPIRED. Another user's job, an unknown id and a hidden kind all answer "Job not found"."""
+    return CLIENT.api.get_job(job_id)
+
+
 # --- Compliance (read) -----------------------------------------------------
 #
 # A compliance schema is a rule set (vams-rules-v1: pipeline, metadata, relationship, fileStructure,
@@ -3608,6 +3661,17 @@ if CONFIG.enable_writes:
         transcript: keep this tool out of `autoApprove` and treat a URL as disclosed. An error
         "could not be checked right now. Try again in a moment." means call it again."""
         return CLIENT.api.get_zip_download_url(database_id, asset_id, request_id)
+
+    @mcp.tool(title="Create a job", annotations=COMPUTE)
+    @tool_result
+    def create_job(kind: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Use only when the user asked to start a job: creates one of `kind` (see list_job_kinds
+        for the kinds and each `paramsSchema`) owned by the caller, with `params` of at most 8 KB.
+        The answer is the job (usually QUEUED or RUNNING): poll get_job(). A refusal names up to
+        five `field: reason` pairs; "Too many open jobs" means the caller holds the most open jobs
+        of the kind, and retrying does not clear it. A job can start billed compute: keep out of
+        `autoApprove`."""
+        return CLIENT.api.create_job(kind, params)
     # --- Compliance (write) ----------------------------------------------
 
     @mcp.tool(title="Create compliance schema", annotations=WRITE)
@@ -4166,6 +4230,15 @@ if CONFIG.enable_destructive:
     def delete_zip_download(database_id: str, asset_id: str, request_id: str) -> Dict[str, Any]:
         """Use to PERMANENTLY delete one of the caller's finished zip jobs and its archive."""
         return CLIENT.api.delete_zip_download(database_id, asset_id, request_id)
+
+    @mcp.tool(title="Cancel a job", annotations=DESTRUCTIVE_COMPUTE)
+    @tool_result
+    def cancel_job(job_id: str) -> Dict[str, Any]:
+        """Use to stop one of the caller's own open jobs. Not reversible. A kind that cancels at once
+        ends CANCELLED; for the others the job stays open with `cancelRequestedAt` set until the
+        backend confirms: poll get_job(). "Job cannot be cancelled" means it already ended or its
+        kind cannot be cancelled."""
+        return CLIENT.api.cancel_job(job_id)
     @mcp.tool(title="Delete compliance schema", annotations=DESTRUCTIVE)
     @tool_result
     def delete_compliance_schema(schema_name: str) -> Dict[str, Any]:
