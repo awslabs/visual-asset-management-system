@@ -203,7 +203,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             return authorization_error()
 
         bind_request(event, claims_and_roles)
-        ctx = JobContext(user_id=claims_and_roles["tokens"][0], enforcer=enforcer)
+        # The claims go on the context only to build a create's LaunchContext (common/jobs/kinds.py).
+        ctx = JobContext(user_id=claims_and_roles["tokens"][0], enforcer=enforcer, claims=claims_and_roles)
         return _handle(event, enforcer, ctx, method, path)
 
     except JobError as error:

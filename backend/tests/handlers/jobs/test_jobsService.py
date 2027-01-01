@@ -45,7 +45,7 @@ class FakeEnforcer:
 
 KIND = JobKind(
     id="core.Test", version=1, display_name_key="jobs.test", params_model=Params,
-    launch=lambda job: {"backendRef": {"type": "internal", "id": "r"}},
+    launch=lambda job, caller: {"backendRef": {"type": "internal", "id": "r"}},
     authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS, redact_params=PARAMS_NOT_SENSITIVE,
     cancel=lambda job: CANCEL_CANCELLED, scope=lambda p: (p.databaseId, p.assetId),
 )
@@ -178,7 +178,7 @@ def test_a_denied_kind_check_is_a_generic_403(harness):
 
 
 def test_a_refusal_code_is_returned_beside_the_message(harness):
-    def refuse(job):
+    def refuse(job, caller):
         raise JobLaunchRejected("Too many active jobs", 409, code="ACTIVE_JOB_LIMIT")
     kind = JobKind(**{**KIND.__dict__, "launch": refuse})
     svc.service._registry = lambda: {kind.id: kind}
@@ -217,3 +217,24 @@ def test_the_database_id_alone_lists_and_shares_database_jobs(harness):
     assert status == 200 and body == {"Items": []}
     assert call("GET", "/jobs", query={"assetId": "a1"})[0] == 400
     assert call("GET", "/jobs", query={"databaseId": "a#b"})[0] == 400
+
+
+@pytest.mark.parametrize("claims", [
+    {"tokens": ["alice"], "roles": ["editor"], "mfaEnabled": False},
+    {"tokens": ["alice"], "roles": ["reader"], "mfaEnabled": False, "apiKeyId": "key-9"},
+], ids=["mfa-less", "api-key"])
+def test_launch_gets_the_claims_the_authorizer_passed(harness, monkeypatch, claims):
+    seen = {}
+
+    def launch(job, caller):
+        seen["caller"] = caller
+        return {}
+    kind = JobKind(**{**KIND.__dict__, "launch": launch})
+    svc.service._registry = lambda: {kind.id: kind}
+    monkeypatch.setattr(svc, "request_to_claims", lambda event: dict(claims))
+    status, body = create()
+    assert status == 202
+    assert seen["caller"].claims_dict() == claims
+    assert "key-9" not in json.dumps(body) and "roles" not in json.dumps(body)
+    action, kw = harness[-1]
+    assert action == "jobCreate" and "key-9" not in json.dumps(kw, default=str)
