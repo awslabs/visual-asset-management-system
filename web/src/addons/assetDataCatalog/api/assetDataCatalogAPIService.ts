@@ -16,6 +16,9 @@ export interface DataCatalogApiFailure {
     requestId?: string;
     /** Set only when no response came back (isNetworkFailure). */
     unanswered?: true;
+    /** A summary across assets above one statement: the limit and the readable holders in range. */
+    maxAssetsPerSummary?: number;
+    assetsInScope?: number;
 }
 export type DataCatalogResult<T> = [true, T] | [false, DataCatalogApiFailure];
 export type DataCatalogQueryBody = Record<string, unknown>;
@@ -48,6 +51,13 @@ export interface DataCatalogColumn {
 export interface DataCatalogSchemaTable {
     table: string;
     source?: string;
+    /**
+     * Database schema route only: how many assets the caller may read hold this logical table.
+     * Unset for `file_index` and on the asset schema route.
+     */
+    assetCount?: number;
+    /** With `assetCount`: the count is a lower bound (the API's time budget stopped the read). */
+    assetCountTruncated?: boolean;
     columns: DataCatalogColumn[];
 }
 export interface DataCatalogQueryStatus {
@@ -62,6 +72,10 @@ export interface DataCatalogQueryStatus {
     completedAt?: string | null;
     /** The start warnings (the core job's progress carries them after its first read). */
     warnings?: string[];
+    /** A logical-table query only (the job's progress): assets read, left out by reason, and readable. */
+    assetsIncluded?: number;
+    assetsExcluded?: Record<string, number>;
+    assetsReadable?: number;
 }
 export interface DataCatalogResultsPage {
     columns: { name: string; type: string }[];
@@ -97,6 +111,10 @@ export function toDataCatalogFailure(error: unknown): DataCatalogApiFailure {
         if (typeof body?.retryAfterSeconds === "number") {
             failure.retryAfterSeconds = body.retryAfterSeconds;
         }
+        if (typeof body?.maxAssetsPerSummary === "number") {
+            failure.maxAssetsPerSummary = body.maxAssetsPerSummary;
+        }
+        if (typeof body?.assetsInScope === "number") failure.assetsInScope = body.assetsInScope;
         if (failure.blocked && typeof body?.requestId === "string") {
             failure.requestId = body.requestId;
         }
@@ -210,7 +228,27 @@ export function queryFromJob(job: CoreJob): DataCatalogQueryStatus {
         createdAt: job.createdAt ?? "",
         completedAt: terminal ? job.endedAt ?? null : null,
         warnings,
+        ...unionCounts(progress),
     };
+}
+
+/** A logical-table query's asset counts from the job's progress (counts, never asset ids). */
+function unionCounts(
+    progress: Record<string, unknown>
+): Pick<DataCatalogQueryStatus, "assetsIncluded" | "assetsExcluded" | "assetsReadable"> {
+    const counts: Pick<DataCatalogQueryStatus, "assetsIncluded" | "assetsExcluded" | "assetsReadable"> =
+        {};
+    if (typeof progress.assetsIncluded === "number") counts.assetsIncluded = progress.assetsIncluded;
+    if (typeof progress.assetsReadable === "number") counts.assetsReadable = progress.assetsReadable;
+    const excluded = progress.assetsExcluded;
+    if (excluded && typeof excluded === "object" && !Array.isArray(excluded)) {
+        const byReason: Record<string, number> = {};
+        for (const [reason, count] of Object.entries(excluded as Record<string, unknown>)) {
+            if (typeof count === "number") byReason[reason] = count;
+        }
+        counts.assetsExcluded = byReason;
+    }
+    return counts;
 }
 
 /**
@@ -244,6 +282,8 @@ export const getDatabaseDataCatalogSchema = (
         catalogedAssetCount: number;
         /** True only when the per-query asset cap or the time budget stopped the count (a lower bound). */
         catalogedAssetCountTruncated?: boolean;
+        /** True when the time budget stopped table discovery: the logical table list may be missing some. */
+        logicalTablesTruncated?: boolean;
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
@@ -251,8 +291,22 @@ export const getDatabaseDataCatalogSchema = (
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
-): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
-    startQueryJob(databasePath(databaseId, "queries"), body);
+): Promise<
+    DataCatalogResult<{
+        queryId: string;
+        status: string;
+        warnings: string[];
+        /**
+         * A logical-table query only: the assets the statement reads and the assets it leaves out by
+         * reason (counts, never ids). `assetsReadable` is the optional total of assets the caller may
+         * read that hold the table. A query job's start answers none of them; they come with the job's
+         * reads (see `queryFromJob`).
+         */
+        assetsIncluded?: number | null;
+        assetsExcluded?: Record<string, number> | null;
+        assetsReadable?: number | null;
+    }>
+> => startQueryJob(databasePath(databaseId, "queries"), body);
 
 /** A query's status: its job (`GET /jobs/{jobId}`), which the API brings up to date. */
 export const getDataCatalogQuery = async (

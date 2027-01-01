@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useId } from "react";
 import { colorBorderDividerDefault } from "@cloudscape-design/design-tokens";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
@@ -27,6 +27,7 @@ import {
     NOT_DISTRIBUTABLE_MESSAGE,
 } from "./constants";
 import type { DataCatalogScope } from "./DataCatalogPanel";
+import { holdingSentence, tableOptionLabel } from "./assetCoverage";
 import { renderDslPreview } from "./dslPreview";
 import {
     TIME_RANGE_PICKER_STRINGS,
@@ -197,6 +198,7 @@ export default function QueryBuilder({
     const [jsonOverride, setJsonOverride] = useState<string | null>(null);
     const [jsonIssues, setJsonIssues] = useState<DslIssue[]>([]);
     const [advancedOpen, setAdvancedOpen] = useState(false);
+    const runReasonId = useId();
 
     const update = (next: FormState) => {
         setJsonOverride(null);
@@ -341,10 +343,28 @@ export default function QueryBuilder({
                 </Alert>
             )}
             <SpaceBetween size="s" direction="horizontal">
-                <FormField label="Table">
+                <FormField
+                    label="Table"
+                    description={
+                        scope.kind === "database"
+                            ? holdingSentence(
+                                  currentTable?.assetCount,
+                                  currentTable?.assetCountTruncated
+                              )
+                            : undefined
+                    }
+                >
                     <Select
                         selectedOption={form.table ? opt(form.table, form.table) : null}
-                        options={tables.map((t) => opt(t.table, t.table))}
+                        filteringType="auto"
+                        ariaLabel="Table"
+                        options={tables.map((t) => ({
+                            value: t.table,
+                            label:
+                                scope.kind === "database"
+                                    ? tableOptionLabel(t.table, t.assetCount, t.assetCountTruncated)
+                                    : t.table,
+                        }))}
                         onChange={({ detail }) => {
                             const value = detail.selectedOption.value as string;
                             onTableChange(value);
@@ -759,13 +779,15 @@ export default function QueryBuilder({
                     onClick={() => onSubmit(formToRequest(form, tables, Date.now()).request)}
                     disabled={runReason !== undefined}
                     disabledReason={runReason}
+                    ariaDescribedby={runReason !== undefined && !running ? runReasonId : undefined}
                 >
                     Run
                 </Button>
-                {/* The reason Run is greyed, in view as well as in the button's tooltip. */}
+                {/* The reason Run is greyed, in view as well as in the button's tooltip; the button
+                    names it as its description for a screen reader. */}
                 {runReason !== undefined && !running && (
                     <Box color="text-body-secondary" data-testid="data-catalog-run-reason">
-                        {runReason}
+                        <span id={runReasonId}>{runReason}</span>
                     </Box>
                 )}
             </SpaceBetween>

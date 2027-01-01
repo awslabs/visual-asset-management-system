@@ -57,6 +57,21 @@ beforeEach(() => {
     mockDel.mockResolvedValue({});
 });
 
+describe("scope too large refusal", () => {
+    test("the limit and the assets in scope are kept", () => {
+        const error = new ApiError("refused", 400, {
+            code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+            maxAssetsPerSummary: 250,
+            assetsInScope: 900,
+        });
+        expect(toDataCatalogFailure(error)).toMatchObject({
+            code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+            maxAssetsPerSummary: 250,
+            assetsInScope: 900,
+        });
+    });
+});
+
 describe("paths", () => {
     test("each function calls the route path with the ids raw", async () => {
         await getAssetDataCatalogStatus("db1", "a1");

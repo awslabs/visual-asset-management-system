@@ -10,6 +10,7 @@ import ExpandableSection from "@cloudscape-design/components/expandable-section"
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Table from "@cloudscape-design/components/table";
 import type { DataCatalogSchemaTable } from "./api/assetDataCatalogAPIService";
+import { holdingSentence } from "./assetCoverage";
 import { columnPaths, withFileIndex } from "./dslTypes";
 
 interface ExplorerRow {
@@ -78,10 +79,13 @@ export default function SchemaExplorer({
     tables,
     selectedTable,
     onSelectTable,
+    canSelect,
 }: {
     tables: DataCatalogSchemaTable[];
     selectedTable?: string;
     onSelectTable?: (table: string) => void;
+    /** Hides the "Query this table" button of a table the scope cannot query from here. */
+    canSelect?: (table: string) => boolean;
 }): JSX.Element {
     const all = withFileIndex(tables);
     return (
@@ -90,11 +94,18 @@ export default function SchemaExplorer({
                 <ExpandableSection
                     key={table.table}
                     headerText={table.table}
-                    headerDescription={table.source ? `Source: ${table.source}` : undefined}
+                    headerDescription={
+                        [
+                            table.source ? `Source: ${table.source}` : undefined,
+                            holdingSentence(table.assetCount, table.assetCountTruncated),
+                        ]
+                            .filter(Boolean)
+                            .join(". ") || undefined
+                    }
                     defaultExpanded={table.table === "file_index" && all.length === 1}
                 >
                     <SpaceBetween size="xs">
-                        {onSelectTable && (
+                        {onSelectTable && (canSelect ? canSelect(table.table) : true) && (
                             <Button onClick={() => onSelectTable(table.table)}>
                                 Query this table
                             </Button>
