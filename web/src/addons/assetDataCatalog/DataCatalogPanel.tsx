@@ -29,8 +29,8 @@ import QueryResultsTable from "./QueryResultsTable";
 import RefreshFailedLine from "./RefreshFailedLine";
 import SchemaExplorer from "./SchemaExplorer";
 import { canPlotTimeSeries } from "./timeSeriesColumns";
-import { stateFromHash } from "./timeSeriesState";
 import { listTransformTables, trajectoryTables } from "./trajectoryColumns";
+import { stateFromHash } from "./timeSeriesState";
 import {
     CANCEL_DENIED_MESSAGE,
     readQueryHistory,
@@ -116,10 +116,10 @@ export default function DataCatalogPanel({
         { key: number; request: DataCatalogQueryRequest } | undefined
     >();
     const [timeSeriesOpen, setTimeSeriesOpen] = useState(false);
+    const [trajectoryOpen, setTrajectoryOpen] = useState(false);
     // A link to a time-series view carries its state in the page address; it is read once.
     const linkState = useMemo(() => stateFromHash(window.location.hash), []);
     const linkApplied = useRef(false);
-    const [trajectoryOpen, setTrajectoryOpen] = useState(false);
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { state, start, cancel, retry, refresh } = useDataCatalogQuery(queryScope);
     const { loading, failed, can, userId } = useAllowedRoutes({

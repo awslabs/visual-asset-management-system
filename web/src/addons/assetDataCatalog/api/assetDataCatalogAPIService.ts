@@ -236,10 +236,14 @@ export function queryFromJob(job: CoreJob): DataCatalogQueryStatus {
 function unionCounts(
     progress: Record<string, unknown>
 ): Pick<DataCatalogQueryStatus, "assetsIncluded" | "assetsExcluded" | "assetsReadable"> {
-    const counts: Pick<DataCatalogQueryStatus, "assetsIncluded" | "assetsExcluded" | "assetsReadable"> =
-        {};
-    if (typeof progress.assetsIncluded === "number") counts.assetsIncluded = progress.assetsIncluded;
-    if (typeof progress.assetsReadable === "number") counts.assetsReadable = progress.assetsReadable;
+    const counts: Pick<
+        DataCatalogQueryStatus,
+        "assetsIncluded" | "assetsExcluded" | "assetsReadable"
+    > = {};
+    if (typeof progress.assetsIncluded === "number")
+        counts.assetsIncluded = progress.assetsIncluded;
+    if (typeof progress.assetsReadable === "number")
+        counts.assetsReadable = progress.assetsReadable;
     const excluded = progress.assetsExcluded;
     if (excluded && typeof excluded === "object" && !Array.isArray(excluded)) {
         const byReason: Record<string, number> = {};

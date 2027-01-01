@@ -67,7 +67,6 @@ The add-on creates eight alarms with no action (see [Resources](resources.md#ama
 
 -   **A bag's `/tf` topic has no `tf_transforms` table.** The bag was catalogued before the derived transforms table existed, the schema is declared by hand (add a table with `"derive": "tfTransforms"`), or the schema was full (the skipped list shows one `moreSkipped` count with `tableLimit` or `documentTooLarge`). Reprocess the asset; no migration is needed. ([#3190](https://github.com/awslabs/visual-asset-management-system/issues/3190))
 -   **A database query over one table answers "This table reads files in place and cannot be queried across assets" (`reason: tableNotJoinable`).** Every asset you can read that holds the table holds it as a table that reads its files in place (`inPlace` or `catalog`, for example a CSV table), and only extract tables join a query across assets. Query the table from each asset (`--asset-id`). A table that no asset you can read holds still answers "Unknown table".
--   **A bag's `/tf` topic has no `tf_transforms` table.** The bag was catalogued before the derived transforms table existed, the schema is declared by hand (add a table with `"derive": "tfTransforms"`), or the schema was full (the skipped list shows one `moreSkipped` count with `tableLimit` or `documentTooLarge`). Reprocess the asset; no migration is needed. ([#3190](https://github.com/awslabs/visual-asset-management-system/issues/3190))
 
 ## Query lifecycle
 

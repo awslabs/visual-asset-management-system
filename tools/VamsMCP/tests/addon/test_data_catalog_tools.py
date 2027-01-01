@@ -429,6 +429,24 @@ def test_the_docs_page_lists_every_tool_with_its_tier(tools):
         _check_docs_page(text.replace("| `cancel_data_catalog_query`", "| `cancel_other`"), tools)
 
 
+def test_the_query_tools_describe_the_time_bucket():
+    """#3182: an agent must learn the bucket projection's shape and that it is not put in groupBy; the database
+    tool points at the asset tool's nodes, so it learns the same."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    asset = source[source.index("def query_asset_data_catalog"):source.index("def query_database_data_catalog")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", asset).split())
+    for phrase in ('{kind: "bucket", ref, width | unit, as}', "integer column's own unit",
+                   "second|minute|hour|day", "never in groupBy", "aggregate mode, at most one"):
+        assert phrase in flat, phrase
+    database = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
+    # The database tool learns the bucket node from the asset tool: its text must point the agent to
+    # query_asset_data_catalog's query language (the nodes or the DSL of it), whatever the wording.
+    flat_db = " ".join(re.sub(r"[\"']{3}", " ", database).split())
+    assert re.search(r"\b(nodes|DSL) of query_asset_data_catalog\b", flat_db), flat_db[:300]
+
+
 def test_the_database_query_tool_describes_a_table_read_across_assets():
     """#3181: an agent must learn that a table name other than file_index reads that table across assets, and
     what the answer adds."""
@@ -464,21 +482,3 @@ def test_the_database_schema_tool_describes_logical_tables():
     flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
     for phrase in ("`assetCount`", "`assetCountTruncated`", "`logicalTablesTruncated`"):
         assert phrase in flat, phrase
-
-
-def test_the_query_tools_describe_the_time_bucket():
-    """#3182: an agent must learn the bucket projection's shape and that it is not put in groupBy; the database
-    tool points at the asset tool's nodes, so it learns the same."""
-    import re
-    from vams_mcp.addon_tools import data_catalog as module
-    source = open(module.__file__).read()
-    asset = source[source.index("def query_asset_data_catalog"):source.index("def query_database_data_catalog")]
-    flat = " ".join(re.sub(r"[\"']{3}", " ", asset).split())
-    for phrase in ('{kind: "bucket", ref, width | unit, as}', "integer column's own unit",
-                   "second|minute|hour|day", "never in groupBy", "aggregate mode, at most one"):
-        assert phrase in flat, phrase
-    database = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
-    # The database tool learns the bucket node from the asset tool: its text must point the agent to
-    # query_asset_data_catalog's query language (the nodes or the DSL of it), whatever the wording.
-    flat_db = " ".join(re.sub(r"[\"']{3}", " ", database).split())
-    assert re.search(r"\b(nodes|DSL) of query_asset_data_catalog\b", flat_db), flat_db[:300]

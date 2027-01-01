@@ -76,7 +76,7 @@ Start a query on one asset (`-a`) or across the database's cataloged assets. A q
 A query is a JSON document in the query DSL, never SQL. The DSL is described in the add-on's [user guide](user-guide.md). Give it with `--json-input` (a JSON string or a file path), or build a simple one with `--table`, `--select` and `--where`.
 
 | Option                | Description                                                                                                                                                                        |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-d`, `--database-id` | Database ID (required)                                                                                                                                                             |
 | `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                                                                                                               |
@@ -86,8 +86,8 @@ A query is a JSON document in the query DSL, never SQL. The DSL is described in 
 | `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)                                                                                                 |
 | `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`                                                                                             |
 | `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500                                                                                              |
-| `--bucket`            | One row per time bucket: `<column>:<width>` for an integer time column, `<column>:<unit>` for a timestamp column   |
-| `--agg`               | With `--bucket`: `<function>:<column>`, function `count`, `countDistinct`, `sum`, `min`, `max` or `avg`. Repeat it |
+| `--bucket`            | One row per time bucket: `<column>:<width>` for an integer time column, `<column>:<unit>` for a timestamp column                                                                   |
+| `--agg`               | With `--bucket`: `<function>:<column>`, function `count`, `countDistinct`, `sum`, `min`, `max` or `avg`. Repeat it                                                                 |
 | `--wait`              | Poll until the query ends and show its final status                                                                                                                                |
 | `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running                                                                                              |
 
