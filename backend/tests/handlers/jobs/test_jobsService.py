@@ -333,3 +333,32 @@ def test_a_failing_audit_detail_does_not_fail_the_create(harness):
     assert status == 202
     action, kw = harness[-1]
     assert action == "jobCreate" and kw["details"] == {"kindDetailOmitted": "failed"}
+
+
+@pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
+def test_refusal_details_are_answered_beside_the_message_and_code(harness, status):
+    def refuse(job, caller):
+        raise JobLaunchRejected("Query refused", status, code="QUERY_REFUSED",
+                                details={"reason": "tableNotJoinable", "limit": 500})
+    kind = JobKind(**{**KIND.__dict__, "launch": refuse})
+    svc.service._registry = lambda: {kind.id: kind}
+    response = raw_create()
+    assert response["statusCode"] == status
+    assert json.loads(response["body"]) == {"message": "Query refused", "code": "QUERY_REFUSED",
+                                            "details": {"reason": "tableNotJoinable", "limit": 500}}
+
+
+def test_a_refusal_with_bad_details_keeps_its_message_and_a_500_carries_none(harness):
+    def refuse(job, caller):
+        raise JobLaunchRejected("Query refused", 409, details={"reason": {"nested": True}})
+    kind = JobKind(**{**KIND.__dict__, "launch": refuse})
+    svc.service._registry = lambda: {kind.id: kind}
+    assert json.loads(raw_create()["body"]) == {"message": "Query refused"}
+
+    def refuse_500(job, caller):
+        raise JobLaunchRejected("Query refused", 418, details={"reason": "x"})
+    kind = JobKind(**{**KIND.__dict__, "launch": refuse_500})
+    svc.service._registry = lambda: {kind.id: kind}
+    response = raw_create()
+    assert response["statusCode"] == 500 and "details" not in json.loads(response["body"])
+

@@ -78,8 +78,9 @@ Hooks that are not authorization (``reconcile``, ``cancel``, ``visible``, ``scop
 left out.
 """
 
-import re
 import inspect
+import json
+import re
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -190,20 +191,63 @@ def require_api_route(ctx: Any, method: str, concrete_path: str) -> None:
         raise JobAccessDenied("route not allowed")
 
 
+# Details a refusal may carry beside its message and code: a flat object of at most this many keys, each
+# named by the pattern, each value a string (at most MAX_REFUSAL_DETAIL_STRING characters), a number or a
+# boolean, the whole JSON text at most MAX_REFUSAL_DETAILS_BYTES. Anything else drops the details (the
+# message and code stay).
+MAX_REFUSAL_DETAIL_KEYS = 8
+MAX_REFUSAL_DETAIL_STRING = 256
+MAX_REFUSAL_DETAILS_BYTES = 2048
+REFUSAL_DETAIL_KEY_PATTERN = re.compile(r"^[a-z][A-Za-z0-9]{0,47}$")
+
+
+def bounded_details(value: Any) -> Optional[Dict[str, Any]]:
+    """The refusal details the framework answers with, or None when there are none or they are outside the
+    contract (see :data:`MAX_REFUSAL_DETAIL_KEYS`). Never raises."""
+    if value is None or not isinstance(value, dict) or not value or len(value) > MAX_REFUSAL_DETAIL_KEYS:
+        return None
+    result: Dict[str, Any] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not REFUSAL_DETAIL_KEY_PATTERN.match(key):
+            return None
+        if isinstance(item, bool):
+            result[key] = item
+        elif isinstance(item, int):
+            result[key] = item
+        elif isinstance(item, float):
+            if item != item or item in (float("inf"), float("-inf")):
+                return None
+            result[key] = item
+        elif isinstance(item, str) and len(item) <= MAX_REFUSAL_DETAIL_STRING:
+            result[key] = item
+        else:
+            return None
+    try:
+        if len(json.dumps(result)) > MAX_REFUSAL_DETAILS_BYTES:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return result
+
+
 class JobActionRejected(Exception):
     """A kind refused an action (a launch, an output link). ``status_code`` is one of
     :data:`LAUNCH_REJECTED_STATUSES`, ``message`` is shown to the caller, so it must be generic,
-    ``code`` is an optional machine-readable reason (:data:`ERROR_CODE_PATTERN`) and
+    ``code`` is an optional machine-readable reason (:data:`ERROR_CODE_PATTERN`),
     ``retry_after_seconds`` an optional wait the caller may retry after (429 and 503 only, bounded by
-    :data:`MIN_RETRY_AFTER_SECONDS` and :data:`MAX_RETRY_AFTER_SECONDS`)."""
+    :data:`MIN_RETRY_AFTER_SECONDS` and :data:`MAX_RETRY_AFTER_SECONDS`) and ``details`` an optional flat object
+    returned beside the message (:func:`bounded_details`; for example ``{"reason": "tableNotJoinable"}`` or the
+    limit a request passed). Details are shown to the caller: generic values only, never a secret or a value of
+    another user."""
 
     def __init__(self, message: str, status_code: int = 409, code: Optional[str] = None,
-                 retry_after_seconds: Optional[float] = None):
+                 retry_after_seconds: Optional[float] = None, details: Optional[Dict[str, Any]] = None):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.code = code
         self.retry_after_seconds = retry_after_seconds
+        self.details = details
 
 
 class JobLaunchRejected(JobActionRejected):
@@ -218,8 +262,8 @@ class JobLaunchRejected(JobActionRejected):
     """
 
     def __init__(self, message: str, status_code: int = 429, code: Optional[str] = None,
-                 retry_after_seconds: Optional[float] = None):
-        super().__init__(message, status_code, code, retry_after_seconds)
+                 retry_after_seconds: Optional[float] = None, details: Optional[Dict[str, Any]] = None):
+        super().__init__(message, status_code, code, retry_after_seconds, details)
 
 
 def bounded_retry_after(status_code: int, value: Any) -> Optional[int]:
