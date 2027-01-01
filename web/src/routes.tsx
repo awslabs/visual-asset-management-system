@@ -52,6 +52,7 @@ const AssetIngestion = lazyWithRetry(() => import("./components/single/AssetInge
 const AssetDownloadsPage = lazyWithRetry(() => import("./pages/AssetDownload"));
 const ZipDownloadsPage = lazyWithRetry(() => import("./pages/ZipDownloadsPage"));
 const JobsPage = lazyWithRetry(() => import("./pages/JobsPage"));
+const DatabaseJobsPage = lazyWithRetry(() => import("./pages/DatabaseJobsPage"));
 const JobDetailPage = lazyWithRetry(() => import("./pages/JobDetailPage"));
 const ComplianceSchemas = lazyWithRetry(() => import("./pages/ComplianceSchemas"));
 const ComplianceQuarantine = lazyWithRetry(() => import("./pages/ComplianceQuarantine"));
@@ -160,6 +161,7 @@ const coreRouteTable: RouteOption[] = [
     // Jobs (core job framework): the caller's own jobs, and one job's detail
     { path: "/jobs", Page: JobsPage, active: "#/jobs/" },
     { path: "/jobs/:jobId", Page: JobDetailPage, active: "#/jobs/" },
+    { path: "/databases/:databaseId/jobs", Page: DatabaseJobsPage, active: "#/databases/" },
     {
         path: "/databases/:databaseId/workflows/:workflowId/triggers",
         Page: WorkflowTriggersPage,

@@ -10,6 +10,7 @@ The table lists your own jobs across all assets, newest first, with the time cre
 
 -   **Search** finds a job by job ID, asset ID, kind name or status among the jobs loaded. **Load more** adds older jobs, which the search then covers.
 -   **Filter jobs by kind** and **Filter jobs by status** ask the service for the matching jobs. The kind list comes from the kinds your role may use.
+-   **Filter jobs by scope** narrows the jobs loaded to those on an asset, on a database as a whole, or at deployment level. It works on the rows already loaded, like the search. The **Scope** column names each job's level and links to the database's jobs.
 -   The refresh button beside the search reloads the list.
 -   A job that is queued or running is checked again every 5 seconds while the page is in view. When a job changes status, a screen reader announces it (for example "Zip Archive job AB12CD is now Succeeded.").
 -   Select a job's kind to open its detail page.
@@ -31,6 +32,14 @@ The detail page (`#/jobs/<job ID>`) shows the status, the reason code for a capp
 ## Jobs on an asset
 
 The asset page has a **Jobs** tab that lists your jobs for that asset with the same search, filters and cancel. Where your role allows it, **Show all users** lists every user's jobs for the asset that you may read. Those rows show who started each job, and you can cancel only your own.
+
+## Jobs on a database
+
+A job can belong to a database as a whole instead of to one asset (a query over a database, for example). The **Scope** column links each such job to its database's Jobs page (`#/databases/<database>/jobs`, reached from those links and from a job's detail page). That page lists your database-level jobs, not the jobs of the database's assets, which are on each asset's **Jobs** tab. **Show all users** appears there too where your role allows it.
+
+## Download a job's output
+
+When a job lists outputs, the detail page shows each with a **Download** button. The button asks the service for a short-lived link and opens it; the service checks your access again at that moment, so a download can be refused later even when the output is listed. A refusal is shown on the page and announced to screen readers. The button is greyed when your role does not allow output downloads. Another user's job lists its outputs only where its kind allows that.
 
 ## How long jobs are kept
 

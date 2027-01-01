@@ -40,12 +40,59 @@ export interface Job {
     assetId?: string | null;
     params?: Record<string, unknown>;
     progress?: Record<string, unknown>;
-    outputs?: unknown[];
+    outputs?: JobOutput[];
     cancelRequestedAt?: string | null;
     /** The API's advisory decision for the caller on this row. */
     capabilities?: { canCancel?: boolean };
     /** The shared view only: the job's owner. */
     ownerUserId?: string;
+}
+
+/** One output reference of a job. The kind decides the fields beyond `id`; the link comes from the API. */
+export interface JobOutput {
+    id: string;
+    [field: string]: unknown;
+}
+
+export type JobScope = "asset" | "database" | "none";
+
+/** The scope levels of the contract (change 22): asset, database and deployment-level. */
+export const SCOPE_LABELS: Record<JobScope, string> = {
+    asset: "Asset",
+    database: "Database",
+    none: "Deployment",
+};
+
+export const jobScopeOf = (job: Pick<Job, "databaseId" | "assetId">): JobScope =>
+    job.databaseId && job.assetId ? "asset" : job.databaseId ? "database" : "none";
+
+/** Keeps the jobs of one scope level; "all" keeps every row. */
+export function filterJobsByScope<T extends Pick<Job, "databaseId" | "assetId">>(
+    jobs: T[],
+    scope: JobScope | "all"
+): T[] {
+    return scope === "all" ? jobs : jobs.filter((job) => jobScopeOf(job) === scope);
+}
+
+/** The route of a database's own jobs page (database-level jobs). */
+export const databaseJobsPath = (databaseId: string): string =>
+    `/databases/${encodeURIComponent(databaseId)}/jobs`;
+
+/** Output references a job lists: entries that are objects with a string id; anything else is ignored. */
+export function jobOutputsOf(job: Pick<Job, "outputs">): JobOutput[] {
+    return (Array.isArray(job.outputs) ? job.outputs : []).filter(
+        (o): o is JobOutput =>
+            !!o && typeof o === "object" && typeof (o as JobOutput).id === "string"
+    );
+}
+
+/** The name shown for an output: its own name-like field when it has one, else its id. */
+export function outputLabel(output: JobOutput): string {
+    for (const field of ["name", "label", "fileName", "archiveFileName"]) {
+        const value = output[field];
+        if (typeof value === "string" && value.trim()) return value;
+    }
+    return output.id;
 }
 
 export interface JobKind {
@@ -67,6 +114,7 @@ export const JOB_ROUTES = {
     allUsers: "/jobs/all-users",
     job: "/jobs/{jobId}",
     cancel: "/jobs/{jobId}/cancel",
+    outputUrl: "/jobs/{jobId}/outputs/{outputId}/url",
 } as const;
 
 /** Web route of the Jobs page; the detail page is `/jobs/:jobId`. */

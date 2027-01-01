@@ -28,8 +28,13 @@ import {
     expiresLabel,
     filterJobs,
     formatJobTime,
+    databaseJobsPath,
+    filterJobsByScope,
     isTerminalState,
     Job,
+    JobScope,
+    jobScopeOf,
+    SCOPE_LABELS,
     JOB_PAGE_SIZE,
     JOB_ROUTES,
     JOB_STATES,
@@ -115,18 +120,21 @@ export const JobsTable: React.FC<JobsTableProps> = ({
 }) => {
     const navigate = useNavigate();
     const assetScoped = !!(databaseId && assetId);
+    // A database alone: the caller's database-level jobs (the contract's database scope level).
+    const databaseScoped = !!databaseId && !assetId;
+    const scoped = assetScoped || databaseScoped;
     const documentVisible = useDocumentVisible();
     const {
         loading: permissionsLoading,
         failed: permissionsFailed,
         retry: retryPermissions,
         can,
-    } = useAllowedRoutes(assetScoped ? { databaseId, assetId } : undefined);
+    } = useAllowedRoutes(scoped ? { databaseId, assetId } : undefined);
 
     const canList = can("GET", JOB_ROUTES.list);
     // The shared view is offered only when the route listing allows it; the API still checks the
     // route, the job constraint and the asset on each call.
-    const canListAllUsers = assetScoped && !permissionsLoading && can("GET", JOB_ROUTES.allUsers);
+    const canListAllUsers = scoped && !permissionsLoading && can("GET", JOB_ROUTES.allUsers);
     const canCancelRoute = can("POST", JOB_ROUTES.cancel);
     const cancelReason = routeDisabledReason(
         permissionsLoading,
@@ -139,6 +147,9 @@ export const JobsTable: React.FC<JobsTableProps> = ({
     const showAllUsers = canListAllUsers && scope === "all";
     const [kindFilter, setKindFilter] = useState<string>(ALL);
     const [stateFilter, setStateFilter] = useState<string>(ALL);
+    // The scope level (asset, database, deployment) narrows the rows loaded on the Jobs page; the
+    // API has no such filter, so it covers the pages loaded so far like the search does.
+    const [scopeFilter, setScopeFilter] = useState<JobScope | "all">("all");
     const [kinds, setKinds] = useState<JobKind[]>([]);
     const [jobs, setJobs] = useState<Job[]>([]);
     const [nextToken, setNextToken] = useState<string | null>(null);
@@ -206,11 +217,12 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                 pageSize: JOB_PAGE_SIZE,
                 startingToken,
             };
-            return assetScoped && showAllUsers
-                ? fetchJobsAllUsers({ ...common, databaseId, assetId })
-                : fetchJobs({ ...common, ...(assetScoped ? { databaseId, assetId } : {}) });
+            const scope = assetScoped ? { databaseId, assetId } : { databaseId };
+            return scoped && showAllUsers
+                ? fetchJobsAllUsers({ ...common, ...scope })
+                : fetchJobs({ ...common, ...(scoped ? scope : {}) });
         },
-        [assetScoped, showAllUsers, databaseId, assetId, kindFilter, stateFilter]
+        [assetScoped, scoped, showAllUsers, databaseId, assetId, kindFilter, stateFilter]
     );
 
     const jobsRef = useRef<Job[]>([]);
@@ -352,7 +364,35 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                 </SpaceBetween>
             ),
         },
-        ...(assetScoped
+        ...(scoped
+            ? []
+            : [
+                  {
+                      id: "scope",
+                      header: "Scope",
+                      cell: (job: Job) => {
+                          const level = jobScopeOf(job);
+                          return (
+                              <SpaceBetween size="xxs">
+                                  <span>{SCOPE_LABELS[level]}</span>
+                                  {job.databaseId && (
+                                      <Link
+                                          href={`#${databaseJobsPath(job.databaseId)}`}
+                                          onFollow={(event) => {
+                                              event.preventDefault();
+                                              navigate(databaseJobsPath(job.databaseId as string));
+                                          }}
+                                          ariaLabel={`Open the jobs of database ${job.databaseId}`}
+                                      >
+                                          <Breakable>{job.databaseId}</Breakable>
+                                      </Link>
+                                  )}
+                              </SpaceBetween>
+                          );
+                      },
+                  },
+              ]),
+        ...(scoped
             ? []
             : [
                   {
@@ -433,7 +473,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         );
     }
 
-    const shownJobs = filterJobs(jobs, filterText, kinds);
+    const shownJobs = filterJobs(filterJobsByScope(jobs, scopeFilter), filterText, kinds);
     const filtering = filterText.trim() !== "";
     const more = nextToken ? "+" : "";
 
@@ -444,6 +484,12 @@ export const JobsTable: React.FC<JobsTableProps> = ({
     const stateOptions: SelectProps.Option[] = [
         { value: ALL, label: "All states" },
         ...JOB_STATES.map((s) => ({ value: s, label: stateLabel(s) })),
+    ];
+    const scopeOptions: SelectProps.Option[] = [
+        { value: "all", label: "All scopes" },
+        { value: "asset", label: `${Synonyms.Asset} jobs` },
+        { value: "database", label: `${Synonyms.Database} jobs` },
+        { value: "none", label: "Deployment-level jobs" },
     ];
     const selected = (options: SelectProps.Option[], value: string) =>
         options.find((o) => o.value === value) ?? options[0];
@@ -506,7 +552,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                 loading={loading || permissionsLoading || (!loaded && !loadError && isActive)}
                 loadingText="Loading jobs"
                 wrapLines
-                variant={assetScoped ? "embedded" : "container"}
+                variant={scoped ? "embedded" : "container"}
                 filter={
                     <ListToolbar
                         search={
@@ -538,6 +584,20 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                                             setKindFilter(detail.selectedOption.value ?? ALL)
                                         }
                                         ariaLabel="Filter jobs by kind"
+                                    />
+                                )}
+                                {!scoped && (
+                                    <Select
+                                        selectedOption={selected(scopeOptions, scopeFilter)}
+                                        options={scopeOptions}
+                                        onChange={({ detail }) =>
+                                            setScopeFilter(
+                                                (detail.selectedOption.value ?? "all") as
+                                                    | JobScope
+                                                    | "all"
+                                            )
+                                        }
+                                        ariaLabel="Filter jobs by scope"
                                     />
                                 )}
                                 <Select
@@ -577,7 +637,11 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                         }
                         description={
                             (showAllUsers
-                                ? `Jobs every user started for this ${Synonyms.asset}. Only the owner can cancel a job.`
+                                ? `Jobs every user started for this ${
+                                      assetScoped ? Synonyms.asset : Synonyms.database
+                                  }. Only the owner can cancel a job.`
+                                : databaseScoped
+                                ? `Jobs you started for this ${Synonyms.database} as a whole. Jobs on its ${Synonyms.assets} are on each ${Synonyms.asset}'s Jobs tab.`
                                 : assetScoped
                                 ? `Jobs you started for this ${Synonyms.asset}.`
                                 : `Jobs you started across all ${Synonyms.assets}.`) +

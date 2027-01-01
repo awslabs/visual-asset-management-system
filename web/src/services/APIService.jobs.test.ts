@@ -9,7 +9,14 @@ jest.mock("./apiClient", () => ({
 }));
 
 import { apiClient } from "./apiClient";
-import { cancelJob, fetchJob, fetchJobKinds, fetchJobs, fetchJobsAllUsers } from "./APIService";
+import {
+    cancelJob,
+    getJobOutputUrl,
+    fetchJob,
+    fetchJobKinds,
+    fetchJobs,
+    fetchJobsAllUsers,
+} from "./APIService";
 
 const get = apiClient.get as jest.Mock;
 const post = apiClient.post as jest.Mock;
@@ -58,5 +65,32 @@ describe("Jobs service calls", () => {
         const failed: any = await cancelJob({ jobId: "1" });
         expect(failed[0]).toBe(false);
         expect(failed[2]).toBe(409);
+    });
+
+    it("lists database-level jobs with a database id alone", async () => {
+        get.mockResolvedValue({ Items: [] });
+        await fetchJobs({ databaseId: "db" });
+        expect(get.mock.calls[0][1].queryStringParameters).toEqual({ databaseId: "db" });
+        await fetchJobsAllUsers({ databaseId: "db" });
+        expect(get.mock.calls[1][0]).toBe("jobs/all-users");
+        expect(get.mock.calls[1][1].queryStringParameters).toEqual({ databaseId: "db" });
+    });
+
+    it("requests an output link through POST with both ids encoded", async () => {
+        post.mockResolvedValueOnce({
+            jobId: "j",
+            outputId: "o",
+            url: "https://x",
+            expiresInSeconds: 60,
+        });
+        const ok: any = await getJobOutputUrl({ jobId: "j/1", outputId: "o 2" });
+        expect(ok[0]).toBe(true);
+        expect(post.mock.calls[0][0]).toBe("jobs/j%2F1/outputs/o%202/url");
+        post.mockResolvedValueOnce({ jobId: "j" });
+        expect(((await getJobOutputUrl({ jobId: "j", outputId: "o" })) as any)[0]).toBe(false);
+        post.mockRejectedValueOnce({ status: 404, response: { data: { message: "x" } } });
+        const failed: any = await getJobOutputUrl({ jobId: "j", outputId: "o" });
+        expect(failed[0]).toBe(false);
+        expect(failed[2]).toBe(404);
     });
 });

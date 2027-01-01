@@ -4068,6 +4068,27 @@ export const fetchJob = async ({ jobId }: any) => {
 };
 
 /**
+ * Requests a short-lived download link for one output of a job
+ * (`POST /jobs/{jobId}/outputs/{outputId}/url`). The link is a credential until it expires: never
+ * log it. A `404` covers an unknown job, an output the caller may not fetch and an unknown output.
+ * @returns {Promise<[boolean, {jobId, outputId, url, expiresInSeconds} | string, number?]>}
+ */
+export const getJobOutputUrl = async ({ jobId, outputId }: any) => {
+    try {
+        const response = await apiClient.post(
+            `jobs/${encodeURIComponent(jobId)}/outputs/${encodeURIComponent(outputId)}/url`,
+            { body: {} }
+        );
+        if (response?.success === false || !response?.url) {
+            return [false, response?.message ?? "Failed to get the download link"];
+        }
+        return [true, response];
+    } catch (error: any) {
+        return zipFailure(error, "Failed to get the download link");
+    }
+};
+
+/**
  * Stops one of the caller's own jobs (`POST /jobs/{jobId}/cancel`). A `409` means the job already
  * ended, has no cancel, or the kind refused.
  */
