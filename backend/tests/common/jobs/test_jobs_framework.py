@@ -108,12 +108,20 @@ def load_asset(database_id, asset_id):
     return None
 
 
-def make_service(table, kinds, clock=None, asset_loader=load_asset, monotonic=None):
+DATABASE = {"databaseId": "db1", "description": "d", "defaultBucketId": "b"}
+
+
+def load_database(database_id):
+    return dict(DATABASE) if database_id == "db1" else None
+
+
+def make_service(table, kinds, clock=None, asset_loader=load_asset, monotonic=None,
+                 database_loader=load_database):
     registry = {k.id: k for k in kinds}
     clock = clock or Clock()
     kwargs = {"monotonic": monotonic} if monotonic else {}
     return JobService(JobStore(table, clock), lambda: registry, clock=clock,
-                      asset_loader=asset_loader, **kwargs)
+                      asset_loader=asset_loader, database_loader=database_loader, **kwargs)
 
 
 def ctx(user="alice", enforcer=None):
@@ -669,6 +677,145 @@ class TestOutputLinks:
         assert service.get_job(ctx(), job["jobId"])["outputs"] == []
 
 
+class DbParams(BaseModel):
+    databaseId: str
+
+    class Config:
+        extra = Extra.forbid
+
+
+class NoScopeParams(BaseModel):
+    note: str = ""
+
+    class Config:
+        extra = Extra.forbid
+
+
+def database_kind(kind_id="core.DbTest", **overrides):
+    values = dict(params_model=DbParams, scope=lambda p: (p.databaseId, None),
+                  authorize=NO_EXTRA_CHECKS)
+    values.update(overrides)
+    return make_kind(kind_id, **values)
+
+
+def deployment_kind(kind_id="core.Global", **overrides):
+    values = dict(params_model=NoScopeParams, scope=lambda p: (None, None), authorize=NO_EXTRA_CHECKS)
+    values.update(overrides)
+    return make_kind(kind_id, **values)
+
+
+class TestScopeLevels:
+    """Three levels: asset (databaseId + assetId), database (databaseId only), none (deployment level)."""
+
+    def test_a_database_job_checks_database_get_and_gives_the_kind_the_record(self, table):
+        seen = {}
+
+        def authorize(c, p):
+            seen["ctx"] = c
+            return []
+        service = make_service(table, [database_kind(authorize=authorize)])
+        enforcer = FakeEnforcer()
+        job = service.create_job(ctx("alice", enforcer), "core.DbTest", {"databaseId": "db1"})[0]
+        assert (job["databaseId"], job["assetId"]) == ("db1", None)
+        assert ({**DATABASE, "object__type": "database"}, "GET") in enforcer.calls
+        assert not any(o.get("object__type") == "asset" for o, a in enforcer.calls)
+        assert seen["ctx"].database == DATABASE and seen["ctx"].asset is None
+        assert JobStore(table).get(job["jobId"])["scopeKey"] == "db1#"
+
+    def test_a_database_job_without_database_read_or_of_an_unknown_database_is_the_same_403(self, table):
+        service = make_service(table, [database_kind()])
+        deny = FakeEnforcer(allow=lambda o, a: o.get("object__type") != "database")
+        for enforcer, database_id in ((deny, "db1"), (FakeEnforcer(), "db-unknown")):
+            with pytest.raises(JobError) as error:
+                service.create_job(ctx("alice", enforcer), "core.DbTest", {"databaseId": database_id})
+            assert (error.value.status_code, error.value.message) == (403, "Not Authorized")
+        service = make_service(table, [database_kind()], database_loader=None)
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.DbTest", {"databaseId": "db1"})
+        assert error.value.status_code == 403
+        assert JobStore(table).list_by_owner("alice", 10)[0] == []
+
+    @pytest.mark.parametrize("database_id", ["a#b", "", "x" * 300, "a\nb"])
+    def test_a_database_job_with_a_bad_id_is_a_400(self, table, database_id):
+        service = make_service(table, [database_kind()])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.DbTest", {"databaseId": database_id})
+        assert error.value.status_code == 400
+
+    def test_an_asset_without_a_database_is_a_400(self, table):
+        service = make_service(table, [make_kind(scope=lambda p: (None, p.assetId))])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.status_code == 400
+
+    def test_database_jobs_list_under_the_database_and_apart_from_its_asset_jobs(self, table):
+        service = make_service(table, [database_kind(), make_kind()])
+        db_job = service.create_job(ctx(), "core.DbTest", {"databaseId": "db1"})[0]
+        asset_job = create(service)
+        service.create_job(ctx("bob"), "core.DbTest", {"databaseId": "db1"})
+        by_db, _ = service.list_jobs(ctx(), 10, None, database_id="db1")
+        assert [j["jobId"] for j in by_db] == [db_job["jobId"]]
+        by_asset, _ = service.list_jobs(ctx(), 10, None, database_id="db1", asset_id="a1")
+        assert [j["jobId"] for j in by_asset] == [asset_job["jobId"]]
+        mine, _ = service.list_jobs(ctx(), 10, None)
+        assert {j["jobId"] for j in mine} == {db_job["jobId"], asset_job["jobId"]}
+
+    def test_the_shared_view_of_a_database_checks_database_get(self, table):
+        service = make_service(table, [database_kind()])
+        service.create_job(ctx("alice"), "core.DbTest", {"databaseId": "db1"})
+        service.create_job(ctx("bob"), "core.DbTest", {"databaseId": "db1"})
+        items, _ = service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db1", None)
+        assert {i["ownerUserId"] for i in items} == {"alice", "bob"}
+        deny = FakeEnforcer(allow=lambda o, a: o.get("object__type") != "database")
+        with pytest.raises(JobError) as error:
+            service.list_all_users(ctx("carol", deny), 10, None, "db1", None)
+        assert (error.value.status_code, error.value.message) == (403, "Not Authorized")
+        with pytest.raises(JobError) as error:
+            service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db-unknown", None)
+        assert error.value.status_code == 403
+
+    def test_a_deployment_level_job_has_only_the_owner_binding_and_the_kind_check(self, table):
+        checks = []
+
+        def authorize(c, p):
+            checks.append((c.asset, c.database))
+            return [({"object__type": "pipeline", "databaseId": "GLOBAL"}, "POST")]
+        service = make_service(table, [deployment_kind(authorize=authorize)], asset_loader=None,
+                               database_loader=None)
+        enforcer = FakeEnforcer()
+        job = service.create_job(ctx("alice", enforcer), "core.Global", {})[0]
+        assert (job["databaseId"], job["assetId"]) == (None, None)
+        assert checks == [(None, None)]
+        assert [o["object__type"] for o, a in enforcer.calls] == ["pipeline"]
+        assert "scopeKey" not in JobStore(table).get(job["jobId"])
+        assert service.get_job(ctx("alice"), job["jobId"])["jobId"] == job["jobId"]
+        with pytest.raises(JobError) as error:
+            service.get_job(ctx("bob"), job["jobId"])
+        assert (error.value.status_code, error.value.message) == (404, "Job not found")
+        deny = FakeEnforcer(allow=lambda o, a: False)
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx("alice", deny), "core.Global", {})
+        assert error.value.status_code == 403
+
+    def test_a_deployment_level_job_is_never_in_a_shared_view(self, table):
+        service = make_service(table, [deployment_kind()], asset_loader=None, database_loader=None)
+        service.create_job(ctx("alice"), "core.Global", {})
+        with pytest.raises(JobError) as error:
+            service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, None, None)
+        assert error.value.status_code == 400
+
+    def test_an_output_link_of_a_database_job_rechecks_the_database(self, table):
+        kind = database_kind(outputs=lambda j: [{"id": "report"}],
+                             output_url=lambda c, j, o: {"url": "https://example.com/r", "expiresInSeconds": 60})
+        service = make_service(table, [kind])
+        job = service.create_job(ctx(), "core.DbTest", {"databaseId": "db1"})[0]
+        assert service.output_url(ctx(), job["jobId"], "report")["url"] == "https://example.com/r"
+        deny = FakeEnforcer(allow=lambda o, a: o.get("object__type") != "database")
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx("alice", deny), job["jobId"], "report")
+        assert (error.value.status_code, error.value.message) == (404, "Job not found")
+
+
 class TestOpenJobCap:
     def test_the_cap_is_enforced_per_user_and_kind(self, table):
         service = make_service(table, [make_kind(max_open_per_user=2), make_kind("core.Other")])
@@ -729,7 +876,9 @@ class TestOwnerBindingAndReads:
         with pytest.raises(JobError):
             service.list_jobs(ctx(), 10, None, state="BOGUS")
         with pytest.raises(JobError):
-            service.list_jobs(ctx(), 10, None, database_id="db1")
+            service.list_jobs(ctx(), 10, None, asset_id="a1")
+        # databaseId alone lists the caller's database-level jobs, not the jobs of its assets.
+        assert service.list_jobs(ctx(), 10, None, database_id="db1")[0] == []
 
     @pytest.mark.parametrize("kwargs", [
         {"kind": "not a kind"}, {"kind": "x" * 100}, {"database_id": "a#b", "asset_id": "c"},
@@ -967,11 +1116,12 @@ class TestSharedView:
         create(service, user="bob")
         return service, FakeEnforcer(allow=allow)
 
-    def test_both_ids_are_required(self, table):
+    def test_the_database_id_is_required(self, table):
         service, enforcer = self._setup(table, lambda o, a: True)
-        with pytest.raises(JobError) as error:
-            service.list_all_users(ctx("carol", enforcer), 10, None, "db1", None)
-        assert error.value.status_code == 400
+        for database_id in (None, ""):
+            with pytest.raises(JobError) as error:
+                service.list_all_users(ctx("carol", enforcer), 10, None, database_id, "a1")
+            assert error.value.status_code == 400
 
     def test_a_caller_without_a_job_grant_is_refused(self, table):
         service, _ = self._setup(table, lambda o, a: True)

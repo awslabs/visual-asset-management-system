@@ -3,7 +3,7 @@
 The Jobs API is the one set of routes for long-running operations that register a job kind with the core Jobs framework. It is part of core VAMS and is deployed in every deployment, with no feature switch. It is inert until a kind registers: with no kind, `GET /jobs` returns an empty list and `POST /jobs` answers `404` for every kind. A job kind comes from core, from an add-on (offered only while the add-on is on) or from a fork. See [Customizing VAMS](../developer/customizing-vams.md).
 
 :::info[Authorization]
-The route check allows `/jobs` (GET, POST). A user's own jobs are decided by that route check and the owner binding: the owner is the authenticated user, never a request field. Creating a job runs the checks of its kind on existing permission objects (for example GET on an asset). The shared view, `GET /jobs/all-users`, also needs the `job` permission object type (`GET`, with the fields `databaseId`, `jobId`, `jobKind`, `jobAssetId` and `jobOwnerUserId`), and the checks of the kind. For a job that has an asset, the framework itself checks `GET` on that asset, on create and on the shared view, before any check of the kind. The API decides every one of these. A web or CLI control shown from `capabilities` is advisory, and each route checks again.
+The route check allows `/jobs` (GET, POST). A user's own jobs are decided by that route check and the owner binding: the owner is the authenticated user, never a request field. Creating a job runs the checks of its kind on existing permission objects (for example GET on an asset). The shared view, `GET /jobs/all-users`, also needs the `job` permission object type (`GET`, with the fields `databaseId`, `jobId`, `jobKind`, `jobAssetId` and `jobOwnerUserId`), and the checks of the kind. A job has one of three scopes, set by its kind: an asset (`databaseId` and `assetId`), a database (`databaseId` only) or none (a deployment-level job). The framework itself checks `GET` on the asset of an asset job, or `GET` on the database of a database job, on create, on the shared view and on an output link, before any check of the kind. A deployment-level job has only the owner binding and the kind's own checks, and is never in a shared view. The API decides every one of these. A web or CLI control shown from `capabilities` is advisory, and each route checks again.
 :::
 
 ## Routes
@@ -51,7 +51,7 @@ The backend reference of a job is never returned.
 
 ## List and read
 
-`GET /jobs` takes `kind`, `state`, `databaseId` with `assetId` (the caller's jobs of one asset), `pageSize` (1 to 100, default 25) and `startingToken`. The response is `{ "Items": [...], "NextToken": "..." }`. A `NextToken` is bound to the caller, the route and the filters, and expires after 24 hours. A page can hold fewer items than `pageSize` and still carry a `NextToken`.
+`GET /jobs` takes `kind`, `state`, `databaseId` with `assetId` (the caller's jobs of one asset), `databaseId` alone (the caller's database-level jobs of that database, not the jobs of its assets), `pageSize` (1 to 100, default 25) and `startingToken`. The response is `{ "Items": [...], "NextToken": "..." }`. A `NextToken` is bound to the caller, the route and the filters, and expires after 24 hours. A page can hold fewer items than `pageSize` and still carry a `NextToken`.
 
 A kind may also refuse the launch with `400`, `404` or `409` (for example a file the kind cannot use, or a state the asset is in). A refusal body can carry a `code` beside the `message`, such as `{"message": "...", "code": "ACTIVE_JOB_LIMIT"}`; a client branches on `code`, never on the message text.
 
@@ -61,7 +61,7 @@ A create writes the job record first and then starts the backend, passing the jo
 
 ## Shared view
 
-`GET /jobs/all-users?databaseId=...&assetId=...` lists the jobs of every user for one asset. Both ids are required; there is no deployment-wide list. A caller whose roles hold no `job` constraint, and a caller who may not read the asset, get `403`. Each job is listed only when the caller may `GET` it as a `job` and passes the read checks of its kind. A job the caller may not read is left out and never counted. Another user's job shows its state only: its `params`, `progress` and `outputs` are not returned.
+`GET /jobs/all-users?databaseId=...&assetId=...` lists the jobs of every user for one asset, and `GET /jobs/all-users?databaseId=...` those of one database (database-level jobs). `databaseId` is required; there is no deployment-wide list. A caller whose roles hold no `job` constraint, and a caller who may not read the asset (or the database), get `403`. Each job is listed only when the caller may `GET` it as a `job` and passes the read checks of its kind. A job the caller may not read is left out and never counted. Another user's job shows its state only: its `params`, `progress` and `outputs` are not returned.
 
 The `admin` role is seeded with the `job` constraint. The `database-admin`, `database-user`, `database-readonly` and `global-readonly` templates carry the route constraint and the shared-view constraint. See [Permissions](../concepts/permissions-model.md).
 

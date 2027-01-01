@@ -10,8 +10,9 @@ status and a generic message. Authorization rules:
 * An own job is decided by the route and the owner binding. The owner is the authenticated user,
   never a request field. A job of another user, an unknown job and a malformed id are the same
   ``404 Job not found``.
-* A create runs the kind's ``authorize`` checks, and for a job with an asset the framework itself
-  checks GET on that asset first (the kind cannot forget it). A denial is a generic ``403``. An
+* A create runs the kind's ``authorize`` checks after the framework's own check of the job's scope
+  (GET on the asset of an asset job, GET on the database of a database job, nothing for a
+  deployment-level job); the kind cannot forget it. A denial is a generic ``403``. An
   unknown or hidden kind is a ``404 Job kind not found``.
 * The shared view (``GET /jobs/all-users``) lists one asset's jobs: the framework checks GET on the
   asset, then a ``job`` GET grant per job and the kind's ``authorize_read``. A job the caller may not
@@ -41,7 +42,8 @@ from common.jobs.kinds import (
 )
 from common.jobs.store import (
     REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
-    is_valid_job_id, is_valid_scope_id, new_job_id, now_epoch, scope_key, terminal_expiry,
+    SCOPE_ASSET, SCOPE_DATABASE, is_valid_job_id, is_valid_scope_id, new_job_id, now_epoch, scope_key,
+    scope_level, terminal_expiry,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,7 @@ def _is_output_id(value: Any) -> bool:
 UNKNOWN_KIND = "unknown"
 
 AssetLoader = Callable[[str, str], Optional[Dict[str, Any]]]
+DatabaseLoader = Callable[[str], Optional[Dict[str, Any]]]
 
 
 class JobError(Exception):
@@ -135,6 +138,7 @@ def _validation_message(error: Exception, kind: JobKind) -> str:
 class JobService:
     def __init__(self, store: JobStore, registry_getter: Callable[[], Dict[str, JobKind]],
                  clock: Callable[[], int] = now_epoch, asset_loader: Optional[AssetLoader] = None,
+                 database_loader: Optional[DatabaseLoader] = None,
                  monotonic: Callable[[], float] = time.monotonic):
         self.store = store
         self._registry = registry_getter
@@ -143,6 +147,7 @@ class JobService:
         # Loads the live asset record so the framework can check GET on it. Without a loader every
         # scoped job is refused (fail closed).
         self._asset_loader = asset_loader
+        self._database_loader = database_loader
         self._monotonic = monotonic
 
     # ----- views -----
@@ -218,6 +223,37 @@ class JobService:
         except Exception:
             logger.exception("Asset read check failed")
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+
+    def _require_database_read(self, ctx: JobContext, database_id: str) -> Dict[str, Any]:
+        """GET on the database, decided by the framework, and the database record. Any failure is the
+        same generic 403."""
+        try:
+            database = self._database_loader(database_id) if self._database_loader else None
+            if not database or ctx.enforcer is None:
+                raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            obj = dict(database)
+            obj["object__type"] = "database"
+            if not ctx.enforcer.enforce(obj, "GET"):
+                raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            return database
+        except JobError:
+            raise
+        except Exception:
+            logger.exception("Database read check failed")
+            raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+
+    def _require_scope_read(self, ctx: JobContext, database_id: Optional[str],
+                            asset_id: Optional[str]) -> JobContext:
+        """The framework's own check of a job's scope, and the context the kind hooks get: GET on the
+        asset of an asset job, GET on the database of a database job, nothing for a deployment-level job."""
+        level = scope_level(database_id, asset_id)
+        if level == SCOPE_ASSET:
+            asset = self._require_asset_read(ctx, database_id, asset_id)
+            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        if level == SCOPE_DATABASE:
+            database = self._require_database_read(ctx, database_id)
+            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, database=database)
+        return ctx
 
     # ----- reconcile -----
 
@@ -328,9 +364,11 @@ class JobService:
                   database_id: Optional[str] = None, asset_id: Optional[str] = None
                   ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         self._check_filters(kind, state, database_id, asset_id)
-        if bool(asset_id) != bool(database_id):
-            raise JobError(400, "databaseId and assetId go together")
+        if asset_id and not database_id:
+            raise JobError(400, "assetId needs databaseId")
         size = max(1, min(page_size, MAX_PAGE_SIZE))
+        # databaseId and assetId: the caller's jobs of that asset; databaseId alone: the caller's jobs of
+        # that database (database-level jobs, not the jobs of its assets).
         scope = scope_key(database_id, asset_id)
         if scope:
             items, key = self.store.list_by_scope(scope, size, start_key, owner=ctx.user_id,
@@ -345,17 +383,17 @@ class JobService:
                        database_id: Optional[str], asset_id: Optional[str],
                        kind: Optional[str] = None, state: Optional[str] = None
                        ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        """One asset's jobs, every user's. The caller needs GET on the asset (checked here, once), a
-        ``job`` GET grant per job and the kind's own read checks. The route needs both ids: there is
-        no deployment-wide list."""
-        if not database_id or not asset_id:
-            raise JobError(400, "databaseId and assetId are required")
+        """One asset's or one database's jobs, every user's. The caller needs GET on the asset (with
+        ``assetId``) or on the database (``databaseId`` alone), checked here once, a ``job`` GET grant per
+        job and the kind's own read checks. ``databaseId`` is required: there is no deployment-wide list, so
+        deployment-level jobs are never shared."""
+        if not database_id:
+            raise JobError(400, "databaseId is required")
         self._check_filters(kind, state, database_id, asset_id)
         has_type = getattr(ctx.enforcer, "policy_has_object_type", None)
         if ctx.enforcer is None or has_type is None or not has_type("job"):
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
-        asset = self._require_asset_read(ctx, database_id, asset_id)
-        ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        ctx = self._require_scope_read(ctx, database_id, asset_id)
         size = max(1, min(page_size, MAX_PAGE_SIZE))
         items, key = self.store.list_by_scope(scope_key(database_id, asset_id), size, start_key,
                                               kind=kind, state=state)
@@ -461,13 +499,16 @@ class JobService:
         except Exception:
             logger.exception("Job kind scope failed")
             raise JobError(400, "Invalid params")
-        if database_id or asset_id:
-            if not (is_valid_scope_id(database_id) and is_valid_scope_id(asset_id)):
+        # None means absent; an empty string is a malformed id, not a missing one.
+        if asset_id is not None and database_id is None:
+            raise JobError(400, "Invalid databaseId or assetId")
+        for value in (database_id, asset_id):
+            if value is not None and not is_valid_scope_id(value):
                 raise JobError(400, "Invalid databaseId or assetId")
-            # The framework checks the asset itself; a kind cannot forget it. The kind's own checks get
-            # the record, so it can add an asset check of its own (POST, say) without reading the table.
-            asset = self._require_asset_read(ctx, database_id, asset_id)
-            ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        # The framework checks the scope itself (asset GET, or database GET); a kind cannot forget it.
+        # The kind's own checks get the record, so it can add a check of its own (POST, say) without
+        # reading the table. A deployment-level job has only the owner binding and the kind's authorize.
+        ctx = self._require_scope_read(ctx, database_id, asset_id)
         try:
             for obj, action in kind.authorize(ctx, params):
                 if not ctx.enforcer.enforce(obj, action):
@@ -541,14 +582,11 @@ class JobService:
         owner = job.get("ownerUserId") == ctx.user_id
         if not callable(getattr(ctx.enforcer, "enforce", None)):
             raise JobError(404, MESSAGE_NOT_FOUND)
-        database_id, asset_id = job.get("databaseId"), job.get("assetId")
-        if database_id and asset_id:
-            try:
-                asset = self._require_asset_read(ctx, database_id, asset_id)
-            except JobError:
-                # A reader who may no longer read the asset learns nothing about the job.
-                raise JobError(404, MESSAGE_NOT_FOUND)
-            ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        try:
+            ctx = self._require_scope_read(ctx, job.get("databaseId"), job.get("assetId"))
+        except JobError:
+            # A reader who may no longer read the asset or database learns nothing about the job.
+            raise JobError(404, MESSAGE_NOT_FOUND)
         # The kind's read authorization runs again for every caller (the owner too); another reader also
         # needs the shared-view `job` grant.
         allowed = self._may_read_shared(ctx, job, kind) if not owner else self._passes_read_checks(ctx, job, kind)

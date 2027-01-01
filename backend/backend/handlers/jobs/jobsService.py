@@ -73,8 +73,23 @@ def load_asset(database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
     return asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id}).get("Item")
 
 
+try:
+    database_table_name = get_table_name(ResourceKeys.DATABASE_STORAGE_TABLE)
+except Exception as e:
+    logger.exception("Failed resolving resource names")
+    raise e
+
+database_table = dynamodb.Table(database_table_name)
+
+
+def load_database(database_id: str) -> Optional[Dict[str, Any]]:
+    """The live database record (a deleted database is stored under another key), or None. The
+    framework checks GET on it for a database-level job."""
+    return database_table.get_item(Key={"databaseId": database_id}).get("Item")
+
+
 store = JobStore(dynamodb.Table(jobs_table_name))
-service = JobService(store, get_registry, asset_loader=load_asset)
+service = JobService(store, get_registry, asset_loader=load_asset, database_loader=load_database)
 
 PAGING_PURPOSE = "jobs"
 

@@ -101,13 +101,17 @@ export function buildJobsService(
         })
     );
 
-    // The framework checks GET on the asset of a job that has one (on create and on the shared view),
-    // so it reads the live asset record. One table, one action.
+    // The framework checks the scope of a job itself (GET on the asset of an asset job, GET on the
+    // database of a database job; on create, the shared view and an output link), so it reads the live
+    // asset and database records. Two tables, one action.
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: ["dynamodb:GetItem"],
-            resources: [storageResources.dynamo.assetStorageTable.tableArn],
+            resources: [
+                storageResources.dynamo.assetStorageTable.tableArn,
+                storageResources.dynamo.databaseStorageTable.tableArn,
+            ],
         })
     );
 

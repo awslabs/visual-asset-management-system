@@ -13696,13 +13696,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - name: databaseId
                   in: query
                   required: false
-                  description: "With assetId: only the caller's jobs of that asset."
+                  description: "With assetId: the caller's jobs of that asset. Alone: the caller's database-level jobs of that database."
                   schema:
                       type: string
                 - name: assetId
                   in: query
                   required: false
-                  description: "With databaseId: only the caller's jobs of that asset."
+                  description: "With databaseId: the caller's jobs of that asset. Needs databaseId."
                   schema:
                       type: string
                 - name: pageSize
@@ -13828,7 +13828,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /jobs/all-users:
         get:
             summary: "List one asset's jobs of every user."
-            description: "The shared view. Needs GET on the asset (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state only: no params, progress or outputs. databaseId and assetId are required; there is no deployment-wide list."
+            description: "The shared view of one asset (databaseId and assetId) or one database (databaseId alone). Needs GET on the asset, or on the database (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state only: no params, progress or outputs. databaseId is required; there is no deployment-wide list."
             parameters:
                 - name: databaseId
                   in: query
@@ -13839,7 +13839,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - name: assetId
                   in: query
                   required: false
-                  description: "Required."
+                  description: "Optional. Without it, the database's database-level jobs are listed."
                   schema:
                       type: string
                 - name: kind

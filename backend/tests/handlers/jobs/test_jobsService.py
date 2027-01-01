@@ -77,7 +77,8 @@ def harness(monkeypatch):
         records = []
         monkeypatch.setattr(svc, "service", JobService(
             JobStore(table), lambda: registry,
-            asset_loader=lambda d, a: {"databaseId": d, "assetId": a, "assetName": a}))
+            asset_loader=lambda d, a: {"databaseId": d, "assetId": a, "assetName": a},
+            database_loader=lambda d: {"databaseId": d}))
         monkeypatch.setattr(svc, "request_to_claims", lambda event: {
             "tokens": [event["user"]], "roles": ["r"], "mfaEnabled": True})
         monkeypatch.setattr(svc, "CasbinEnforcer", FakeEnforcer)
@@ -207,3 +208,12 @@ def test_the_output_link_route_answers_the_link_and_records_the_output(harness):
     status, _ = call("POST", f"/jobs/{job_id}/outputs/other/url",
                      path_params={"jobId": job_id, "outputId": "other"})
     assert status == 404
+
+
+def test_the_database_id_alone_lists_and_shares_database_jobs(harness):
+    status, body = call("GET", "/jobs", query={"databaseId": "db1"})
+    assert status == 200 and body == {"Items": []}
+    status, body = call("GET", "/jobs/all-users", query={"databaseId": "db1"})
+    assert status == 200 and body == {"Items": []}
+    assert call("GET", "/jobs", query={"assetId": "a1"})[0] == 400
+    assert call("GET", "/jobs", query={"databaseId": "a#b"})[0] == 400

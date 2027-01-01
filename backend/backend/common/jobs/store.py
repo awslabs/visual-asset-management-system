@@ -6,8 +6,9 @@
 Table: PK ``jobId`` (26-character time-sortable id); TTL ``expiresAt``. Indexes:
 
 * ``ByOwnerIndex`` (``ownerUserId``, ``jobId``): "my jobs, newest first".
-* ``ByScopeIndex`` (``scopeKey`` = ``databaseId#assetId``, ``jobId``): the jobs of one asset. A job with
-  no asset has no ``scopeKey`` and is absent from it.
+* ``ByScopeIndex`` (``scopeKey`` = ``databaseId#assetId`` for an asset job, ``databaseId#`` for a database
+  job, ``jobId``): the jobs of one asset or of one database. A deployment-level job has no ``scopeKey`` and is
+  absent from it.
 * ``ByOwnerOpenIndex`` (``ownerOpenKey`` = ``ownerUserId#kind``, ``jobId``, keys only): SPARSE. A row
   carries ``ownerOpenKey`` while it is QUEUED or RUNNING and loses it in the same write that ends it, so
   the index holds only open jobs and counts them exactly for the open-job cap.
@@ -96,9 +97,26 @@ def is_valid_scope_id(value: Any) -> bool:
 
 
 def scope_key(database_id: Optional[str], asset_id: Optional[str]) -> Optional[str]:
+    """The ``ByScopeIndex`` key of a job's scope: ``databaseId#assetId`` for an asset job, ``databaseId#``
+    for a database job, None for a deployment-level job (absent from the index)."""
     if database_id and asset_id:
         return f"{database_id}#{asset_id}"
+    if database_id:
+        return f"{database_id}#"
     return None
+
+
+SCOPE_ASSET = "asset"
+SCOPE_DATABASE = "database"
+SCOPE_NONE = "none"
+
+
+def scope_level(database_id: Optional[str], asset_id: Optional[str]) -> str:
+    if database_id and asset_id:
+        return SCOPE_ASSET
+    if database_id:
+        return SCOPE_DATABASE
+    return SCOPE_NONE
 
 
 def open_key(owner: str, kind_id: str) -> str:

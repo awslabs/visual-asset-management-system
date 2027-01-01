@@ -129,6 +129,8 @@ class JobContext:
     user_id: str
     enforcer: Any = None
     asset: Optional[Dict[str, Any]] = None
+    # The live database record the framework loaded and checked GET on, for a database-level job.
+    database: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -148,8 +150,10 @@ class JobKind:
     # to one of them, re-authorized when it is requested.
     outputs: Optional[Callable[[Dict[str, Any]], List[Dict[str, Any]]]] = None
     output_url: Optional[Callable[[JobContext, Dict[str, Any], str], Optional[Dict[str, Any]]]] = None
-    # The (databaseId, assetId) of validated params. A job with an asset is checked by the framework:
-    # GET on that asset on create, and on the shared view.
+    # The (databaseId, assetId) of validated params: three levels. (db, asset) is an asset job, checked by
+    # the framework with GET on the asset; (db, None) is a database job, checked with GET on the database;
+    # (None, None) is a deployment-level job: only the owner binding and the kind's own authorize apply.
+    # (None, asset) is refused.
     scope: Callable[[Any], Tuple[Optional[str], Optional[str]]] = lambda params: (None, None)
     # Whether the caller is offered the kind in GET /jobs/kinds (and may try to create it).
     visible: Callable[[JobContext], bool] = lambda ctx: True
