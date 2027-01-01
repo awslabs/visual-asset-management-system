@@ -44,7 +44,7 @@ const vpcOnly = (): SynthResult =>
     });
 
 /**
- * A shipped template with the Asset Data Catalog add-on off (the commercial template ships it on; it
+ * A shipped template with the Asset Data Catalog add-on off (it is off in every shipped template; when on it
  * invokes ApiBuilder2 functions, so it changes the order the nested stacks deploy in), the baseline of
  * the deploy-order checks below.
  */
