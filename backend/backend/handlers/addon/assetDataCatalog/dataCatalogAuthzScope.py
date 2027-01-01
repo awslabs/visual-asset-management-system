@@ -116,6 +116,8 @@ class ScopeResult:
     # The ids of the assets the scope names, in enumeration order. Set by ``build_database_scope`` (a logical-table
     # union needs each asset's id, which a scope key does not give back); empty for an asset scope or no assets.
     asset_ids: Tuple[str, ...] = ()
+    # The bucket registrations (bucketId) of the assets the scope names, for the session policy of the query start.
+    bucket_ids: Tuple[str, ...] = ()
 
 
 def scope_digest(scope: CompileScope) -> str:
@@ -376,6 +378,7 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
     decider = _CandidateDecider(database_id, enforcer) if scope_class == SCOPE_PARTIAL else None
 
     kept: List[str] = []
+    bucket_of: Dict[str, str] = {}
     seen: Set[str] = set()
     candidate_count = 0
     quarantine_dropped = False
@@ -412,6 +415,9 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
                     continue
                 candidate_count += 1
                 kept.append(asset_id)
+                bucket_id = (rows.get(asset_id) or {}).get("bucketId")
+                if isinstance(bucket_id, str) and bucket_id:
+                    bucket_of[asset_id] = bucket_id
                 if len(kept) > max_assets:
                     over_cap = True
                     break
@@ -438,14 +444,18 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
             scope = _database_scope(database_id, kept)
             result_count = len(kept)
         result = _result(scope, scope_class, result_count, candidate_count, warnings, decider, started,
-                         asset_ids=tuple(kept) if scope.asset_keys else ())
+                         asset_ids=tuple(kept) if scope.asset_keys else (), bucket_ids=_buckets(bucket_of, kept))
         return result
 
     if not kept:
         return _result(None, scope_class, 0, candidate_count, warnings, decider, started, database_id=database_id)
     scope = _database_scope(database_id, kept)
     return _result(scope, scope_class, len(kept), candidate_count, warnings, decider, started,
-                   asset_ids=tuple(kept))
+                   asset_ids=tuple(kept), bucket_ids=_buckets(bucket_of, kept))
+
+
+def _buckets(bucket_of: Dict[str, str], kept: List[str]) -> Tuple[str, ...]:
+    return tuple(sorted({bucket_of[asset_id] for asset_id in kept if asset_id in bucket_of}))
 
 
 def _database_scope(database_id: str, asset_ids: List[str]) -> CompileScope:
@@ -525,7 +535,8 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
 
 def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, candidate_count: int,
             warnings: List[str], decider: Optional[_CandidateDecider], started: float,
-            database_id: Optional[str] = None, asset_ids: Tuple[str, ...] = ()) -> ScopeResult:
+            database_id: Optional[str] = None, asset_ids: Tuple[str, ...] = (),
+            bucket_ids: Tuple[str, ...] = ()) -> ScopeResult:
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     casbin_ms = (decider.casbin_seconds * 1000.0) if decider is not None else 0.0
     metrics = {
@@ -539,7 +550,8 @@ def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, c
     logger.info("Built database query scope", extra=dict(metrics, scopeClass=scope_class))
     digest = scope_digest(scope) if scope is not None else _empty_digest(database_id or "")
     return ScopeResult(scope=scope, scope_class=scope_class, asset_count=asset_count, candidate_count=candidate_count,
-                       warnings=tuple(warnings), scope_digest=digest, metrics=metrics, asset_ids=asset_ids)
+                       warnings=tuple(warnings), scope_digest=digest, metrics=metrics, asset_ids=asset_ids,
+                       bucket_ids=bucket_ids)
 
 
 # --------------------------------------------------------------------------------------------------------------

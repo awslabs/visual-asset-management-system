@@ -72,6 +72,7 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
             resultsRetentionDays: 7,
             maxAssetsPerDatabaseQuery: 5000,
             maxBytesScannedPerUserPerHour: 107374182400,
+            scopedCredentials: "enforce",
         },
         ros2: {
             healthStats: { enabled: true },
@@ -307,6 +308,19 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         section: "addons",
         advanced: true,
         help: "Not available: ranged reads of bags above the whole-file download bound are not built yet. Leave this off. Its caps are edited in the downloaded config.json.",
+        visibleWhen: enabled,
+    },
+    {
+        path: `${BLOCK}.query.scopedCredentials`,
+        label: "Data Catalog: query-scoped read access",
+        input: "select",
+        section: "addons",
+        advanced: true,
+        options: [
+            { value: "enforce", label: "enforce: each query reads only its own tables' folders" },
+            { value: "off", label: "off: queries read with the query function's whole grant" },
+        ],
+        help: "enforce (default) starts each Athena query with a session of the query function's own role narrowed to the folders, tables and results location of that query. With pre-created VAMS stack roles the default is off, because the role must trust itself and CDK cannot change a pre-created role's trust.",
         visibleWhen: enabled,
     },
     {

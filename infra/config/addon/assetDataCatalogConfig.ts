@@ -70,6 +70,7 @@ const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled" | "ros
         resultsRetentionDays: 7,
         maxAssetsPerDatabaseQuery: 5000,
         maxBytesScannedPerUserPerHour: 107374182400,
+        scopedCredentials: "enforce",
     },
 };
 
@@ -85,6 +86,9 @@ const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled" | "ros
  * partitions) is refused until support there is confirmed.
  */
 export const ASSET_DATA_CATALOG_PARTITIONS = ["aws", "aws-us-gov", "aws-eusc"];
+
+/** The values of `query.scopedCredentials`. */
+export const SCOPED_CREDENTIALS_MODES = ["enforce", "off"];
 
 /** The smallest `query.bytesScannedCutoffPerQuery`: Athena bills a minimum of 10 MB per query. */
 const MIN_BYTES_SCANNED_CUTOFF = 10_000_000;
@@ -135,6 +139,13 @@ export interface ConfigAssetDataCatalog {
         resultsRetentionDays: number;
         maxAssetsPerDatabaseQuery: number;
         maxBytesScannedPerUserPerHour: number;
+        /**
+         * `enforce` (default): the query function starts each Athena query with a session of its own role
+         * narrowed to the S3 prefixes, Glue tables and results location of that statement. `off`: it starts with
+         * the role's own credentials. Defaults to `off` with pre-created VAMS stack roles, whose trust policy CDK
+         * cannot change (the role must trust itself; see the configuration reference).
+         */
+        scopedCredentials: "enforce" | "off";
     };
     /** ROS 2 sub-switches and their caps (`assetDataCatalogRos2Config.ts`). */
     ros2: ConfigAssetDataCatalogRos2;
@@ -149,6 +160,12 @@ export function applyAssetDataCatalogDefaults(config: Config): void {
     const block = addons.useAssetDataCatalog;
     if (block.enabled == undefined) {
         block.enabled = false;
+    }
+    // With pre-created VAMS stack roles CDK cannot add the self-trust statement, so an unset mode is `off`.
+    const preCreatedRoles = config.app.iamRoleConfig?.useCustomVamsStackRoles === true;
+    const givenQuery = block.query as Record<string, unknown> | undefined;
+    if (preCreatedRoles && (givenQuery == undefined || givenQuery.scopedCredentials == undefined)) {
+        block.query = { ...(givenQuery ?? {}), scopedCredentials: "off" } as typeof block.query;
     }
     for (const group of ["launcher", "catalog", "query"] as const) {
         const given = block[group] as Record<string, unknown> | undefined;
@@ -307,7 +324,28 @@ export function validateAssetDataCatalogConfig(config: Config): void {
         168
     );
     integerInRange("query.maxConcurrentQueries", query.maxConcurrentQueries, 1, 200);
+    // At most 1,800 s, so a scoped session (runtime + 300 s, at most the one-hour limit of a role assuming itself)
+    // always outlives the query.
     integerInRange("query.maxQueryRuntimeSeconds", query.maxQueryRuntimeSeconds, 30, 1800);
+    if (!SCOPED_CREDENTIALS_MODES.includes(query.scopedCredentials as string)) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.scopedCredentials must be enforce or off. " +
+                `Received: ${JSON.stringify(query.scopedCredentials)}`
+        );
+    }
+    if (query.scopedCredentials === "off") {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog.query.scopedCredentials is off, so Athena " +
+                "reads with the query function role's own grant (every asset bucket's base prefix) rather than " +
+                "the prefixes of each query. The page filter still decides what a caller sees."
+        );
+    } else if (config.app.iamRoleConfig?.useCustomVamsStackRoles === true) {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog.query.scopedCredentials is enforce with " +
+                "pre-created VAMS stack roles. Add the query function role's own ARN to its trust policy and allow " +
+                "it sts:AssumeRole on itself before deploying, or every query start answers 503."
+        );
+    }
     integerInRange("query.resultReuseMaxAgeMinutes", query.resultReuseMaxAgeMinutes, 0, 60);
     integerInRange("query.maxAssetsPerDatabaseQuery", query.maxAssetsPerDatabaseQuery, 1, 5000);
 
