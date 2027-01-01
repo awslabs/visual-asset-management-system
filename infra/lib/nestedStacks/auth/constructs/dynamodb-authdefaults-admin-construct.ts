@@ -2255,7 +2255,7 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     ],
                 },
                 description: {
-                    S: "Allow GET/PUT/POST/DELETE on all jobs for admin",
+                    S: "Allow GET on all jobs (the shared view) for admin",
                 },
                 groupPermissions: {
                     L: [
@@ -2269,54 +2269,6 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                                 },
                                 permission: {
                                     S: "GET",
-                                },
-                                permissionType: {
-                                    S: "allow",
-                                },
-                            },
-                        },
-                        {
-                            M: {
-                                groupId: {
-                                    S: roleNameAdmin,
-                                },
-                                id: {
-                                    S: "admin-allow-put-all-jobs",
-                                },
-                                permission: {
-                                    S: "PUT",
-                                },
-                                permissionType: {
-                                    S: "allow",
-                                },
-                            },
-                        },
-                        {
-                            M: {
-                                groupId: {
-                                    S: roleNameAdmin,
-                                },
-                                id: {
-                                    S: "admin-allow-post-all-jobs",
-                                },
-                                permission: {
-                                    S: "POST",
-                                },
-                                permissionType: {
-                                    S: "allow",
-                                },
-                            },
-                        },
-                        {
-                            M: {
-                                groupId: {
-                                    S: roleNameAdmin,
-                                },
-                                id: {
-                                    S: "admin-allow-delete-all-jobs",
-                                },
-                                permission: {
-                                    S: "DELETE",
                                 },
                                 permissionType: {
                                     S: "allow",

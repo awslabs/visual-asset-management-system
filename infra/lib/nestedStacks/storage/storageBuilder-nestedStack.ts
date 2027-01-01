@@ -144,6 +144,8 @@ export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
  */
 export const JOBS_OWNER_INDEX = "ByOwnerIndex";
 export const JOBS_SCOPE_INDEX = "ByScopeIndex";
+/** Sparse, keys only: a job is in it while it is open. Counts the open-job cap exactly. */
+export const JOBS_OWNER_OPEN_INDEX = "ByOwnerOpenIndex";
 
 /**
  * Top-level auxiliary-bucket prefix of Download as Zip archives. Mirrored as

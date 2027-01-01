@@ -3,19 +3,24 @@
 
 """The job record and its DynamoDB access (``JobsStorageTable``).
 
-Table: PK ``jobId`` (26-character time-sortable id); GSI ``ByOwnerIndex`` (``ownerUserId``, ``jobId``)
-for "my jobs, newest first"; GSI ``ByScopeIndex`` (``scopeKey`` = ``databaseId#assetId``, ``jobId``)
-for the jobs of one asset; TTL ``expiresAt``. A job with no asset has no ``scopeKey`` and is absent
-from the scope index.
+Table: PK ``jobId`` (26-character time-sortable id); TTL ``expiresAt``. Indexes:
+
+* ``ByOwnerIndex`` (``ownerUserId``, ``jobId``): "my jobs, newest first".
+* ``ByScopeIndex`` (``scopeKey`` = ``databaseId#assetId`` for an asset job, ``databaseId#`` for a database
+  job, ``jobId``): the jobs of one asset or of one database. A deployment-level job has no ``scopeKey`` and is
+  absent from it.
+* ``ByOwnerOpenIndex`` (``ownerOpenKey`` = ``ownerUserId#kind``, ``jobId``, keys only): SPARSE. A row
+  carries ``ownerOpenKey`` while it is QUEUED or RUNNING and loses it in the same write that ends it, so
+  the index holds only open jobs and counts them exactly for the open-job cap.
 
 Every state write is conditional: it applies only while the stored state is one of the states the
-caller expected and the transition is legal, so a terminal job never changes and two writers cannot
-both win. The record stays small (a few KB): ``paramsJson`` holds the redacted params, large or
-kind-private data stays in the kind's own table or S3.
+caller expected (and, when given, the stored ``version`` is the one it read), so a terminal job never
+changes and two writers cannot both win. ``version`` counts writes of the job's state and content; the
+reconcile timestamp is written apart from it. The record stays small (a few KB): ``paramsJson`` holds
+the redacted params, large or kind-private data stays in the kind's own table or S3.
 """
 
 import json
-import os
 import secrets
 import threading
 import time
@@ -28,6 +33,7 @@ from common.jobs import states
 
 OWNER_INDEX = "ByOwnerIndex"
 SCOPE_INDEX = "ByScopeIndex"
+OPEN_INDEX = "ByOwnerOpenIndex"
 
 # Crockford base32, the ULID alphabet: sorts by time, no ambiguous characters.
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -36,7 +42,13 @@ JOB_ID_LENGTH = 26
 # A record's open lifetime when nothing finishes it: the TTL is moved to the end time plus the kind's
 # retention when the job reaches a terminal state.
 OPEN_JOB_MAX_LIFETIME_SECONDS = 30 * 24 * 3600
+# A job whose launch was refused or failed before it ran is kept this long (a refused one is hidden).
+REFUSED_LAUNCH_RETENTION_SECONDS = 24 * 3600
 MAX_PARAMS_JSON_BYTES = 4096
+MAX_SCOPE_ID_LENGTH = 256
+
+REASON_LAUNCH_REJECTED = "launchRejected"
+REASON_LAUNCH_FAILED = "launchFailed"
 
 
 class JobNotUpdated(Exception):
@@ -77,10 +89,38 @@ def is_valid_job_id(value: Any) -> bool:
             and all(char in _ALPHABET for char in value))
 
 
+def is_valid_scope_id(value: Any) -> bool:
+    """A database or asset id as it may appear in a scope key: a non-empty printable string without the
+    ``#`` the key joins on (``a#b`` + ``c`` and ``a`` + ``b#c`` would otherwise be one scope)."""
+    return (isinstance(value, str) and 0 < len(value) <= MAX_SCOPE_ID_LENGTH and "#" not in value
+            and value.isprintable())
+
+
 def scope_key(database_id: Optional[str], asset_id: Optional[str]) -> Optional[str]:
+    """The ``ByScopeIndex`` key of a job's scope: ``databaseId#assetId`` for an asset job, ``databaseId#``
+    for a database job, None for a deployment-level job (absent from the index)."""
     if database_id and asset_id:
         return f"{database_id}#{asset_id}"
+    if database_id:
+        return f"{database_id}#"
     return None
+
+
+SCOPE_ASSET = "asset"
+SCOPE_DATABASE = "database"
+SCOPE_NONE = "none"
+
+
+def scope_level(database_id: Optional[str], asset_id: Optional[str]) -> str:
+    if database_id and asset_id:
+        return SCOPE_ASSET
+    if database_id:
+        return SCOPE_DATABASE
+    return SCOPE_NONE
+
+
+def open_key(owner: str, kind_id: str) -> str:
+    return f"{owner}#{kind_id}"
 
 
 def build_record(job_id: str, kind_id: str, kind_version: int, owner: str, state: str,
@@ -93,7 +133,7 @@ def build_record(job_id: str, kind_id: str, kind_version: int, owner: str, state
         params_json = json.dumps({"truncated": True})
     item: Dict[str, Any] = {
         "jobId": job_id, "kind": kind_id, "kindVersion": kind_version, "ownerUserId": owner,
-        "state": state, "createdAt": created, "updatedAt": created,
+        "state": state, "createdAt": created, "updatedAt": created, "version": 1,
         "expiresAt": created + OPEN_JOB_MAX_LIFETIME_SECONDS, "paramsJson": params_json,
     }
     if database_id:
@@ -105,7 +145,9 @@ def build_record(job_id: str, kind_id: str, kind_version: int, owner: str, state
         item["scopeKey"] = key
     if backend_ref:
         item["backendRef"] = backend_ref
-    if state in states.TERMINAL_STATES:
+    if state in states.OPEN_STATES:
+        item["ownerOpenKey"] = open_key(owner, kind_id)
+    else:
         item["endedAt"] = created
     return item
 
@@ -117,8 +159,9 @@ def terminal_expiry(ended_at: int, retention_days: int) -> int:
 class JobStore:
     """Reads and conditional writes of the jobs table."""
 
-    def __init__(self, table: Any):
+    def __init__(self, table: Any, clock: Any = None):
         self.table = table
+        self._clock = clock or now_epoch
 
     def create(self, item: Dict[str, Any]) -> None:
         self.table.put_item(Item=item, ConditionExpression="attribute_not_exists(jobId)")
@@ -129,33 +172,39 @@ class JobStore:
         item = self.table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get("Item")
         if not item:
             return None
-        if int(item.get("expiresAt", 0)) and int(item["expiresAt"]) < now_epoch():
+        if int(item.get("expiresAt", 0)) and int(item["expiresAt"]) < self._clock():
             return None  # past its TTL and not yet deleted by DynamoDB
         return item
 
     def update(self, job_id: str, expected_states: Iterable[str], values: Dict[str, Any],
-               expected_updated_at: Optional[int] = None) -> Dict[str, Any]:
-        """Set ``values`` while the stored state is one of ``expected_states`` (and, when given,
-        ``updatedAt`` is unchanged). ``updatedAt`` is always set. Raises :class:`JobNotUpdated`."""
+               expected_version: Optional[int] = None) -> Dict[str, Any]:
+        """Set ``values`` while the stored state is one of ``expected_states`` (and, when given, the
+        stored ``version`` is ``expected_version``). ``updatedAt`` is always set and ``version`` is
+        incremented. A write that ends the job also removes its open-index key. Raises
+        :class:`JobNotUpdated`."""
         expected = sorted(expected_states)
         names = {"#s": "state"}
-        attrs: Dict[str, Any] = {}
-        sets: List[str] = []
-        for index, (name, value) in enumerate(sorted({**values, "updatedAt": now_epoch()}.items())):
+        attrs: Dict[str, Any] = {":one": 1}
+        sets: List[str] = ["version = if_not_exists(version, :zero) + :one"]
+        attrs[":zero"] = 0
+        for index, (name, value) in enumerate(sorted({**values, "updatedAt": self._clock()}.items())):
             names[f"#v{index}"] = name
             attrs[f":v{index}"] = value
             sets.append(f"#v{index} = :v{index}")
+        expression = "SET " + ", ".join(sets)
+        if values.get("state") in states.TERMINAL_STATES:
+            expression += " REMOVE ownerOpenKey"
         in_list = []
         for index, state in enumerate(expected):
             attrs[f":e{index}"] = state
             in_list.append(f":e{index}")
         condition = f"attribute_exists(jobId) AND #s IN ({', '.join(in_list)})"
-        if expected_updated_at is not None:
-            attrs[":u"] = expected_updated_at
-            condition += " AND updatedAt = :u"
+        if expected_version is not None:
+            attrs[":ver"] = expected_version
+            condition += " AND version = :ver"
         try:
             result = self.table.update_item(
-                Key={"jobId": job_id}, UpdateExpression="SET " + ", ".join(sets),
+                Key={"jobId": job_id}, UpdateExpression=expression,
                 ConditionExpression=condition, ExpressionAttributeNames=names,
                 ExpressionAttributeValues=attrs, ReturnValues="ALL_NEW")
         except ClientError as error:
@@ -164,15 +213,26 @@ class JobStore:
             raise
         return result.get("Attributes", {})
 
+    def end_refused(self, job_id: str, reason: str) -> None:
+        """End a job whose launch did not happen as FAILED with a short retention. Best effort: a job
+        that already moved is left as it is."""
+        now = self._clock()
+        try:
+            self.update(job_id, states.OPEN_STATES, {
+                "state": states.FAILED, "stateReason": reason, "endedAt": now,
+                "expiresAt": now + REFUSED_LAUNCH_RETENTION_SECONDS})
+        except JobNotUpdated:
+            pass
+
     def touch_reconciled(self, job_id: str, at: Optional[int] = None) -> None:
-        """Record that a reconcile ran, so the next read does not repeat it at once. Best effort:
-        a job that moved on meanwhile is left alone."""
+        """Record that a reconcile ran (whatever its outcome), so the next read does not repeat it at
+        once. Does not change ``version``. Best effort: a job that moved on meanwhile is left alone."""
         try:
             self.table.update_item(
                 Key={"jobId": job_id}, UpdateExpression="SET reconciledAt = :t",
                 ConditionExpression="attribute_exists(jobId) AND #s IN (:q, :r)",
                 ExpressionAttributeNames={"#s": "state"},
-                ExpressionAttributeValues={":t": now_epoch() if at is None else at,
+                ExpressionAttributeValues={":t": self._clock() if at is None else at,
                                            ":q": states.QUEUED, ":r": states.RUNNING})
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
@@ -182,26 +242,24 @@ class JobStore:
                start_key: Optional[Dict[str, Any]], max_reads: int = 5
                ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Newest first. A filter is applied after the read, so up to ``max_reads`` reads fill a page;
-        the key to resume from is returned when more may follow."""
+        the key to resume from is returned when more may follow. Rows past their ``expiresAt`` that
+        DynamoDB has not deleted yet are never returned (the same rule as :meth:`get`)."""
         items: List[Dict[str, Any]] = []
         key = start_key
         reads = 0
-        filter_expression = None
+        filter_expression = Attr("expiresAt").gt(self._clock())
         for condition in filters:
-            filter_expression = condition if filter_expression is None else filter_expression & condition
+            filter_expression = filter_expression & condition
         while reads < max_reads and len(items) < limit:
             args: Dict[str, Any] = {
                 "IndexName": index, "KeyConditionExpression": key_condition,
-                "ScanIndexForward": False, "Limit": max(limit - len(items), 1) if not filters else limit * 2,
+                "ScanIndexForward": False, "Limit": limit * 2, "FilterExpression": filter_expression,
             }
-            if filter_expression is not None:
-                args["FilterExpression"] = filter_expression
             if key:
                 args["ExclusiveStartKey"] = key
             response = self.table.query(**args)
             reads += 1
-            batch = response.get("Items", [])
-            items.extend(batch)
+            items.extend(response.get("Items", []))
             if "LastEvaluatedKey" not in response:
                 key = None
                 break
@@ -237,10 +295,14 @@ class JobStore:
             filters.append(Attr("kind").eq(kind))
         if state:
             filters.append(Attr("state").eq(state))
-        return self._query(SCOPE_INDEX, Key("scopeKey").eq(scope), filters, limit, start_key)
+        return self._query(SCOPE_INDEX, Key("scopeKey").eq(scope),
+                           filters, limit, start_key)
 
-    def count_open(self, owner: str, kind: str, cap: int) -> int:
-        """Open jobs of one kind the owner has, counted up to ``cap`` (bounded: at most 5 reads)."""
-        filters = [Attr("kind").eq(kind), Attr("state").is_in(sorted(states.OPEN_STATES))]
-        items, _ = self._query(OWNER_INDEX, Key("ownerUserId").eq(owner), filters, cap, None)
-        return len(items)
+    def open_job_ids(self, owner: str, kind: str, limit: int) -> List[str]:
+        """The ids of the owner's open jobs of one kind, at most ``limit``: one read of the sparse
+        index. A row leaves the index in the write that ends it; a global secondary index is eventually
+        consistent, so the count is exact except for a window of about a second."""
+        response = self.table.query(
+            IndexName=OPEN_INDEX, KeyConditionExpression=Key("ownerOpenKey").eq(open_key(owner, kind)),
+            Limit=limit)
+        return [item["jobId"] for item in response.get("Items", [])]

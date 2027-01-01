@@ -15,6 +15,7 @@ import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import {
     storageResources,
     JOBS_OWNER_INDEX,
+    JOBS_OWNER_OPEN_INDEX,
     JOBS_SCOPE_INDEX,
 } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import {
@@ -41,6 +42,7 @@ export const JOB_ROUTES: ReadonlyArray<{
     { routePath: "/jobs/all-users", method: apigateway.HttpMethod.GET },
     { routePath: "/jobs/{jobId}", method: apigateway.HttpMethod.GET },
     { routePath: "/jobs/{jobId}/cancel", method: apigateway.HttpMethod.POST },
+    { routePath: "/jobs/{jobId}/outputs/{outputId}/url", method: apigateway.HttpMethod.POST },
 ];
 
 /**
@@ -94,9 +96,28 @@ export function buildJobsService(
                 jobsTable.tableArn,
                 `${jobsTable.tableArn}/index/${JOBS_OWNER_INDEX}`,
                 `${jobsTable.tableArn}/index/${JOBS_SCOPE_INDEX}`,
+                `${jobsTable.tableArn}/index/${JOBS_OWNER_OPEN_INDEX}`,
             ],
         })
     );
+
+    // The framework checks the scope of a job itself (GET on the asset of an asset job, GET on the
+    // database of a database job; on create, the shared view and an output link), so it reads the live
+    // asset and database records. Two tables, one action.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem"],
+            resources: [
+                storageResources.dynamo.assetStorageTable.tableArn,
+                storageResources.dynamo.databaseStorageTable.tableArn,
+            ],
+        })
+    );
+
+    // The deploy side of each job kind (its grants and environment) is applied by core-stack.ts with
+    // applyJobKindDeployments (infra/common/jobKinds.ts) once every stack that publishes a resource for a
+    // kind is built.
 
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);

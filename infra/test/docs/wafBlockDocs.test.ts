@@ -131,7 +131,7 @@ describe("AWS WAF block documentation matches the code", () => {
         test("the YAML reader finds an existing schema's fields (control)", () => {
             expect(
                 yamlKeys(read(OPENAPI), ["components", "schemas", "error", "properties"])
-            ).toEqual(["message"]);
+            ).toEqual(["message", "code"]);
             expect(yamlKeys(read(OPENAPI), ["components", "schemas", "noSuchSchema"])).toEqual([]);
         });
 
