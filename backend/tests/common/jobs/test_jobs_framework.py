@@ -11,7 +11,9 @@ import time
 import boto3
 import pytest
 from moto import mock_aws
-from pydantic import BaseModel, Extra
+from typing import List
+
+from pydantic import BaseModel, Extra, root_validator
 
 from common.jobs import states
 from common.jobs.kinds import (
@@ -484,9 +486,14 @@ class TestRowFirstAndIdempotency:
         with pytest.raises(JobError) as error:
             create(service)
         assert (error.value.status_code, error.value.message) == (429, "Queue is full")
-        [row] = JobStore(table).list_by_owner("alice", 10)[0]
+        [row] = table.scan()["Items"]
         assert row["state"] == states.FAILED and row["stateReason"] == "launchRejected"
         assert row["expiresAt"] <= NOW + 24 * 3600
+        # Round 18 D-A: the hidden row leaves the listing indexes; the owner is kept under another name.
+        assert "ownerUserId" not in row and "scopeKey" not in row and "ownerOpenKey" not in row
+        assert row["refusedOwnerUserId"] == "alice"
+        assert JobStore(table).list_by_owner("alice", 10)[0] == []
+        assert JobStore(table).list_by_scope("db1#a1", 10)[0] == []
         assert service.list_jobs(ctx(), 10, None)[0] == []
         with pytest.raises(JobError) as gone:
             service.get_job(ctx(), row["jobId"])
@@ -494,6 +501,145 @@ class TestRowFirstAndIdempotency:
         # It does not count against the cap.
         assert JobStore(table).open_job_ids("alice", "core.Test", 10) == []
 
+
+
+class TestListsAfterABurstOfRefusals:
+    """Round 18 D-A: refused creates (429 at a cap) must not leave empty pages with a next-page token. Their rows
+    leave the listing indexes, and a list reads on until the page is full or the index is exhausted."""
+
+    def _burst(self, table, visible=3, refused=60):
+        clock = Clock()
+        service = make_service(table, [make_kind(max_open_per_user=50)], clock=clock)
+        ids = []
+        for _ in range(visible):
+            ids.append(create(service)["jobId"])
+            clock.now += 1
+        refusing = make_service(table, [make_kind(max_open_per_user=50, launch=self._refuse)], clock=clock)
+        for _ in range(refused):
+            with pytest.raises(JobError):
+                create(refusing)
+            clock.now += 1
+        return service, ids
+
+    @staticmethod
+    def _refuse(job, caller):
+        raise JobLaunchRejected("Queue is full", 429)
+
+    def _pages(self, fetch):
+        sizes, items, token = [], [], None
+        while True:
+            page, token = fetch(token)
+            sizes.append(len(page))
+            items.extend(page)
+            if not token:
+                return sizes, items
+
+    def test_my_jobs_fill_their_pages(self, table):
+        service, ids = self._burst(table)
+        sizes, items = self._pages(lambda start: service.list_jobs(ctx(), 2, start))
+        assert [j["jobId"] for j in items] == list(reversed(ids))
+        assert sizes[0] == 2 and 0 not in sizes[:-1]
+
+    def test_the_shared_view_fills_its_pages(self, table):
+        service, ids = self._burst(table)
+        sizes, items = self._pages(lambda start: service.list_all_users(ctx("bob"), 2, start, "db1", "a1"))
+        assert [j["jobId"] for j in items] == list(reversed(ids))
+        assert sizes[0] == 2 and 0 not in sizes[:-1]
+
+    def test_rows_refused_before_the_fix_are_skipped_in_the_read(self, table):
+        # A row ended before this change still carries its index keys: the read filter skips it and the page
+        # still fills from the rows behind it.
+        service, ids = self._burst(table, visible=3, refused=0)
+        for n in range(60):
+            record = build_record(new_job_id(), "core.Test", 1, "alice", states.FAILED,
+                                  {"databaseId": "db1", "assetId": "a1"}, "db1", "a1", now=NOW + 100 + n)
+            record["stateReason"] = "launchRejected"
+            table.put_item(Item=record)
+        page, token = service.list_jobs(ctx(), 2, None)
+        assert [j["jobId"] for j in page] == list(reversed(ids))[:2] and token
+
+    def test_rows_the_reader_may_not_see_do_not_count_toward_the_page(self, table):
+        service, ids = self._burst(table, visible=4, refused=0)
+        hidden = set(ids[2:])  # the two newest
+        enforcer = FakeEnforcer(allow=lambda obj, act: not (obj.get("object__type") == "job"
+                                                            and obj.get("jobId") in hidden))
+        page, _ = service.list_all_users(ctx("bob", enforcer), 2, None, "db1", "a1")
+        assert [j["jobId"] for j in page] == list(reversed(ids[:2]))
+
+
+class OperationParams(BaseModel):
+    operation: str
+    mergeWith: list = None
+
+    class Config:
+        extra = Extra.forbid
+
+
+class Step(BaseModel):
+    column: str
+    value: str = ""
+
+    class Config:
+        extra = Extra.forbid
+
+
+class NestedParams(BaseModel):
+    """Like the ROS 2 conversion kind: params checked by a root validator, and a list of nested models."""
+    databaseId: str
+    assetId: str
+    params: dict = None
+    steps: List[Step] = []
+
+    class Config:
+        extra = Extra.forbid
+
+    @root_validator(skip_on_failure=True)
+    def _conversion(cls, values):
+        params = values.get("params")
+        if params is None:
+            raise ValueError("a conversion needs params.operation")
+        values["params"] = OperationParams.parse_obj(params).dict()
+        return values
+
+
+class TestValidationMessages:
+    """Round 18 D-E: a missing required field is named, also when a root validator or a nested model reports it,
+    and a key the caller sent is never echoed."""
+
+    def _message(self, table, body):
+        service = make_service(table, [make_kind(params_model=NestedParams)])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1", **body})
+        assert error.value.status_code == 400
+        return error.value.message
+
+    def test_a_missing_nested_field_is_named(self, table):
+        assert self._message(table, {"params": {}}) == "Invalid params: operation: required"
+
+    def test_a_root_validator_text_naming_a_declared_field_is_reported_as_required(self, table):
+        assert self._message(table, {}) == "Invalid params: params.operation: required"
+
+    def test_a_missing_field_in_a_nested_list_is_named_by_its_path(self, table):
+        assert self._message(table, {"params": {"operation": "convert"}, "steps": [{"value": "x"}]}) == \
+            "Invalid params: steps[0].column: required"
+
+    def test_a_key_the_caller_sent_is_never_echoed(self, table):
+        message = self._message(table, {"params": {"operation": "convert", "secretKeyXyz": 1}})
+        assert "secretKeyXyz" not in message and message == "Invalid params: unknown field"
+        message = self._message(table, {"params": {"operation": "convert"}, "steps": [{"column": "c", "zzTopSecret": 1}]})
+        assert "zzTopSecret" not in message and message == "Invalid params: unknown field"
+        assert self._message(table, {"params": {"operation": "c"}, "extraKeyAbc": 1}) == "Invalid params: unknown field"
+
+    def test_a_root_validator_text_without_a_declared_field_is_just_invalid(self, table):
+        class Strict(NestedParams):
+            @root_validator(skip_on_failure=True)
+            def _other(cls, values):
+                raise ValueError("Mallory needs zebra")
+        service = make_service(table, [make_kind(params_model=Strict)])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1",
+                                                    "params": {"operation": "c"}})
+        assert error.value.message == "Invalid params: invalid"
 
 class TestLaunchRefusals:
     @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
