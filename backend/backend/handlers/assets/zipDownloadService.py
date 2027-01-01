@@ -201,7 +201,16 @@ executions_table = dynamodb.Table(executions_table_name)
 register_bucket_region(aux_bucket_name, deployment_region())
 
 # The Jobs framework's table (common/zipJobKind.py): every zip download also has a job row there.
-jobs_store = JobStore(dynamodb.Table(get_table_name(ResourceKeys.JOBS_STORAGE_TABLE)))
+# Resolved on first use, not at import, so the five shipped routes never depend on it (D-M3): a name
+# that cannot resolve only leaves the job off /jobs, like a failed mirror write.
+jobs_store = None
+
+
+def _jobs_store():
+    global jobs_store
+    if jobs_store is None:
+        jobs_store = JobStore(dynamodb.Table(get_table_name(ResourceKeys.JOBS_STORAGE_TABLE)))
+    return jobs_store
 
 USER_ASSET_INDEX = "UserAssetIndex"
 ASSET_INDEX = "AssetIndex"
@@ -997,13 +1006,14 @@ def _cap_reached(user_id) -> bool:
 # The zip table stays the source of truth of every zip download, and the shipped routes keep
 # reading it. A job created on a shipped route also gets a job row so /jobs shows the same job; the
 # row follows the zip row through _sync_job. Both writes are best effort: a failure is logged, never
-# answered, and the next /jobs read reconciles from the zip row (jobReconcile).
+# answered. A mirror write that failed is made good by _sync_job once the zip download ends (it writes
+# the missing job row from the zip row); until then the job is on the shipped routes only.
 
 def _mirror_job(row, job_id, request):
     try:
         params = json.loads(request.json(exclude_none=True))
         params.update(databaseId=row["databaseId"], assetId=row["assetId"])
-        zjk.mirror_job_row(jobs_store, row, job_id, params)
+        zjk.mirror_job_row(_jobs_store(), row, job_id, params)
     except Exception as e:
         logger.exception(f"Could not write the job row of zip download {row.get('requestId')}: {e}")
 
@@ -1015,7 +1025,11 @@ def _sync_job(row):
             or row.get("status") not in zd.TERMINAL_STATUSES):
         return
     try:
-        zjk.sync_job_row(jobs_store, row)
+        store = _jobs_store()
+        if zjk.sync_job_row(store, row) == zjk.SYNC_MISSING:
+            # The mirror write at create failed: write the job row now, from the zip row (D-M2).
+            zjk.mirror_ended_job_row(store, row)
+        # Marked only once the job row matches, so a failed write is tried again on the next read.
         zip_table.update_item(
             Key=zd.row_key(row["userId"], row["requestId"]),
             UpdateExpression="SET jobSyncedAt = :now",
@@ -1708,9 +1722,15 @@ def _job_refused(status, message):
 
 
 def _job_owner_row(event):
-    """The owner's unexpired zip row the event names, or None."""
+    """The owner's unexpired zip row the event names by request id, or (the job's launch answer was lost,
+    D-H1) by the job id the row carries; None otherwise."""
     user_id, request_id = event.get("userId"), event.get("requestId")
-    if not isinstance(user_id, str) or not user_id or not zd.is_request_id(request_id):
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    if request_id is None and is_valid_job_id(event.get("jobId")):
+        found = _zip_row_of_job(user_id, event["jobId"])
+        request_id = found.get("requestId") if found else None
+    if not zd.is_request_id(request_id):
         return None
     row = zip_table.get_item(Key=zd.row_key(user_id, request_id), ConsistentRead=True).get("Item")
     return None if not row or zd.is_expired(row) else row

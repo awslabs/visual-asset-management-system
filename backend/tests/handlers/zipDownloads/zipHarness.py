@@ -210,8 +210,14 @@ class FakeJobsTable:
             ok = int(row.get("version", 0)) == values[":ver"]
         if ok and "#s IN (:q, :r)" in ConditionExpression and ":q" in values:
             ok = row.get("state") in (values[":q"], values[":r"])
+        if ok and "#k = :kind" in ConditionExpression:
+            ok = row.get("kind") == values[":kind"] and row.get("ownerUserId") == values[":owner"]
         if not ok:
-            raise _client_error("ConditionalCheckFailedException", "UpdateItem")
+            error = _client_error("ConditionalCheckFailedException", "UpdateItem")
+            if row is not None and _.get("ReturnValuesOnConditionCheckFailure") == "ALL_OLD":
+                error.response["Item"] = json.loads(json.dumps(row))
+            raise error
+        self.writes = getattr(self, "writes", []) + [("update", Key["jobId"])]
         expression = UpdateExpression
         removes = []
         if " REMOVE " in expression:

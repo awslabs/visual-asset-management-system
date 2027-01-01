@@ -657,3 +657,132 @@ class TestTheArchiveLink:
 
 def json_dumps(calls):
     return json.dumps([c.kwargs for c in calls], default=str)
+
+
+class TestWave2Fixes:
+    """D-H1 (a launch whose answer was lost), D-M2 (a mirror write that failed), D-M3 (the jobs table
+    resolved lazily) and S-6 (the zip service writes only its own kind's rows)."""
+
+    @pytest.fixture
+    def framework(self, env, monkeypatch):
+        return _framework(env, monkeypatch)
+
+    def _ctx(self, f, user="alice"):
+        return f.ctx(user_id=user, enforcer=f.enforcer)
+
+    def _lose_launch_answer(self, f, job_id, age=0):
+        """The launch answer never reached the row: no backendRef, as when the jobs Lambda was cut
+        after the zip service had created the request."""
+        row = f.env.jobs.items[job_id]
+        row.pop("backendRef", None)
+        import time as _time
+        now = int(_time.time())
+        row.update(createdAt=now - age, updatedAt=1, reconciledAt=1)
+
+    def test_the_launch_read_timeout_is_below_the_jobs_lambda_timeout(self, env):
+        # The jobs function runs at the API timeout, 29 s by default (infra config.ts).
+        assert env.zjk.INVOKE_READ_TIMEOUT_SECONDS < 29
+        assert env.zjk.invoke_config.read_timeout == env.zjk.INVOKE_READ_TIMEOUT_SECONDS
+
+    def test_a_lost_launch_answer_is_adopted_by_job_id(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        request_id = f.env.jobs.items[job["jobId"]]["backendRef"]["requestId"]
+        self._lose_launch_answer(f, job["jobId"])
+        f.env.zip.items[("alice", request_id)].update(status="RUNNING", filesDone=1, filesTotal=2)
+        seen = f.service.get_job(self._ctx(f), job["jobId"])
+        assert seen["state"] == "RUNNING", "the old code answered EXPIRED archiveGone"
+        assert seen["progress"]["filesDone"] == 1
+
+    def test_a_lost_launch_answer_can_still_be_cancelled(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        request_id = f.env.jobs.items[job["jobId"]]["backendRef"]["requestId"]
+        self._lose_launch_answer(f, job["jobId"])
+        cancelled = f.service.cancel_job(self._ctx(f), job["jobId"])
+        assert cancelled["state"] == "CANCELLED"
+        assert f.env.zip.items[("alice", request_id)]["status"] == "CANCELLED"
+
+    def test_no_request_for_the_job_ends_it_failed_after_the_launch_window(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        f.env.zip.items.clear()
+        self._lose_launch_answer(f, job["jobId"], age=10)
+        assert f.service.get_job(self._ctx(f), job["jobId"])["state"] == "QUEUED", "inside the window"
+        self._lose_launch_answer(f, job["jobId"], age=f.zjk.LAUNCH_LOST_AFTER_SECONDS + 60)
+        seen = f.service.get_job(self._ctx(f), job["jobId"])
+        assert (seen["state"], seen["stateReason"]) == ("FAILED", "launchLost"), "never EXPIRED"
+
+    def test_a_gone_zip_row_of_a_recorded_request_is_still_expired(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        f.env.zip.items.clear()
+        f.env.jobs.items[job["jobId"]].update(updatedAt=1, reconciledAt=1)
+        seen = f.service.get_job(self._ctx(f), job["jobId"])
+        assert (seen["state"], seen["stateReason"]) == ("EXPIRED", "archiveGone")
+
+    def test_a_failed_mirror_write_is_made_good_when_the_download_ends(self, env):
+        with patch.object(env.jobs, "put_item", side_effect=RuntimeError("table unavailable")):
+            request_id = h.body_of(_create(env))["requestId"]
+        row = env.zip.items[("alice", request_id)]
+        assert env.jobs.items == {}
+        row.update(status="SUCCEEDED", archiveSizeBytes=7, archiveFileName="a.zip")
+        h.AUTH.user = "alice"
+        env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+        job = env.jobs.items[row["jobId"]]
+        assert (job["kind"], job["state"], job["ownerUserId"]) == ("core.ZipDownload", "SUCCEEDED", "alice")
+        assert job["backendRef"] == {"userId": "alice", "requestId": request_id}
+        assert "ownerOpenKey" not in job and job["expiresAt"] == job["endedAt"] + 7 * 24 * 3600
+        assert env.zip.items[("alice", request_id)]["jobSyncedAt"]
+
+    def test_the_sync_mark_is_set_only_once_the_job_row_matches(self, env):
+        with patch.object(env.jobs, "put_item", side_effect=RuntimeError("table unavailable")):
+            request_id = h.body_of(_create(env))["requestId"]
+            env.zip.items[("alice", request_id)]["status"] = "FAILED"
+            h.AUTH.user = "alice"
+            env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+        assert "jobSyncedAt" not in env.zip.items[("alice", request_id)], "the old code marked it anyway"
+        env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+        assert env.zip.items[("alice", request_id)]["jobSyncedAt"]
+        assert next(iter(env.jobs.items.values()))["state"] == "FAILED"
+
+    def test_the_shipped_routes_work_when_the_jobs_table_cannot_be_resolved(self, env, monkeypatch):
+        monkeypatch.setattr(env.svc, "jobs_store", None)
+
+        def unresolved(key):
+            if key == env.svc.ResourceKeys.JOBS_STORAGE_TABLE:
+                raise KeyError("jobsStorage")
+            return "resolved"
+
+        monkeypatch.setattr(env.svc, "get_table_name", unresolved)
+        response = _create(env)
+        assert response["statusCode"] == 200 and env.jobs.items == {}
+
+    def test_the_jobs_table_is_not_resolved_at_import(self):
+        import ast
+        tree = ast.parse(open(os.path.join(h.BACKEND, "handlers", "assets", "zipDownloadService.py")).read())
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "jobs_store" for t in node.targets):
+                assert isinstance(node.value, ast.Constant) and node.value.value is None
+
+    def test_the_sync_never_writes_another_kinds_or_users_row(self, env):
+        request_id = h.body_of(_create(env))["requestId"]
+        row = env.zip.items[("alice", request_id)]
+        job = env.jobs.items[row["jobId"]]
+        for field, value in (("kind", "custom.Other"), ("ownerUserId", "mallory")):
+            saved = dict(job)
+            job[field] = value
+            row.update(status="SUCCEEDED")
+            row.pop("jobSyncedAt", None)
+            before = json.dumps(job, sort_keys=True)
+            h.AUTH.user = "alice"
+            env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+            assert json.dumps(env.jobs.items[row["jobId"]], sort_keys=True) == before
+            assert len(env.jobs.items) == 1, "no second row either"
+            job.clear()
+            job.update(saved)
+

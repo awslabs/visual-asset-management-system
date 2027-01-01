@@ -70,6 +70,7 @@ REASON_FAILED = "failed"
 REASON_CANCELLED_BY_USER = "cancelledByUser"
 REASON_CANCELLED_BY_RUN = "cancelledByRun"
 REASON_NOT_FOUND = "archiveGone"
+REASON_LAUNCH_LOST = "launchLost"
 
 # The zip statuses (common.zipDownloads STATUS_*) and their job states: the names are the same.
 _STATE_BY_STATUS = {
@@ -83,7 +84,12 @@ LAUNCH_REJECTION_STATUSES = (400, 404, 409, 429, 503)
 
 PREVIEW_ENTRIES = 10
 PREVIEW_PATH_CHARS = 200
-INVOKE_READ_TIMEOUT_SECONDS = 60
+# Below the jobs Lambda's own timeout (the API timeout, 29 s by default), so a slow create ends as a launch
+# error the framework records (FAILED, launchFailed) instead of the Lambda being cut with the row QUEUED (D-H1).
+INVOKE_READ_TIMEOUT_SECONDS = 25
+# An open job with no backend reference older than this lost its launch answer: when the zip service holds no
+# request for its job id either, the job ends FAILED (launchLost), never EXPIRED.
+LAUNCH_LOST_AFTER_SECONDS = 120
 # A reconcile invokes the zip service, which may check the run and abort uploads: the framework's
 # ceiling for one reconcile.
 RECONCILE_TIMEOUT_SECONDS = 10.0
@@ -159,34 +165,91 @@ def row_summary(row: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
+def mirror_record(row: Dict[str, Any], job_id: str, params: Dict[str, Any],
+                  now: Optional[int] = None) -> Dict[str, Any]:
+    """The job row of a zip download, built from its zip row and request params."""
+    return build_record(
+        job_id, KIND_ID, KIND_VERSION, row["userId"], _STATE_BY_STATUS.get(row.get("status"), states.QUEUED),
+        redact_params(params), row.get("databaseId"), row.get("assetId"),
+        backend_ref={"userId": row["userId"], "requestId": row["requestId"]}, now=now)
+
+
 def mirror_job_row(store: Any, row: Dict[str, Any], job_id: str, params: Dict[str, Any],
                    now: Optional[int] = None) -> Dict[str, Any]:
     """Write the job row of a zip download created on the shipped route (the zip row exists and its
     run is launched). ``params`` is the request as plain JSON plus databaseId and assetId."""
-    record = build_record(
-        job_id, KIND_ID, KIND_VERSION, row["userId"], _STATE_BY_STATUS.get(row.get("status"), states.QUEUED),
-        redact_params(params), row.get("databaseId"), row.get("assetId"),
-        backend_ref={"userId": row["userId"], "requestId": row["requestId"]}, now=now)
+    record = mirror_record(row, job_id, params, now=now)
     store.create(record)
     return record
 
 
-def sync_job_row(store: Any, row: Dict[str, Any], now: Optional[int] = None) -> bool:
-    """Move the job row named by ``row['jobId']`` to what the zip row says. True when it changed.
-    Best effort and idempotent: a job row that already ended, or is gone, is left alone."""
+SYNC_MISSING = "missing"
+SYNC_DONE = "done"
+
+
+def sync_job_row(store: Any, row: Dict[str, Any], now: Optional[int] = None) -> str:
+    """Move the job row named by ``row['jobId']`` to what the zip row says, and say what happened.
+
+    The write is the zip service's own conditional UpdateItem: it applies only to a row of kind
+    ``core.ZipDownload`` owned by the zip row's user and still open, so a fault here cannot rewrite
+    another kind's or another user's job (the IAM grant covers the whole table; S-6). Returns
+    ``SYNC_DONE`` when the job row now matches (moved here, or already ended or moved by the jobs
+    service), ``SYNC_MISSING`` when no job row exists (the mirror write failed; the caller writes it
+    from the zip row). Raises on any other failure, so the caller can try again later."""
+    from botocore.exceptions import ClientError
+
     job_id = row.get("jobId")
     update = job_update_from_row(row) if job_id else None
     if not update:
-        return False
+        return SYNC_DONE
     at = now_epoch() if now is None else now
     if update["state"] in states.TERMINAL_STATES:
         update["endedAt"] = at
         update["expiresAt"] = terminal_expiry(at, RETENTION_DAYS)
+    update["updatedAt"] = at
+    names = {"#s": "state", "#k": "kind", "#o": "ownerUserId"}
+    values: Dict[str, Any] = {":one": 1, ":zero": 0, ":kind": KIND_ID, ":owner": row.get("userId", ""),
+                              ":q": states.QUEUED, ":r": states.RUNNING}
+    sets = ["version = if_not_exists(version, :zero) + :one"]
+    for index, (name, value) in enumerate(sorted(update.items())):
+        names[f"#v{index}"] = name
+        values[f":v{index}"] = value
+        sets.append(f"#v{index} = :v{index}")
+    expression = "SET " + ", ".join(sets)
+    if update["state"] in states.TERMINAL_STATES:
+        expression += " REMOVE ownerOpenKey"
     try:
-        store.update(job_id, states.OPEN_STATES, update)
-        return True
-    except JobNotUpdated:
-        return False
+        store.table.update_item(
+            Key={"jobId": job_id}, UpdateExpression=expression,
+            ConditionExpression="attribute_exists(jobId) AND #k = :kind AND #o = :owner AND #s IN (:q, :r)",
+            ExpressionAttributeNames=names, ExpressionAttributeValues=values,
+            ReturnValuesOnConditionCheckFailure="ALL_OLD")
+        return SYNC_DONE
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        # A row that exists failed the condition: it ended, or it is not this kind's or this owner's
+        # (never ours to write). Only an absent row is missing.
+        return SYNC_DONE if error.response.get("Item") else SYNC_MISSING
+
+
+def mirror_ended_job_row(store: Any, row: Dict[str, Any], now: Optional[int] = None) -> None:
+    """Write the missing job row of a zip download from its zip row (the mirror write at create failed):
+    the state the zip row holds, the stored request summary, terminal fields when it ended."""
+    params = {key: row.get(key) for key in ("databaseId", "assetId", "archiveFormat", "compression",
+                                             "archiveFileName", "assetVersionId") if row.get(key)}
+    params["selection"] = [e for e in (row.get("selectionPreview") or []) if isinstance(e, dict)]
+    at = now_epoch() if now is None else now
+    record = mirror_record(row, row["jobId"], params, now=at)
+    update = job_update_from_row(row) or {}
+    for key in ("stateReason", "progress", "outputs"):
+        if key in update:
+            record[key] = update[key]
+    if record["state"] in states.TERMINAL_STATES:
+        record["endedAt"] = at
+        record["expiresAt"] = terminal_expiry(at, RETENTION_DAYS)
+        record.pop("ownerOpenKey", None)
+    store.create(record)
 
 
 # ---------------------------------------------------------------------------
@@ -244,21 +307,41 @@ def launch(job: Dict[str, Any], caller: Any = None) -> Dict[str, Any]:
     raise RuntimeError("The zip download service could not create the job")
 
 
-def reconcile(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _request_keys(job: Dict[str, Any]) -> Dict[str, Any]:
+    """How the zip service finds the job's request: its ``backendRef``, or, when the launch answer was
+    lost (the Lambda was cut, or the ``backendRef`` write failed), the owner and the job id, which the zip
+    row carries (D-H1)."""
     backend = job.get("backendRef") or {}
-    result = _invoke({"action": ACTION_RECONCILE, "userId": backend.get("userId"),
-                      "requestId": backend.get("requestId")})
+    if backend.get("userId") and backend.get("requestId"):
+        return {"userId": backend["userId"], "requestId": backend["requestId"]}
+    return {"userId": job.get("ownerUserId"), "jobId": job.get("jobId")}
+
+
+def _launch_lost(job: Dict[str, Any], now: Optional[int] = None) -> bool:
+    try:
+        created = int(job.get("createdAt") or 0)
+    except (TypeError, ValueError):
+        return False
+    return (now_epoch() if now is None else now) - created > LAUNCH_LOST_AFTER_SECONDS
+
+
+def reconcile(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    result = _invoke({"action": ACTION_RECONCILE, **_request_keys(job)})
     row = result.get("row")
     if not result.get("found") or not isinstance(row, dict):
-        # The zip row is gone (deleted, or past its retention): the job ends with no archive.
-        return {"state": states.EXPIRED, "stateReason": REASON_NOT_FOUND}
+        if (job.get("backendRef") or {}).get("requestId"):
+            # The zip row is gone (deleted, or past its retention): the job ends with no archive.
+            return {"state": states.EXPIRED, "stateReason": REASON_NOT_FOUND}
+        # No request was ever recorded for this job: its launch did not start one. Wait out the launch
+        # window (a create may still be finishing), then end it FAILED, not EXPIRED.
+        if _launch_lost(job):
+            return {"state": states.FAILED, "stateReason": REASON_LAUNCH_LOST}
+        return None
     return job_update_from_row(row)
 
 
 def cancel(job: Dict[str, Any]) -> str:
-    backend = job.get("backendRef") or {}
-    result = _invoke({"action": ACTION_CANCEL, "userId": backend.get("userId"),
-                      "requestId": backend.get("requestId")})
+    result = _invoke({"action": ACTION_CANCEL, **_request_keys(job)})
     return CANCEL_CANCELLED if result.get("result") == "cancelled" else CANCEL_NOT_CANCELLABLE
 
 
@@ -291,12 +374,12 @@ def output_url(ctx: JobContext, job: Dict[str, Any], output_id: str) -> Optional
     """The link to the archive, signed by the zip service with the download URL route's own checks."""
     if output_id != OUTPUT_ARCHIVE:
         return None
-    backend = job.get("backendRef") or {}
-    if not backend.get("userId") or not backend.get("requestId"):
+    keys = _request_keys(job)
+    if not keys.get("userId"):
         return None
     shared = ctx.user_id != job.get("ownerUserId")
     result = _invoke({
-        "action": ACTION_OUTPUT_URL, "userId": backend["userId"], "requestId": backend["requestId"],
+        "action": ACTION_OUTPUT_URL, **keys,
         "callerUserId": ctx.user_id,
         "mayDownloadFromAsset": bool(shared and _may_download_from_asset(ctx, job))})
     if result.get("result") == "url":
