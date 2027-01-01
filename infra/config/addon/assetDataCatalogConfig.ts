@@ -20,7 +20,7 @@ import type { Config } from "../config";
 /**
  * Defaults for `app.addons.useAssetDataCatalog`, each applied when its own field is absent. `enabled`
  * is not listed: it is false when absent, so a configuration with no block deploys none of the add-on.
- * The shipped commercial `config.json` and template set it to true for a new installation.
+ * The shipped `config.json` and every template set it to false; an operator turns the add-on on.
  */
 const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
     launcher: { maxConcurrency: 5 },
