@@ -8,32 +8,33 @@ The route check allows `/jobs` (GET, POST). A user's own jobs are decided by tha
 
 ## Routes
 
-| Method | Path                   | Purpose                                                        |
-| ------ | ---------------------- | -------------------------------------------------------------- |
-| GET    | `/jobs`                | The caller's own jobs, newest first, paged                     |
-| POST   | `/jobs`                | Create a job of a registered kind (`202`)                      |
-| GET    | `/jobs/kinds`          | The kinds the caller may use, with the JSON schema of `params` |
-| GET    | `/jobs/all-users`      | One asset's jobs of every user, where the caller may read them |
-| GET    | `/jobs/{jobId}`        | One of the caller's own jobs                                   |
-| POST   | `/jobs/{jobId}/cancel` | Stop one of the caller's own jobs                              |
+| Method | Path                                   | Purpose                                                        |
+| ------ | -------------------------------------- | -------------------------------------------------------------- |
+| GET    | `/jobs`                                | The caller's own jobs, newest first, paged                     |
+| POST   | `/jobs`                                | Create a job of a registered kind (`202`)                      |
+| GET    | `/jobs/kinds`                          | The kinds the caller may use, with the JSON schema of `params` |
+| GET    | `/jobs/all-users`                      | One asset's jobs of every user, where the caller may read them |
+| GET    | `/jobs/{jobId}`                        | One of the caller's own jobs                                   |
+| POST   | `/jobs/{jobId}/cancel`                 | Stop one of the caller's own jobs                              |
+| POST   | `/jobs/{jobId}/outputs/{outputId}/url` | A short-lived link to one output of a job                      |
 
 `/jobs/kinds` and `/jobs/all-users` are literal routes: a role can allow or deny each on its own, and neither is ever read as a job id.
 
 ## The job
 
-| Field                                            | Meaning                                                                                                                                                  |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jobId`                                          | 26 characters, time-sortable and opaque.                                                                                                                 |
-| `kind`                                           | `core.*`, `addon.*` or `custom.*`. A stored job whose kind is no longer registered shows `unknown`, with no `params`.                                    |
-| `state`                                          | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`. A finished job never changes. A capped result is `SUCCEEDED` with a `stateReason`. |
-| `stateReason`                                    | A generic code, never error text.                                                                                                                        |
-| `createdAt`, `updatedAt`, `endedAt`, `expiresAt` | ISO 8601 UTC. The record is deleted after `expiresAt` (30 days while open, then the kind's retention of 1 to 90 days).                                   |
-| `databaseId`, `assetId`                          | The scope of the job, when it has one.                                                                                                                   |
-| `params`                                         | The kind's redacted copy of the request, shown to the owner only.                                                                                        |
-| `progress`, `outputs`                            | A small object and up to 20 references set by the kind. An output is checked again when it is fetched.                                                   |
-| `cancelRequestedAt`                              | Set when a stop was requested and the backend has not confirmed it yet.                                                                                  |
-| `capabilities.canCancel`                         | Computed by the API for the owner of an open job of a cancellable kind.                                                                                  |
-| `ownerUserId`                                    | Only in `GET /jobs/all-users`.                                                                                                                           |
+| Field                                            | Meaning                                                                                                                                                                                                                          |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jobId`                                          | 26 characters, time-sortable and opaque.                                                                                                                                                                                         |
+| `kind`                                           | `core.*`, `addon.*` or `custom.*`. A stored job whose kind is no longer registered shows `unknown`, with no `params`.                                                                                                            |
+| `state`                                          | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`. A finished job never changes. A capped result is `SUCCEEDED` with a `stateReason`.                                                                         |
+| `stateReason`                                    | A generic code, never error text.                                                                                                                                                                                                |
+| `createdAt`, `updatedAt`, `endedAt`, `expiresAt` | ISO 8601 UTC. The record is deleted after `expiresAt` (30 days while open, then the kind's retention of 1 to 90 days).                                                                                                           |
+| `databaseId`, `assetId`                          | The scope of the job, when it has one.                                                                                                                                                                                           |
+| `params`                                         | The kind's redacted copy of the request, shown to the owner only.                                                                                                                                                                |
+| `progress`, `outputs`                            | A small object (the owner only), and up to 20 output references (`id` plus what the kind shows, never a payload). A kind that offers downloads lists its outputs for every reader it allows; otherwise only the owner sees them. |
+| `cancelRequestedAt`                              | Set when a stop was requested and the backend has not confirmed it yet.                                                                                                                                                          |
+| `capabilities.canCancel`                         | Computed by the API for the owner of an open job of a cancellable kind.                                                                                                                                                          |
+| `ownerUserId`                                    | Only in `GET /jobs/all-users`.                                                                                                                                                                                                   |
 
 The backend reference of a job is never returned.
 
@@ -72,6 +73,10 @@ Only the four templates above carry the `/jobs` route constraint and the shared-
 
 `POST /jobs/{jobId}/cancel` is for the owner only. A kind that stops at once ends the job as `CANCELLED`. Otherwise the job stays open with `cancelRequestedAt` set, and it ends when its backend confirms the stop. `409 Job cannot be cancelled` means the job already ended, its kind cannot be cancelled, or the kind refused.
 
+## Output links
+
+`POST /jobs/{jobId}/outputs/{outputId}/url` returns `{ "jobId", "outputId", "url", "expiresInSeconds" }`: an `https` link valid for at most an hour. The owner may ask, and so may a reader who passes the shared view's checks (the `job` constraint). Every check runs again at that moment: GET on the job's asset, the kind's read checks, and the kind's own check that the caller may fetch that output (for an archive, that every file in it may still be downloaded). An unknown job, a job the caller may not read, a kind without downloadable outputs and an unknown output all answer `404`. A kind can refuse with `409` and a `code`, for example while the output is not ready. The record of the request names the job and the output, never the link.
+
 ## Audit
 
-Create (`jobCreate`) and cancel (`jobCancel`) are write actions. List (`jobList`, `jobListAllUsers`), kind list (`jobKindList`) and get (`jobGet`) are read actions that record the request only. The entity type is `job` and the id field is `jobId`. See [Audit logging](../developer/audit-logging.md).
+Create (`jobCreate`) and cancel (`jobCancel`) are write actions, and an output link (`jobOutputUrl`) is a download action, recorded also when read records are off. List (`jobList`, `jobListAllUsers`), kind list (`jobKindList`) and get (`jobGet`) are read actions that record the request only. The entity type is `job` and the id field is `jobId`. See [Audit logging](../developer/audit-logging.md).

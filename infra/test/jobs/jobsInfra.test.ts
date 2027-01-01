@@ -145,7 +145,7 @@ describe.each(PARTITIONS)("the jobs function (%s)", (template) => {
         }
     });
 
-    test("serves the five job routes and only those", () => {
+    test("serves the job routes and only those", () => {
         const paths = JOB_ROUTES.map((r) => `${r.method} ${r.routePath}`).sort();
         expect(paths).toEqual([
             "GET /jobs",
@@ -154,6 +154,7 @@ describe.each(PARTITIONS)("the jobs function (%s)", (template) => {
             "GET /jobs/{jobId}",
             "POST /jobs",
             "POST /jobs/{jobId}/cancel",
+            "POST /jobs/{jobId}/outputs/{outputId}/url",
         ]);
     });
 });

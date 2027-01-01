@@ -26,7 +26,6 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import * as Config from "../../config/config";
-import { mergeJobKindDeployments } from "../../common/jobKinds";
 
 /**
  * The routes the jobs service serves (backend common/apiRoutes.py JOB_ROUTES, one entry per route and
@@ -43,6 +42,7 @@ export const JOB_ROUTES: ReadonlyArray<{
     { routePath: "/jobs/all-users", method: apigateway.HttpMethod.GET },
     { routePath: "/jobs/{jobId}", method: apigateway.HttpMethod.GET },
     { routePath: "/jobs/{jobId}/cancel", method: apigateway.HttpMethod.POST },
+    { routePath: "/jobs/{jobId}/outputs/{outputId}/url", method: apigateway.HttpMethod.POST },
 ];
 
 /**
@@ -111,11 +111,9 @@ export function buildJobsService(
         })
     );
 
-    // The deploy side of each registered job kind (core, add-on, custom lanes): its grants and
-    // environment. Empty until a kind registers; an add-on kind's grant tests its own switch.
-    for (const deployment of mergeJobKindDeployments()) {
-        deployment.grant(fun, { config, storageResources });
-    }
+    // The deploy side of each job kind (its grants and environment) is applied by core-stack.ts with
+    // applyJobKindDeployments (infra/common/jobKinds.ts) once every stack that publishes a resource for a
+    // kind is built.
 
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);

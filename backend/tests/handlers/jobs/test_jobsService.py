@@ -189,3 +189,21 @@ def test_a_refusal_code_is_returned_beside_the_message(harness):
 def test_an_error_without_a_code_has_no_code_key(harness):
     status, body = call("POST", "/jobs", body={"kind": "core.Nope", "params": {}})
     assert status == 404 and "code" not in body
+
+
+def test_the_output_link_route_answers_the_link_and_records_the_output(harness):
+    def output_url(c, job, output_id):
+        return {"url": "https://example.com/x", "expiresInSeconds": 300} if output_id == "archive" else None
+    kind = JobKind(**{**KIND.__dict__, "outputs": lambda j: [{"id": "archive"}], "output_url": output_url})
+    svc.service._registry = lambda: {kind.id: kind}
+    _, job = create()
+    job_id = job["jobId"]
+    status, body = call("POST", f"/jobs/{job_id}/outputs/archive/url",
+                        path_params={"jobId": job_id, "outputId": "archive"})
+    assert status == 200 and body["url"] == "https://example.com/x" and body["expiresInSeconds"] == 300
+    action, kw = harness[-1]
+    assert action == "jobOutputUrl" and kw["jobId"] == job_id and kw["details"] == {"outputId": "archive"}
+    assert "url" not in json.dumps(kw)
+    status, _ = call("POST", f"/jobs/{job_id}/outputs/other/url",
+                     path_params={"jobId": job_id, "outputId": "other"})
+    assert status == 404

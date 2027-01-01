@@ -16,6 +16,7 @@ from pydantic import BaseModel, Extra
 from common.jobs import states
 from common.jobs.kinds import (
     CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE,
+    JobActionRejected,
     JobContext, JobKind, JobKindError, JobLaunchRejected, validate_kind,
 )
 from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
@@ -542,6 +543,130 @@ class TestTheAssetOnTheContext:
                                asset_loader=None)
         create(service)
         assert seen["asset"] is None
+
+
+def link_kind(**overrides):
+    calls = []
+
+    def outputs(job):
+        return [{"id": "archive", "name": "a1.zip", "size": 10}] if job.get("state") == states.SUCCEEDED else []
+
+    def output_url(c, job, output_id):
+        calls.append((c.user_id, c.asset, output_id))
+        if output_id != "archive":
+            return None
+        return {"url": "https://example.com/a1.zip?sig=x", "expiresInSeconds": 600}
+    values = dict(outputs=outputs, output_url=output_url)
+    values.update(overrides)
+    return make_kind(**values), calls
+
+
+def finish(table, job_id):
+    JobStore(table).update(job_id, states.OPEN_STATES, {"state": states.SUCCEEDED})
+
+
+class TestOutputLinks:
+    def test_outputs_and_output_url_go_together(self):
+        with pytest.raises(JobKindError):
+            validate_kind(make_kind(outputs=lambda j: []))
+        with pytest.raises(JobKindError):
+            validate_kind(make_kind(output_url=lambda c, j, o: None))
+        validate_kind(link_kind()[0])
+
+    def test_the_owner_gets_a_short_lived_link_after_the_checks_run_again(self, table):
+        kind, calls = link_kind()
+        service = make_service(table, [kind])
+        job = create(service)
+        finish(table, job["jobId"])
+        enforcer = FakeEnforcer()
+        link = service.output_url(ctx("alice", enforcer), job["jobId"], "archive")
+        assert link == {"jobId": job["jobId"], "outputId": "archive",
+                        "url": "https://example.com/a1.zip?sig=x", "expiresInSeconds": 600}
+        # The asset read ran again and the kind got the loaded record.
+        assert any(o.get("object__type") == "asset" and a == "GET" for o, a in enforcer.calls)
+        assert calls == [("alice", ASSET, "archive")]
+
+    def test_the_kind_read_checks_run_again_for_the_owner(self, table):
+        kind, _ = link_kind(authorize_read=lambda c, j: [({"object__type": "pipeline"}, "GET")])
+        service = make_service(table, [kind])
+        job = create(service)
+        finish(table, job["jobId"])
+        deny = FakeEnforcer(allow=lambda o, a: o.get("object__type") != "pipeline")
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx("alice", deny), job["jobId"], "archive")
+        assert error.value.status_code == 404
+
+    def test_a_reader_with_the_shared_view_gets_a_link_and_sees_the_outputs(self, table):
+        kind, calls = link_kind()
+        service = make_service(table, [kind])
+        job = create(service)
+        finish(table, job["jobId"])
+        items, _ = service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db1", "a1")
+        assert items[0]["outputs"] == [{"id": "archive", "name": "a1.zip", "size": 10}]
+        link = service.output_url(ctx("carol", FakeEnforcer()), job["jobId"], "archive")
+        assert link["url"].startswith("https://") and calls[-1][0] == "carol"
+
+    def test_a_reader_without_the_job_grant_or_asset_read_gets_the_same_404(self, table):
+        kind, calls = link_kind()
+        service = make_service(table, [kind])
+        job = create(service)
+        finish(table, job["jobId"])
+        no_job = FakeEnforcer(allow=lambda o, a: o.get("object__type") != "job")
+        no_asset = FakeEnforcer(allow=lambda o, a: o.get("object__type") != "asset")
+        for enforcer, user in ((no_job, "carol"), (no_asset, "carol"), (no_asset, "alice")):
+            with pytest.raises(JobError) as error:
+                service.output_url(ctx(user, enforcer), job["jobId"], "archive")
+            assert (error.value.status_code, error.value.message) == (404, "Job not found")
+        assert calls == []
+
+    @pytest.mark.parametrize("output_id", ["missing", "../x", "", "a" * 80, "has space"])
+    def test_an_unknown_or_malformed_output_is_a_404(self, table, output_id):
+        kind, _ = link_kind()
+        service = make_service(table, [kind])
+        job = create(service)
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx(), job["jobId"], output_id)
+        assert error.value.status_code == 404
+
+    def test_an_unknown_job_and_a_kind_without_outputs_are_404(self, table):
+        service = make_service(table, [make_kind()])
+        job = create(service)
+        for job_id in (new_job_id(), "bad", job["jobId"]):
+            with pytest.raises(JobError) as error:
+                service.output_url(ctx(), job_id, "archive")
+            assert error.value.status_code == 404
+
+    @pytest.mark.parametrize("link", [
+        {"url": "http://example.com/x", "expiresInSeconds": 60},
+        {"url": "https://example.com/x", "expiresInSeconds": 7200},
+        {"url": "https://example.com/x", "expiresInSeconds": 0},
+        {"url": "https://example.com/x"}, {"expiresInSeconds": 60}, "https://example.com/x",
+        {"url": "https://example.com/x", "expiresInSeconds": True},
+    ])
+    def test_a_link_outside_the_contract_is_a_500(self, table, link):
+        kind, _ = link_kind(output_url=lambda c, j, o: link)
+        service = make_service(table, [kind])
+        job = create(service)
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx(), job["jobId"], "archive")
+        assert error.value.status_code == 500
+
+    def test_a_refused_link_answers_with_its_status_and_code(self, table):
+        def refuse(c, j, o):
+            raise JobActionRejected("Archive not ready", 409, code="NOT_READY")
+        kind, _ = link_kind(output_url=refuse)
+        service = make_service(table, [kind])
+        job = create(service)
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx(), job["jobId"], "archive")
+        assert (error.value.status_code, error.value.message, error.value.code) == (
+            409, "Archive not ready", "NOT_READY")
+
+    def test_a_malformed_outputs_answer_lists_nothing(self, table):
+        kind, _ = link_kind(outputs=lambda j: [{"id": "../bad"}])
+        service = make_service(table, [kind])
+        job = create(service)
+        assert service.get_job(ctx(), job["jobId"])["outputs"] == []
 
 
 class TestOpenJobCap:

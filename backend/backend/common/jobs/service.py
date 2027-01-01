@@ -27,6 +27,7 @@ ends the row as FAILED with a short retention; a refused one is hidden from ever
 
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -35,7 +36,7 @@ from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, JobActionRejected, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
     JobContext, JobKind, JobLaunchRejected,
 )
 from common.jobs.store import (
@@ -67,6 +68,16 @@ MESSAGE_NOT_AUTHORIZED = "Not Authorized"
 MESSAGE_NOT_CANCELLABLE = "Job cannot be cancelled"
 MESSAGE_LIMIT = "Too many open jobs of this kind"
 MESSAGE_INTERNAL = "Internal Server Error"
+MESSAGE_OUTPUT_NOT_FOUND = "Output not found"
+
+OUTPUT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# A link the kind returns must be https and short-lived.
+MAX_OUTPUT_URL_SECONDS = 3600
+MAX_OUTPUT_URL_LENGTH = 8192
+
+
+def _is_output_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(OUTPUT_ID_PATTERN.match(value))
 
 # A stored row can name a kind the registry no longer offers. An add-on kind whose switch is off is
 # hidden; any other unknown kind is shown to its owner as "unknown", with no params.
@@ -158,11 +169,12 @@ class JobService:
             "expiresAt": _iso(job.get("expiresAt")),
             "databaseId": job.get("databaseId"),
             "assetId": job.get("assetId"),
-            # Another user's job shows its state only: a kind may put names in params, progress or
-            # outputs, and the shared view has no kind hook that could filter them.
+            # Another user's job shows no params or progress: a kind may put names in them. Outputs come
+            # from the kind's `outputs` hook for every reader (the kind decides what another reader may
+            # learn), or, for a kind without it, the stored references for the owner only.
             "params": _load_params(job) if (kind and owner) else {},
             "progress": (job.get("progress") or {}) if owner else {},
-            "outputs": (job.get("outputs") or []) if owner else [],
+            "outputs": self._outputs_of(job, kind, owner),
             "cancelRequestedAt": _iso(job.get("cancelRequestedAt")),
             # Advisory only: the cancel route decides again.
             "capabilities": {"canCancel": bool(owner and kind and kind.cancellable
@@ -171,6 +183,21 @@ class JobService:
         if include_owner:
             view["ownerUserId"] = job.get("ownerUserId")
         return view
+
+    def _outputs_of(self, job: Dict[str, Any], kind: Optional[JobKind], owner: bool) -> List[Dict[str, Any]]:
+        if kind is not None and kind.outputs is not None:
+            try:
+                listed = kind.outputs(dict(job))
+            except Exception:
+                logger.exception("Job kind outputs failed")
+                return []
+            if (not isinstance(listed, list) or len(listed) > MAX_OUTPUTS
+                    or not all(isinstance(o, dict) and _is_output_id(o.get("id")) for o in listed)
+                    or len(json.dumps(listed, default=str)) > MAX_OUTPUTS_BYTES):
+                logger.error("Job kind outputs answer is outside the contract")
+                return []
+            return json.loads(json.dumps(listed, default=str))
+        return (job.get("outputs") or []) if owner else []
 
     # ----- asset check -----
 
@@ -359,6 +386,16 @@ class JobService:
             return False
         return True
 
+    def _passes_read_checks(self, ctx: JobContext, job: Dict[str, Any], kind: JobKind) -> bool:
+        try:
+            for obj, action in kind.authorize_read(ctx, job):
+                if not ctx.enforcer.enforce(obj, action):
+                    return False
+        except Exception:
+            logger.exception("Job read authorization failed")
+            return False
+        return True
+
     # ----- kinds -----
 
     def list_kinds(self, ctx: JobContext) -> List[Dict[str, Any]]:
@@ -484,6 +521,65 @@ class JobService:
                 # Cancelled or reconciled in the instant since the row was written: show what is stored.
                 record = self.store.get(job_id) or record
         return self.view(record, ctx.user_id), kind
+
+    # ----- output links -----
+
+    def output_url(self, ctx: JobContext, job_id: str, output_id: str) -> Dict[str, Any]:
+        """A short-lived link to one output of a job.
+
+        The owner, or a reader who passes the shared-view checks (the ``job`` grant), may ask; the kind's
+        ``authorize_read`` runs again for both. For a job with an asset, GET on the asset is checked again now, and
+        the kind's ``output_url`` re-checks that the caller may fetch that output at this moment. An unknown
+        job, a job the caller may not read, a kind without outputs and an unknown output are the same 404.
+        """
+        job = self.store.get(job_id) if is_valid_job_id(job_id) else None
+        if not job or self._is_hidden(job) or not _is_output_id(output_id):
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        kind = self._registry().get(job.get("kind", ""))
+        if kind is None:
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        owner = job.get("ownerUserId") == ctx.user_id
+        if not callable(getattr(ctx.enforcer, "enforce", None)):
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        database_id, asset_id = job.get("databaseId"), job.get("assetId")
+        if database_id and asset_id:
+            try:
+                asset = self._require_asset_read(ctx, database_id, asset_id)
+            except JobError:
+                # A reader who may no longer read the asset learns nothing about the job.
+                raise JobError(404, MESSAGE_NOT_FOUND)
+            ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        # The kind's read authorization runs again for every caller (the owner too); another reader also
+        # needs the shared-view `job` grant.
+        allowed = self._may_read_shared(ctx, job, kind) if not owner else self._passes_read_checks(ctx, job, kind)
+        if not allowed:
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        if kind.output_url is None:
+            raise JobError(404, MESSAGE_OUTPUT_NOT_FOUND)
+        try:
+            link = kind.output_url(ctx, dict(job), output_id)
+        except JobActionRejected as rejected:
+            if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
+                logger.error("Job kind refused an output link with a status it may not use")
+                raise JobError(500, MESSAGE_INTERNAL)
+            code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(
+                rejected.code) else None
+            message = rejected.message if isinstance(rejected.message, str) and 0 < len(
+                rejected.message) <= 256 else "Output not available"
+            raise JobError(rejected.status_code, message, code)
+        except Exception:
+            logger.exception("Job kind output link failed")
+            raise JobError(500, MESSAGE_INTERNAL)
+        if link is None:
+            raise JobError(404, MESSAGE_OUTPUT_NOT_FOUND)
+        url = link.get("url") if isinstance(link, dict) else None
+        seconds = link.get("expiresInSeconds") if isinstance(link, dict) else None
+        if (not isinstance(url, str) or not url.startswith("https://") or len(url) > MAX_OUTPUT_URL_LENGTH
+                or not isinstance(seconds, int) or isinstance(seconds, bool)
+                or not 0 < seconds <= MAX_OUTPUT_URL_SECONDS):
+            logger.error("Job kind output link is outside the contract")
+            raise JobError(500, MESSAGE_INTERNAL)
+        return {"jobId": job["jobId"], "outputId": output_id, "url": url, "expiresInSeconds": seconds}
 
     # ----- cancel -----
 

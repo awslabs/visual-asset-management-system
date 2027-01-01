@@ -24,6 +24,7 @@ import { RestApiGatewayConstruct } from "./nestedStacks/apiLambda/constructs/res
 import { configureApiCloudWatchRoleReuse } from "./nestedStacks/apiLambda/constructs/api-cloudwatch-role-reuse";
 import { Construct } from "constructs";
 import { NagSuppressions } from "cdk-nag";
+import { JobKindResources, applyJobKindDeployments } from "../common/jobKinds";
 import { CustomFeatureEnabledConfigNestedStack } from "./nestedStacks/featureEnabled/custom-featureEnabled-config-nestedStack";
 import { LocationServiceNestedStack } from "./nestedStacks/locationService/location-service-nestedStack";
 import { SearchBuilderNestedStack } from "./nestedStacks/searchAndIndexing/searchBuilder-nestedStack";
@@ -330,6 +331,11 @@ export class CoreVAMSStack extends cdk.Stack {
             apiBuilder2NestedStack.addStackDependency(resourceNamesNestedStack);
             apiBuilder2NestedStack.addStackDependency(apiBuilderNestedStack);
 
+            // Resources other stacks publish for job kinds of the core Jobs framework (a kind's invoke target,
+            // a table it reads), by key. The lanes in infra/common/jobKinds.ts read them after every stack is
+            // built (applyJobKindDeployments, below the fork stack).
+            const jobKindResources = new JobKindResources();
+
             //Deploy Backend API framework - third stack (nested stack); always built (the core Jobs service), and holds audit log search when on
             //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template) or
             //buckets can be registered at run time (app.assetBuckets.runtimeRegistration.enabled,
@@ -442,6 +448,8 @@ export class CoreVAMSStack extends cdk.Stack {
                 apiKeyServiceFunction: apiBuilderNestedStack.apiKeyServiceFunction,
                 importGlobalPipelineWorkflowV2FunctionName:
                     apiBuilder2NestedStack.importGlobalPipelineWorkflowV2FunctionName,
+                // An add-on publishes the resources its job kinds grant on (addonJobKinds.ts).
+                jobKindResources: jobKindResources,
             });
             addonBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
             addonBuilderNestedStack.addStackDependency(storageResources2NestedStack);
@@ -494,11 +502,21 @@ export class CoreVAMSStack extends cdk.Stack {
                 isolatedSubnets: this.subnetsIsolated,
                 privateSubnets: this.subnetsPrivate,
                 registry: apiRouteRegistry,
+                jobKindResources: jobKindResources,
             });
             customBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
             customBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             customBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             this.enabledFeatures.push(...customBuilderNestedStack.enabledFeatures);
+
+            // The deploy side of the job kinds (core, add-on, custom lanes): their grants and environment
+            // on the jobs service, now that every stack that publishes a resource for a kind is built.
+            // ApiBuilder3 then depends explicitly on each stack a kind read a resource from (Rule 9).
+            applyJobKindDeployments(apiBuilder3NestedStack.jobsService, {
+                config: props.config,
+                storageResources: storageResourcesNestedStack.storageResources,
+                resources: jobKindResources,
+            });
 
             // Deadline Cloud pipeline execution-type support (createJob workflow task
             // states + the job-callback lambda deployed in the API builder stack).
