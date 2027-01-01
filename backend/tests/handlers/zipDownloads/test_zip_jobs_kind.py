@@ -1,0 +1,502 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Download as Zip as a core job kind (``core.ZipDownload``, #3342).
+
+Covers both directions: a job created on the shipped route also has a job row (and the shipped
+response keeps its exact shape), and a job created on ``POST /jobs`` runs the zip service's own
+create through its direct-invoke branch, so the selection checks, the per-user cap and the launch are
+the shipped ones. The job row follows the zip row (reconcile, cancel, sync). Rows created before the
+upgrade have no job row and stay readable on the shipped routes (dual read).
+"""
+
+import io
+import json
+import os
+from unittest.mock import patch
+
+import pytest
+
+from backend.tests.handlers.zipDownloads import zipHarness as h
+
+pytestmark = pytest.mark.unit
+
+FILE_SELECTION = {"selection": [{"type": "file", "relativePath": "/a.glb"}]}
+JOB_ID = "01KDA1B2C3D4E5F6G7H8J9K0MN"
+
+# The keys of the shipped create response (common.zipDownloads.to_job_item). Pinned here as the golden
+# shape: the job row's id and the Jobs framework's state never appear in it.
+SHIPPED_CREATE_KEYS = {
+    "requestId", "databaseId", "assetId", "assetName", "status", "archiveFormat", "compression",
+    "archiveFileName", "archiveSizeBytes", "selectionSummary", "selectionPreview", "assetVersionId",
+    "progress", "createdAt", "updatedAt", "expiresAt", "startedAt", "completedAt", "errorMessage",
+    "cancelledBy"}
+
+
+@pytest.fixture
+def env():
+    h.AUTH.__init__()
+    e = h.load_handlers()
+    h.put_asset(e)
+    e.s3.add("xasset1/a.glb", size=100, version="va1")
+    e.zjk = e.svc.zjk
+    return e
+
+
+def _create(e, body=None, user="alice"):
+    h.AUTH.user = user
+    return e.svc.lambda_handler(h.api_event(
+        "POST", h.asset_path(), {"databaseId": "db1", "assetId": "asset1"},
+        body=body or FILE_SELECTION), None)
+
+
+def _internal(e, action, **fields):
+    return e.svc.lambda_handler({"action": action, **fields}, None)
+
+
+def _job_create(e, user="alice", job_id=JOB_ID, params=None):
+    params = params or {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION}
+    return _internal(e, "jobCreate", userId=user, jobId=job_id, params=params)
+
+
+class TestShippedCreateWritesAJobRow:
+    def test_the_response_keeps_its_shape_and_names_no_job_id(self, env):
+        response = _create(env)
+        body = h.body_of(response)
+        assert response["statusCode"] == 200
+        assert "jobId" not in body and "kind" not in body and "state" not in body
+        assert set(body) <= SHIPPED_CREATE_KEYS and {"requestId", "status", "progress"} <= set(body)
+
+    def test_a_job_row_is_written_and_named_by_the_zip_row(self, env):
+        request_id = h.body_of(_create(env))["requestId"]
+        zip_row = env.zip.items[("alice", request_id)]
+        job = env.jobs.items[zip_row["jobId"]]
+        assert env.svc.is_valid_job_id(zip_row["jobId"])
+        assert (job["kind"], job["ownerUserId"], job["state"]) == ("core.ZipDownload", "alice", "QUEUED")
+        assert (job["databaseId"], job["assetId"], job["scopeKey"]) == ("db1", "asset1", "db1#asset1")
+        assert job["backendRef"] == {"userId": "alice", "requestId": request_id}
+        stored = json.loads(job["paramsJson"])
+        assert stored["selectionSummary"] == {"files": 1, "folders": 0, "wholeAsset": False}
+
+    def test_a_failed_job_row_write_does_not_fail_the_create(self, env):
+        with patch.object(env.jobs, "put_item", side_effect=RuntimeError("table unavailable")):
+            response = _create(env)
+        assert response["statusCode"] == 200
+        assert len(env.zip.items) == 1 and env.jobs.items == {}
+
+    def test_a_refused_create_writes_no_job_row(self, env):
+        env.s3.add("xasset1/bad.exe", size=5, version="vx", content_type="application/x-msdownload")
+        response = _create(env, {"selection": [{"type": "file", "relativePath": "/bad.exe"}]})
+        assert response["statusCode"] == 400
+        assert env.jobs.items == {} and env.zip.items == {}
+
+
+class TestJobCreateAction:
+    def test_creates_the_zip_job_under_the_framework_job_id(self, env):
+        result = _job_create(env)
+        assert result["result"] == "created"
+        row = env.zip.items[("alice", result["requestId"])]
+        assert row["jobId"] == JOB_ID and row["status"] == "QUEUED"
+        assert row.get("workflowExecutionId"), "the run is launched"
+        # The framework writes the job row after launch, so this function writes none.
+        assert env.jobs.items == {}
+
+    def test_the_selection_checks_are_the_shipped_ones(self, env):
+        env.s3.add("xasset1/bad.exe", size=5, version="vx", content_type="application/x-msdownload")
+        result = _job_create(env, params={"databaseId": "db1", "assetId": "asset1",
+                                          "selection": [{"type": "file", "relativePath": "/bad.exe"}]})
+        assert result["result"] == "refused" and result["status"] == 400
+        assert env.zip.items == {}
+
+    def test_the_per_user_cap_is_the_shipped_one(self, env):
+        for _ in range(5):
+            assert _create(env)["statusCode"] == 200
+        result = _job_create(env)
+        assert (result["result"], result["status"], result["message"]) == (
+            "refused", 429, env.zd.MSG_CAP_REACHED)
+
+    def test_a_launch_the_run_refused_is_a_400_with_the_generic_text(self, env):
+        env.lam.responses["executeFn"] = (400, {"message": "Workflow is disabled and cannot be executed."})
+        result = _job_create(env)
+        assert (result["status"], result["message"]) == (400, env.zd.MSG_LAUNCH_REFUSED)
+        assert env.zip.items == {}, "an unlaunched job is removed"
+
+    @pytest.mark.parametrize("fields", [
+        {"userId": "", "jobId": JOB_ID}, {"userId": "alice", "jobId": "not-a-job-id"},
+        {"userId": "alice", "jobId": JOB_ID, "params": "text"}])
+    def test_a_malformed_event_is_refused(self, env, fields):
+        fields = {"params": {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION}, **fields}
+        result = _internal(env, "jobCreate", **fields)
+        assert result["result"] == "refused" and result["status"] == 400
+        assert env.zip.items == {}
+
+    def test_a_missing_asset_is_a_404(self, env):
+        result = _job_create(env, params={"databaseId": "db1", "assetId": "missing", **FILE_SELECTION})
+        assert (result["result"], result["status"]) == ("refused", 404)
+
+    def test_a_quarantined_asset_is_refused_as_on_the_route(self, env):
+        env.svc.check_quarantine_block = lambda *a, **k: (_ for _ in ()).throw(
+            env.svc.QuarantineBlockedResponse("db1", "asset1"))
+        result = _job_create(env)
+        assert result["result"] == "refused" and result["status"] == 400
+
+    def test_off_with_the_feature(self):
+        h.AUTH.__init__()
+        e = h.load_handlers(enabled=False)
+        h.put_asset(e)
+        assert _job_create(e) == {"result": "refused", "status": 404, "message": e.zd.MSG_DISABLED}
+
+    def test_an_api_event_cannot_reach_the_job_actions(self, env):
+        # The envelope decides: an event with a requestContext is an API request whatever it carries.
+        h.AUTH.user = "alice"
+        event = h.api_event("POST", h.asset_path(), {"databaseId": "db1", "assetId": "asset1"},
+                            body=FILE_SELECTION)
+        event["action"] = "jobCancel"
+        assert env.svc.lambda_handler(event, None)["statusCode"] == 200
+        assert len(env.zip.items) == 1
+
+
+def _make_job(env, user="alice"):
+    """A job created on the shipped route, so both rows exist."""
+    request_id = h.body_of(_create(env, user=user))["requestId"]
+    row = env.zip.items[(user, request_id)]
+    return request_id, row["jobId"], row
+
+
+class TestReconcileAction:
+    def test_reads_the_owners_row_only(self, env):
+        request_id, _job_id, _row = _make_job(env)
+        found = _internal(env, "jobReconcile", userId="alice", requestId=request_id)
+        assert found["found"] is True and found["row"]["status"] == "QUEUED"
+        assert _internal(env, "jobReconcile", userId="mallory", requestId=request_id) == {"found": False}
+        assert _internal(env, "jobReconcile", userId="alice", requestId="bad") == {"found": False}
+
+    def test_the_answer_is_a_summary_without_keys_or_run_ids(self, env):
+        request_id, _job_id, _row = _make_job(env)
+        row = _internal(env, "jobReconcile", userId="alice", requestId=request_id)["row"]
+        assert set(row) == {"status", "archiveFileName", "cancelledBy", "filesDone", "filesTotal",
+                            "bytesDone", "bytesTotal", "archiveSizeBytes"}
+        json.dumps(row)
+
+    def test_an_ended_run_finalizes_the_zip_row_and_leaves_the_job_row_to_the_framework(self, env):
+        request_id, job_id, row = _make_job(env)
+        h.set_run_status(env, row["workflowExecutionId"], "FAILED", "boom")
+        answer = _internal(env, "jobReconcile", userId="alice", requestId=request_id)
+        assert answer["row"]["status"] == "FAILED"
+        assert env.zip.items[("alice", request_id)]["status"] == "FAILED"
+        # The framework's conditional write follows this answer; a write here would make it fail.
+        assert env.jobs.items[job_id]["state"] == "QUEUED"
+        update = env.zjk.job_update_from_row(answer["row"])
+        assert (update["state"], update["stateReason"]) == ("FAILED", "failed")
+        assert "boom" not in json.dumps(answer)
+
+    def test_a_deleted_or_expired_row_is_not_found(self, env):
+        request_id, _job_id, row = _make_job(env)
+        env.zip.items[("alice", request_id)]["expiresAt"] = 1
+        assert _internal(env, "jobReconcile", userId="alice", requestId=request_id) == {"found": False}
+
+
+class TestCancelAction:
+    def test_cancels_an_active_job_and_leaves_the_job_row_to_the_framework(self, env):
+        request_id, job_id, _row = _make_job(env)
+        assert _internal(env, "jobCancel", userId="alice", requestId=request_id) == {"result": "cancelled"}
+        assert env.zip.items[("alice", request_id)]["status"] == "CANCELLED"
+        assert env.jobs.items[job_id]["state"] == "QUEUED"
+
+    def test_it_never_deletes_and_never_cancels_another_users_job(self, env):
+        request_id, _job_id, row = _make_job(env)
+        assert _internal(env, "jobCancel", userId="mallory", requestId=request_id) == {"result": "notFound"}
+        env.zip.items[("alice", request_id)]["status"] = "SUCCEEDED"
+        assert _internal(env, "jobCancel", userId="alice", requestId=request_id) == {"result": "ended"}
+        assert ("alice", request_id) in env.zip.items
+
+    def test_the_shipped_cancel_route_moves_the_job_row_too(self, env):
+        request_id, job_id, _row = _make_job(env)
+        h.AUTH.user = "alice"
+        response = env.svc.lambda_handler(h.api_event(
+            "DELETE", h.asset_path("db1", "asset1", f"/{request_id}"),
+            {"databaseId": "db1", "assetId": "asset1", "requestId": request_id},
+            query={"intent": "cancel"}), None)
+        assert h.body_of(response)["action"] == "cancelled"
+        assert env.jobs.items[job_id]["state"] == "CANCELLED"
+
+
+class TestSyncFromTheShippedRoutes:
+    def _finish(self, env, request_id, size=10):
+        row = env.zip.items[("alice", request_id)]
+        row.update(status="SUCCEEDED", archiveSizeBytes=size, filesDone=1, filesTotal=1,
+                   bytesDone=100, bytesTotal=100, completedAt="2027-01-01T00:00:00Z")
+
+    def test_a_read_of_a_finished_job_moves_its_job_row_once(self, env):
+        request_id, job_id, _row = _make_job(env)
+        self._finish(env, request_id, size=42)
+        h.AUTH.user = "alice"
+        path = h.asset_path("db1", "asset1", f"/{request_id}")
+        ids = {"databaseId": "db1", "assetId": "asset1", "requestId": request_id}
+        assert env.svc.lambda_handler(h.api_event("GET", path, ids), None)["statusCode"] == 200
+        job = env.jobs.items[job_id]
+        assert job["state"] == "SUCCEEDED"
+        assert job["outputs"] == [{"id": "archive", "type": "archive",
+                                   "fileName": env.zip.items[("alice", request_id)]["archiveFileName"],
+                                   "sizeBytes": 42}]
+        assert job["progress"] == {"filesDone": 1, "filesTotal": 1, "bytesDone": 100, "bytesTotal": 100}
+        assert job["expiresAt"] == job["endedAt"] + 7 * 24 * 3600
+        assert env.zip.items[("alice", request_id)]["jobSyncedAt"]
+        # Marked, so a later read does not write again.
+        before = list(env.jobs.items[job_id].items())
+        env.jobs.update_item = None  # any further update would raise
+        env.svc.lambda_handler(h.api_event("GET", path, ids), None)
+        assert list(env.jobs.items[job_id].items()) == before
+
+    def test_the_list_syncs_finished_jobs(self, env):
+        request_id, job_id, _row = _make_job(env)
+        self._finish(env, request_id)
+        h.AUTH.user = "alice"
+        env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+        assert env.jobs.items[job_id]["state"] == "SUCCEEDED"
+
+    def test_an_ended_job_row_is_left_alone(self, env):
+        request_id, job_id, _row = _make_job(env)
+        env.jobs.items[job_id]["state"] = "CANCELLED"
+        self._finish(env, request_id)
+        h.AUTH.user = "alice"
+        env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+        assert env.jobs.items[job_id]["state"] == "CANCELLED"
+
+
+class TestRowsFromBeforeTheUpgrade:
+    """Dual read: a zip row without a job id reads on the shipped routes as it did, and nothing
+    writes a job row for it."""
+
+    def _old_row(self, env):
+        request_id, _job_id, row = _make_job(env)
+        row = env.zip.items[("alice", request_id)]
+        row.pop("jobId")
+        env.jobs.items.clear()
+        row.update(status="SUCCEEDED", archiveSizeBytes=5)
+        return request_id
+
+    def test_get_and_list_read_it_and_write_no_job_row(self, env):
+        request_id = self._old_row(env)
+        h.AUTH.user = "alice"
+        got = env.svc.lambda_handler(h.api_event(
+            "GET", h.asset_path("db1", "asset1", f"/{request_id}"),
+            {"databaseId": "db1", "assetId": "asset1", "requestId": request_id}), None)
+        assert got["statusCode"] == 200 and h.body_of(got)["status"] == "SUCCEEDED"
+        listed = env.svc.lambda_handler(h.api_event("GET", "/download/zip", {}), None)
+        assert [i["requestId"] for i in h.body_of(listed)["Items"]] == [request_id]
+        assert env.jobs.items == {}
+        assert "jobSyncedAt" not in env.zip.items[("alice", request_id)]
+
+    def test_the_job_actions_read_and_cancel_it_without_a_job_row(self, env):
+        request_id, _job_id, _row = _make_job(env)
+        env.zip.items[("alice", request_id)].pop("jobId")
+        env.jobs.items.clear()
+        assert _internal(env, "jobCancel", userId="alice", requestId=request_id) == {"result": "cancelled"}
+        assert env.jobs.items == {}
+
+
+class TestTheKindThroughTheFramework:
+    """POST /jobs to /jobs/{id}/cancel with the real framework service and the real zip service."""
+
+    @pytest.fixture
+    def framework(self, env, monkeypatch):
+        import sys
+        service_module = sys.modules["common.jobs.service"]
+        kinds_module = sys.modules["common.jobs.kinds"]
+        zjk = env.svc.zjk
+
+        def invoke(event):
+            # The zip service's lambda_handler, as the direct invoke reaches it (the JSON round trip
+            # of the payload is part of the contract).
+            return json.loads(json.dumps(env.svc.lambda_handler(json.loads(json.dumps(event)), None)))
+
+        monkeypatch.setattr(zjk, "_invoke", invoke)
+        monkeypatch.setenv("ZIPDOWNLOADS_ENABLED", "true")
+        asset = dict(env.assets.items[("db1", "asset1")])
+        monkeypatch.setattr(zjk, "_asset_object", lambda d, a: {**asset, "object__type": "asset"}
+                            if (d, a) == ("db1", "asset1") else (_ for _ in ()).throw(LookupError("asset")))
+        registry = {zjk.KIND_ID: zjk.ZIP_DOWNLOAD_JOB_KIND}
+        service = service_module.JobService(env.svc.jobs_store, lambda: registry)
+
+        class Enforcer:
+            def __init__(self):
+                self.allow = True
+                self.checked = []
+
+            def enforce(self, obj, action):
+                self.checked.append((obj["object__type"], obj.get("assetId"), action))
+                return self.allow
+
+        return types_ns(env=env, service=service, ctx=kinds_module.JobContext, enforcer=Enforcer(), zjk=zjk,
+                        errors=service_module.JobError)
+
+    def _ctx(self, f, user="alice"):
+        return f.ctx(user_id=user, enforcer=f.enforcer)
+
+    def test_create_get_and_cancel(self, framework):
+        f, body = framework, {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION}
+        job, _kind = f.service.create_job(self._ctx(f), "core.ZipDownload", body)
+        assert (job["kind"], job["state"], job["databaseId"], job["assetId"]) == (
+            "core.ZipDownload", "QUEUED", "db1", "asset1")
+        assert "backendRef" not in job and "requestId" not in json.dumps(job)
+        assert f.enforcer.checked == [("asset", "asset1", "GET")]
+        stored = f.env.jobs.items[job["jobId"]]
+        request_id = stored["backendRef"]["requestId"]
+        assert f.env.zip.items[("alice", request_id)]["jobId"] == job["jobId"]
+        assert f.service.get_job(self._ctx(f), job["jobId"])["state"] == "QUEUED"
+        cancelled = f.service.cancel_job(self._ctx(f), job["jobId"])
+        assert cancelled["state"] == "CANCELLED"
+        assert f.env.zip.items[("alice", request_id)]["status"] == "CANCELLED"
+        assert f.env.jobs.items[job["jobId"]]["state"] == "CANCELLED"
+
+    def test_an_ended_run_shows_on_the_job_and_its_output_is_a_reference(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        request_id = f.env.jobs.items[job["jobId"]]["backendRef"]["requestId"]
+        row = f.env.zip.items[("alice", request_id)]
+        row.update(status="SUCCEEDED", archiveSizeBytes=9, archiveFileName="a.zip")
+        f.env.jobs.items[job["jobId"]]["updatedAt"] = 1
+        seen = f.service.get_job(self._ctx(f), job["jobId"])
+        assert seen["state"] == "SUCCEEDED"
+        assert seen["outputs"] == [{"id": "archive", "type": "archive", "fileName": "a.zip", "sizeBytes": 9}]
+
+    def test_the_asset_get_decides_a_create(self, framework):
+        f = framework
+        f.enforcer.allow = False
+        with pytest.raises(f.errors) as denied:
+            f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                 {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        assert denied.value.status_code == 403
+        with pytest.raises(f.errors) as missing:
+            f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                 {"databaseId": "db1", "assetId": "nope", **FILE_SELECTION})
+        assert missing.value.status_code == 403, "a missing asset answers as a denied one"
+        assert f.env.zip.items == {} and f.env.jobs.items == {}
+
+    def test_the_caps_and_refusals_come_back_with_their_status(self, framework):
+        f = framework
+        body = {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION}
+        for _ in range(5):
+            f.service.create_job(self._ctx(f), "core.ZipDownload", body)
+        with pytest.raises(f.errors) as capped:
+            f.service.create_job(self._ctx(f), "core.ZipDownload", body)
+        assert (capped.value.status_code, capped.value.message) == (429, f.env.zd.MSG_CAP_REACHED)
+        assert len(f.env.jobs.items) == 5
+
+    def test_an_owner_field_and_unknown_fields_are_refused(self, framework):
+        f = framework
+        for extra in ({"ownerUserId": "mallory"}, {"userId": "mallory"}):
+            with pytest.raises(f.errors) as refused:
+                f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                     {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION, **extra})
+            assert refused.value.status_code == 400
+
+    def test_another_users_job_cannot_be_read_or_cancelled(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        for call in (f.service.get_job, f.service.cancel_job):
+            with pytest.raises(f.errors) as hidden:
+                call(self._ctx(f, "mallory"), job["jobId"])
+            assert hidden.value.status_code == 404
+
+    def test_the_kind_is_not_offered_while_the_feature_is_off(self, framework, monkeypatch):
+        f = framework
+        monkeypatch.setenv("ZIPDOWNLOADS_ENABLED", "false")
+        assert f.service.list_kinds(self._ctx(f)) == []
+        with pytest.raises(f.errors) as off:
+            f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                 {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        assert off.value.status_code == 404
+
+
+def types_ns(**kwargs):
+    import types
+    return types.SimpleNamespace(**kwargs)
+
+
+class TestKindPieces:
+    @pytest.fixture
+    def zjk(self, env):
+        return env.zjk
+
+    def test_the_retention_is_the_zip_retention(self, env, zjk):
+        assert zjk.RETENTION_DAYS == env.zd.ZIP_DOWNLOAD_RETENTION_DAYS
+        assert zjk.ZIP_DOWNLOAD_JOB_KIND.retention_days == env.zd.ZIP_DOWNLOAD_RETENTION_DAYS
+
+    def test_the_kind_is_core_cancellable_and_scoped_to_the_asset(self, zjk):
+        kind = zjk.ZIP_DOWNLOAD_JOB_KIND
+        params = kind.params_model.parse_obj({"databaseId": "d", "assetId": "a", **FILE_SELECTION})
+        assert (kind.lane, kind.cancellable, kind.scope(params)) == ("core", True, ("d", "a"))
+
+    @pytest.mark.parametrize("row,expected", [
+        ({"status": "QUEUED"}, ("QUEUED", None)),
+        ({"status": "RUNNING"}, ("RUNNING", None)),
+        ({"status": "FAILED", "errorMessage": "secret internal text"}, ("FAILED", "failed")),
+        ({"status": "CANCELLED", "cancelledBy": "user"}, ("CANCELLED", "cancelledByUser")),
+        ({"status": "CANCELLED", "cancelledBy": "execution"}, ("CANCELLED", "cancelledByRun")),
+        ({"status": "SUCCEEDED"}, ("SUCCEEDED", None))])
+    def test_the_state_mapping(self, zjk, row, expected):
+        update = zjk.job_update_from_row(row)
+        assert (update["state"], update.get("stateReason")) == expected
+        assert "secret" not in json.dumps(update)
+
+    def test_an_unknown_status_maps_to_nothing(self, zjk):
+        assert zjk.job_update_from_row({"status": "PAUSED"}) is None
+
+    def test_the_stored_params_keep_a_preview_not_the_selection(self, zjk):
+        selection = [{"type": "file", "relativePath": f"/f{n}.bin" + "x" * 300} for n in range(40)]
+        stored = zjk.redact_params({"databaseId": "d", "assetId": "a", "selection": selection})
+        assert len(stored["selectionPreview"]) == 10
+        assert all(len(e["relativePath"]) <= 200 for e in stored["selectionPreview"])
+        assert stored["selectionSummary"]["files"] == 40
+        assert len(json.dumps(stored)) < 4096
+
+    def test_reconcile_of_a_gone_row_ends_the_job_expired(self, zjk, monkeypatch):
+        monkeypatch.setattr(zjk, "_invoke", lambda event: {"found": False})
+        assert zjk.reconcile({"backendRef": {"userId": "u", "requestId": "r"}}) == {
+            "state": "EXPIRED", "stateReason": "archiveGone"}
+
+    def test_cancel_outcomes(self, zjk, monkeypatch):
+        job = {"backendRef": {"userId": "u", "requestId": "r"}}
+        monkeypatch.setattr(zjk, "_invoke", lambda event: {"result": "cancelled"})
+        assert zjk.cancel(job) == "cancelled"
+        for result in ("ended", "notFound"):
+            monkeypatch.setattr(zjk, "_invoke", lambda event, r=result: {"result": r})
+            assert zjk.cancel(job) == "not_cancellable"
+
+    @pytest.mark.parametrize("status,allowed", [(400, True), (404, True), (409, True), (429, True),
+                                                (503, True), (500, False)])
+    def test_launch_statuses(self, zjk, monkeypatch, status, allowed):
+        monkeypatch.setattr(zjk, "_invoke", lambda event: {"result": "refused", "status": status,
+                                                          "message": "text"})
+        job = {"ownerUserId": "u", "jobId": JOB_ID, "params": {}}
+        if allowed:
+            with pytest.raises(zjk.JobLaunchRejected) as rejected:
+                zjk.launch(job)
+            assert rejected.value.status_code == status
+        else:
+            with pytest.raises(RuntimeError):
+                zjk.launch(job)
+
+    def test_a_function_error_is_not_a_result(self, zjk, monkeypatch):
+        class Client:
+            def invoke(self, **kwargs):
+                return {"FunctionError": "Unhandled", "Payload": io.BytesIO(b'{"errorMessage": "x"}')}
+
+        monkeypatch.setattr(zjk, "_lambda_client", lambda: Client())
+        monkeypatch.setenv("ZIP_DOWNLOAD_SERVICE_FUNCTION_NAME", "zipFn")
+        with pytest.raises(RuntimeError):
+            zjk._invoke({"action": "jobReconcile"})
+
+    def test_an_unconfigured_function_name_fails_closed(self, zjk, monkeypatch):
+        monkeypatch.delenv("ZIP_DOWNLOAD_SERVICE_FUNCTION_NAME", raising=False)
+        with pytest.raises(RuntimeError):
+            zjk._invoke({"action": "jobReconcile"})
+
+    def test_the_module_has_no_import_time_aws_dependency(self):
+        source = open(os.path.join(h.BACKEND, "common", "zipJobKind.py")).read()
+        top = source.split("_clients: Dict")[0]
+        assert "import boto3" not in top

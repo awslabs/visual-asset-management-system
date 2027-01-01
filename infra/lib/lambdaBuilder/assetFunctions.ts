@@ -1955,7 +1955,9 @@ function inVpc(config: Config.Config): boolean {
  * one function for all seven routes, plus the delayed sweep's passes (abort a stopped job's recorded
  * uploads). Its own job table and its auxiliary-bucket prefix are granted as exact statements (the
  * actions the handler calls, the read-time reconcile's and the sweep's included), the asset data read the way downloadAsset
- * reads it, and the execution row read by GetItem only (read-time reconcile).
+ * reads it, and the execution row read by GetItem only (read-time reconcile). It also serves the
+ * core Jobs framework's zip kind through three direct-invoke actions (create, reconcile, cancel) that
+ * only the jobs service's role may send (`grantJobsServiceZipKind` in jobsFunctions.ts).
  */
 export function buildZipDownloadServiceFunction(
     scope: Construct,
@@ -2019,6 +2021,22 @@ export function buildZipDownloadServiceFunction(
             effect: iam.Effect.ALLOW,
             actions: ["dynamodb:GetItem"],
             resources: [storageResources.dynamo.workflowExecutionsStorageTableV2.tableArn],
+        })
+    );
+    // The job row of the core Jobs framework (backend common/zipJobKind.py): a job created on a
+    // shipped route also gets one, and a finished job moves it to its outcome. Create and conditional
+    // update on that one table; the jobs service reads and lists it.
+    const jobsTable = storageResources.dynamo.jobsStorageTable;
+    if (!jobsTable) {
+        throw new Error(
+            "buildZipDownloadServiceFunction needs the jobs table from the second storage stack."
+        );
+    }
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:PutItem", "dynamodb:UpdateItem"],
+            resources: [jobsTable.tableArn],
         })
     );
     // The asset, its bucket record, and (for an asset-version pin) its version snapshot, as the

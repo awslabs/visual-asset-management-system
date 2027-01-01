@@ -12,6 +12,7 @@ import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
+import { IAMArn } from "../helper/service-helper";
 import {
     storageResources,
     JOBS_OWNER_INDEX,
@@ -48,8 +49,8 @@ export const JOB_ROUTES: ReadonlyArray<{
  * routes. Core VAMS, deployed in every deployment with no feature switch; it is inert until a job kind
  * registers (`common/jobKinds.py`, `common/addonJobKinds.py`, `custom/customJobKinds.py`). Access is
  * decided by authorization only. It holds read, write and query on the jobs table and its two
- * indexes and nothing else: a kind that needs another service adds its own grant beside its launch
- * code, never here.
+ * indexes, plus the grants of the kinds that are deployed (each through its own `grant...` function
+ * below, called only while its feature is on).
  */
 export function buildJobsService(
     scope: Construct,
@@ -57,7 +58,8 @@ export function buildJobsService(
     storageResources: storageResources,
     config: Config.Config,
     vpc: ec2.IVpc,
-    subnets: ec2.ISubnet[]
+    subnets: ec2.ISubnet[],
+    zipDownloadServiceFunctionName?: string
 ): lambda.Function {
     const name = "jobsService";
     const fun = new lambda.Function(scope, name, {
@@ -98,10 +100,51 @@ export function buildJobsService(
         })
     );
 
+    if (zipDownloadServiceFunctionName) {
+        grantJobsServiceZipKind(fun, storageResources, zipDownloadServiceFunctionName);
+    }
+
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;
+}
+
+/**
+ * The core `core.ZipDownload` kind (backend common/zipJobKind.py), with app.pipelines.useZipDownloads on.
+ * The jobs service creates, reconciles and cancels a zip job by invoking the zip download service
+ * directly (a synchronous invoke of its job actions), so the zip service stays the only code that
+ * resolves a selection, launches the run, finalizes a job and stops one, and the jobs service holds
+ * no zip table, bucket or workflow permission. It needs two things only: `lambda:InvokeFunction` on
+ * that one function, named exactly (no `:*`), and GetItem on the asset table, which the kind's
+ * authorization reads to evaluate the caller's asset GET (the same item the zip route reads). The
+ * function name crosses the nested stack boundary as a plain string, as for the other
+ * function-to-function invokes built in another nested stack.
+ */
+export function grantJobsServiceZipKind(
+    jobsService: lambda.Function,
+    storageResources: storageResources,
+    zipDownloadServiceFunctionName: string
+): void {
+    jobsService.addEnvironment("ZIPDOWNLOADS_ENABLED", "true");
+    jobsService.addEnvironment(
+        "ZIP_DOWNLOAD_SERVICE_FUNCTION_NAME",
+        zipDownloadServiceFunctionName
+    );
+    jobsService.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [IAMArn(zipDownloadServiceFunctionName).lambda],
+        })
+    );
+    jobsService.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem"],
+            resources: [storageResources.dynamo.assetStorageTable.tableArn],
+        })
+    );
 }

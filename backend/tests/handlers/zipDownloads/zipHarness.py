@@ -179,6 +179,36 @@ class FakeTable:
         return response
 
 
+class FakeJobsTable:
+    """The jobs table as common.jobs.store.JobStore writes it: a conditional create, and an update that
+    sets fields while the stored state is one of the expected ones."""
+
+    def __init__(self):
+        self.items = {}
+
+    def get_item(self, Key, **_):
+        item = self.items.get(Key["jobId"])
+        return {"Item": json.loads(json.dumps(item))} if item else {}
+
+    def put_item(self, Item, ConditionExpression=None, **_):
+        if ConditionExpression and Item["jobId"] in self.items:
+            raise _client_error("ConditionalCheckFailedException", "PutItem")
+        self.items[Item["jobId"]] = json.loads(json.dumps(Item))
+
+    def update_item(self, Key, UpdateExpression, ConditionExpression, ExpressionAttributeNames,
+                    ExpressionAttributeValues, **_):
+        row = self.items.get(Key["jobId"])
+        names, values = ExpressionAttributeNames, ExpressionAttributeValues
+        allowed = [values[t.strip()] for t in
+                   re.search(r"#s IN \(([^)]*)\)", ConditionExpression).group(1).split(",")]
+        if row is None or row.get("state") not in allowed:
+            raise _client_error("ConditionalCheckFailedException", "UpdateItem")
+        for assignment in UpdateExpression.replace("SET ", "", 1).split(","):
+            left, right = [p.strip() for p in assignment.split("=")]
+            row[names.get(left, left)] = json.loads(json.dumps(values[right]))
+        return {"Attributes": json.loads(json.dumps(row))}
+
+
 # ---------------------------------------------------------------------------
 # S3 and Lambda doubles
 # ---------------------------------------------------------------------------
@@ -423,10 +453,35 @@ class StubEnforcer:
         return obj.get("assetId") not in AUTH.denied_assets
 
 
+def _register_jobs_modules():
+    """The Jobs framework modules the service imports (the root harness stubs ``common`` as a module
+    that is not a package, so they are registered by path, as tests/handlers/jobs/conftest.py does)."""
+    for name, rel in (("common.jobs", "common/jobs/__init__.py"), ("common.jobs.states", "common/jobs/states.py"),
+                      ("common.jobs.kinds", "common/jobs/kinds.py"), ("common.jobs.store", "common/jobs/store.py"),
+                      ("common.jobs.service", "common/jobs/service.py")):
+        existing = sys.modules.get(name)
+        if existing is not None and getattr(existing, "__file__", None):
+            continue
+        if name == "common.jobs":
+            spec = importlib.util.spec_from_file_location(
+                name, os.path.join(BACKEND, rel),
+                submodule_search_locations=[os.path.join(BACKEND, "common", "jobs")])
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+        else:
+            _load(name, rel)
+    setattr(sys.modules["common"], "jobs", sys.modules["common.jobs"])
+    existing = sys.modules.get("common.zipJobKind")
+    if existing is None or not getattr(existing, "__file__", None):
+        _load("common.zipJobKind", "common/zipJobKind.py")
+    setattr(sys.modules["common"], "zipJobKind", sys.modules["common.zipJobKind"])
+
+
 @contextmanager
 def _module_overrides():
     names = ("handlers", "handlers.auth", "handlers.authz", "common.zipDownloads",
-             "common.workflows", "common.workflows.systemPipelines")
+             "common.workflows", "common.workflows.systemPipelines", "common.zipJobKind")
     saved = {n: sys.modules.get(n) for n in names}
     common_saved = getattr(sys.modules.get("common"), "zipDownloads", None)
     try:
@@ -448,6 +503,7 @@ def _module_overrides():
         workflows_pkg.systemPipelines = sp
         # Imported once and kept: pydantic v1 refuses to register a model's validators twice.
         importlib.import_module("models.assetsV3")
+        _register_jobs_modules()
         yield
     finally:
         for n, m in saved.items():
@@ -480,6 +536,7 @@ def load_handlers(enabled=True, env=None):
         assets=FakeTable("databaseId", "assetId"),
         buckets=FakeTable("bucketId", None),
         executions=FakeTable("workflowExecutionId", "workflowDatabaseId:workflowId"),
+        jobs=FakeJobsTable(),
         audit=MagicMock())
     env_obj.buckets.query = lambda **kw: {"Items": [{"bucketId": "b1", "bucketName": ASSET_BUCKET}]}
     svc.s3 = env_obj.s3
@@ -488,6 +545,11 @@ def load_handlers(enabled=True, env=None):
     svc.asset_table = env_obj.assets
     svc.buckets_table = env_obj.buckets
     svc.executions_table = env_obj.executions
+    svc.jobs_store = svc.JobStore(env_obj.jobs)
+    # The owner index query of the framework's open-job cap, answered from the dict.
+    svc.jobs_store.count_open = lambda owner, kind, cap: min(cap, sum(
+        1 for j in env_obj.jobs.items.values() if j["ownerUserId"] == owner and j["kind"] == kind
+        and j["state"] in ("QUEUED", "RUNNING")))
     svc.log_action = env_obj.audit
     svc.validateUnallowedFileExtensionAndContentType = blocklist
     env_obj.zd = svc.zd

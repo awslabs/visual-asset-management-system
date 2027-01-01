@@ -12,7 +12,7 @@
  * sweep's passes. Only with `enabled`: the zipArchive system pipeline stack, the ZIPDOWNLOADS feature
  * switch, the sweep state machine that invokes the service, and its two cross-call grants (launch
  * and abort), each on an exact function ARN. In no cell is the service a terminal callback: no
- * terminal writer names it and no role but the sweep's may invoke it.
+ * terminal writer names it and no role but the sweep's and the jobs service's (zipJobKindInfra.test.ts) may invoke it.
  *
  * Retention is a fixed 7 days (ZIP_DOWNLOAD_RETENTION_DAYS), not configuration: the feature-on cells
  * synthesize a config that still carries the removed `retentionDays` key (14), which is ignored.
@@ -451,7 +451,9 @@ describe.each(ALL_TEMPLATES)("feature on (%s)", (name) => {
 
     test("the service may invoke exactly the execute, execution service and execution details functions", () => {
         const service = functionByHandler(synth, SERVICE_HANDLER);
-        const invoke = roleStatements(synth, service).filter((s) =>
+        // The default policy, and the managed overflow policy the GovCloud and EU Sovereign role names
+        // push the role into once the jobs table statement is added.
+        const invoke = attachedRoleStatements(synth, service).filter((s) =>
             actionsOf(s).includes("lambda:InvokeFunction")
         );
         expect(invoke).toHaveLength(1);

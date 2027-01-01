@@ -352,10 +352,17 @@ export class CoreVAMSStack extends cdk.Stack {
                 subnets: this.subnetsIsolated,
                 auditSearchEnabled: auditSearchEnabled,
                 runtimeBucketsEnabled: runtimeBucketsEnabled,
+                // The core zip job kind invokes the zip download service (built in ApiBuilder2).
+                zipDownloadServiceFunctionName: props.config.app.pipelines.useZipDownloads.enabled
+                    ? apiBuilder2NestedStack.zipDownloadServiceFunctionName
+                    : undefined,
             });
             apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
             apiBuilder3NestedStack.addStackDependency(storageResources2NestedStack);
             apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
+            if (props.config.app.pipelines.useZipDownloads.enabled) {
+                apiBuilder3NestedStack.addStackDependency(apiBuilder2NestedStack);
+            }
             if (auditSearchEnabled) {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
             }

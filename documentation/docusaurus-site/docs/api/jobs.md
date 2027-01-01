@@ -19,6 +19,12 @@ The route check allows `/jobs` (GET, POST). A user's own jobs are decided by tha
 
 `/jobs/kinds` and `/jobs/all-users` are literal routes: a role can allow or deny each on its own, and neither is ever read as a job id.
 
+## Kinds shipped with VAMS
+
+| Kind               | Deployed                                     | Params                                                                                                                                                                                    | Notes                                                                                                                                                                                                                                                                                                                                              |
+| ------------------ | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core.ZipDownload` | With `app.pipelines.useZipDownloads.enabled` | `databaseId`, `assetId` and the body of [Create Zip Download](zip-downloads.md) (`selection`, `archiveFormat`, `compression`, `archiveFileName`, `assetVersionId`, `assetVersionIdAlias`) | Create needs GET on the asset. The per-user active limit and the selection checks are the zip feature's (`429` and `400` answers). `outputs` holds one `archive` reference; the archive is fetched with the zip URL route, which checks the files again. Retention is 7 days. The five `/download/zip` routes are deprecated aliases of this kind. |
+
 ## The job
 
 | Field                                            | Meaning                                                                                                                                                  |

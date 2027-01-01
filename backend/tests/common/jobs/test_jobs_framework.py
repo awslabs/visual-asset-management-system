@@ -106,8 +106,9 @@ def create(service, user="alice", kind="core.Test", enforcer=None, **params):
 
 
 class TestRegistry:
-    def test_the_shipped_lanes_are_empty_and_merge(self):
-        assert get_registry() == {}
+    def test_the_shipped_lanes_hold_only_the_zip_kind(self):
+        # Download as Zip is the one shipped kind (core lane); the add-on and custom lanes are empty.
+        assert list(get_registry()) == ["core.ZipDownload"]
 
     def test_lanes_merge_in_order(self):
         registry = build_registry([make_kind("core.A")], [make_kind("addon.B", feature="X")],

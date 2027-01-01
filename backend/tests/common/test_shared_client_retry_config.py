@@ -128,6 +128,8 @@ DELIBERATE_DEPARTURES = {
     # The zip service's launch of the zipArchive workflow is not idempotent: a retry would start a
     # second run the job row never records (#1125 D8). Its abort and details read share the client.
     ("handlers/assets/zipDownloadService.py", "invoke_config"),
+    # The core zip job kind's invoke of the zip service: exactly once, as the service's own invokes.
+    ("common/zipJobKind.py", "invoke_config"),
     # The final single-request copy of an upload or workflow output is not safe to repeat: Amazon S3
     # can store the version and still answer 503 SlowDown, and an SDK retry stores a second one. Its own
     # loop retries after checking whether the failed attempt landed (#1848).
