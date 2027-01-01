@@ -191,3 +191,29 @@ class TestHelpers:
         assert result.exit_code == 0
         for name in ("kinds", "list", "get", "create", "cancel"):
             assert name in result.output
+
+
+class TestOutputUrl:
+    URL = {"jobId": "J1", "outputId": "o1", "url": "https://example.com/a", "expiresInSeconds": 300}
+
+    def test_json_output_is_the_response(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].get_job_output_url.return_value = self.URL
+            result = _invoke(cli_runner, "output-url", "J1", "o1", "--json-output")
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output) == self.URL
+            mocks["api_client"].get_job_output_url.assert_called_once_with("J1", "o1")
+
+    def test_text_shows_the_link_and_its_expiry(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].get_job_output_url.return_value = self.URL
+            result = _invoke(cli_runner, "output-url", "J1", "o1")
+            assert "URL: https://example.com/a" in result.output
+            assert "Expires in: 300 seconds" in result.output
+
+    def test_not_found_is_reported(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].get_job_output_url.side_effect = JobNotFoundError("Job output not found")
+            result = _invoke(cli_runner, "output-url", "J1", "nope", "--json-output")
+            assert result.exit_code != 0
+            assert "Job output not found" in result.output

@@ -113,6 +113,40 @@ class TestRequests:
         assert wire.sends[0][0] == "POST" and wire.sends[0][1] == BASE + "/jobs/j1/cancel"
 
 
+class TestOutputUrl:
+    def test_posts_to_the_output_route(self, monkeypatch):
+        client = _client()
+        body = {"jobId": "j1", "outputId": "o1", "url": "https://x/y", "expiresInSeconds": 300}
+        wire = _Wire(monkeypatch, client, _response(body))
+        assert client.get_job_output_url("j1", "o1") == body
+        assert wire.sends[0][0] == "POST" and wire.sends[0][1] == BASE + "/jobs/j1/outputs/o1/url"
+
+    def test_404_is_one_not_found(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Job not found"}, 404))
+        with pytest.raises(JobNotFoundError, match="Job output not found"):
+            client.get_job_output_url("j1", "o1")
+
+    def test_409_is_not_a_cancel_refusal(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "The archive has expired"}, 409))
+        with pytest.raises(APIError, match="The archive has expired") as caught:
+            client.get_job_output_url("j1", "o1")
+        assert not isinstance(caught.value, JobNotCancellableError)
+
+    def test_400_is_an_invalid_request(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "bad output"}, 400))
+        with pytest.raises(InvalidJobRequestError, match="bad output"):
+            client.get_job_output_url("j1", "o1")
+
+    def test_a_server_error_is_generic(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Internal Server Error"}, 500))
+        with pytest.raises(APIError):
+            client.get_job_output_url("j1", "o1")
+
+
 class TestErrors:
     def test_create_400_lists_the_reasons(self, monkeypatch):
         client = _client()

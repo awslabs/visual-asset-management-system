@@ -71,7 +71,7 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 `cancel_zip_download` and `delete_zip_download` (destructive tier). Command file
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
 
-`job` (`kinds`, `list`, `get`, `create`, `cancel`) drives the core Jobs API (`/jobs`, no feature switch). `list --all-users`
+`job` (`kinds`, `list`, `get`, `create`, `cancel`, `output-url`) drives the core Jobs API (`/jobs`, no feature switch). `list --all-users`
 (with `-d` and `-a`) calls `/jobs/all-users`; `create` takes `--params-file` and repeatable `--param KEY=VALUE` (8 KB cap);
 `cancel` needs `--confirm`. Job-related 404s all read `JobNotFoundError` (or `JobKindNotFoundError` for a kind), and the CLI
 never derives a permission. Command file `vamscli/commands/job.py`, helpers `vamscli/utils/jobs.py`.

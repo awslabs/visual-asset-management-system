@@ -131,3 +131,25 @@ vamscli job cancel -j 01KDA1B2C3D4E5F6G7H8J9K0MN --confirm
 ```
 
 A kind that cancels at once ends `CANCELLED`. For the others the job stays open with `cancelRequestedAt` set until its backend confirms the end; follow it with `job get`. A job that already ended, or whose kind cannot be cancelled, is refused.
+
+---
+
+## job output-url
+
+Get a short-lived download link for one output of a job.
+
+```bash
+vamscli job output-url <jobId> <outputId> [OPTIONS]
+```
+
+| Argument / option | Type | Required | Description                              |
+| ----------------- | ---- | -------- | ---------------------------------------- |
+| `JOB_ID`          | TEXT | Yes      | Job ID                                   |
+| `OUTPUT_ID`       | TEXT | Yes      | Output ID, from the job's `outputs` list |
+| `--json-output`   | FLAG | No       | Output raw JSON response                 |
+
+```bash
+vamscli job output-url 01KDA1B2C3D4E5F6G7H8J9K0MN archive
+```
+
+The answer holds `jobId`, `outputId`, `url` and `expiresInSeconds`. The link is a bearer credential: anyone who holds it can download the output until it expires, so keep it out of tickets and logs. The API decides who may ask (the job's owner, or a role with the shared view), and the job's kind checks the output again when the link is requested. An unknown job, an unreadable job, a kind without outputs and an unknown output all answer `Job output not found`.
