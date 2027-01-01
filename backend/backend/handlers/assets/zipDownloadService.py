@@ -1791,7 +1791,7 @@ def _job_reconcile(event):
         return {"found": False}
     # The job row is the framework's to write on these paths (its conditional write follows this
     # answer), so nothing is synced here: a write first would make the framework's own fail.
-    return {"found": True, "row": zjk.row_summary(_reconcile(row))}
+    return {"found": True, "requestId": row["requestId"], "row": zjk.row_summary(_reconcile(row))}
 
 
 def _job_cancel(event):

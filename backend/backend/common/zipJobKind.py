@@ -40,8 +40,8 @@ from pydantic import Extra
 
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, JobActionRejected, JobContext, JobKind,
-    JobLaunchRejected,
+    CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, JobActionRejected, JobContext, JobKind, JobLaunchRejected,
+    api_route_check, require_api_route,
 )
 from common.jobs.store import JobNotUpdated, build_record, now_epoch, terminal_expiry
 from models.assetsV3 import CreateZipDownloadRequestModel
@@ -62,8 +62,33 @@ ACTION_CANCEL = "jobCancel"
 ACTION_OUTPUT_URL = "jobOutputUrl"
 
 OUTPUT_ARCHIVE = "archive"
-# The shipped file download route: another user's archive needs it (Tier 1), as on the zip URL route.
+# The shipped routes the kind stands in for (S-1): a role an administrator denied one of them reaches the
+# same work through /jobs neither. Create: the zip create route. Another user's job (shared view and its
+# link): the all-users list route. A link: the zip URL route, for the owner and another reader alike.
+# Another user's archive also needs the asset's file download route, as on the zip URL route.
+ZIP_CREATE_ROUTE = "/database/{databaseId}/assets/{assetId}/download/zip"
+ZIP_ALL_USERS_ROUTE = "/database/{databaseId}/assets/{assetId}/download/zip-all-users"
+ZIP_URL_ROUTE = "/database/{databaseId}/assets/{assetId}/download/zip/{requestId}/url"
 FILE_DOWNLOAD_ROUTE = "/database/{databaseId}/assets/{assetId}/download"
+
+
+def _route(template: str, database_id: Any, asset_id: Any, request_id: Any = "") -> str:
+    return (template.replace("{databaseId}", str(database_id or "")).replace("{assetId}", str(asset_id or ""))
+            .replace("{requestId}", str(request_id or "")))
+
+
+def authorize(ctx: JobContext, params: "ZipDownloadJobParams") -> List[Tuple[Dict[str, Any], str]]:
+    """Tier 1 on the zip create route for this asset (the framework has checked GET on the asset)."""
+    return [api_route_check("POST", _route(ZIP_CREATE_ROUTE, params.databaseId, params.assetId))]
+
+
+def authorize_read(ctx: JobContext, job: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
+    """Another user's job: Tier 1 on the all-users list route of its asset, as the shipped shared view
+    needs. The owner's own job needs nothing more here (the framework runs this hook for the owner's link
+    too; that link checks the zip URL route itself)."""
+    if ctx.user_id == job.get("ownerUserId"):
+        return []
+    return [api_route_check("GET", _route(ZIP_ALL_USERS_ROUTE, job.get("databaseId"), job.get("assetId")))]
 
 # Generic state reasons (the contract allows a short code, never error text).
 REASON_FAILED = "failed"
@@ -337,7 +362,11 @@ def reconcile(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if _launch_lost(job):
             return {"state": states.FAILED, "stateReason": REASON_LAUNCH_LOST}
         return None
-    return job_update_from_row(row)
+    update = job_update_from_row(row)
+    if update is not None and not (job.get("backendRef") or {}).get("requestId") and result.get("requestId"):
+        # Adopted by job id (D-H1): the framework records the reference once, on a row that has none.
+        update["backendRef"] = {"userId": job.get("ownerUserId"), "requestId": result["requestId"]}
+    return update
 
 
 def cancel(job: Dict[str, Any]) -> str:
@@ -359,13 +388,9 @@ def outputs(job: Dict[str, Any]) -> List[Dict[str, Any]]:
 def _may_download_from_asset(ctx: JobContext, job: Dict[str, Any]) -> bool:
     """Tier 1 on the asset's file download route, the check the zip URL route makes for another user's
     archive. Fails closed when the enforcer cannot answer."""
-    service = getattr(ctx.enforcer, "service_object", None)
-    if service is None or not callable(getattr(service, "enforce", None)):
-        return False
-    path = (FILE_DOWNLOAD_ROUTE.replace("{databaseId}", str(job.get("databaseId", "")))
-            .replace("{assetId}", str(job.get("assetId", ""))))
     try:
-        return bool(service.enforce({"object__type": "api", "route__path": path}, "POST"))
+        require_api_route(ctx, "POST", _route(FILE_DOWNLOAD_ROUTE, job.get("databaseId"), job.get("assetId")))
+        return True
     except Exception:
         return False
 
@@ -377,6 +402,15 @@ def output_url(ctx: JobContext, job: Dict[str, Any], output_id: str) -> Optional
     keys = _request_keys(job)
     if not keys.get("userId"):
         return None
+    request_id = keys.get("requestId")
+    if not request_id:
+        # The launch answer was lost: the zip service names the request the job's id belongs to.
+        found = _invoke({"action": ACTION_RECONCILE, **keys})
+        request_id = found.get("requestId") if found.get("found") else None
+        if not request_id:
+            return None
+    # The zip URL route of this request, for the owner and another reader alike (S-1).
+    require_api_route(ctx, "POST", _route(ZIP_URL_ROUTE, job.get("databaseId"), job.get("assetId"), request_id))
     shared = ctx.user_id != job.get("ownerUserId")
     result = _invoke({
         "action": ACTION_OUTPUT_URL, **keys,
@@ -402,6 +436,7 @@ ZIP_DOWNLOAD_JOB_KIND = JobKind(
     id=KIND_ID, version=KIND_VERSION, display_name_key=DISPLAY_NAME_KEY,
     params_model=ZipDownloadJobParams, launch=launch,
     # The framework checks GET on the job's asset (create and shared view): the zip routes' Tier 2 check.
-    authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS, redact_params=redact_params,
+    # The kind adds the Tier 1 checks of the shipped routes it stands in for (S-1).
+    authorize=authorize, authorize_read=authorize_read, redact_params=redact_params,
     reconcile=reconcile, cancel=cancel, outputs=outputs, output_url=output_url, scope=scope, visible=visible, retention_days=RETENTION_DAYS,
     max_open_per_user=MAX_OPEN_PER_USER, reconcile_timeout_seconds=RECONCILE_TIMEOUT_SECONDS)

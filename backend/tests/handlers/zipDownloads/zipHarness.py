@@ -236,9 +236,13 @@ class FakeJobsTable:
             row.pop(name, None)
         return {"Attributes": json.loads(json.dumps(row))}
 
-    def query(self, IndexName, KeyConditionExpression, Limit=None, **_):
-        value = _key_value(KeyConditionExpression)
-        rows = [r for r in self.items.values() if r.get("ownerOpenKey") == value]
+    def query(self, IndexName, KeyConditionExpression, Limit=None, ScanIndexForward=True, **_):
+        expression = KeyConditionExpression.get_expression()
+        while expression["operator"] == "AND":
+            expression = expression["values"][0].get_expression()
+        name, value = expression["values"][0].name, expression["values"][1]
+        rows = sorted((r for r in self.items.values() if r.get(name) == value),
+                      key=lambda r: r["jobId"], reverse=not ScanIndexForward)
         return {"Items": json.loads(json.dumps(rows[:Limit] if Limit else rows))}
 
 

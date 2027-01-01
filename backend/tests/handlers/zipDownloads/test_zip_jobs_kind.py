@@ -11,6 +11,7 @@ upgrade have no job row and stay readable on the shipped routes (dual read).
 """
 
 import io
+import re
 import json
 import os
 from unittest.mock import patch
@@ -335,24 +336,21 @@ def _framework(env, monkeypatch):
 
     service = service_module.JobService(env.svc.jobs_store, lambda: registry, asset_loader=load_asset)
 
-    class Routes:
-        def __init__(self):
-            self.allow = True
-            self.checked = []
-
-        def enforce(self, obj, action):
-            self.checked.append((obj["route__path"], action))
-            return self.allow
-
     class Enforcer:
         def __init__(self):
             self.allow = True
             self.job_grant = True
             self.checked = []
-            self.service_object = Routes()
+            # (method, path regex) pairs the caller's roles deny at Tier 1.
+            self.denied_routes = set()
+            self.routes_checked = []
 
         def enforce(self, obj, action):
             self.checked.append((obj["object__type"], obj.get("assetId"), action))
+            if obj["object__type"] == "api":
+                self.routes_checked.append((action, obj["route__path"]))
+                return not any(m == action and re.fullmatch(p, obj["route__path"])
+                               for m, p in self.denied_routes)
             if obj["object__type"] == "job":
                 return self.job_grant
             return self.allow
@@ -381,8 +379,9 @@ class TestTheKindThroughTheFramework:
         assert (job["kind"], job["state"], job["databaseId"], job["assetId"]) == (
             "core.ZipDownload", "QUEUED", "db1", "asset1")
         assert "backendRef" not in job and "requestId" not in json.dumps(job)
-        # The framework's own asset GET is the only Tier 2 check (the kind adds none).
-        assert f.enforcer.checked == [("asset", "asset1", "GET")]
+        # The framework's asset GET, then the kind's Tier 1 check of the shipped create route (S-1).
+        assert f.enforcer.checked == [("asset", "asset1", "GET"), ("api", None, "POST")]
+        assert f.enforcer.routes_checked == [("POST", "/database/db1/assets/asset1/download/zip")]
         stored = f.env.jobs.items[job["jobId"]]
         request_id = stored["backendRef"]["requestId"]
         assert f.env.zip.items[("alice", request_id)]["jobId"] == job["jobId"]
@@ -589,12 +588,12 @@ class TestTheArchiveLink:
     def test_another_reader_needs_the_file_download_route(self, framework):
         f = framework
         job, _row = self._finished(f)
-        f.enforcer.service_object.allow = False
+        f.enforcer.denied_routes.add(("POST", "/database/db1/assets/asset1/download"))
         with pytest.raises(f.errors) as hidden:
             f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
         assert hidden.value.status_code == 404
-        assert f.enforcer.service_object.checked[-1] == ("/database/db1/assets/asset1/download", "POST")
-        f.enforcer.service_object.allow = True
+        assert f.enforcer.routes_checked[-1] == ("POST", "/database/db1/assets/asset1/download")
+        f.enforcer.denied_routes.clear()
         f.env.audit.reset_mock()
         link = f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
         assert link["url"].startswith("https://")
@@ -679,6 +678,8 @@ class TestWave2Fixes:
         now = int(_time.time())
         row.update(createdAt=now - age, updatedAt=1, reconciledAt=1)
 
+    SETTLED = 90  # past the framework's launch settle window (60 s), inside the kind's lost window (120 s)
+
     def test_the_launch_read_timeout_is_below_the_jobs_lambda_timeout(self, env):
         # The jobs function runs at the API timeout, 29 s by default (infra config.ts).
         assert env.zjk.INVOKE_READ_TIMEOUT_SECONDS < 29
@@ -689,11 +690,13 @@ class TestWave2Fixes:
         job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
                                       {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
         request_id = f.env.jobs.items[job["jobId"]]["backendRef"]["requestId"]
-        self._lose_launch_answer(f, job["jobId"])
+        self._lose_launch_answer(f, job["jobId"], age=self.SETTLED)
         f.env.zip.items[("alice", request_id)].update(status="RUNNING", filesDone=1, filesTotal=2)
         seen = f.service.get_job(self._ctx(f), job["jobId"])
         assert seen["state"] == "RUNNING", "the old code answered EXPIRED archiveGone"
         assert seen["progress"]["filesDone"] == 1
+        # The framework adopts the reference the kind found by job id.
+        assert f.env.jobs.items[job["jobId"]]["backendRef"] == {"userId": "alice", "requestId": request_id}
 
     def test_a_lost_launch_answer_can_still_be_cancelled(self, framework):
         f = framework
@@ -710,7 +713,7 @@ class TestWave2Fixes:
         job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
                                       {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
         f.env.zip.items.clear()
-        self._lose_launch_answer(f, job["jobId"], age=10)
+        self._lose_launch_answer(f, job["jobId"], age=self.SETTLED)
         assert f.service.get_job(self._ctx(f), job["jobId"])["state"] == "QUEUED", "inside the window"
         self._lose_launch_answer(f, job["jobId"], age=f.zjk.LAUNCH_LOST_AFTER_SECONDS + 60)
         seen = f.service.get_job(self._ctx(f), job["jobId"])
@@ -785,4 +788,81 @@ class TestWave2Fixes:
             assert len(env.jobs.items) == 1, "no second row either"
             job.clear()
             job.update(saved)
+
+
+class TestTheShippedRouteChecks:
+    """S-1: a role an administrator denied a shipped zip route reaches the same work through /jobs
+    neither. Each test denies one route while the asset GET and the job grant still allow."""
+
+    @pytest.fixture
+    def framework(self, env, monkeypatch):
+        return _framework(env, monkeypatch)
+
+    def _ctx(self, f, user="alice"):
+        return f.ctx(user_id=user, enforcer=f.enforcer)
+
+    def _create(self, f, user="alice"):
+        return f.service.create_job(self._ctx(f, user), "core.ZipDownload",
+                                    {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})[0]
+
+    def test_create_needs_the_zip_create_route(self, framework):
+        f = framework
+        f.enforcer.denied_routes.add(("POST", "/database/db1/assets/asset1/download/zip"))
+        with pytest.raises(f.errors) as denied:
+            self._create(f)
+        assert denied.value.status_code == 403
+        assert f.env.zip.items == {} and f.env.jobs.items == {}
+
+    def test_another_users_job_needs_the_all_users_route(self, framework):
+        f = framework
+        job = self._create(f)
+        listed, _ = f.service.list_all_users(self._ctx(f, "bob"), 25, None, "db1", "asset1")
+        assert [j["jobId"] for j in listed] == [job["jobId"]]
+        f.enforcer.denied_routes.add(("GET", "/database/db1/assets/asset1/download/zip-all-users"))
+        listed, _ = f.service.list_all_users(self._ctx(f, "bob"), 25, None, "db1", "asset1")
+        assert listed == [], "not listed"
+        with pytest.raises(f.errors) as hidden:
+            f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
+        assert hidden.value.status_code == 404
+
+    def test_the_owner_does_not_need_the_all_users_route(self, framework):
+        f = framework
+        f.enforcer.denied_routes.add(("GET", "/database/db1/assets/asset1/download/zip-all-users"))
+        job = self._create(f)
+        assert f.service.get_job(self._ctx(f), job["jobId"])["jobId"] == job["jobId"]
+
+    def _finish(self, f, job):
+        request_id = f.env.jobs.items[job["jobId"]]["backendRef"]["requestId"]
+        row = f.env.zip.items[("alice", request_id)]
+        row.update(status="SUCCEEDED", archiveSizeBytes=5, archiveFileName="a.zip")
+        f.env.s3.add(row["archiveKey"], size=5, bucket=h.AUX)
+        h.write_resolved_manifest(f.env, row)
+        f.env.jobs.items[job["jobId"]].update(updatedAt=1, reconciledAt=1)
+        return request_id
+
+    def test_the_link_needs_the_zip_url_route_for_the_owner_and_a_reader(self, framework):
+        f = framework
+        job = self._create(f)
+        request_id = self._finish(f, job)
+        url_route = f"/database/db1/assets/asset1/download/zip/{request_id}/url"
+        f.enforcer.denied_routes.add(("POST", re.escape(url_route)))
+        with pytest.raises(f.errors) as owner:
+            f.service.output_url(self._ctx(f), job["jobId"], "archive")
+        assert owner.value.status_code == 403
+        with pytest.raises(f.errors) as reader:
+            f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
+        assert reader.value.status_code == 404
+        assert f.env.s3.presigned == [], "nothing signed"
+        f.enforcer.denied_routes.clear()
+        assert f.service.output_url(self._ctx(f), job["jobId"], "archive")["url"].startswith("https://")
+        assert ("POST", url_route) in f.enforcer.routes_checked
+
+    def test_a_lost_launch_answer_checks_the_url_route_of_the_adopted_request(self, framework):
+        f = framework
+        job = self._create(f)
+        request_id = self._finish(f, job)
+        f.env.jobs.items[job["jobId"]].pop("backendRef")
+        link = f.service.output_url(self._ctx(f), job["jobId"], "archive")
+        assert link["url"].startswith("https://")
+        assert ("POST", f"/database/db1/assets/asset1/download/zip/{request_id}/url") in f.enforcer.routes_checked
 
