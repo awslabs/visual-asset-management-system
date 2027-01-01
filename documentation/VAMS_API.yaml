@@ -12344,6 +12344,142 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+        post:
+            summary: "Start a catalog query job on one asset."
+            description: "A catalog query is a job of the core Jobs framework (kind `addon.assetDataCatalog.query`): the core jobs service serves this route as the kind's create route, with the same checks, job record and `jobCreate` audit as `POST /jobs`, and the query id is the job id; read and cancel it with `GET /jobs/{jobId}` and `POST /jobs/{jobId}/cancel`. The job is its creator's only. Compiles the JSON query (never SQL) for one table of the asset or for `file_index`, takes a user slot and a deployment slot, and starts the query in the background; the call returns at once with the `queryId` and does not wait for Athena. Poll `GET /addon/data-catalog/queries/{queryId}`. Needs `GET` on the asset and the Data Catalog capability on the live asset record. An asset whose catalog is still being built is queried with the warning `catalog:building`. A table the asset has not registered answers 400 `DATA_CATALOG_QUERY_INVALID` with the message `Unknown table`. A table that reads a folder in place answers 400 `DATA_CATALOG_QUERY_INVALID` (message: This table reads a folder that another asset also holds, so it cannot be queried.) while another asset is stored inside that folder. An asset whose `isDistributable` flag is not true answers 400 `{message: Asset not distributable}` with no `code`, as the download routes do, and a database query leaves such assets out of every page. While the compliance quarantine block is on, a quarantined asset without a granted exception answers 400 `{message: Asset is quarantined and cannot be queried}` with no `code`. An asset whose bucket registration is disconnected answers the 409 of the other asset routes before any slot is taken. A start with no free slot answers 429 `DATA_CATALOG_CONCURRENCY_LIMIT` (`Retry-After: 5`), and a user whose queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour answers 429 `DATA_CATALOG_BYTES_BUDGET_EXCEEDED` (`Retry-After` is the seconds to the next hour). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogQueryRequest"
+            responses:
+                "202":
+                    description: "The query's job was created (`QUEUED`; a database query over no readable asset ends `SUCCEEDED` with no rows). Read it with `GET /jobs/{jobId}`, whose `progress` carries the start warnings and, for a logical table, `assetsIncluded`, `assetsReadable` and `assetsExcluded`."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "400":
+                    description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the asset keeps a record of the table but its tables are not registered in AWS Glue (`DATA_CATALOG_TABLES_NOT_REGISTERED`, after an unarchive without files), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access (asset GET), or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist or is archived (`Asset not found`), after the object-tier check."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    $ref: "#/components/responses/BucketNotConnected"
+                "429":
+                    description: "No slot is free (`DATA_CATALOG_CONCURRENCY_LIMIT`, `Retry-After: 5`), or the hourly scan budget is used up (`DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `Retry-After` in seconds). The body carries `message`, `code` and `retryAfterSeconds`."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before the request is repeated."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "500":
+                    description: "The query could not be started; every slot and record taken was released."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The query table, Athena, Glue or the quarantine state could not be used, or the request ran out of time; nothing is left held, except that a start whose request reached Athena but whose answer was lost keeps its record and slots until the runtime cap. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/queries:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+        post:
+            summary: "Start a catalog query job over the readable assets of a database."
+            description: "A catalog query is a job of the core Jobs framework (kind `addon.assetDataCatalog.query`): the core jobs service serves this route as the kind's create route, with the same checks, job record and `jobCreate` audit as `POST /jobs`, and the query id is the job id; read and cancel it with `GET /jobs/{jobId}` and `POST /jobs/{jobId}/cancel`. The job is its creator's only. Compiles the JSON query over the catalogued assets the caller may read, and starts it in the background. The table is either the unified `file_index` table or a logical table name (for example `imu`): a logical table runs as one query across every readable asset that holds an `extract` table of that name, and each row carries `asset_id` (and, in the results, `asset_name`). For a logical table, columns are merged by name (a column an asset lacks is null), integer types widen to `bigint` and `float` to `double`; an asset whose type of a named column cannot widen to the most common one is left out (`excluded:schemaMismatch`), `inPlace` and `catalog` tables are left out (`excluded:unsupportedSource`), and with a `timeRange` on `log_time_ns` or `publish_time_ns` an asset whose recorded time span does not overlap is left out before the statement is built (`excluded:outOfTimeRange`). `assetsIncluded`, `assetsReadable` and `assetsExcluded` give counts only. A logical table that no readable asset holds answers 400 `DATA_CATALOG_QUERY_INVALID`, `Unknown table`. When every readable asset that holds the table holds it as an `inPlace` or `catalog` table, the answer is 400 `DATA_CATALOG_QUERY_INVALID` with `reason: tableNotJoinable` and the message `This table reads files in place and cannot be queried across assets. Query it from its asset.` (query such a table from its asset); the output names `asset_id` and `asset_name` are reserved for it. Needs `GET` on the database; the caller's asset `GET` permissions are then classified (`FULL`, `PARTIAL` or `NONE`, which is a 403) and each candidate asset is checked. A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows: no slot is taken and no Athena query runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`; a `rows` or `files` query is truncated with the warning `truncated:assets` for a partial caller. While the compliance quarantine block is on, quarantined assets are left out with the warning `excluded:quarantined`. The slot and budget answers (429) and the 503 are those of the asset query route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogQueryRequest"
+            responses:
+                "202":
+                    description: "The query's job was created (`QUEUED`; a database query over no readable asset ends `SUCCEEDED` with no rows). Read it with `GET /jobs/{jobId}`, whose `progress` carries the start warnings and, for a logical table, `assetsIncluded`, `assetsReadable` and `assetsExcluded`."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "400":
+                    description: "A path identifier is malformed, the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), or the scope is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`; for a summary across assets above one statement the body also carries `maxAssetsPerSummary` and `assetsInScope`, and the message says how to narrow the query)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier access, database GET, or any asset GET in the database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "429":
+                    description: "No slot is free (`DATA_CATALOG_CONCURRENCY_LIMIT`, `Retry-After: 5`), or the hourly scan budget is used up (`DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `Retry-After` in seconds)."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before the request is repeated."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "500":
+                    description: "The query could not be started; every slot and record taken was released."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The caller's readable assets, the query table, Athena or Glue could not be used in full, or the request ran out of time; nothing is left held, except that a start whose request reached Athena but whose answer was lost keeps its record and slots until the runtime cap. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
     /addon/data-catalog/queries/{queryId}/results:
         parameters:
             - name: queryId
@@ -17515,6 +17651,11 @@ components:
                         - DATA_CATALOG_CONCURRENCY_LIMIT
                         - DATA_CATALOG_BYTES_BUDGET_EXCEEDED
                         - DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED
+                reason:
+                    type: string
+                    description: "Set on some `DATA_CATALOG_QUERY_INVALID` answers to tell them apart: `tableNotJoinable` (a database query over one table across assets where every readable holder reads the table's files in place; query it from its asset)."
+                    enum:
+                        - tableNotJoinable
                 retryAfterSeconds:
                     type: integer
             required:
@@ -17752,6 +17893,12 @@ components:
                     maxItems: 517
                     items:
                         $ref: "#/components/schemas/DataCatalogColumn"
+                assetCount:
+                    type: integer
+                    description: "Logical tables only (every entry after `file_index`): how many readable catalogued assets hold a table of this name. Never an asset id."
+                assetCountTruncated:
+                    type: boolean
+                    description: "Present and `true` when the time budget or the per-query asset cap made `assetCount` a lower bound. Absent otherwise."
         DataCatalogDatabaseSchemaResponse:
             type: object
             properties:
@@ -17767,6 +17914,9 @@ components:
                 catalogedAssetCountTruncated:
                     type: boolean
                     description: "Present and `true` only when more readable assets exist than the per-query asset cap (the count is then the cap) or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Exactly the cap is not flagged. Absent otherwise."
+                logicalTablesTruncated:
+                    type: boolean
+                    description: "Present and `true` when table discovery stopped early (the time budget, the per-query asset cap, or more than 64 table names), so a logical table held only by assets not read can be missing. Absent otherwise."
         DataCatalogQueryRequest:
             type: object
             description: "A query in the Data Catalog DSL: the `params.query` of a job of kind `addon.assetDataCatalog.query` (`POST /jobs` with `params: {databaseId, assetId?, query}`). A JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."
@@ -17775,7 +17925,7 @@ components:
             properties:
                 table:
                     type: string
-                    description: "`file_index`, or (asset queries) a table of the asset's catalog."
+                    description: "`file_index`, a table of the asset's catalog (asset queries), or a logical table name read across the readable assets that hold it (database queries)."
                 select:
                     type: array
                     maxItems: 64

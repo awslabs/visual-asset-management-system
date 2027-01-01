@@ -473,6 +473,9 @@ def test_error_messages_match_spec():
     assert m.DATA_CATALOG_QUERY_FAILED_MESSAGE == "The query failed."
     assert m.RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE == "relativeFileKey names no file in this asset"
     assert RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE == "path has an empty folder name (emptySegment)"
+    assert m.TABLE_NOT_JOINABLE_REASON == "tableNotJoinable"
+    assert m.TABLE_NOT_JOINABLE_MESSAGE == (
+        "This table reads files in place and cannot be queried across assets. Query it from its asset.")
 
 
 # ---- audit shape ------------------------------------------------------------------------------------------

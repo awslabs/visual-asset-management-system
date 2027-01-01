@@ -277,6 +277,17 @@ def _progress(body: Dict[str, Any]) -> Dict[str, Any]:
     warnings = [w for w in (body.get("warnings") or []) if isinstance(w, str) and len(w) <= 64]
     if warnings:
         progress["warnings"] = warnings[:_MAX_PROGRESS_WARNINGS]
+    # A database query over a logical table: how many readable assets hold the table, how many the statement reads
+    # and how many it leaves out by reason (counts, never asset ids).
+    for name in ("assetsIncluded", "assetsReadable"):
+        value = body.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            progress[name] = value
+    excluded = body.get("assetsExcluded")
+    if isinstance(excluded, dict):
+        progress["assetsExcluded"] = {
+            str(reason)[:64]: count for reason, count in list(excluded.items())[:_MAX_PROGRESS_WARNINGS]
+            if isinstance(count, int) and not isinstance(count, bool) and count >= 0}
     return {k: v for k, v in progress.items() if v is not None}
 
 

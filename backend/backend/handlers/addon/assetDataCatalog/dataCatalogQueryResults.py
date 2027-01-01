@@ -45,7 +45,7 @@ from models.addon.assetDataCatalog import (
 
 from .dataCatalogAuthzScope import QUARANTINE_EXCLUDED_WARNING
 from .dataCatalogKeys import is_canonical_relative_key
-from .dataCatalogQueryCompiler import MAX_CELL_CHARS
+from .dataCatalogQueryCompiler import MAX_CELL_CHARS, UNION_ASSET_NAME_COLUMN as ASSET_NAME_COLUMN
 
 logger = safeLogger(service_name="DataCatalogQueryResults")
 
@@ -372,8 +372,8 @@ def _final_wire_check(envelope: Dict[str, Any], kept: List[Tuple[int, Any]], key
     return kept, cut_at
 
 
-def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: Optional[PostFilter] = None
-                     ) -> Dict[str, Any]:
+def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: Optional[PostFilter] = None,
+                     asset_names: Optional[Callable[[List[str]], Dict[str, str]]] = None) -> Dict[str, Any]:
     """The results route body for a page: logical column names, hidden columns stripped, rows the caller may see now, ended
     early when the response would pass the ceiling."""
     visible = visible_count(record)
@@ -388,6 +388,12 @@ def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: 
             warnings.append(QUARANTINE_EXCLUDED_WARNING)
     warnings = _merge_warnings(stored_warnings(record), warnings)
     candidates = [(index, row[:visible]) for index, row in enumerate(page.rows) if keep[index]]
+    if record.get("assetNameColumn") and asset_names is not None:
+        # A query across assets: each kept row gains the name of its asset, read now for the rows the filter kept.
+        columns.append({"name": ASSET_NAME_COLUMN, "type": "string"})
+        owners = {index: row_asset(record, page.rows[index])[1] for index, _row in candidates}
+        names = asset_names([owner for owner in owners.values() if owner]) if owners else {}
+        candidates = [(index, list(row) + [names.get(owners[index])]) for index, row in candidates]
     envelope = _envelope(columns, warnings, None, query_truncated(record))
     kept, cut_at = _fit_rows(envelope, candidates)
 
