@@ -40,7 +40,7 @@ The backend reference of a job is never returned.
 
 ## Create a job
 
-`POST /jobs` with `{ "kind": "<kind id>", "params": { ... } }`. `params` is an object of at most 8 KB that the kind validates. The response is `202` with the job.
+`POST /jobs` with `{ "kind": "<kind id>", "params": { ... } }`. `params` is an object the kind validates, of at most 8 KB unless the kind accepts more (up to 64 KB; the `400` message names the kind's limit). The response is `202` with the job.
 
 | Status | Meaning                                                                                                                                                                                                                                                                                                                  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -53,7 +53,7 @@ The backend reference of a job is never returned.
 
 `GET /jobs` takes `kind`, `state`, `databaseId` with `assetId` (the caller's jobs of one asset), `databaseId` alone (the caller's database-level jobs of that database, not the jobs of its assets), `pageSize` (1 to 100, default 25) and `startingToken`. The response is `{ "Items": [...], "NextToken": "..." }`. A `NextToken` is bound to the caller, the route and the filters, and expires after 24 hours. A page can hold fewer items than `pageSize` and still carry a `NextToken`.
 
-A kind may also refuse the launch with `400`, `404` or `409` (for example a file the kind cannot use, or a state the asset is in). A refusal body can carry a `code` beside the `message`, such as `{"message": "...", "code": "ACTIVE_JOB_LIMIT"}`; a client branches on `code`, never on the message text.
+A kind may also refuse the launch with `400`, `404` or `409` (for example a file the kind cannot use, or a state the asset is in). A refusal body can carry a `code` beside the `message`, such as `{"message": "...", "code": "ACTIVE_JOB_LIMIT"}`; a client branches on `code`, never on the message text. A `429` or `503` refusal from a kind can also carry `retryAfterSeconds` (1 to 900) in the body with the same value in a `Retry-After` header; wait at least that long before trying again. The open-job limit of the framework carries no retry hint.
 
 A create writes the job record first and then starts the backend, passing the job id as the backend's idempotency token, so a retried launch starts nothing twice.
 
@@ -79,4 +79,4 @@ Only the four templates above carry the `/jobs` route constraint and the shared-
 
 ## Audit
 
-Create (`jobCreate`) and cancel (`jobCancel`) are write actions, and an output link (`jobOutputUrl`) is a download action, recorded also when read records are off. List (`jobList`, `jobListAllUsers`), kind list (`jobKindList`) and get (`jobGet`) are read actions that record the request only. The entity type is `job` and the id field is `jobId`. See [Audit logging](../developer/audit-logging.md).
+Create (`jobCreate`) and cancel (`jobCancel`) are write actions, and an output link (`jobOutputUrl`) is a download action, recorded also when read records are off. List (`jobList`, `jobListAllUsers`), kind list (`jobKindList`) and get (`jobGet`) are read actions that record the request only. The entity type is `job` and the id field is `jobId`. A kind can add fields of its own to the create and cancel records' `details` (for example the search terms of a query); each value is redacted and size-capped like any other audit value. See [Audit logging](../developer/audit-logging.md).

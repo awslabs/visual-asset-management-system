@@ -45,7 +45,25 @@ work:
   shared-view checks; GET on the asset of a scoped job). A kind with neither lists the ``outputs`` its
   reconcile stored, to the owner only, and the link route answers ``404``.
 
-Hooks that are not authorization (``reconcile``, ``cancel``, ``visible``, ``scope``) may be left out.
+* ``max_params_bytes``: the largest create ``params`` the kind accepts, as JSON text, from 1 byte up to
+  :data:`MAX_PARAMS_BYTES_CEILING` (64 KB); the default is :data:`DEFAULT_MAX_PARAMS_BYTES` (8 KB). The
+  framework refuses a larger body with ``400`` before the params model and any authorization hook run. The
+  API Gateway and Lambda request limits stay the outer bound.
+* A refusal (:class:`JobLaunchRejected`, :class:`JobActionRejected`) may carry ``retry_after_seconds``: on a
+  ``429`` or a ``503`` the framework answers it as ``retryAfterSeconds`` in the body and a ``Retry-After``
+  header, in whole seconds from 1 to 900 (a larger value is cut to 900; a smaller one, or one on another
+  status, is dropped).
+* ``audit_detail(job, params)``: optional fields the core ``jobCreate`` and ``jobCancel`` audit records
+  carry in their ``details``, so a kind keeps what its own audit records held (for example the literals of a
+  search). ``job`` is the stored row, ``params`` the stored copy that ``redact_params`` returned, so a value
+  the kind redacts never reaches the record. Return a dict of at most :data:`MAX_AUDIT_DETAIL_KEYS` keys
+  named by :data:`AUDIT_DETAIL_KEY_PATTERN`, at most :data:`MAX_AUDIT_DETAIL_BYTES` as JSON. The audit writer
+  redacts every value by key and cuts each one over its value cap to a hash and a preview. A result outside
+  the contract, or a hook that raises, is left out and the record says so (:data:`AUDIT_DETAIL_OMITTED_KEY`);
+  the create or cancel is not failed by it. Never put a secret, a credential or the caller's claims in it.
+
+Hooks that are not authorization (``reconcile``, ``cancel``, ``visible``, ``scope``, ``audit_detail``) may be
+left out.
 """
 
 import re
@@ -73,6 +91,18 @@ DEFAULT_RETENTION_DAYS = 7
 MAX_OPEN_PER_USER_CEILING = 50
 DEFAULT_RECONCILE_TIMEOUT_SECONDS = 2.0
 MAX_RECONCILE_TIMEOUT_SECONDS = 10.0
+# The create request's params, measured as their JSON text, before the params model runs. A kind may
+# raise its own cap up to the ceiling; the API Gateway and Lambda body limits stay the outer bound.
+DEFAULT_MAX_PARAMS_BYTES = 8192
+MAX_PARAMS_BYTES_CEILING = 65536
+# What an audit_detail hook may return: at most this many top-level keys, each named by the pattern,
+# the whole JSON text at most this size. Each value is then redacted and cut to the audit record's value
+# cap by the audit writer (customLogging/auditLogging.py), and the record to its record cap.
+MAX_AUDIT_DETAIL_KEYS = 16
+MAX_AUDIT_DETAIL_BYTES = 65536
+AUDIT_DETAIL_KEY_PATTERN = re.compile(r"^[a-z][A-Za-z0-9]{0,47}$")
+# The key the framework writes instead when a kind's detail is left out (invalid, too large, failed).
+AUDIT_DETAIL_OMITTED_KEY = "kindDetailOmitted"
 
 AuthorizationCheck = Tuple[Dict[str, Any], str]
 
@@ -100,16 +130,28 @@ LAUNCH_REJECTED_STATUSES = frozenset({400, 404, 409, 429, 503})
 ERROR_CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
 
+# A retry hint a refusal may carry: answered as ``retryAfterSeconds`` in the body and a ``Retry-After``
+# header, on a 429 or a 503 only, within these bounds (a larger hint is cut to the maximum; a hint below
+# the minimum, or on another status, is dropped).
+RETRY_AFTER_STATUSES = frozenset({429, 503})
+MIN_RETRY_AFTER_SECONDS = 1
+MAX_RETRY_AFTER_SECONDS = 900
+
+
 class JobActionRejected(Exception):
     """A kind refused an action (a launch, an output link). ``status_code`` is one of
-    :data:`LAUNCH_REJECTED_STATUSES`, ``message`` is shown to the caller, so it must be generic, and
-    ``code`` is an optional machine-readable reason (:data:`ERROR_CODE_PATTERN`)."""
+    :data:`LAUNCH_REJECTED_STATUSES`, ``message`` is shown to the caller, so it must be generic,
+    ``code`` is an optional machine-readable reason (:data:`ERROR_CODE_PATTERN`) and
+    ``retry_after_seconds`` an optional wait the caller may retry after (429 and 503 only, bounded by
+    :data:`MIN_RETRY_AFTER_SECONDS` and :data:`MAX_RETRY_AFTER_SECONDS`)."""
 
-    def __init__(self, message: str, status_code: int = 409, code: Optional[str] = None):
+    def __init__(self, message: str, status_code: int = 409, code: Optional[str] = None,
+                 retry_after_seconds: Optional[float] = None):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.code = code
+        self.retry_after_seconds = retry_after_seconds
 
 
 class JobLaunchRejected(JobActionRejected):
@@ -118,14 +160,26 @@ class JobLaunchRejected(JobActionRejected):
     The job row, written before the launch, is ended as ``FAILED`` with the reason ``launchRejected``
     and is hidden from every route. ``status_code`` is the HTTP status the create returns, one of
     :data:`LAUNCH_REJECTED_STATUSES`; ``message`` is shown to the caller, so it must be generic; ``code``
-    (optional, :data:`ERROR_CODE_PATTERN`) is returned beside it for clients that branch on the refusal.
+    (optional, :data:`ERROR_CODE_PATTERN`) is returned beside it for clients that branch on the refusal;
+    ``retry_after_seconds`` (optional, 429 and 503 only) is returned as ``retryAfterSeconds`` and a
+    ``Retry-After`` header.
     """
 
-    def __init__(self, message: str, status_code: int = 429, code: Optional[str] = None):
-        super().__init__(message)
-        self.message = message
-        self.status_code = status_code
-        self.code = code
+    def __init__(self, message: str, status_code: int = 429, code: Optional[str] = None,
+                 retry_after_seconds: Optional[float] = None):
+        super().__init__(message, status_code, code, retry_after_seconds)
+
+
+def bounded_retry_after(status_code: int, value: Any) -> Optional[int]:
+    """The retry hint the framework answers with, or None: whole seconds (rounded up), only on a 429 or
+    a 503, cut to :data:`MAX_RETRY_AFTER_SECONDS`; a value below the minimum or not a number is dropped."""
+    if status_code not in RETRY_AFTER_STATUSES or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value < MIN_RETRY_AFTER_SECONDS:  # NaN, zero, negative
+        return None
+    if value >= MAX_RETRY_AFTER_SECONDS:
+        return MAX_RETRY_AFTER_SECONDS
+    return int(-(-value // 1))
 
 
 @dataclass(frozen=True)
@@ -265,6 +319,11 @@ class JobKind:
     reconcile_timeout_seconds: float = DEFAULT_RECONCILE_TIMEOUT_SECONDS
     # An add-on switch (common/addonFeatures.py); the kind is registered only while it is deployed.
     feature: Optional[str] = None
+    # The largest create params (JSON text) the kind accepts, checked before any authorization hook.
+    max_params_bytes: int = DEFAULT_MAX_PARAMS_BYTES
+    # Extra fields for the core jobCreate and jobCancel audit records: audit_detail(job, params) with the
+    # stored row and the stored (redacted) params; see the module docstring.
+    audit_detail: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]] = None
 
     @property
     def lane(self) -> str:
@@ -312,6 +371,12 @@ def validate_kind(kind: Any) -> JobKind:
         raise JobKindError(
             f"Job kind {kind.id} reconcile_timeout_seconds must be above 0 and at most "
             f"{MAX_RECONCILE_TIMEOUT_SECONDS:g}")
+    if (isinstance(kind.max_params_bytes, bool) or not isinstance(kind.max_params_bytes, int)
+            or not 1 <= kind.max_params_bytes <= MAX_PARAMS_BYTES_CEILING):
+        raise JobKindError(
+            f"Job kind {kind.id} max_params_bytes must be 1 to {MAX_PARAMS_BYTES_CEILING}")
+    if kind.audit_detail is not None and not callable(kind.audit_detail):
+        raise JobKindError(f"Job kind {kind.id}: audit_detail must be callable")
     if (kind.outputs is None) != (kind.output_url is None):
         raise JobKindError(f"Job kind {kind.id}: outputs and output_url go together")
     for hook in ("outputs", "output_url"):
