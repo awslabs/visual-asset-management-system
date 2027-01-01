@@ -61,6 +61,7 @@ tools/VamsCLI/
       roleUserConstraints.py # Roles, constraints, user-role assignment
       compliance.py          # Compliance: schema sub-group, bind/unbind/bindings, evaluate/sweep/state/evaluations, quarantine + cascade sub-groups, audit
       audit.py               # Audit log search: groups, search, results, show, stop, export (not `compliance audit`)
+      job.py                 # Jobs (core framework): kinds, list (--all-users), get, create (--param, --params-file), cancel
       addon/
         __init__.py          # Add-on lane: ADDON_COMMANDS, registered by main.py after the core commands
         edh.py               # EDH Workstations add-on: workstation, catalog, admin (images, ami-recipe, instances, settings, capacity-reservation), container (job) sub-groups
@@ -89,6 +90,7 @@ tools/VamsCLI/
       system_records.py      # is_system_record_refusal(): exact match of the API's system-record 400s
       confirmation.py        # confirm_destructive_action(): extra prompt only on an interactive terminal
       zip_downloads.py       # zip-download helpers: PATH@VERSIONID parsing, request body, --wait polling, local path, text output
+      jobs.py                # job helpers: --param / --params-file building (8 KB cap), text output
       audit_search.py        # audit helpers: filter body, time parsing, long-poll loop, paging, export chunks, text output
       logging.py             # Rotating file logger, verbose mode
       retry_config.py        # Retry settings with env var overrides
@@ -120,7 +122,7 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 bucket, tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, job
 ```
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands](#add-on-commands).
@@ -146,6 +148,10 @@ Comment and subscription cover the comments and subscriptions APIs:
 Zip-download covers the Download as Zip (prepared downloads) API:
 
 -   `zip-download create|list|get|download|cancel|delete` -- `list --all-users` (with `-d`/`-a`) lists every user's jobs for the asset through the all-users route (`API_ZIP_DOWNLOADS_ASSET_ALL_USERS`); `create` takes `--file PATH[@VERSIONID]`, `--folder`, `--whole-asset`, `--asset-version-id`/`--asset-version-alias`, `--format`, `--compression`, `--name`, `--wait [--timeout]` and `--download-to`; `download` streams a finished archive from its presigned URL to `-o` (the URL is never printed as command output, the log file redacts it, and the `--verbose` echo masks its `X-Amz-Signature` and `X-Amz-Security-Token`); `cancel` and `delete` share one DELETE route that cancels an active job and deletes a finished one, so the `APIClient` methods read the job first and refuse the other state (`ZipDownloadStateError`). Every method raises `ZipDownloadDisabledError` ("Zip downloads are not available for this deployment") from the profile's feature switches (`FEATURE_ZIPDOWNLOADS` absent from a read switch set) before any request, and from the API's 404 body when the switches were never read
+
+Jobs covers the core Jobs API (`/jobs`, no feature switch, so no `requires_feature` and no switch precheck):
+
+-   `job kinds|list|get|create|cancel` -- `kinds` reads `GET /jobs/kinds`; `list` reads `GET /jobs` (`--kind`, `--state`, `-d`/`-a` together or neither, `--page-size` 1-100, `--starting-token`), and with `--all-users` (needs `-d` and `-a`, checked before any request) `GET /jobs/all-users`; `get -j` reads one of the caller's own jobs; `create --kind` takes `--params-file` (a JSON object) and repeatable `--param KEY=VALUE` (read as JSON when valid, else text; a `--param` overrides the file; 8 KB cap, checked by `utils/jobs.build_params` before any request); `cancel -j --confirm` posts to the cancel route. Errors: 400 `InvalidJobRequestError`, 404 `Job kind not found` `JobKindNotFoundError`, any other 404 `JobNotFoundError` (unknown, malformed, another user's job and a hidden kind answer the same, so the CLI never says whose job it is), 409 `JobNotCancellableError`, 429 `JobLimitError`. `Too many open jobs of this kind` is in `_BUSINESS_REFUSAL_429_MESSAGES`, so it skips the throttling backoff. All calls go through `APIClient._job_request`. The CLI never derives a permission: `capabilities.canCancel` is printed as the API returned it (`Can cancel: yes|no`), a 403 is the usual `PermissionDeniedError`, and `--all-users` lists what the API returned. The zip aliases and the catalog kinds move onto these routes in their own changes.
 
 Compliance covers the schema registry, bindings, evaluation, quarantine, cascades and the audit trail:
 

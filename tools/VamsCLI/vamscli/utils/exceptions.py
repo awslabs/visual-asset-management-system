@@ -836,6 +836,40 @@ class InvalidSubscriptionDataError(SubscriptionError):
     pass
 
 
+# Jobs (the `job` commands: /jobs) business logic exceptions
+class JobError(BusinessLogicError):
+    """Base class for job errors."""
+    pass
+
+
+class JobNotFoundError(JobError):
+    """Raised on the API's 404 for a job: unknown id, another user's job, or a kind that is hidden.
+    The API gives the same answer for all three."""
+    pass
+
+
+class JobKindNotFoundError(JobError):
+    """Raised on the API's 404 `Job kind not found`: the kind is unknown, its add-on is off, or it is
+    not offered to the caller. The API gives the same answer for all three."""
+    pass
+
+
+class InvalidJobRequestError(JobError):
+    """Raised when a job request is refused (400), or when the CLI refuses it before sending."""
+    pass
+
+
+class JobLimitError(JobError):
+    """Raised on a 429: the caller holds the most open jobs of the kind, or the backend refused the
+    launch (for example a full queue). No job was created."""
+    pass
+
+
+class JobNotCancellableError(JobError):
+    """Raised on the API's 409: the job already ended, or its kind cannot be cancelled."""
+    pass
+
+
 # Download as Zip (prepared downloads) business logic exceptions
 class ZipDownloadError(BusinessLogicError):
     """Base class for zip download errors."""

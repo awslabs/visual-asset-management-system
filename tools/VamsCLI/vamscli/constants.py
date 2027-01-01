@@ -55,6 +55,16 @@ API_ZIP_DOWNLOADS_ASSET_REQUEST_URL = (
 API_ZIP_DOWNLOADS_GLOBAL = "/download/zip"
 API_ZIP_DOWNLOADS_ASSET_ALL_USERS = "/database/{databaseId}/assets/{assetId}/download/zip-all-users"
 
+# Jobs API Endpoints (core, served in every deployment, no feature switch). /jobs lists the caller's own
+# jobs and creates one (POST); /jobs/kinds lists the kinds the caller may use; /jobs/all-users lists one
+# asset's jobs of every user (database and asset both required); {jobId} is one of the caller's own
+# jobs; /cancel stops it. There is no DELETE: an ended job is removed by its retention.
+API_JOBS = "/jobs"
+API_JOBS_KINDS = "/jobs/kinds"
+API_JOBS_ALL_USERS = "/jobs/all-users"
+API_JOB_BY_ID = "/jobs/{jobId}"
+API_JOB_CANCEL = "/jobs/{jobId}/cancel"
+
 # Asset Version API Endpoints
 API_CREATE_ASSET_VERSION = "/database/{databaseId}/assets/{assetId}/createVersion"
 API_REVERT_ASSET_VERSION = "/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}"
@@ -569,6 +579,18 @@ AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deploym
 # example because the switch was turned off after this profile read its feature list.
 AUDIT_SEARCH_UNAVAILABLE_MESSAGE = (
     "Audit Log Search is not available on this deployment. Sign in again to refresh the feature list.")
+
+# Jobs. The job states (backend/backend/common/jobs/states.py), the largest params object the create
+# route accepts, and the API's fixed texts the CLI maps onto its own errors. A 429 with JOB_LIMIT_API_MESSAGE
+# is the per-user open-job cap of a kind, a business refusal that retrying does not clear.
+JOB_STATES = ("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED")
+JOB_OPEN_STATES = ("QUEUED", "RUNNING")
+JOB_PARAMS_MAX_BYTES = 8 * 1024
+JOB_PAGE_SIZE_MAX = 100
+JOB_NOT_FOUND_API_MESSAGE = "Job not found"
+JOB_KIND_NOT_FOUND_API_MESSAGE = "Job kind not found"
+JOB_NOT_CANCELLABLE_API_MESSAGE = "Job cannot be cancelled"
+JOB_LIMIT_API_MESSAGE = "Too many open jobs of this kind"
 
 # Download as Zip. The archive formats and compressions the create route accepts
 # (CreateZipDownloadRequestModel in backend/backend/models/assetsV3.py), the job statuses, and
