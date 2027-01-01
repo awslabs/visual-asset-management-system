@@ -178,10 +178,75 @@ export function jobKindLabel(kindId: string, kinds?: JobKind[]): string {
     return humanizeKindId(known?.kind ?? kindId);
 }
 
-/** The label of a params field: the kind's schema title when it has one, else the field name. */
+const KEY_WORDS = [
+    "archive",
+    "asset",
+    "database",
+    "format",
+    "bytes",
+    "files",
+    "file",
+    "done",
+    "total",
+    "count",
+    "type",
+    "name",
+    "path",
+    "size",
+    "mode",
+    "depth",
+    "id",
+    "selection",
+    "preview",
+    "relative",
+    "output",
+    "input",
+    "state",
+    "scope",
+].sort((a, b) => b.length - a.length);
+
+/**
+ * "archiveformat" -> "Archive format", "assetId" -> "Asset ID", "bytes_done" -> "Bytes done". The
+ * API returns some keys without word breaks or with a leading capital; those are split on common
+ * words, and a key that does not split is shown in lower case with a capital first letter.
+ */
+export function humanizeKey(key: string): string {
+    if (!key) return "";
+    let text = key
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/[_.-]+/g, " ")
+        .trim();
+    if (!text.includes(" ")) {
+        const parts: string[] = [];
+        let rest = text.toLowerCase();
+        while (rest) {
+            const word = KEY_WORDS.find((w) => rest.startsWith(w));
+            if (!word) {
+                parts.length = 0;
+                break;
+            }
+            parts.push(word);
+            rest = rest.slice(word.length);
+        }
+        text = parts.length > 1 ? parts.join(" ") : text;
+    }
+    const out = text
+        .split(/\s+/)
+        .map((w) => (w.toLowerCase() === "id" ? "ID" : w.toLowerCase()))
+        .join(" ");
+    return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+/** The label of a params field: the kind's schema title when it has one, else a readable name. */
 export function paramLabel(kind: JobKind | undefined, field: string): string {
-    const title = kind?.paramsSchema?.properties?.[field]?.title;
-    return title && typeof title === "string" ? title : field;
+    const props = kind?.paramsSchema?.properties;
+    const direct = props?.[field]?.title;
+    if (direct && typeof direct === "string") return direct;
+    const match = props
+        ? Object.keys(props).find((k) => k.toLowerCase() === field.toLowerCase())
+        : undefined;
+    const title = match ? props?.[match]?.title : undefined;
+    return title && typeof title === "string" ? title : humanizeKey(field);
 }
 
 /**
@@ -307,4 +372,36 @@ export function displayValue(value: unknown): string {
     } catch {
         return "";
     }
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === "object" && !Array.isArray(v);
+
+/** A structured value as short readable text, for example "relative path: /, type: asset". */
+function summarize(value: unknown): string {
+    if (Array.isArray(value)) return value.map(summarize).join("; ");
+    if (isPlain(value)) {
+        return Object.entries(value)
+            .map(([k, v]) => `${humanizeKey(k).toLowerCase()}: ${summarize(v)}`)
+            .join(", ");
+    }
+    return displayValue(value);
+}
+
+/**
+ * How the detail view shows a params or progress value: scalars as they are, lists and objects as
+ * readable text, with the pretty-printed raw JSON returned only for those structured values.
+ */
+export function formatJobValue(value: unknown): { text: string; raw?: string } {
+    if (Array.isArray(value) || isPlain(value)) {
+        let raw: string | undefined;
+        try {
+            raw = JSON.stringify(value, null, 2);
+        } catch {
+            raw = undefined;
+        }
+        return { text: summarize(value) || "None", raw };
+    }
+    if (typeof value === "boolean") return { text: value ? "Yes" : "No" };
+    return { text: displayValue(value) };
 }

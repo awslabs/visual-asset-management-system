@@ -20,6 +20,8 @@ import {
     JOB_POLL_INTERVAL_MS,
     mergeJobs,
     paramLabel,
+    humanizeKey,
+    formatJobValue,
     progressPercent,
 } from "./jobs";
 
@@ -45,8 +47,25 @@ describe("jobs helpers", () => {
             paramsSchema: { properties: { depth: { title: "Search depth" } } },
         };
         expect(paramLabel(kind, "depth")).toBe("Search depth");
-        expect(paramLabel(kind, "other")).toBe("other");
-        expect(paramLabel(undefined, "depth")).toBe("depth");
+        expect(paramLabel(kind, "other")).toBe("Other");
+        expect(paramLabel(kind, "Depth")).toBe("Search depth");
+        expect(paramLabel(undefined, "depth")).toBe("Depth");
+    });
+
+    it("humanizes keys of mixed casing", () => {
+        expect(humanizeKey("Archiveformat")).toBe("Archive format");
+        expect(humanizeKey("Databaseid")).toBe("Database ID");
+        expect(humanizeKey("bytesDone")).toBe("Bytes done");
+        expect(humanizeKey("bytes_done")).toBe("Bytes done");
+        expect(humanizeKey("selectionPreview")).toBe("Selection preview");
+    });
+
+    it("formats structured values readably and keeps raw JSON for them only", () => {
+        expect(formatJobValue(true)).toEqual({ text: "Yes" });
+        expect(formatJobValue(3)).toEqual({ text: "3" });
+        const v = formatJobValue([{ relativePath: "/", type: "asset" }]);
+        expect(v.text).toBe("relative path: /, type: asset");
+        expect(v.raw).toContain('"relativePath": "/"');
     });
 
     it("knows the terminal states", () => {

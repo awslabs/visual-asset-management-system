@@ -10,6 +10,7 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import ColumnLayout from "@cloudscape-design/components/column-layout";
 import Container from "@cloudscape-design/components/container";
+import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
 import Modal from "@cloudscape-design/components/modal";
@@ -22,8 +23,9 @@ import { triggerBrowserDownload } from "../components/zipDownloads/zipDownloads"
 import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../features/orchestration/permissions/routeDisabledReason";
 import {
-    displayValue,
     formatJobTime,
+    formatJobValue,
+    humanizeKey,
     isTerminalState,
     Job,
     JOB_POLL_INTERVAL_MS,
@@ -51,6 +53,19 @@ const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
     </div>
 );
 
+const JobValue: React.FC<{ value: unknown }> = ({ value }) => {
+    const { text, raw } = formatJobValue(value);
+    if (!raw) return <>{text}</>;
+    return (
+        <>
+            <div>{text}</div>
+            <ExpandableSection headerText="Raw JSON" variant="footer">
+                <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{raw}</pre>
+            </ExpandableSection>
+        </>
+    );
+};
+
 const KeyValues: React.FC<{
     values: Record<string, unknown>;
     label: (key: string) => string;
@@ -61,7 +76,7 @@ const KeyValues: React.FC<{
         <ColumnLayout columns={2} variant="text-grid">
             {entries.map(([key, value]) => (
                 <Field key={key} label={label(key)}>
-                    {displayValue(value)}
+                    <JobValue value={value} />
                 </Field>
             ))}
         </ColumnLayout>
@@ -364,7 +379,7 @@ const JobDetailPage: React.FC = () => {
                             </div>
                             <div>
                                 <Header variant="h3">Progress</Header>
-                                <KeyValues values={job.progress ?? {}} label={(key) => key} />
+                                <KeyValues values={job.progress ?? {}} label={humanizeKey} />
                             </div>
                             <div>
                                 <Header variant="h3">Outputs</Header>

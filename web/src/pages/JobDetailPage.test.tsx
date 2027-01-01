@@ -99,6 +99,28 @@ describe("JobDetailPage", () => {
         expect(mockFetchJob).toHaveBeenCalledWith({ jobId: "01KDA1B2C3D4E5F6G7H8J9K0MN" });
     });
 
+    it("shows readable labels and values, with raw JSON only behind an expander", async () => {
+        mockFetchJob.mockResolvedValue([
+            true,
+            job({
+                params: {
+                    Archiveformat: "zip",
+                    Assetid: "a1",
+                    selectionPreview: [{ relativePath: "/", type: "asset" }],
+                },
+                progress: { bytesDone: 5 },
+            }),
+        ]);
+        renderPage();
+        expect(await screen.findByText("Archive format")).toBeInTheDocument();
+        expect(screen.getByText("Asset ID")).toBeInTheDocument();
+        expect(screen.getByText("Selection preview")).toBeInTheDocument();
+        expect(screen.getByText("Bytes done")).toBeInTheDocument();
+        expect(screen.getByText("relative path: /, type: asset")).toBeInTheDocument();
+        expect(screen.getByText("Raw JSON")).toBeInTheDocument();
+        expect(screen.queryByText("Archiveformat")).not.toBeInTheDocument();
+    });
+
     it("cancels after a confirmation", async () => {
         mockFetchJob.mockResolvedValue([true, job()]);
         mockCancel.mockResolvedValue([true, job({ state: "CANCELLED" })]);
