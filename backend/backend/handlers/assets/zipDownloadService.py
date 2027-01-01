@@ -1710,6 +1710,7 @@ def _job_create(event):
     try:
         request = parse(params, model=CreateZipDownloadRequestModel)
     except ValidationError as v:
+        logger.error(f"Validation error: {v}")
         return _job_refused(400, validation_error_message(v))
     asset = _get_asset(database_id, asset_id)
     if not asset:
