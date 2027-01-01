@@ -266,14 +266,11 @@
             "name": "{{ROLE_NAME}}-api-routes-jobs",
             "description": "Allow the Jobs routes: list, get, create and cancel own jobs, and list job kinds. Each kind checks its own permissions. GET /jobs/all-users also needs the job constraint",
             "objectType": "api",
-            "criteriaAnd": [
-                {
-                    "field": "route__path",
-                    "operator": "starts_with",
-                    "value": "/jobs"
-                }
+            "criteriaAnd": [],
+            "criteriaOr": [
+                { "field": "route__path", "operator": "equals", "value": "/jobs" },
+                { "field": "route__path", "operator": "starts_with", "value": "/jobs/" }
             ],
-            "criteriaOr": [],
             "groupPermissions": [
                 {
                     "action": "GET",

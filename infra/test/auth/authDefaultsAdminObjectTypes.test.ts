@@ -108,10 +108,14 @@ describe("seeded admin constraints", () => {
         expect(constraints.length).toBeGreaterThanOrEqual(types.length);
     });
 
-    it.each(types)("seeds one allow-all admin constraint on %s", (objectType) => {
+    it.each(types)("seeds one allow-all admin constraint on %s (GET only on job)", (objectType) => {
         const seeded = constraints.filter((c) => c.objectType === objectType);
         expect(seeded).toHaveLength(1);
-        expect(seeded[0].permissions).toEqual(ALLOW_ALL);
+        // `job` is read-only for the seeded admin: only GET /jobs/all-users checks the type, so a grant of
+        // PUT, POST or DELETE would be unreachable now and unreviewed when a route starts to use it.
+        expect(seeded[0].permissions).toEqual(
+            objectType === "job" ? [{ permission: "GET", permissionType: "allow" }] : ALLOW_ALL
+        );
         expect(seeded[0].criteria).toHaveLength(1);
         expect(seeded[0].criteria[0]).toMatchObject({ operator: "contains", value: ".*" });
     });
