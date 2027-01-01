@@ -7,6 +7,7 @@ import { Construct } from "constructs";
 import { NestedStack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
+import * as lambda from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
@@ -61,6 +62,12 @@ export interface ApiBuilder3NestedStackProps {
  * where a function is built.
  */
 export class ApiBuilder3NestedStack extends NestedStack {
+    /**
+     * The functions that need ADDON_FEATURES_ENABLED (core-stack.ts sets it): the jobs function registers
+     * an add-on job kind only while its switch is listed, and with no variable none is registered.
+     */
+    public addonFeatureListingFunctions: lambda.Function[] = [];
+
     constructor(parent: Construct, name: string, props: ApiBuilder3NestedStackProps) {
         super(parent, name);
 
@@ -75,6 +82,7 @@ export class ApiBuilder3NestedStack extends NestedStack {
             vpc,
             subnets
         );
+        this.addonFeatureListingFunctions.push(jobsService);
         for (const route of JOB_ROUTES) {
             attachFunctionToApi(this, jobsService, {
                 routePath: route.routePath,
