@@ -115,7 +115,6 @@ describe("a fork's custom resource name", () => {
         for (const chunk of all) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
                 [
-                    "AddonBuilder",
                     "ApiBuilder2",
                     "CustomBuilder",
                     "LocationService",
@@ -136,9 +135,9 @@ describe("a fork's custom resource name", () => {
         const forkChunk = all.find((c) => FORK_KEY in c.parsed.m)!;
         expect(Object.keys(forkChunk.parsed.m)).toEqual([FORK_KEY]);
         expect(all.map((c) => Object.keys(c.parsed.m).length)).toEqual([
-            13, 13, 13, 13, 10, 9, 16, 1, 1,
+            13, 13, 13, 13, 10, 9, 16, 1,
         ]);
-        // (The add-on chunk of the shipped Asset Data Catalog is the first 1, the fork's the second.)
+        // (The last 1 is the fork's chunk; no add-on ships on.)
         // No nested stack waits for a chunk.
         const chunkIds = new Set(all.map((c) => c.logicalId));
         const root = s.templates[rootStackKey(s)];
