@@ -1498,3 +1498,7 @@ The VAMS Visualizer Plugin System represents the ideal plugin architecture: clea
 The system successfully balances performance, maintainability, and extensibility while preserving all existing functionality and providing a superior developer experience.
 
 **Adding a new viewer is now as simple as creating a component file and updating two configuration files - no core code changes required!**
+
+## Shared Playhead
+
+Viewers that show data over time can follow one clock (`core/playheadClock.ts`, `core/playheadContext.tsx`). Time is epoch nanoseconds as a `bigint`. A host wraps its panes in `PlayheadProvider`; a viewer calls `usePlayhead()` (the clock, or `null` on a page without one) and may `subscribe`, `seek(time, "<id>")`, `play`, `pause` and `setSpeed` (0.25 to 8). The clock carries no data and no permission; a pane loads through its existing authorized routes. A viewer that does not use it is unchanged. See [Viewer Plugin Development](../../../documentation/docusaurus-site/docs/developer/viewer-plugins.md#shared-playhead).

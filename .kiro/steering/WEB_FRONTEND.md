@@ -1567,6 +1567,17 @@ would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_
 
 ---
 
+### 8.13 Shared Playhead (`core/playheadClock.ts`, `core/playheadContext.tsx`, #3274)
+
+One clock, keyed on epoch nanoseconds, that the panes of a page follow and publish to. It is a plain in-memory object: no network, no storage, no permission, no data.
+
+-   `EpochNs` is a `bigint` (epoch nanoseconds do not fit in a double). `createPlayheadClock({ scheduler?, minTickMs?, initialRange? })` returns `{ getState, subscribe, seek, setRange, setRangeIfUnset, play, pause, setSpeed, dispose }`. State: `time`, `range` (null until set), `playing`, `speed` (clamped 0.25 to 8, `SPEED_STEPS`). `seek` clamps into the range and a move to the same time publishes nothing; `play` does nothing without a range and restarts from the start at the end; one tick advances at most 250 ms of wall time; a listener that throws does not stop the others. Every publisher passes a `source` id so a pane can ignore its own echo.
+-   Helpers: `msToNs`, `nsToMs`, `secondsToNs`, `nsToSeconds` (drawing only), `parseEpochNs` (integer or ISO text with up to nine fraction digits), `formatEpochNs`, `indexAtOrBefore(sortedTimes, t)` (the frame nearest at or before the playhead; keep sorted `EpochNs[]`, never look up through a double).
+-   `PlayheadProvider` puts a clock in context (its own, or the host's `clock` prop). `usePlayhead()` returns the clock or null; `usePlayheadState(clock?)` re-renders on each change. A viewer that never calls them is unaffected, and so is a page without a provider.
+-   A pane loads data only through the existing authorized routes for the time it is told, shows an empty line when it has none for that time, and never derives a permission from the clock. The Data Catalog time-series plot is the first pane: it draws a cursor line (redraw only, no React state per tick), a click or the arrow keys, Shift for larger steps, Home and End move the playhead, and its first plot sets the clock range when none is set.
+
+Source: `web/src/visualizerPlugin/CLAUDE.md`, "Shared Playhead".
+
 ## 9. Configuration System
 
 ### 9.1 Static Configuration

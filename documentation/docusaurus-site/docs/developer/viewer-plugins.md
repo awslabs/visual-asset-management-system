@@ -371,6 +371,16 @@ Dataset mode (`mode="dataset"` on `DynamicViewer`) opens up to `datasetMode.maxF
 -   **Refusals.** The API decides. A refused mint shows the API's own message (for example a quarantine refusal), the shared 403 text, or the network failure message; the viewer renders a per-file unavailable state instead of failing the whole dataset.
 -   **Video Player.** Plays one file at a time with previous and next. It mints links for the block of 25 files around the opened one. A decode error, or an error on a link that is not due for renewal, shows a file error; any other error on a link that is due saves the position, reports the link expired and resumes on the fresh link. With a time window in `datasetContext` it seeks to the window start inside each file and pauses at the end.
 
+## Shared playhead
+
+Viewers that show data over time can follow one clock, so a page that hosts several of them (a time-series chart, an image set and a point cloud, for example) moves them together. The contract is optional: a viewer that ignores it works unchanged, and a page with no clock gives a viewer none.
+
+-   **The clock.** `core/playheadClock.ts` exports `createPlayheadClock()`. Time is an epoch nanosecond count held as a `bigint`, because a nanosecond epoch count does not fit in a double. The state is `{ time, range, playing, speed }`; the speed is 0.25 to 8. The clock has `seek`, `setRange`, `setRangeIfUnset`, `play`, `pause`, `setSpeed`, `subscribe` (returns the function that unsubscribes) and `dispose`.
+-   **In React.** A host wraps its panes in `PlayheadProvider` (`core/playheadContext.tsx`). A viewer calls `usePlayhead()`, which returns the clock or `null`, and `usePlayheadState()` to re-render on each change. Do heavy work from `subscribe` instead, throttled and cancellable, because a clock that plays ticks once per animation frame.
+-   **Publishing.** Call `clock.seek(time, "<your id>")` and ignore events whose `source` is your own id.
+-   **Looking up a frame.** Keep a sorted array of nanosecond times and call `indexAtOrBefore(times, state.time)`: it gives the last entry at or before the playhead, or -1 when every entry is later, which is when the pane shows its empty message.
+-   **What the clock is not.** It carries no data and no permission, makes no network request and stores nothing. A pane loads its data through the routes it already uses, which decide who may see what, and says so when it has nothing for the time.
+
 ## ViewerPluginProps Interface
 
 All viewer components receive these props:
