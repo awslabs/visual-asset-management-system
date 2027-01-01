@@ -46,7 +46,9 @@ import {
 } from "../../../constructs/pipelineJobTags";
 import {
     assertRecordedPinPosture,
+    boundCompileJobs,
     disableColmapOnnxFetch,
+    narrowCudaArchitectures,
     pinAttentiveEraserSource,
 } from "./dockerfilePinAudit";
 import { execFileSync } from "child_process";
@@ -910,8 +912,17 @@ export class SplatToolboxConstruct extends Construct {
 
                 // COLMAP's configure step downloads an ONNX Runtime release that no longer resolves, which
                 // fails the image build. The pipeline does not use COLMAP's ONNX features, so turn them off.
+                // Then compile CUDA code only for the GPUs the compute environment launches, and bound every
+                // compile step's parallel jobs by the VAMS_BUILD_JOBS build argument buildspec.yml derives
+                // from the build host's memory: upstream runs one nvcc job per vCPU, which runs a smaller
+                // build host out of memory.
                 if (fs.existsSync(dockerfilePath)) {
-                    const patched = disableColmapOnnxFetch(fs.readFileSync(dockerfilePath, "utf8"));
+                    let patched = disableColmapOnnxFetch(fs.readFileSync(dockerfilePath, "utf8"));
+                    patched = narrowCudaArchitectures(
+                        patched,
+                        Config.splatToolboxCudaArchitectures()
+                    );
+                    patched = boundCompileJobs(patched);
                     fs.writeFileSync(dockerfilePath, patched);
                 }
 
