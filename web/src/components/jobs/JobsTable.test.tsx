@@ -212,4 +212,51 @@ describe("JobsTable", () => {
             expect.objectContaining({ startingToken: "tok" })
         );
     });
+
+    it("shows the scope of each job on the Jobs page and filters by scope level", async () => {
+        mockList.mockResolvedValue(
+            page([
+                job("01ASSETJB", "SUCCEEDED"),
+                job("01DATABASE", "SUCCEEDED", { assetId: null }),
+                job("01DEPLOYMT", "SUCCEEDED", { databaseId: null, assetId: null }),
+            ])
+        );
+        renderTable();
+        await screen.findByText("Job ID: 01DATABASE");
+        expect(screen.getByRole("columnheader", { name: /Scope/ })).toBeInTheDocument();
+        expect(screen.getByText("Job ID: 01ASSETJB")).toBeInTheDocument();
+        expect(screen.getByText("Job ID: 01DEPLOYMT")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: /Filter jobs by scope/ }));
+        await userEvent.click(await screen.findByText("Database jobs"));
+        await waitFor(() => expect(screen.queryByText("Job ID: 01ASSETJB")).toBeNull());
+        expect(screen.getByText("Job ID: 01DATABASE")).toBeInTheDocument();
+        expect(screen.queryByText("Job ID: 01DEPLOYMT")).toBeNull();
+        // the scope filter is client-side: no extra API call carries it
+        expect(mockList).toHaveBeenCalledTimes(1);
+    });
+
+    it("lists a database's own jobs with the database id alone, and its shared view", async () => {
+        mockList.mockResolvedValue(page([job("01DATABASE", "SUCCEEDED", { assetId: null })]));
+        mockAllUsers.mockResolvedValue(
+            page([
+                job("01OTHERDB", "SUCCEEDED", {
+                    assetId: null,
+                    ownerUserId: "bob",
+                    capabilities: { canCancel: false },
+                }),
+            ])
+        );
+        renderTable({ databaseId: "db1" });
+        await screen.findByText("Job ID: 01DATABASE");
+        const first = mockList.mock.calls[0][0];
+        expect(first.databaseId).toBe("db1");
+        expect(first.assetId).toBeUndefined();
+        expect(screen.queryByRole("columnheader", { name: /^Scope/ })).toBeNull();
+        expect(screen.queryByRole("columnheader", { name: /^Asset/ })).toBeNull();
+        await userEvent.click(screen.getByText("Show all users"));
+        expect(await screen.findByText("bob")).toBeInTheDocument();
+        const shared = mockAllUsers.mock.calls[0][0];
+        expect(shared.databaseId).toBe("db1");
+        expect(shared.assetId).toBeUndefined();
+    });
 });

@@ -17,7 +17,8 @@ import ProgressBar from "@cloudscape-design/components/progress-bar";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import { useNavigate, useParams } from "react-router-dom";
-import { cancelJob, fetchJob, fetchJobKinds } from "../services/APIService";
+import { cancelJob, fetchJob, fetchJobKinds, getJobOutputUrl } from "../services/APIService";
+import { triggerBrowserDownload } from "../components/zipDownloads/zipDownloads";
 import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../features/orchestration/permissions/routeDisabledReason";
 import {
@@ -27,6 +28,11 @@ import {
     Job,
     JOB_POLL_INTERVAL_MS,
     JOB_ROUTES,
+    databaseJobsPath,
+    jobOutputsOf,
+    jobScopeOf,
+    outputLabel,
+    SCOPE_LABELS,
     JOBS_PAGE_TITLE,
     jobKindLabel,
     JobKind,
@@ -82,6 +88,7 @@ const JobDetailPage: React.FC = () => {
         text: string;
     } | null>(null);
     const [announcement, setAnnouncement] = useState("");
+    const [busyOutput, setBusyOutput] = useState<string | null>(null);
     const [confirm, setConfirm] = useState(false);
     const [confirming, setConfirming] = useState(false);
     const mounted = useRef(true);
@@ -147,8 +154,38 @@ const JobDetailPage: React.FC = () => {
         can("POST", JOB_ROUTES.cancel),
         "Your role does not allow cancelling jobs."
     );
+    const outputReason = routeDisabledReason(
+        permissionsLoading,
+        !!failed,
+        can("POST", JOB_ROUTES.outputUrl),
+        "Your role does not allow downloading job outputs."
+    );
+    const outputs = job ? jobOutputsOf(job) : [];
     const kind = kinds.find((k) => k.kind === job?.kind);
     const kindLabel = job ? jobKindLabel(job.kind, kinds) : "";
+
+    // Requests a short-lived link for one output and opens it. The link is never shown or logged. A
+    // refusal is shown and announced; the API's answer carries no reason beyond its generic text.
+    const downloadOutput = async (output: { id: string }) => {
+        if (!job) return;
+        setBusyOutput(output.id);
+        setNotice(null);
+        const result: any = await getJobOutputUrl({ jobId: job.jobId, outputId: output.id });
+        if (!mounted.current) return;
+        setBusyOutput(null);
+        if (!Array.isArray(result) || result[0] !== true) {
+            const text = `Download of ${outputLabel(output)} failed: ${
+                result?.[2] === 404
+                    ? "the output is not available."
+                    : result?.[1] || "the download link could not be created."
+            }`;
+            setNotice({ type: "error", text });
+            setAnnouncement(text);
+            return;
+        }
+        triggerBrowserDownload(result[1].url, outputLabel(output));
+        setAnnouncement(`Download of ${outputLabel(output)} started.`);
+    };
 
     const runCancel = async () => {
         if (!job) return;
@@ -270,6 +307,24 @@ const JobDetailPage: React.FC = () => {
                                 <Field label="Updated">{formatJobTime(job.updatedAt)}</Field>
                                 <Field label="Ended">{formatJobTime(job.endedAt)}</Field>
                                 <Field label="Kept until">{formatJobTime(job.expiresAt)}</Field>
+                                <Field label="Scope">{SCOPE_LABELS[jobScopeOf(job)]}</Field>
+                                <Field label={Synonyms.Database}>
+                                    {job.databaseId ? (
+                                        <Link
+                                            href={`#${databaseJobsPath(job.databaseId)}`}
+                                            onFollow={(event) => {
+                                                event.preventDefault();
+                                                navigate(
+                                                    databaseJobsPath(job.databaseId as string)
+                                                );
+                                            }}
+                                        >
+                                            {job.databaseId}
+                                        </Link>
+                                    ) : (
+                                        ""
+                                    )}
+                                </Field>
                                 <Field label={Synonyms.Asset}>
                                     {job.databaseId && job.assetId ? (
                                         <Link
@@ -313,13 +368,34 @@ const JobDetailPage: React.FC = () => {
                             </div>
                             <div>
                                 <Header variant="h3">Outputs</Header>
-                                <Box color="text-body-secondary">
-                                    {(job.outputs ?? []).length === 0
-                                        ? "None"
-                                        : `${(job.outputs ?? []).length} output${
-                                              (job.outputs ?? []).length === 1 ? "" : "s"
-                                          }. The kind's own page fetches them.`}
-                                </Box>
+                                {outputs.length === 0 ? (
+                                    <Box color="text-body-secondary">None</Box>
+                                ) : (
+                                    <SpaceBetween size="xs">
+                                        {outputs.map((output) => (
+                                            <SpaceBetween
+                                                key={output.id}
+                                                direction="horizontal"
+                                                size="s"
+                                                alignItems="center"
+                                            >
+                                                <span style={{ overflowWrap: "anywhere" }}>
+                                                    {outputLabel(output)}
+                                                </span>
+                                                <Button
+                                                    iconName="download"
+                                                    onClick={() => downloadOutput(output)}
+                                                    loading={busyOutput === output.id}
+                                                    disabled={!!outputReason}
+                                                    disabledReason={outputReason}
+                                                    ariaLabel={`Download ${outputLabel(output)}`}
+                                                >
+                                                    Download
+                                                </Button>
+                                            </SpaceBetween>
+                                        ))}
+                                    </SpaceBetween>
+                                )}
                             </div>
                         </SpaceBetween>
                     </Container>

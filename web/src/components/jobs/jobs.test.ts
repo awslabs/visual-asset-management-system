@@ -4,7 +4,12 @@
  */
 
 import {
+    databaseJobsPath,
     describeStateChanges,
+    filterJobsByScope,
+    jobOutputsOf,
+    jobScopeOf,
+    outputLabel,
     expiresLabel,
     filterJobs,
     humanizeKindId,
@@ -111,5 +116,29 @@ describe("jobs helpers", () => {
         expect(expiresLabel("2027-01-03T00:00:00Z", now)).toBe("In 3 days");
         expect(expiresLabel("2026-12-31T05:00:00Z", now)).toBe("In 5 hours");
         expect(expiresLabel(undefined, now)).toBe("");
+    });
+
+    it("tells the three scope levels apart and filters by them", () => {
+        const asset = job("1", "RUNNING", { databaseId: "db", assetId: "a" });
+        const database = job("2", "RUNNING", { databaseId: "db", assetId: null });
+        const deployment = job("3", "RUNNING", { databaseId: null, assetId: null });
+        expect(jobScopeOf(asset)).toBe("asset");
+        expect(jobScopeOf(database)).toBe("database");
+        expect(jobScopeOf(deployment)).toBe("none");
+        const all = [asset, database, deployment];
+        expect(filterJobsByScope(all, "all")).toHaveLength(3);
+        expect(filterJobsByScope(all, "database")).toEqual([database]);
+        expect(filterJobsByScope(all, "none")).toEqual([deployment]);
+        expect(databaseJobsPath("my db")).toBe("/databases/my%20db/jobs");
+    });
+
+    it("reads the listed outputs and names them", () => {
+        const listed = jobOutputsOf({
+            outputs: [{ id: "a", name: "Archive.zip" }, { id: "b" }, { nope: 1 }, null, "x"] as any,
+        });
+        expect(listed.map((o) => o.id)).toEqual(["a", "b"]);
+        expect(outputLabel(listed[0])).toBe("Archive.zip");
+        expect(outputLabel(listed[1])).toBe("b");
+        expect(jobOutputsOf({ outputs: undefined })).toEqual([]);
     });
 });

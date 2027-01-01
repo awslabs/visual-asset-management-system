@@ -121,6 +121,27 @@ test.describe("Jobs", () => {
         await expect(page).toHaveURL(/tab=jobs/);
     });
 
+    test("a database's jobs page opens from its URL and lists database-level jobs", async ({
+        page,
+    }) => {
+        await openJobsPage(page);
+        const asset = await firstAsset(page);
+        test.skip(!asset, "No database the caller can list on this deployment");
+        await openDeepLink(page, `/databases/${encodeURIComponent(asset!.databaseId)}/jobs`);
+        await expect(
+            page.getByRole("heading", { level: 1, name: `Jobs: ${asset!.databaseId}` })
+        ).toBeVisible({ timeout: 45_000 });
+        const rows = page.locator("table tbody tr");
+        const empty = page.getByText("No jobs", { exact: true });
+        const denied = page.getByText("Jobs are not available");
+        await expect(rows.first().or(empty).or(denied).first()).toBeVisible({ timeout: 45_000 });
+    });
+
+    test("the scope filter is offered on the Jobs page", async ({ page }) => {
+        await openJobsPage(page);
+        await expect(page.getByRole("button", { name: /Filter jobs by scope/ })).toBeVisible();
+    });
+
     test("cancel asks for confirmation and keeping the job changes nothing", async ({ page }) => {
         await openJobsPage(page);
         const cancel = page.getByRole("button", { name: /^Cancel .* job / }).first();
