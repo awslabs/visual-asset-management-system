@@ -42,6 +42,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped (`skipped: no usable model reply`) instead of recorded FAILED with `BedrockModelError`; a run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. (issue #3091)
+
 **Breaking changes:**
 
 **Added:**
@@ -52,6 +55,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Cosmos 3 accepts `.mov` video inputs** — NVIDIA Cosmos 3 Video-to-Video and Control-Signal Transfer runs convert a `.mov` input to `.mp4` (stream copy, or an H.264 re-encode when the stream cannot be copied) before generation, because the Cosmos 3 framework reads only `.mp4` video and failed every such run with "Invalid vision extension: .mov"; a file that cannot be converted fails the run with a message naming its type (issue #3197).
 -   **Diagrams in dark mode** — In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. (issue #3247)
 -   **Gaussian splat toolbox GPU types by Region** — The toolbox's AWS Batch compute environment lists only the GPU instance types the deployment Region offers, so splat jobs start in Regions without G6 such as `eu-west-1`, and in AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5. The deployment warns about each type left out. In a Region that offers none of `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge`, the list stays as it is and the deployment warns that the toolbox cannot run there. (issue #3089)
+-   **GenAI metadata skips a file the model gave no usable reply for** — The SYSTEM GenAI metadata pipeline reports a file skipped, with the reason `skipped: no usable model reply` and a warning, when none of the model's three replies holds a usable JSON answer, instead of recording the execution FAILED. No generated metadata is written; the file's attributes are. The asset summary step does the same. (issue #3091)
 
 **Other changes:**
 

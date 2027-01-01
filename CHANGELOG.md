@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped, with the reason `skipped: no usable model reply` and a warning, and its execution is no longer recorded FAILED with `BedrockModelError`. A run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. ([#3091](https://github.com/awslabs/visual-asset-management-system/issues/3091))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
@@ -16,6 +19,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** NVIDIA Cosmos 3 Video-to-Video and Control-Signal Transfer runs on a `.mov` file complete: the container converts the input to `.mp4` (stream copy, or an H.264 re-encode when the stream cannot be copied) before generation, because the Cosmos 3 framework reads only `.mp4` video and failed every such run with "Invalid vision extension: .mov". A file that cannot be converted fails the run with a message naming its type. ([#3197](https://github.com/awslabs/visual-asset-management-system/issues/3197))
 -   **Documentation** In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. ([#3247](https://github.com/awslabs/visual-asset-management-system/issues/3247))
 -   **Pipelines** The Gaussian splat toolbox's AWS Batch compute environment lists only the GPU instance types the deployment Region offers, so splat jobs start in Regions without G6 such as `eu-west-1`, and in AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5. It listed `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge` in every Region, and AWS Batch set it to `INVALID` where a listed type was not offered, so no splat job started there. The deployment prints a warning for each type left out. In a Region that offers none of the four, such as `us-west-1`, `ap-northeast-3` or `ap-southeast-1`, the list stays as it is and the deployment warns that the toolbox cannot run there. ([#3089](https://github.com/awslabs/visual-asset-management-system/issues/3089))
+-   **Pipelines** The SYSTEM GenAI metadata pipeline reports a file skipped, with the reason `skipped: no usable model reply` and a warning, when none of the model's three replies holds a usable JSON answer, instead of recording the execution FAILED with "model returned no parsable JSON after 3 attempts". No generated metadata is written; the file's attributes are. Each unusable reply is logged by its form, stop reason and length, never its text. The asset summary step does the same. ([#3091](https://github.com/awslabs/visual-asset-management-system/issues/3091))
 
 ### Chores
 
