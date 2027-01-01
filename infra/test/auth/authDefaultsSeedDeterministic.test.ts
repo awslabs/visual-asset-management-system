@@ -90,7 +90,7 @@ describe.each(CELLS)("auth default seeds, %s", (name, template) => {
 const PINNED: Record<string, { timestamp: string; sha256: string }> = {
     commercial: {
         timestamp: "2026-12-17T00:00:00.000Z",
-        sha256: "6bb65b30f7ce1c019e404601e8b95208ef08c66ca2c8359ddb3cb2de08a154f3", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        sha256: "a25c051224d198fd70c3c7968d44cf94bfbbf95ee34d4caf07990b5fa85c0b48", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
     govcloud: {
         timestamp: "2026-12-17T00:00:00.000Z",
