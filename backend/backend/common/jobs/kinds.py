@@ -18,7 +18,16 @@ work:
 * ``redact_params``: the stored copy of the params. REQUIRED: drop or mask anything secret, or pass
   :func:`PARAMS_NOT_SENSITIVE`. The stored copy is what the owner reads back and what the audit record
   of a create carries.
-* ``launch``: start the backend run and return its reference. The job record is written first, so
+* ``launch(job, caller)``: start the backend run and return its reference. ``caller`` is a
+  :class:`LaunchContext`: the create call's normalized claims as the authorizer passed them (``tokens``,
+  ``roles``, ``mfaEnabled``, ``apiKeyId``), the caller's Casbin enforcer, and the scope records the framework
+  loaded (``asset``, ``database``). A kind that decides what the run may touch from the caller (a query scope,
+  a slot lease) uses it, so an MFA-less or API-key session keeps its narrowed roles; it never rebuilds claims
+  from ``job["ownerUserId"]``. The context is transient: the framework never stores it on the job row, logs it
+  or passes it to ``reconcile``, ``cancel``, ``outputs`` or ``output_url``, and a kind MUST NOT persist it
+  (no copy on its own row, in a message, a run input or a log). Anything a later step needs is decided at
+  launch and stored as the kind's own result (for example the compiled scope), never as the claims.
+  The job record is written first, so
   ``job["jobId"]`` is the idempotency token for the backend (pass it as a client request token or a
   run name). A create MUST be idempotent on the job id: a second launch with the same ``jobId`` returns
   the reference of the first run and never starts a second one; the kind implements that in ``launch``
@@ -40,7 +49,9 @@ Hooks that are not authorization (``reconcile``, ``cancel``, ``visible``, ``scop
 """
 
 import re
-from dataclasses import dataclass
+import inspect
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 LANE_CORE = "core"
@@ -129,8 +140,100 @@ class JobContext:
     user_id: str
     enforcer: Any = None
     asset: Optional[Dict[str, Any]] = None
+    # The normalized claims of the request, kept only to build the LaunchContext of a create. Not shown in
+    # repr; a hook other than launch does not read it.
+    claims: Optional[Dict[str, Any]] = field(default=None, repr=False, compare=False)
     # The live database record the framework loaded and checked GET on, for a database-level job.
     database: Optional[Dict[str, Any]] = None
+
+
+_LAUNCH_CLAIM_KEYS = ("tokens", "roles", "mfaEnabled", "apiKeyId", "authMethod")
+
+
+def _frozen(value: Any) -> Any:
+    if isinstance(value, dict):
+        return MappingProxyType({k: _frozen(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_frozen(v) for v in value)
+    return value
+
+
+class LaunchContext:
+    """The caller of a create, handed to ``launch`` only. Transient: never stored, never logged.
+
+    ``claims`` is a read-only copy of the normalized claims the authorizer passed (``tokens``, ``roles``,
+    ``mfaEnabled``, ``apiKeyId``, ``authMethod``), so the effective roles are the caller's for this request:
+    an MFA-less session or an API-key session carries its narrowed roles, not the owner's full roles.
+    ``enforcer`` is the caller's Casbin enforcer for this request (built from those claims). ``asset`` and
+    ``database`` are the scope records the framework loaded and checked. ``repr`` and ``str`` name no value,
+    so a log line that formats the context shows nothing of it.
+    """
+
+    __slots__ = ("_claims", "_enforcer", "_asset", "_database")
+
+    def __init__(self, claims: Optional[Dict[str, Any]], enforcer: Any = None,
+                 asset: Optional[Dict[str, Any]] = None, database: Optional[Dict[str, Any]] = None):
+        source = claims if isinstance(claims, dict) else {}
+        object.__setattr__(self, "_claims", _frozen({k: source[k] for k in _LAUNCH_CLAIM_KEYS if k in source}))
+        object.__setattr__(self, "_enforcer", enforcer)
+        object.__setattr__(self, "_asset", _frozen(asset) if asset is not None else None)
+        object.__setattr__(self, "_database", _frozen(database) if database is not None else None)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("LaunchContext is read-only")
+
+    def __repr__(self) -> str:
+        return "LaunchContext(<caller, not shown>)"
+
+    __str__ = __repr__
+
+    def __reduce__(self):
+        # Not picklable: a kind must not serialize the caller into a message or a run input.
+        raise TypeError("LaunchContext is transient and cannot be serialized")
+
+    @property
+    def claims(self) -> Any:
+        return self._claims
+
+    @property
+    def user_id(self) -> str:
+        tokens = self._claims.get("tokens") or ()
+        return tokens[0] if tokens else ""
+
+    @property
+    def roles(self) -> Tuple[str, ...]:
+        return tuple(self._claims.get("roles") or ())
+
+    @property
+    def mfa_enabled(self) -> bool:
+        return bool(self._claims.get("mfaEnabled"))
+
+    @property
+    def api_key_id(self) -> Optional[str]:
+        return self._claims.get("apiKeyId")
+
+    @property
+    def enforcer(self) -> Any:
+        return self._enforcer
+
+    @property
+    def asset(self) -> Any:
+        return self._asset
+
+    @property
+    def database(self) -> Any:
+        return self._database
+
+    def claims_dict(self) -> Dict[str, Any]:
+        """A plain, mutable copy of the claims for an API that takes a claims dict (for example a
+        CasbinEnforcer of another module). Use it in the call; do not keep it."""
+        def thaw(value: Any) -> Any:
+            if isinstance(value, MappingProxyType):
+                return {k: thaw(v) for k, v in value.items()}
+            if isinstance(value, tuple):
+                return [thaw(v) for v in value]
+            return value
+        return thaw(self._claims)
 
 
 @dataclass(frozen=True)
@@ -140,7 +243,7 @@ class JobKind:
     version: int
     display_name_key: str
     params_model: Any
-    launch: Callable[[Dict[str, Any]], Dict[str, Any]]
+    launch: Callable[[Dict[str, Any], "LaunchContext"], Dict[str, Any]]
     authorize: Callable[[JobContext, Any], List[AuthorizationCheck]]
     authorize_read: Callable[[JobContext, Dict[str, Any]], List[AuthorizationCheck]]
     redact_params: Callable[[Dict[str, Any]], Dict[str, Any]]
@@ -172,6 +275,15 @@ class JobKind:
         return self.cancel is not None
 
 
+def _takes_two_positionals(fn: Callable) -> bool:
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):
+        return True  # a builtin or C callable: cannot tell, leave it to the call
+    positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+    return any(p.kind == p.VAR_POSITIONAL for p in params) or len(positional) >= 2
+
+
 def validate_kind(kind: Any) -> JobKind:
     """Check a lane entry and return it, or raise :class:`JobKindError`."""
     if not isinstance(kind, JobKind):
@@ -182,6 +294,8 @@ def validate_kind(kind: Any) -> JobKind:
         raise JobKindError(f"Job kind {kind.id} needs a version of 1 or more")
     if not kind.display_name_key or not callable(kind.launch):
         raise JobKindError(f"Job kind {kind.id} needs a display name key and a launch function")
+    if not _takes_two_positionals(kind.launch):
+        raise JobKindError(f"Job kind {kind.id}: launch takes (job, caller)")
     if kind.params_model is None or not hasattr(kind.params_model, "parse_obj"):
         raise JobKindError(f"Job kind {kind.id} needs a Pydantic v1 params model")
     for hook in ("authorize", "authorize_read", "redact_params"):

@@ -37,7 +37,7 @@ from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, JobActionRejected, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, JobActionRejected, LaunchContext, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
     JobContext, JobKind, JobLaunchRejected,
 )
 from common.jobs.store import (
@@ -249,10 +249,10 @@ class JobService:
         level = scope_level(database_id, asset_id)
         if level == SCOPE_ASSET:
             asset = self._require_asset_read(ctx, database_id, asset_id)
-            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset, claims=ctx.claims)
         if level == SCOPE_DATABASE:
             database = self._require_database_read(ctx, database_id)
-            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, database=database)
+            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, database=database, claims=ctx.claims)
         return ctx
 
     # ----- reconcile -----
@@ -535,7 +535,11 @@ class JobService:
             self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
             raise JobError(429, MESSAGE_LIMIT)
         try:
-            launched = kind.launch({**record, "params": plain_params, "idempotencyToken": job_id}) or {}
+            # The caller's context goes to launch only, as a separate argument: it is never on the record.
+            caller = LaunchContext(ctx.claims, enforcer=ctx.enforcer, asset=ctx.asset,
+                                   database=ctx.database)
+            launched = kind.launch({**record, "params": plain_params, "idempotencyToken": job_id},
+                                   caller) or {}
         except JobLaunchRejected as rejected:
             self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
             if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
