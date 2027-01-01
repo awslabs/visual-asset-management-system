@@ -3961,6 +3961,34 @@ export const deleteZipDownload = async ({ databaseId, assetId, requestId, intent
 // as not found (404). The shared view (`/jobs/all-users`) is per asset. Contract:
 // documentation/docusaurus-site/docs/api/jobs.md.
 
+/** Shown when the API refuses a jobs read with a 403: the role has no access to that view. */
+export const JOB_NOT_AVAILABLE_MESSAGE = "This view is not available to your role.";
+
+/**
+ * Failure tuple of a jobs call: `[false, message, status?, details?]`. `details` carries the
+ * machine-readable `code` and `retryAfterSeconds` the API sent for a kind's refusal (429 or 503), so a
+ * caller can word the wait. A 403 on a read reads as not available to the role, not as a generic
+ * failure (the API made the decision; this only words it). A request the web ACL blocked keeps its
+ * own message.
+ */
+const jobFailure = (
+    error: any,
+    fallback: string,
+    write = false
+): [false, string, number | undefined, { code?: string; retryAfterSeconds?: number }?] => {
+    const base = zipFailure(error, fallback, write);
+    const [, message, status] = base;
+    if (status === 403 && !isRequestBlocked(error) && !write) {
+        return [false, JOB_NOT_AVAILABLE_MESSAGE, status];
+    }
+    const body = error?.body;
+    const code = typeof body?.code === "string" ? body.code : undefined;
+    const wait = Number(body?.retryAfterSeconds);
+    const retryAfterSeconds = Number.isFinite(wait) && wait > 0 ? wait : undefined;
+    if (code === undefined && retryAfterSeconds === undefined) return [false, message, status];
+    return [false, message, status, { code, retryAfterSeconds }];
+};
+
 const jobListQuery = ({
     kind,
     state,
@@ -3988,7 +4016,7 @@ export const fetchJobKinds = async () => {
         }
         return [true, { Items: response?.Items ?? [] }];
     } catch (error: any) {
-        return zipFailure(error, "Failed to load job kinds");
+        return jobFailure(error, "Failed to load job kinds");
     }
 };
 
@@ -4021,7 +4049,7 @@ export const fetchJobs = async ({
         }
         return [true, { Items: response?.Items ?? [], NextToken: response?.NextToken ?? null }];
     } catch (error: any) {
-        return zipFailure(error, "Failed to load jobs");
+        return jobFailure(error, "Failed to load jobs");
     }
 };
 
@@ -4050,7 +4078,7 @@ export const fetchJobsAllUsers = async ({
         }
         return [true, { Items: response?.Items ?? [], NextToken: response?.NextToken ?? null }];
     } catch (error: any) {
-        return zipFailure(error, "Failed to load jobs");
+        return jobFailure(error, "Failed to load jobs");
     }
 };
 
@@ -4063,7 +4091,7 @@ export const fetchJob = async ({ jobId }: any) => {
         }
         return [true, response];
     } catch (error: any) {
-        return zipFailure(error, "Failed to load the job");
+        return jobFailure(error, "Failed to load the job");
     }
 };
 
@@ -4084,7 +4112,7 @@ export const getJobOutputUrl = async ({ jobId, outputId }: any) => {
         }
         return [true, response];
     } catch (error: any) {
-        return zipFailure(error, "Failed to get the download link");
+        return jobFailure(error, "Failed to get the download link");
     }
 };
 
@@ -4102,7 +4130,7 @@ export const cancelJob = async ({ jobId }: any) => {
         }
         return [true, response];
     } catch (error: any) {
-        return zipFailure(error, "Failed to cancel the job", true);
+        return jobFailure(error, "Failed to cancel the job", true);
     }
 };
 
