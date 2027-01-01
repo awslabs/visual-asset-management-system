@@ -31,24 +31,24 @@ const STORAGE = {
     },
 } as any;
 
-const seedConfig = (catalogEnabled: boolean): any => ({
+const seedConfig = (catalogEnabled: boolean, edhEnabled = false): any => ({
     app: {
         adminUserId: "dc-admin@example.com",
         authProvider: { useCognito: { enabled: false, useSaml: false, useOidc: false } },
         addons: {
             usePhysnaSync: { enabled: false },
-            useEdhWorkstations: { enabled: false },
+            useEdhWorkstations: { enabled: edhEnabled, containers: { enabled: edhEnabled } },
             useAssetDataCatalog: { enabled: catalogEnabled },
         },
     },
 });
 
 let counter = 0;
-function synth(kind: "admin" | "ro", catalogEnabled: boolean): Template {
+function synth(kind: "admin" | "ro", catalogEnabled: boolean, edhEnabled = false): Template {
     const app = newTestApp();
     const stack = new cdk.Stack(
         app,
-        `DcSeedStack${kind}${catalogEnabled ? "On" : "Off"}${counter++}`
+        `DcSeedStack${kind}${catalogEnabled ? "On" : "Off"}${edhEnabled ? "Edh" : ""}${counter++}`
     );
     const props = {
         customResourceRole: new iam.Role(stack, "CustomResourceRole", {
@@ -56,7 +56,7 @@ function synth(kind: "admin" | "ro", catalogEnabled: boolean): Template {
         }),
         lambdaCommonBaseLayer: undefined as any,
         storageResources: STORAGE,
-        config: seedConfig(catalogEnabled),
+        config: seedConfig(catalogEnabled, edhEnabled),
     };
     if (kind === "admin") {
         new DynamoDbAuthDefaultsAdminConstructStack(stack, "AuthDefaultsAdmin", props);
@@ -141,31 +141,44 @@ describe("the seeded roles and the Asset Data Catalog", () => {
         expect([...off.keys()].filter((id) => !on.has(id))).toEqual([]);
     });
 
-    test("read-only: a catalog query's job is a new seed item, appended last, so no earlier seed row moves", () => {
-        // A catalog query is a core job: the role reads it with GET /jobs/{jobId}. The row is its own seed item
-        // after every other constraint, so its deploy creates one resource and updates none
-        // (AUTH_DEFAULTS_SEED_TIMESTAMP is unchanged).
-        const indexed = (template: Template): Map<number, string> => {
-            const byIndex = new Map<number, string>();
-            for (const resource of Object.values(template.findResources("Custom::AWS")) as any[]) {
+    test("read-only: a catalog query's job is seeded under a fixed id, so no seed row moves on any toggle", () => {
+        // A catalog query is a core job: the role reads it with GET /jobs/{jobId}. The row is seeded apart from
+        // the numbered list under a fixed id (wave 2, as the admin job constraint): turning the add-on on or off,
+        // or another add-on (EDH) on or off, moves no numbered seed and never moves this one.
+        const seeds = (template: Template): Map<string, string> => {
+            const byId = new Map<string, string>();
+            for (const [logicalId, resource] of Object.entries(
+                template.findResources("Custom::AWS")
+            ) as any[]) {
                 const call = JSON.parse(resource.Properties.Create ?? resource.Properties.Update);
-                // The seed's physical id ends with the item's position: <table>_initialization<role>_<index>.
-                const match = /_initializationbasicro_(\d+)$/.exec(
+                const match = /_initializationbasicro_(.+)$/.exec(
                     call.physicalResourceId?.id ?? ""
                 );
                 const item = call.parameters?.Item;
-                if (match && item?.constraintId) byIndex.set(Number(match[1]), item.constraintId.S);
+                if (match && item?.constraintId) {
+                    byId.set(match[1], `${logicalId} ${item.constraintId.S}`);
+                }
             }
-            return byIndex;
+            return byId;
         };
-        const on = indexed(synth("ro", true));
-        const off = indexed(synth("ro", false));
+        const JOBS = "initial_basicro_allow_data_catalog_query_jobs#group#basicReadOnly";
+        const on = seeds(synth("ro", true));
+        const off = seeds(synth("ro", false));
+        const edh = seeds(synth("ro", true, true));
+        const edhOff = seeds(synth("ro", false, true));
         expect(off.size).toBeGreaterThan(0);
-        for (const [index, id] of off) expect(on.get(index)).toBe(id);
-        const last = Math.max(...on.keys());
-        expect(on.get(last)).toBe(
-            "initial_basicro_allow_data_catalog_query_jobs#group#basicReadOnly"
-        );
+        // The numbered seeds are the same with the catalog on or off, with EDH off and with EDH on.
+        const numbered = (m: Map<string, string>) => [...m].filter(([key]) => /^\d+$/.test(key));
+        expect(numbered(on)).toEqual(numbered(off));
+        expect(numbered(edh)).toEqual(numbered(edhOff));
+        expect(numbered(on).some(([, v]) => v.endsWith(JOBS))).toBe(false);
+        // The query-jobs seed has the same fixed key and logical id whatever else is on.
+        const fixed = on.get("dataCatalogQueryJobs_0");
+        expect(fixed).toMatch(/CustomResourcedataCatalogQueryJobs0/);
+        expect(fixed?.endsWith(JOBS)).toBe(true);
+        expect(edh.get("dataCatalogQueryJobs_0")).toBe(fixed);
+        expect(off.has("dataCatalogQueryJobs_0")).toBe(false);
+        expect(edhOff.has("dataCatalogQueryJobs_0")).toBe(false);
         expect(on.size).toBe(off.size + 1);
 
         const row = seededRows(synth("ro", true)).get(

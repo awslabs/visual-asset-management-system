@@ -29,7 +29,10 @@ import {
     addonReadOnlyApiRouteCriteria,
     addonReadOnlyWebRouteCriteria,
 } from "../../addon/addonDefaultRoutes";
-import { addonReadOnlyDefaultConstraints } from "../../addon/addonDefaultConstraints";
+import {
+    addonReadOnlyDefaultConstraints,
+    addonReadOnlyFixedIdConstraints,
+} from "../../addon/addonDefaultConstraints";
 import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbAuthDefaultsROConstructStackProps extends cdk.StackProps {
@@ -1705,6 +1708,37 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                 );
                 i++;
             }
+        }
+
+        // Add-on constraints with ids that no list position can move (see addonReadOnlyFixedIdConstraints).
+        for (const { key, constraint } of addonReadOnlyFixedIdConstraints(
+            props.config,
+            roleName,
+            roleNameIDClean
+        )) {
+            convertConstraintToNewFormat(constraint).forEach((item: any, n: number) => {
+                const awsSdkCall: AwsSdkCall = {
+                    service: "DynamoDB",
+                    action: "putItem",
+                    parameters: {
+                        TableName: props.storageResources.dynamo.constraintsStorageTable.tableName,
+                        Item: item,
+                    },
+                    physicalResourceId: PhysicalResourceId.of(
+                        `${props.storageResources.dynamo.constraintsStorageTable.tableName}_initialization${roleNameIDClean}_${key}_${n}`
+                    ),
+                };
+                new AwsCustomResource(
+                    this,
+                    `constraintsStorageTable_${roleNameIDClean}CustomResource_${key}_${n}`,
+                    {
+                        onCreate: awsSdkCall,
+                        onUpdate: awsSdkCall,
+                        role: props.customResourceRole,
+                        serviceTimeout: SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
+                    }
+                );
+            });
         }
     }
 }
