@@ -1224,7 +1224,7 @@ def test_page_execution_detail_metadata_docstring_describes_collections_and_rows
 @pytest.mark.parametrize(
     "fragment",
     # A null field is not a way to clear it; an empty tag list is.
-    ["sent as null is left unchanged", "tags=[] clears the tag list"],
+    ["null leaves a field unchanged", "[] clears a list"],
 )
 def test_update_asset_docstring_states_the_null_and_empty_list_semantics(fragment):
     assert fragment in _docstring_of("update_asset")
