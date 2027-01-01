@@ -320,6 +320,34 @@ class ZipDownloadPage(Page):
     )
 
 
+class JobKindList(ToolResult):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="Kinds: kind, version, cancellable, maxOpenPerUser, retentionDays, paramsSchema "
+        "(the JSON schema of the params create_job takes). Empty until a kind registers.",
+    )
+
+
+class JobPage(Page):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="Jobs: jobId, kind, state, progress, createdAt, and (all_users) ownerUserId; the "
+        "API's decisions such as canCancel are passed through unchanged.",
+    )
+
+
+class Job(ToolResult):
+    jobId: Optional[str] = None
+    kind: Optional[str] = None
+    state: Optional[str] = Field(
+        None, description="QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED or EXPIRED."
+    )
+    progress: Optional[Any] = None
+    cancelRequestedAt: Optional[str] = Field(None, description="Set while a cancel waits for the backend.")
+    createdAt: Optional[str] = None
+    updatedAt: Optional[str] = None
+
+
 class ZipDownload(ToolResult):
     requestId: Optional[str] = None
     status: Optional[str] = Field(None, description="QUEUED, RUNNING, SUCCEEDED, FAILED or CANCELLED.")
