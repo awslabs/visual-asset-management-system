@@ -561,6 +561,7 @@ const ModernSearchContainer: React.FC<
             delete updatedFilters.bool_has_asset_children;
             delete updatedFilters.bool_has_asset_parents;
             delete updatedFilters.bool_has_assets_related;
+            delete updatedFilters.assetCapabilities;
         }
 
         searchState.setFilters(updatedFilters);

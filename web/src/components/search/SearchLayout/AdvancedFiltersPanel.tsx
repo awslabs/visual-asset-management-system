@@ -14,6 +14,7 @@ import Select from "@cloudscape-design/components/select";
 import DatePicker from "@cloudscape-design/components/date-picker";
 import Input from "@cloudscape-design/components/input";
 import { SearchFilters, SearchMode } from "../types";
+import CapabilityFilter from "./CapabilityFilter";
 import Synonyms from "../../../synonyms";
 import { datePickerStrings } from "../../../common/helpers/datePickerStrings";
 
@@ -540,6 +541,20 @@ const AdvancedFiltersPanel: React.FC<AdvancedFiltersPanelProps> = ({
                             </SpaceBetween>
                         </FormField>
                     </>
+                )}
+
+                {/* Asset capabilities (#3001): assets only, the registry comes from /secure-config */}
+                {recordType === "asset" && (
+                    <CapabilityFilter
+                        filters={filters}
+                        onFilterChange={onFilterChange}
+                        loading={loading}
+                        disabledReason={
+                            searchMode === "nlp"
+                                ? "Not applied in natural-language search. Switch to keyword search to filter by capability."
+                                : undefined
+                        }
+                    />
                 )}
 
                 {/* COMMON FILTERS - Same order for both modes: Keyword Search, Archived */}
