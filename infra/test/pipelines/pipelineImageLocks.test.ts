@@ -386,7 +386,7 @@ describe("the GR00T image", () => {
         expect(recorded.dependencies.length).toBeGreaterThan(0);
         const copied = tomlList(pyproject, "dependencies");
         expect(copied.slice(0, recorded.dependencies.length)).toEqual(recorded.dependencies);
-        expect(copied[recorded.dependencies.length]).toBe("pyarrow==23.0.1");
+        expect(copied[recorded.dependencies.length]).toBe("pyarrow==26.0.1");
         // Isaac-GR00T itself is installed from the clone, so no uv.lock source names it.
         expect(fs.readFileSync(path.join(root, "uv.lock"), "utf-8")).not.toContain("Isaac-GR00T");
     });
