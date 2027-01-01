@@ -46,6 +46,7 @@ from backend.backend.common.apiRoutes import (  # noqa: E402
     API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
     API_JOBS,
     API_JOB_CANCEL,
+    API_JOB_OUTPUT_URL,
     DELETE,
     POST,
     PUT,
@@ -218,7 +219,7 @@ _TEMPLATE_ZIP_DOWNLOADS = {(POST, API_ZIP_DOWNLOADS_ASSET), (DELETE, API_ZIP_DOW
                            (POST, API_ZIP_DOWNLOADS_ASSET_REQUEST_URL)}
 # The read-only templates also grant the Jobs routes: creating a job and cancelling the caller's own
 # (each job kind checks its own permissions, and a job is visible only to its owner). The seeded role does not.
-_TEMPLATE_JOBS = {(POST, API_JOBS), (POST, API_JOB_CANCEL)}
+_TEMPLATE_JOBS = {(POST, API_JOBS), (POST, API_JOB_CANCEL), (POST, API_JOB_OUTPUT_URL)}
 # The Miris viewer key route reads through a POST body (a viewer key grants streaming only), and the
 # read-only templates grant it (tests/handlers/addon/miris/addonRouteGrants.py).
 _TEMPLATE_MIRIS_VIEWER_KEY = {(POST, API_ADDON_MIRIS_VIEWER_KEY)}

@@ -10,6 +10,7 @@ Routes (``common/apiRoutes.py`` ``JOB_ROUTES``):
   * ``GET /jobs/all-users``       one asset's jobs of every user, where the caller may read them
   * ``GET /jobs/{jobId}``         one of the caller's own jobs
   * ``POST /jobs/{jobId}/cancel`` stop one of the caller's own jobs
+  * ``POST /jobs/{jobId}/outputs/{outputId}/url`` a short-lived link to one output of a job
 
 The work is in ``common/jobs/service.py``; this module authenticates the route (Tier 1), builds the
 caller's context, pages with sealed tokens and records the audit action. The routes are inert until
@@ -23,7 +24,9 @@ import boto3
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
-from common.apiRoutes import API_JOB_BY_ID, API_JOB_CANCEL, API_JOBS, API_JOBS_ALL_USERS, API_JOBS_KINDS
+from common.apiRoutes import (
+    API_JOB_BY_ID, API_JOB_CANCEL, API_JOB_OUTPUT_URL, API_JOBS, API_JOBS_ALL_USERS, API_JOBS_KINDS,
+)
 from common.jobs.kinds import JobContext
 from common.jobs.registry import get_registry
 from common.jobs.service import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, JobError, JobService
@@ -55,8 +58,38 @@ except Exception as e:
 # build, through the registry tests), never a request.
 get_registry()
 
+try:
+    asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
+except Exception as e:
+    logger.exception("Failed resolving resource names")
+    raise e
+
+asset_table = dynamodb.Table(asset_table_name)
+
+
+def load_asset(database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
+    """The live asset record (an archived asset is not in the live table), or None. The framework
+    checks GET on it with the caller's enforcer for a job that has an asset."""
+    return asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id}).get("Item")
+
+
+try:
+    database_table_name = get_table_name(ResourceKeys.DATABASE_STORAGE_TABLE)
+except Exception as e:
+    logger.exception("Failed resolving resource names")
+    raise e
+
+database_table = dynamodb.Table(database_table_name)
+
+
+def load_database(database_id: str) -> Optional[Dict[str, Any]]:
+    """The live database record (a deleted database is stored under another key), or None. The
+    framework checks GET on it for a database-level job."""
+    return database_table.get_item(Key={"databaseId": database_id}).get("Item")
+
+
 store = JobStore(dynamodb.Table(jobs_table_name))
-service = JobService(store, get_registry)
+service = JobService(store, get_registry, asset_loader=load_asset, database_loader=load_database)
 
 PAGING_PURPOSE = "jobs"
 
@@ -73,9 +106,13 @@ def _tier1(event: Dict[str, Any]) -> Optional[CasbinEnforcer]:
 def _error(error: JobError, event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
     if error.status_code == 403:
         return authorization_error(event=event)
+    body: Dict[str, Any] = {'message': error.message}
+    if error.code:
+        # A kind's refusal code (common/jobs/kinds.py ERROR_CODE_PATTERN), for clients that branch on it.
+        body['code'] = error.code
     if error.status_code == 400:
-        return validation_error(body={'message': error.message}, event=event)
-    return general_error(status_code=error.status_code, body={'message': error.message}, event=event)
+        return validation_error(body=body, event=event)
+    return general_error(status_code=error.status_code, body=body, event=event)
 
 
 def _page_size(params: Dict[str, Any]) -> int:
@@ -124,7 +161,8 @@ def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, me
         if isinstance(body, str):
             try:
                 body = json.loads(body)
-            except ValueError:
+            except (ValueError, RecursionError):
+                # A deeply nested body raises RecursionError, not ValueError.
                 return validation_error(body={'message': "Invalid request body"}, event=event)
         if not isinstance(body, dict):
             return validation_error(body={'message': "Request body is required"}, event=event)
@@ -137,6 +175,11 @@ def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, me
         job = service.get_job(ctx, path_params.get("jobId", ""))
         log_action(event, "jobGet", jobId=job["jobId"])
         return success(body=job)
+    if method == "POST" and API_JOB_OUTPUT_URL.matches(path):
+        link = service.output_url(ctx, path_params.get("jobId", ""), path_params.get("outputId", ""))
+        # The record names the job and the output, never the link.
+        log_action(event, "jobOutputUrl", jobId=link["jobId"], details={"outputId": link["outputId"]})
+        return success(body=link)
     if method == "POST" and API_JOB_CANCEL.matches(path):
         job = service.cancel_job(ctx, path_params.get("jobId", ""))
         log_action(event, "jobCancel", jobId=job["jobId"], changes={"cancelRequested": True})

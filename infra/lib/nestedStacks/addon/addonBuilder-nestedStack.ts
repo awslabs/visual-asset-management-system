@@ -23,6 +23,7 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_NODE_RUNTIME } from "../../../config/config";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
+import type { JobKindResources } from "../../../common/jobKinds";
 import { suppressCdkNagLambda } from "../../helper/security";
 import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
 import { VAMS_APP_FEATURES } from "../../../common/vamsAppFeatures";
@@ -39,6 +40,11 @@ export interface AddonBuilderNestedStackProps extends cdk.StackProps {
     apiKeyServiceFunction: lambda.IFunction;
     // vamsSchema import CR lambda name (ApiBuilder2), for add-on pipelines that register with VAMS.
     importGlobalPipelineWorkflowV2FunctionName: string;
+    /**
+     * Where an add-on publishes the resources its job kinds grant on (a function the jobs service
+     * invokes), by a key the add-on owns; read by its entry in infra/common/addonJobKinds.ts.
+     */
+    jobKindResources?: JobKindResources;
 }
 
 /**
