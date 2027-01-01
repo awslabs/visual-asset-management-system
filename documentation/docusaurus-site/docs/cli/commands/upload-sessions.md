@@ -13,7 +13,7 @@ Before the first fresh session of a command, the CLI reads the deployment's feat
 
 If the API refuses to create a session for a fresh upload (HTTP 403, for a role without the upload session routes, or 404), the command says so once and uploads in one shot, which cannot be resumed; with `--json-output` the result carries `upload_session_fallback` (`one-shot`) and `upload_session_fallback_reason`. The fallback does not apply with `--resume` or `--session-id`, or when `--part-size`, `--slow-network`, `--restart-changed` or `--verify` was given, because those need a session.
 
-A fresh upload is the default and never asks a question. In text mode, when this asset has an unfinished session on your machine, the command prints a hint that names it. Resuming is always your choice: `upload-session resume`, or `file upload --resume`.
+A fresh upload is the default and never asks a question. In text mode (also with `--hide-progress`), when this asset has an unfinished session on your machine, the command prints a hint that names it on stderr; `--json-output` prints only the JSON result. Resuming is always your choice: `upload-session resume`, or `file upload --resume`.
 
 ---
 
@@ -83,7 +83,7 @@ vamscli upload-session resume <SESSION_ID> --restart-changed
 | Option               | Description                                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--root`             | Local directory the files are under: when it moved, or, for a session without saved state, the directory that holds each file at its relative key |
-| `--skip-missing`     | Without saved state: skip the files that are not under `--root` instead of leaving them pending                                                   |
+| `--skip-missing`     | Skip, in the session, the files that are no longer on this machine (not under `--root` or the saved root) instead of leaving them pending         |
 | `--parallel-uploads` | Maximum parallel part uploads (default: 10)                                                                                                       |
 | `--retry-attempts`   | Retry attempts per part (default: 3)                                                                                                              |
 | `--slow-network`     | Use fewer parallel parts, more retries and longer timeouts                                                                                        |
@@ -98,7 +98,7 @@ Resume refuses when the API says you cannot resume the session (`canResume` is f
 
 ### How resume finds the missing parts
 
-A resume does not trust the journal for parts. For each file the server lists the parts Amazon S3 holds (S3 `ListParts`, every page) and returns upload URLs only for the parts S3 lacks. A part counts only once S3 has stored it; a part whose upload was cut off is not listed and is sent again. When every part is there, the CLI asks the server to complete the file, and the server lists the parts again before it completes the upload. If parts are still missing then, the server answers HTTP 409 with `status` `incomplete`, `missingParts` (the count) and a message, and the CLI sends the missing parts and completes again, up to four rounds.
+A resume does not trust the journal for parts. For each file the server lists the parts Amazon S3 holds (S3 `ListParts`, every page) and returns upload URLs only for the parts S3 lacks. A part counts only once S3 has stored it; a part whose upload was cut off is not listed and is sent again. When every part is there, the CLI asks the server to complete the file, and the server lists the parts again before it completes the upload. If parts are still missing then, the server answers HTTP 409 with `status` `incomplete`, `missingParts` (the count) and a message, and the CLI sends the missing parts and completes again, up to four rounds. A file over 1 GiB is completed by the server in the background, which does not send that answer, so a resume first asks for the missing parts of such a file, one-part files included (a `--part-size` of 1 GiB or more), and only then completes it. A file that another run of the same session finished in the meantime counts as uploaded.
 
 If another upload of the same file is still sending parts while it is completed (another machine, or the web app, on the same session), S3 can refuse the completion. On a bucket encrypted with an AWS KMS key this is likely, because each copy of a part gets a new ETag. The server then keeps the file pending and answers HTTP 409 `partsChanged`; nothing already uploaded is removed. The CLI waits a few seconds and completes the file again. For a large file (over 1 GiB or 1,000 parts) the server retries the completion itself every 30 seconds for about five minutes. If the parts keep changing, the file fails with a message that another upload may still be running: stop it, then resume.
 
@@ -114,7 +114,7 @@ vamscli file upload -d <DATABASE> -a <ASSET> --resume --session-id <SESSION_ID> 
 
 The CLI reads the session and its files from the API and looks for each file at `<root>/<relative key>`. It sends only the parts the server lacks and then saves a local state, so a later `--resume` needs no `--root`.
 
--   A file that is not under `--root` stays pending and is listed; the session stays open. `--skip-missing` marks it skipped so the rest can complete.
+-   A file that is not under `--root` stays pending and is listed; the session stays open. `--skip-missing` marks it skipped so the rest can complete. It works the same on a later resume that has saved state, for a file deleted from this machine since.
 -   A local file whose size differs from the one registered is reported as changed (`failure_class` `changed_file`) and is not sent; add `--restart-changed` to upload it in a new session.
 -   The API keeps no content fingerprint, so only the size is compared. A session started with `--verify` has S3 check every part; for a session without checksums the command says that only sizes were compared.
 -   With `--json-output` the result gains `adopted_session: true`.

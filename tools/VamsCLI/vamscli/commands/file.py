@@ -601,7 +601,9 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
 
             # A fresh upload through a session, when this deployment has them (never for a preview)
             if session_options is not None and not asset_preview:
-                if not json_output and not hide_progress:
+                # The hint is a notice, not progress: --hide-progress keeps it (on stderr); --json-output drops
+                # it so nothing but the JSON result is written.
+                if not json_output:
                     hint = resume_hint(profile_manager, database_id, asset_id)
                     if hint:
                         click.echo(hint, err=True)

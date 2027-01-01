@@ -371,10 +371,11 @@ class SessionUploader:
             raise UploadSessionsRefusedError(
                 "the deployment no longer has upload sessions (UPLOADSESSIONS is not in its feature list)")
 
-    def resume(self, state: JournalState, root: Optional[Path] = None) -> Dict[str, Any]:
-        """Resume the session a journal describes."""
+    def resume(self, state: JournalState, root: Optional[Path] = None, skip_missing: bool = False) -> Dict[str, Any]:
+        """Resume the session a journal describes. ``skip_missing`` skips, on the server, each file that is
+        no longer on this machine, as the first resume of a session without saved state does."""
         with SessionLock(self.profile_dir, state.session_id):
-            return asyncio.run(self._guarded(self._resume(state, Path(root) if root else None)))
+            return asyncio.run(self._guarded(self._resume(state, Path(root) if root else None, skip_missing)))
 
     def adopt(self, session_id: str, root: Path, skip_missing: bool = False,
               expected: Optional[Tuple[str, str]] = None) -> Dict[str, Any]:
@@ -670,7 +671,8 @@ class SessionUploader:
         state = UploadJournal.load(self.profile_dir, session_id)
         return await self._resume(state, root)
 
-    async def _resume(self, state: JournalState, root_override: Optional[Path]) -> Dict[str, Any]:
+    async def _resume(self, state: JournalState, root_override: Optional[Path],
+                      skip_missing: bool = False) -> Dict[str, Any]:
         session = state.session
         self.session_id = session["session_id"]
         self.database_id = session.get("database_id", "")
@@ -732,6 +734,9 @@ class SessionUploader:
             else:
                 f.state = "new"
             problem = self._local_problem(f)
+            if problem and skip_missing and f.state == "registered" and self._local_missing(f):
+                await self._skip_missing_file(f)
+                continue
             if problem:
                 f.changed = True
                 if self.options.restart_changed and f.file_id:
@@ -774,6 +779,25 @@ class SessionUploader:
         if stat.st_size != f.size or stat.st_mtime_ns != f.mtime_ns:
             return "the local file changed after the upload started (size or modified time differs)"
         return None
+
+    def _local_missing(self, f: _SessionFile) -> bool:
+        """The local file is not there at all (as opposed to there but changed)."""
+        try:
+            return not os.path.exists(resolve_local_path(self._root, f.local))
+        except UploadJournalError:
+            return False
+
+    async def _skip_missing_file(self, f: _SessionFile) -> None:
+        """Skip on the server a file that is no longer on this machine (``--skip-missing``)."""
+        try:
+            await self._call(self.api.skip_upload_session_file, self.session_id, f.file_id)
+        except UploadSessionError as error:
+            log_debug(f"Skipping a missing file failed: {error}")
+            f.fail("the local file is missing and could not be skipped in the upload session")
+            return
+        self._status(f"Skipped {f.key}: it is not under {self._root}.")
+        f.fail("the file was skipped in the upload session")
+        f.server_terminal = True
 
     async def _server_files(self) -> Dict[str, Dict[str, Any]]:
         """Every file of the session as the server has it, by relative key (paged)."""
@@ -856,9 +880,14 @@ class SessionUploader:
     async def _run(self, files: List[_SessionFile], extra: Dict[str, Any]) -> Dict[str, Any]:
         todo = [f for f in files if f.state == "registered"]
         self._total_bytes = sum(f.size for f in files)
-        small = [f for f in todo if f.part_count <= 1]
+        # A resumed one-part file over the server's synchronous completion size is completed by the server's
+        # queue, which answers 202 before it lists the parts and never tells the client a part is missing: the
+        # file would stay PENDING on every resume. It first asks which part is missing, like a multi-part file.
+        sync_max = int(self._limits.get("syncFileCompleteMaxBytes") or 0)
+        queued_one_part = [f for f in todo if f.resuming and f.part_count == 1 and sync_max and f.size > sync_max]
+        small = [f for f in todo if f.part_count <= 1 and f not in queued_one_part]
         large = [f for f in todo if f not in small]
-        resumed_multi = [f for f in large if f.resuming and f.part_count > 1]
+        resumed_multi = [f for f in large if f.resuming and (f.part_count > 1 or f in queued_one_part)]
         large = [f for f in large if f not in resumed_multi]
         tasks: List[asyncio.Future] = []
         for start in range(0, len(small), _SMALL_FILE_GROUP):
@@ -950,7 +979,16 @@ class SessionUploader:
                 if problem:
                     raise _FileFailed(problem, FAILURE_CLASS_CHANGED_FILE)
                 if f.part_count > 0 and not parts_sent:
-                    await self._send_parts(f, mode)
+                    try:
+                        await self._send_parts(f, mode)
+                    except UploadSessionConflictError as error:
+                        # A killed run's completion can land on the server after it died: the file is already
+                        # stored (UPLOADED, MOVING or DONE) and the part route refuses it with 409. That is a
+                        # finished file, not a failed one.
+                        if (error.body or {}).get("state") in _FILE_STATES_UPLOADED:
+                            self._mark_uploaded(f)
+                            return
+                        raise
                 parts_sent = False
                 outcome = await self._complete_one(f)
                 action = self._interpret(f, outcome)
@@ -1403,10 +1441,7 @@ class SessionUploader:
         failed."""
         status = result.get("status")
         if status == "completed":
-            f.state = "uploaded"
-            if self.journal and f.file_id:
-                self.journal.record_file_state(f.file_id, f.key, "uploaded")
-            self._maybe_report()
+            self._mark_uploaded(f)
             return "done"
         if status in ("queued", "pending"):
             f.state = "queued"
@@ -1424,6 +1459,12 @@ class SessionUploader:
             return "failed"
         self._file_failed(f, _FileFailed(f"the file could not be completed ({status})"))
         return "failed"
+
+    def _mark_uploaded(self, f: _SessionFile) -> None:
+        f.state = "uploaded"
+        if self.journal and f.file_id:
+            self.journal.record_file_state(f.file_id, f.key, "uploaded")
+        self._maybe_report()
 
     async def _await_queued(self) -> None:
         """Files over 1 GiB are completed by the server's queue: wait for each one's state."""

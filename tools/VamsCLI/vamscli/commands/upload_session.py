@@ -190,8 +190,8 @@ def get_session(ctx, session_id, show_files, state, page_size, starting_token, j
                    'session this machine has no saved state for, the directory that holds each file at its '
                    'relative key')
 @click.option('--skip-missing', is_flag=True,
-              help='For a session without saved state: skip the files that are not under --root instead of '
-                   'leaving them pending')
+              help='Skip, in the session, the files that are no longer on this machine (not under --root or '
+                   'the saved root) instead of leaving them pending')
 @click.option('--parallel-uploads', type=int, default=DEFAULT_PARALLEL_UPLOADS,
               help=f'Max parallel uploads (default: {DEFAULT_PARALLEL_UPLOADS})')
 @click.option('--retry-attempts', type=int, default=DEFAULT_RETRY_ATTEMPTS,
@@ -219,8 +219,8 @@ def resume(ctx, session_id, root, skip_missing, parallel_uploads, retry_attempts
     A session this machine has no saved state for (started in the web app, on another device, or whose
     state was lost) is continued with --root: each file of the session is looked for at
     <root>/<its relative key>, only the missing parts are sent, and the state is saved here so a later
-    resume needs no --root. A file that is not there stays pending (or is skipped with --skip-missing); a
-    file of another size counts as changed (see --restart-changed).
+    resume needs no --root. A file that is not there stays pending, or is skipped with --skip-missing (with
+    or without saved state); a file of another size counts as changed (see --restart-changed).
 
     Exits 1 when a file is still not uploaded. An expired sign-in saves the state and exits 1 with
     `failure_class` auth; sign in again and run the same command.
@@ -249,7 +249,7 @@ def resume(ctx, session_id, root, skip_missing, parallel_uploads, retry_attempts
         if state is None:
             result = run_session_adopt(api_client, profile_manager, session_id, options, root, skip_missing)
         else:
-            result = run_session_resume(api_client, profile_manager, state, options, root)
+            result = run_session_resume(api_client, profile_manager, state, options, root, skip_missing)
 
         def fmt(data):
             lines = ["Results:",

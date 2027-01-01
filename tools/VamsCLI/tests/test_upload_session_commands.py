@@ -310,6 +310,25 @@ class TestFileUploadCommand:
         assert document["failure_class"] == "network" and document["resumable"] is True
         assert document["resume_command"].endswith(SESSION_ID)
 
+    @pytest.mark.parametrize("flags,shown", [([], True), (["--hide-progress"], True), (["--json-output"], False)])
+    def test_the_unfinished_session_hint_is_a_notice_that_hide_progress_keeps(
+            self, cli_runner, file_command_mocks, tmp_path, flags, shown):
+        # ST-3: --hide-progress hides progress, not the hint naming an unfinished session; --json-output keeps
+        # stdout pure JSON, so the hint is not written at all there.
+        hint = f"An unfinished upload session ({SESSION_ID}) exists for this asset."
+        with file_command_mocks as mocks:
+            mocks["profile_manager"].get_feature_switches.return_value = ["UPLOADSESSIONS"]
+            mocks["profile_manager"].profile_name = "default"
+            mocks["api_client"].get_database.return_value = {"databaseId": "db", "restrictFileUploadsToExtensions": ""}
+            with patch("vamscli.commands.file.run_session_new", return_value=self._result()), \
+                    patch("vamscli.commands.file.resume_hint", return_value=hint):
+                result = cli_runner.invoke(cli, ["file", "upload", "-d", "db", "-a", "a", self._file(tmp_path)]
+                                           + flags)
+        assert result.exit_code == 0, result.output
+        assert (hint in result.output) is shown
+        if "--json-output" in flags:
+            json.loads(result.output)
+
     @pytest.mark.parametrize("flag", [["--resume"], ["--session-id", SESSION_ID], ["--part-size", "64MiB"],
                                       ["--slow-network"], ["--verify"]])
     def test_session_options_on_a_deployment_without_sessions_say_so(
