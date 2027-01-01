@@ -74,8 +74,12 @@ pipelines, workflows, executions, tags, comments, subscriptions, metadata schema
 POST paths (`/auth/routes`, `/search`, `/check-subscription`), the file download request
 (`POST /database/{databaseId}/assets/{assetId}/download`, which the file viewers use), the asset export
 request (`POST /database/{databaseId}/assets/{assetId}/export`), `DELETE /unsubscribe`, so its users can
-unsubscribe themselves from asset notifications, and management of the caller's own API keys. It holds
-no `POST /subscriptions`, so its users cannot subscribe, and no compliance constraint.
+unsubscribe themselves from asset notifications, and management of the caller's own API keys. With
+`app.pipelines.useZipDownloads.enabled` on, it also grants Download as Zip as the `database-readonly` and
+`global-readonly` templates do: the My Download Queue page (`/zipdownloads`), `GET`, `POST` and `DELETE`
+on the asset Download as Zip routes (paths under `/database/` that contain `/download/zip`) and `GET` on
+`/download/zip`. It holds no `POST /subscriptions`, so its users cannot subscribe, and no compliance
+constraint.
 
 Two routes are administrative and belong to `admin` alone: detailed execution logs
 (`GET /workflows/executions/{executionId}/logs`) and execution permanent delete
