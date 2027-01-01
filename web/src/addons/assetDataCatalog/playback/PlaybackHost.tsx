@@ -132,7 +132,7 @@ export default function PlaybackHost({
     const listReason = routeDisabledReason(
         loading,
         failed,
-        can("GET", DATA_CATALOG_API_ROUTES.ros2Jobs),
+        can("GET", DATA_CATALOG_API_ROUTES.jobs),
         ROS2_JOBS_DENIED_MESSAGE
     );
 

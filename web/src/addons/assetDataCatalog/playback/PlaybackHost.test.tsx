@@ -206,7 +206,7 @@ describe("playback host", () => {
         mockRoutes.mockReturnValue({
             loading: false,
             failed: false,
-            can: (_m: string, route: string) => route !== DATA_CATALOG_API_ROUTES.ros2Jobs,
+            can: (_m: string, route: string) => route !== DATA_CATALOG_API_ROUTES.jobs,
         });
         renderHost();
         expect(screen.getByText(ROS2_JOBS_DENIED_MESSAGE)).toBeTruthy();

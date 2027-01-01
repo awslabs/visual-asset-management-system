@@ -120,14 +120,20 @@ def test_every_reference_in_the_spec_resolves(spec):
 
 
 def test_the_query_request_schema_matches_the_model(spec):
-    """A query starts as a core job (``POST /jobs``, kind ``addon.assetDataCatalog.query``); the request schema is its
-    ``params.query``. The start, status and cancel routes are gone from the spec."""
+    """A query is a core job (kind ``addon.assetDataCatalog.query``). It starts on the kind's two create routes (the
+    body is the query, the request schema), which answer 202 with the job; the status and cancel route is gone."""
     schemas = spec["components"]["schemas"]
     request = schemas["DataCatalogQueryRequest"]["properties"]
     assert request["limit"]["maximum"] == models.MAX_QUERY_LIMIT and request["select"]["maxItems"] == 64
     paths = spec["paths"]
-    for gone in ("/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
-                 "/addon/data-catalog/database/{databaseId}/queries", "/addon/data-catalog/queries/{queryId}"):
-        assert gone not in paths
+    for create in ("/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
+                   "/addon/data-catalog/database/{databaseId}/queries"):
+        post = paths[create]["post"]
+        assert post["requestBody"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/DataCatalogQueryRequest"}
+        assert post["responses"]["202"]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/job"}
+        assert "200" not in post["responses"]
+        assert post["security"] == [{"DefaultCognitoAuthorizer": []}]
+    assert "/addon/data-catalog/queries/{queryId}" not in paths
     for name in ("DataCatalogQueryStartResponse", "DataCatalogQueryStatusResponse", "DataCatalogQueryCancelResponse"):
         assert name not in schemas

@@ -274,3 +274,16 @@ class TestDataCatalogRefusalMessages:
                      EDH_QUOTA_REACHED_API_MESSAGE):
             assert text in addon_constants.ADDON_BUSINESS_REFUSAL_429_MESSAGES
             assert text in api_client_module._BUSINESS_REFUSAL_429_MESSAGES
+
+
+
+def test_a_query_jobs_union_counts_reach_the_query_shape():
+    """#3181 through the job: the job's progress counts become the status body the command prints."""
+    from vamscli.utils.addon.data_catalog_api_client import query_from_job
+    body = query_from_job({"jobId": "J", "state": "RUNNING", "databaseId": "db1", "assetId": None,
+                           "progress": {"mode": "rows", "assetCount": 2, "assetsIncluded": 2, "assetsReadable": 3,
+                                        "assetsExcluded": {"outOfTimeRange": 1}}})
+    assert body["assetsIncluded"] == 2 and body["assetsReadable"] == 3
+    assert body["assetsExcluded"] == {"outOfTimeRange": 1}
+    plain = query_from_job({"jobId": "J", "state": "RUNNING", "progress": {"assetsIncluded": True}})
+    assert "assetsIncluded" not in plain and "assetsExcluded" not in plain

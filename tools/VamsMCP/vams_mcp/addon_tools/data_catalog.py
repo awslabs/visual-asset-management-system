@@ -114,37 +114,34 @@ def register(
     @mcp.tool(title="Query an asset's data catalog tables", annotations=BILLED_QUERY)
     @tool_result
     def query_asset_data_catalog(database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to start a query on one asset's data catalog tables. It creates a short-lived query record and is
-        billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is
-        ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as} |
+        """Use to start a query job on one asset's data catalog tables. It is billed for the data it scans,
+        so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is ignored):
+        `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as} |
         {kind: "bucket", ref, width | unit, as}], where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`;
         `where` nests `and`/`or`/`not`/`cmp`/`in`/`between`/`null`/`text`/`timeRange` nodes. A bucket (aggregate
         mode, at most one) gives one row per time bucket: `width` in an integer column's own unit, or `unit`
-        second|minute|hour|day for a timestamp; it is grouped by itself, never in groupBy. Name tables and columns from get_asset_data_catalog_schema.
-        Returns `queryId` (the query's job id) and `status`: poll get_data_catalog_query, which also carries the
-        `warnings`, then read get_data_catalog_query_results (or resolve_data_catalog_query_files for `files`
-        mode). A warning describes what the scope left out and withholds no row the tool returns. Errors:
-        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means
-        wait for the next hour."""
+        second|minute|hour|day for a timestamp; it is grouped by itself, never in groupBy. Names come from
+        get_asset_data_catalog_schema. Returns `queryId` (the job id) and `status`: poll get_data_catalog_query
+        (a warning in its `warnings` withholds no row the tool returns), then read
+        get_data_catalog_query_results (or resolve_data_catalog_query_files in `files` mode). Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
+        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_asset_data_catalog(database_id, asset_id, query)
 
     @mcp.tool(title="Query a database's data catalog tables", annotations=BILLED_QUERY)
     @tool_result
     def query_database_data_catalog(database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to start a query across the cataloged assets of one database. It creates a short-lived query record
-        and is billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL
-        of query_asset_data_catalog, never SQL. `table` is `file_index` or one table name read across every readable
-        asset that holds it (names from get_database_data_catalog_schema): rows add `asset_id` and `asset_name`, and
-        get_data_catalog_query adds `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Only
-        extracted tables join: `unsupportedSource` counts assets whose table reads files in place, and
-        DATA_CATALOG_QUERY_INVALID with `reason` `tableNotJoinable` means every readable holder's does, so query that
-        table per asset with query_asset_data_catalog. Returns `queryId` (the query's job id) and `status`: poll
-        get_data_catalog_query, which also carries the `warnings`, then read get_data_catalog_query_results (or
-        resolve_data_catalog_query_files for `files` mode). A warning describes what the scope left out and withholds
+        """Use to start a query job across the cataloged assets of one database. It is billed for the data it
+        scans, so it is not read-only and not auto-approved. `query` is the JSON DSL of query_asset_data_catalog,
+        never SQL. `table` is `file_index` or one table name read across every readable asset that holds it (names
+        from get_database_data_catalog_schema): rows add `asset_id` and `asset_name`, and get_data_catalog_query adds
+        `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Only extracted tables join:
+        `unsupportedSource` counts assets whose table reads files in place, and DATA_CATALOG_QUERY_INVALID saying so
+        (`tableNotJoinable`) means every readable holder's does, so query that table per asset with
+        query_asset_data_catalog. Returns `queryId` (the job id) and `status`: poll get_data_catalog_query, then read
+        get_data_catalog_query_results (or resolve_data_catalog_query_files in `files` mode). A warning withholds
         no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
-        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means narrow
-        the query."""
+        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means narrow the query."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_database_data_catalog(database_id, query)
 

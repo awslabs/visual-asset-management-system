@@ -60,6 +60,12 @@ def query_from_job(job: Dict[str, Any]) -> Dict[str, Any]:
         answer["message"] = "The query ran past the runtime cap and was stopped."
     if progress.get("warnings"):
         answer["warnings"] = list(progress["warnings"])
+    # A query over one table across assets: its asset counts come with the job's progress (counts, never ids).
+    for key in ("assetsIncluded", "assetsReadable"):
+        if isinstance(progress.get(key), int) and not isinstance(progress.get(key), bool):
+            answer[key] = progress[key]
+    if isinstance(progress.get("assetsExcluded"), dict):
+        answer["assetsExcluded"] = dict(progress["assetsExcluded"])
     if job.get("cancelRequestedAt"):
         answer["cancelRequestedAt"] = job["cancelRequestedAt"]
     return answer

@@ -1404,6 +1404,11 @@ def _start_body(query_id: str, status: str, catalog_status: Optional[str], warni
     return body
 
 
+# A logical-table union's refusal details (the reason a table does not join, the summary limit and the assets in
+# scope). The function answers them; the core job create's 400 carries the message and code only, and the message
+# says the same in words.
+UNION_REFUSAL_FIELDS = ("reason", "maxAssetsPerSummary", "assetsInScope")
+
 # The counts a logical-table union stores on its record and every status read returns (counts, never identities).
 UNION_COUNT_FIELDS = ("assetsIncluded", "assetsReadable", "assetsExcluded")
 
@@ -1846,7 +1851,7 @@ def _envelope(response: APIGatewayProxyResponseV2) -> Dict[str, Any]:
     refusal: Dict[str, Any] = {"statusCode": status,
                                "message": body.get("message") if isinstance(body.get("message"), str)
                                else "Internal Server Error"}
-    for name in ("code", "retryAfterSeconds"):
+    for name in ("code", "retryAfterSeconds", *UNION_REFUSAL_FIELDS):
         if isinstance(body, dict) and body.get(name) is not None:
             refusal[name] = body[name]
     return {"refusal": refusal}

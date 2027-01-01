@@ -369,3 +369,22 @@ def test_another_user_in_the_same_database_sees_nothing_of_a_query_job(world, pa
     assert raised.value.status_code == 404
     assert [j["jobId"] for j in world.service.list_jobs(ctx(), 25, None)[0]] == [job["jobId"]]
     assert world.service.list_jobs(ctx("bob"), 25, None)[0] == []
+
+
+def test_a_logical_table_querys_asset_counts_reach_the_jobs_progress(world):
+    """#3181 through the job: the status op's union counts (counts, never asset ids) become the job's progress."""
+    job = create(world, {"databaseId": "db1", "query": dict(QUERY, table="imu")})
+    world.answers["status"] = {"ok": {"queryId": job["jobId"], "status": "RUNNING", "mode": "rows",
+                                      "scope": {"databaseId": "db1", "assetId": None, "assetCount": 2},
+                                      "warnings": [], "assetsIncluded": 2, "assetsReadable": 3,
+                                      "assetsExcluded": {"outOfTimeRange": 1, "bad": "x"}}}
+    _stale(world)
+    progress = world.service.get_job(ctx(), job["jobId"])["progress"]
+    assert progress["assetsIncluded"] == 2 and progress["assetsReadable"] == 3
+    assert progress["assetsExcluded"] == {"outOfTimeRange": 1}
+    world.answers["status"] = {"ok": {"queryId": job["jobId"], "status": "RUNNING", "mode": "rows",
+                                      "scope": {"databaseId": "db1", "assetId": None, "assetCount": 2},
+                                      "assetsIncluded": True, "assetsReadable": -1}}
+    _stale(world)
+    progress = world.service.get_job(ctx(), job["jobId"])["progress"]
+    assert "assetsIncluded" not in progress and "assetsReadable" not in progress

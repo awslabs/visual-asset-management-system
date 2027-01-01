@@ -591,7 +591,7 @@ def start(ctx: click.Context, database_id: str, asset_id: Optional[str], table: 
     warnings = _merge_warnings(started.get("warnings"), final.get("warnings"))
     if warnings:
         final = {**final, "warnings": warnings}
-    # The status route does not repeat the start answer's asset counts of a query across assets: keep them.
+    # A query across assets: the job's reads carry its asset counts; a start answer that has them is kept too.
     for key in ("assetsIncluded", "assetsReadable", "assetsExcluded"):
         if key in started and key not in final:
             final = {**final, key: started[key]}

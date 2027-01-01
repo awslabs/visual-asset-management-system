@@ -206,11 +206,20 @@ def test_per_asset_queries_are_unchanged(world):
     assert "UNION" not in world.athena.started[0]["QueryString"]
 
 
-def test_the_audit_record_counts_the_included_assets(world):
+def test_the_union_counts_are_on_the_record_and_every_status_read(world):
+    """A query job's start is audited by the core jobCreate record; the union counts the start answers are stored
+    on the query record, so every status read (the job's progress) carries them, and no add-on start record is
+    written."""
     three(world)
-    world.run(a6(ROWS))
-    calls = [call for call in world.audit.call_args_list if call.args[1] == "databaseDataCatalogQueryStart"]
-    assert calls and calls[-1].kwargs["item_count"] == 2
+    started = body_of(world.run(a6(ROWS)))
+    counts = {name: started[name] for name in ("assetsIncluded", "assetsReadable", "assetsExcluded")}
+    assert counts["assetsIncluded"] == 2
+    record = world.ddb.Table(world.queries.name).get_item(
+        Key={"queryKey": f"QUERY#{started['queryId']}"})["Item"]
+    assert record["assetsIncluded"] == 2 and record["union"] is True
+    status = body_of(world.run({"_jobCall": {"op": "status", "jobId": started["queryId"]}}))
+    assert {name: status[name] for name in counts} == counts
+    assert not [call for call in world.audit.call_args_list if call.args[1] == "databaseDataCatalogQueryStart"]
 
 
 def test_assets_without_the_table_are_not_readable_holders(world):

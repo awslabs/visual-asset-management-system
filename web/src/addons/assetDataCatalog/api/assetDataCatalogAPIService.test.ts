@@ -130,6 +130,30 @@ describe("paths", () => {
         expect(cancelled).toEqual({ queryId: jobView.jobId, status: "CANCELLED" });
     });
 
+    test("a logical-table query's asset counts come with the job's reads", async () => {
+        mockGet.mockResolvedValue({
+            jobId: "01KDA1B2C3D4E5F6G7H8J9K0MP",
+            kind: "addon.assetDataCatalog.query",
+            state: "RUNNING",
+            databaseId: "db1",
+            assetId: null,
+            params: { databaseId: "db1", query: { table: "imu" } },
+            progress: {
+                mode: "rows",
+                assetCount: 2,
+                assetsIncluded: 2,
+                assetsReadable: 3,
+                assetsExcluded: { outOfTimeRange: 1, bad: "x" },
+            },
+        });
+        const [, status] = await getDataCatalogQuery("01KDA1B2C3D4E5F6G7H8J9K0MP");
+        expect(status).toMatchObject({
+            assetsIncluded: 2,
+            assetsReadable: 3,
+            assetsExcluded: { outOfTimeRange: 1 },
+        });
+    });
+
     test("an id with # or ? is passed unchanged", async () => {
         await getAssetDataCatalogStatus("db#1", "a?1");
         expect(mockGet.mock.calls[0][0]).toBe("addon/data-catalog/database/db#1/assets/a?1/status");

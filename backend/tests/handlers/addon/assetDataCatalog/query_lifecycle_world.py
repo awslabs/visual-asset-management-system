@@ -468,7 +468,8 @@ class World:
         if "ok" in answer:
             return {"statusCode": 200, "headers": {}, "body": json.dumps(answer["ok"])}
         refusal = answer["refusal"]
-        body = {key: refusal[key] for key in ("message", "code", "retryAfterSeconds") if key in refusal}
+        body = {key: refusal[key] for key in ("message", "code", "retryAfterSeconds", "reason", "maxAssetsPerSummary",
+                                              "assetsInScope") if key in refusal}
         headers = {"Retry-After": str(refusal["retryAfterSeconds"])} if "retryAfterSeconds" in refusal else {}
         return {"statusCode": refusal["statusCode"], "headers": headers, "body": json.dumps(body)}
 
