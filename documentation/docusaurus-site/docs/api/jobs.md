@@ -3,7 +3,7 @@
 The Jobs API is the one set of routes for long-running operations that register a job kind with the core Jobs framework. It is part of core VAMS and is deployed in every deployment, with no feature switch. It is inert until a kind registers: with no kind, `GET /jobs` returns an empty list and `POST /jobs` answers `404` for every kind. A job kind comes from core, from an add-on (offered only while the add-on is on) or from a fork. See [Customizing VAMS](../developer/customizing-vams.md).
 
 :::info[Authorization]
-The route check allows `/jobs` (GET, POST). A user's own jobs are decided by that route check and the owner binding: the owner is the authenticated user, never a request field. Creating a job runs the checks of its kind on existing permission objects (for example GET on an asset). The shared view, `GET /jobs/all-users`, also needs the `job` permission object type (`GET`, with the fields `databaseId`, `jobId`, `jobKind`, `jobAssetId` and `jobOwnerUserId`), and the checks of the kind. The API decides every one of these. A web or CLI control shown from `capabilities` is advisory, and each route checks again.
+The route check allows `/jobs` (GET, POST). A user's own jobs are decided by that route check and the owner binding: the owner is the authenticated user, never a request field. Creating a job runs the checks of its kind on existing permission objects (for example GET on an asset). The shared view, `GET /jobs/all-users`, also needs the `job` permission object type (`GET`, with the fields `databaseId`, `jobId`, `jobKind`, `jobAssetId` and `jobOwnerUserId`), and the checks of the kind. For a job that has an asset, the framework itself checks `GET` on that asset, on create and on the shared view, before any check of the kind. The API decides every one of these. A web or CLI control shown from `capabilities` is advisory, and each route checks again.
 :::
 
 ## Routes
@@ -41,24 +41,30 @@ The backend reference of a job is never returned.
 
 `POST /jobs` with `{ "kind": "<kind id>", "params": { ... } }`. `params` is an object of at most 8 KB that the kind validates. The response is `202` with the job.
 
-| Status | Meaning                                                                                                                           |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | The body or `params` are invalid. The message lists up to five `field: reason` pairs.                                             |
-| `403`  | `Not Authorized`: a check of the kind denied the call.                                                                            |
-| `404`  | `Job kind not found`: the kind is unknown, hidden because its add-on is off, or not offered to the caller. These are one answer.  |
-| `429`  | The caller holds the most open jobs of this kind that it may, or the backend refused the launch (a full queue). No job is stored. |
+| Status | Meaning                                                                                                                                                                                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | The body or `params` are invalid. The message lists up to five `field: reason` pairs.                                                                                                                                                                                                                                    |
+| `403`  | `Not Authorized`: a check of the kind denied the call.                                                                                                                                                                                                                                                                   |
+| `404`  | `Job kind not found`: the kind is unknown, hidden because its add-on is off, or not offered to the caller. These are one answer.                                                                                                                                                                                         |
+| `429`  | The caller holds the most open jobs of this kind that it may, or the backend refused the launch (a full queue). The cap counts jobs still open after a check with their backend, so finished jobs nobody has read do not count. A refused launch leaves a hidden failed record that expires in a day and does not count. |
 
 ## List and read
 
 `GET /jobs` takes `kind`, `state`, `databaseId` with `assetId` (the caller's jobs of one asset), `pageSize` (1 to 100, default 25) and `startingToken`. The response is `{ "Items": [...], "NextToken": "..." }`. A `NextToken` is bound to the caller, the route and the filters, and expires after 24 hours. A page can hold fewer items than `pageSize` and still carry a `NextToken`.
 
-`GET /jobs/{jobId}` returns `404 Job not found` for an unknown id, a malformed id and another user's job. An open job idle for 30 seconds is checked against its backend when it is read, and a list does this for at most 10 jobs per request.
+A create writes the job record first and then starts the backend, passing the job id as the backend's idempotency token, so a retried launch starts nothing twice.
+
+`GET /jobs/{jobId}` returns `404 Job not found` for an unknown id, a malformed id and another user's job. An open job idle for 30 seconds is checked against its backend when it is read. A get checks one job, a list at most 3 per request, all inside a 2-second budget, and a kind that fails or times out is not called again on every read.
 
 ## Shared view
 
-`GET /jobs/all-users?databaseId=...&assetId=...` lists the jobs of every user for one asset. Both ids are required; there is no deployment-wide list. A caller whose roles hold no `job` constraint gets `403`. Each job is listed only when the caller may `GET` it as a `job` and passes the read checks of its kind. A job the caller may not read is left out and never counted. The `params` of another user's job are not returned.
+`GET /jobs/all-users?databaseId=...&assetId=...` lists the jobs of every user for one asset. Both ids are required; there is no deployment-wide list. A caller whose roles hold no `job` constraint, and a caller who may not read the asset, get `403`. Each job is listed only when the caller may `GET` it as a `job` and passes the read checks of its kind. A job the caller may not read is left out and never counted. Another user's job shows its state only: its `params`, `progress` and `outputs` are not returned.
 
 The `admin` role is seeded with the `job` constraint. The `database-admin`, `database-user`, `database-readonly` and `global-readonly` templates carry the route constraint and the shared-view constraint. See [Permissions](../concepts/permissions-model.md).
+
+## Roles that existed before
+
+Only the four templates above carry the `/jobs` route constraint and the shared-view constraint. A role created from an older template, and a custom role, has neither: add the `/jobs` route constraint (`GET`, and `POST` to create and cancel) to each non-admin role that should use jobs, and the `job` constraint only where the shared view should open.
 
 ## Cancel
 

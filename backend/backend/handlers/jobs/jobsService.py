@@ -55,8 +55,23 @@ except Exception as e:
 # build, through the registry tests), never a request.
 get_registry()
 
+try:
+    asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
+except Exception as e:
+    logger.exception("Failed resolving resource names")
+    raise e
+
+asset_table = dynamodb.Table(asset_table_name)
+
+
+def load_asset(database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
+    """The live asset record (an archived asset is not in the live table), or None. The framework
+    checks GET on it with the caller's enforcer for a job that has an asset."""
+    return asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id}).get("Item")
+
+
 store = JobStore(dynamodb.Table(jobs_table_name))
-service = JobService(store, get_registry)
+service = JobService(store, get_registry, asset_loader=load_asset)
 
 PAGING_PURPOSE = "jobs"
 
@@ -124,7 +139,8 @@ def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, me
         if isinstance(body, str):
             try:
                 body = json.loads(body)
-            except ValueError:
+            except (ValueError, RecursionError):
+                # A deeply nested body raises RecursionError, not ValueError.
                 return validation_error(body={'message': "Invalid request body"}, event=event)
         if not isinstance(body, dict):
             return validation_error(body={'message': "Request body is required"}, event=event)

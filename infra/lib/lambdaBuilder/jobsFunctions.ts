@@ -15,6 +15,7 @@ import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import {
     storageResources,
     JOBS_OWNER_INDEX,
+    JOBS_OWNER_OPEN_INDEX,
     JOBS_SCOPE_INDEX,
 } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import {
@@ -25,6 +26,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import * as Config from "../../config/config";
+import { mergeJobKindDeployments } from "../../common/jobKinds";
 
 /**
  * The routes the jobs service serves (backend common/apiRoutes.py JOB_ROUTES, one entry per route and
@@ -94,9 +96,26 @@ export function buildJobsService(
                 jobsTable.tableArn,
                 `${jobsTable.tableArn}/index/${JOBS_OWNER_INDEX}`,
                 `${jobsTable.tableArn}/index/${JOBS_SCOPE_INDEX}`,
+                `${jobsTable.tableArn}/index/${JOBS_OWNER_OPEN_INDEX}`,
             ],
         })
     );
+
+    // The framework checks GET on the asset of a job that has one (on create and on the shared view),
+    // so it reads the live asset record. One table, one action.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem"],
+            resources: [storageResources.dynamo.assetStorageTable.tableArn],
+        })
+    );
+
+    // The deploy side of each registered job kind (core, add-on, custom lanes): its grants and
+    // environment. Empty until a kind registers; an add-on kind's grant tests its own switch.
+    for (const deployment of mergeJobKindDeployments()) {
+        deployment.grant(fun, { config, storageResources });
+    }
 
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);

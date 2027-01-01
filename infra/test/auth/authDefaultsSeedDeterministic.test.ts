@@ -87,14 +87,17 @@ describe.each(CELLS)("auth default seeds, %s", (name, template) => {
  * Update both values when a shipped default changes: set AUTH_DEFAULTS_SEED_TIMESTAMP to the date of the
  * change (`lib/helper/seedCustomResource.ts`) and the hashes to the values this test prints.
  */
+// A NEW seed item appended as its own custom resource (for example the `job` constraint of the core
+// Jobs framework) needs no timestamp change: the resource is created, so its create call writes the item
+// once. Only a change to an item that already exists must move the timestamp. The digest still changes.
 const PINNED: Record<string, { timestamp: string; sha256: string }> = {
     commercial: {
-        timestamp: "2026-12-31T00:00:00.000Z",
-        sha256: "33a499b47b827b23616431c5f868fb2cf23b04d8f53c96fbb30b13bcee459a71", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        timestamp: "2026-12-17T00:00:00.000Z",
+        sha256: "54634137145583b8e71003669e31f9a2cb3d4122e5c50723b38673ca0fe4108c", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
     govcloud: {
-        timestamp: "2026-12-31T00:00:00.000Z",
-        sha256: "f70e50ac0bed0b8f4766a997e39356921eafa5eee4a51c9219756065716ed5b4", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        timestamp: "2026-12-17T00:00:00.000Z",
+        sha256: "988a961425d624faef3d8cf85e7c9f323a98d87951b205a9ce4a7e252819f171", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
 };
 

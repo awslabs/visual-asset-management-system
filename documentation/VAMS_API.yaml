@@ -14476,7 +14476,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "429":
-                    description: Too many open jobs of this kind, or the backend refused the launch.
+                    description: Too many open jobs of this kind (jobs that already finished in their backend do not count), or the backend refused the launch (a hidden failed record expires in a day).
                     content:
                         application/json:
                             schema:
@@ -14517,7 +14517,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /jobs/all-users:
         get:
             summary: "List one asset's jobs of every user."
-            description: "The shared view. Needs the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. databaseId and assetId are required; there is no deployment-wide list."
+            description: "The shared view. Needs GET on the asset (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state only: no params, progress or outputs. databaseId and assetId are required; there is no deployment-wide list."
             parameters:
                 - name: databaseId
                   in: query

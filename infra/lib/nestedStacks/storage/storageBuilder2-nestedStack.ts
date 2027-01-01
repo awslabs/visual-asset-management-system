@@ -17,6 +17,7 @@ import {
     CATALOGED_ASSETS_INDEX,
     DEREGISTERED_ASSETS_INDEX,
     JOBS_OWNER_INDEX,
+    JOBS_OWNER_OPEN_INDEX,
     JOBS_SCOPE_INDEX,
     type storageResources,
 } from "./storageBuilder-nestedStack";
@@ -152,8 +153,7 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
         // inert until a kind registers), so its name never changes and a retained table is never orphaned.
         // PK jobId (a time-sortable id); TTL expiresAt (open jobs 30 days, a finished job its kind's
         // retention); ByOwnerIndex lists a user's jobs newest first, ByScopeIndex lists one asset's jobs
-        // (written only on rows that carry a scopeKey). A third index for open-job caps is left out: the
-        // cap counts through ByOwnerIndex with a filter. Encrypted with the shared CMK when
+        // (written only on rows that carry a scopeKey), ByOwnerOpenIndex counts open jobs. Encrypted with the shared CMK when
         // app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN like every VAMS table, auto-named.
         const jobsStorageTable = new dynamodb.Table(this, "JobsStorageTable", {
             ...dynamodbDefaultProps,
@@ -171,6 +171,15 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             partitionKey: { name: "scopeKey", type: dynamodb.AttributeType.STRING },
             sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
             projectionType: dynamodb.ProjectionType.ALL,
+        });
+        // Sparse and keys only: `ownerOpenKey` (`ownerUserId#kind`) is on a row while the job is QUEUED or
+        // RUNNING and removed in the write that ends it, so one read counts a user's open jobs of a kind
+        // exactly (the open-job cap). A keys-only index is not rewritten when a job's content changes.
+        jobsStorageTable.addGlobalSecondaryIndex({
+            indexName: JOBS_OWNER_OPEN_INDEX,
+            partitionKey: { name: "ownerOpenKey", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.KEYS_ONLY,
         });
         // New tables go here (build each with `...dynamodbDefaultProps`), and their names register with
         // `props.resourceNameRegistry.register({ paramKey, value })` before the ResourceNames stack is
