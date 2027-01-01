@@ -649,24 +649,21 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
 
     test("commercial template, add-ons off", () => {
         const s = synthFor("commercial", false);
-        // The Asset Data Catalog add-on ships on in the commercial template, so its one name (the
-        // query results bucket) fills a chunk of its own after the seven core chunks.
+        // No add-on ships on in the commercial template, so every chunk is a core chunk.
         expect(layout(s)).toEqual({
-            chunks: 8,
-            names: 88,
-            perSource: { core: 7, addon: 1 },
+            chunks: 7,
+            names: 87,
+            perSource: { core: 7 },
             stacks: ["root"],
         });
-        // The six late core names fill the last core chunk's spare room; the add-on name is the lone entry of the last chunk.
-        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 16, 1]);
+        // The six late core names fill the last core chunk's spare room.
+        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 16]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
-        // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them. The add-on
-        // chunk of the shipped Asset Data Catalog adds AddonBuilder.
+        // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them.
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
                 withStorage2(s, [
-                    "AddonBuilder",
                     "ApiBuilder2",
                     "LocationService",
                     "SearchBuilder",

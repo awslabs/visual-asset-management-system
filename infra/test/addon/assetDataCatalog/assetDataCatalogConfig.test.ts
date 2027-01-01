@@ -62,6 +62,8 @@ function resolve(mutate: (c: any) => void): () => Config.Config {
     config.env.region = "us-east-1";
     config.env.account = "123456789012";
     config.app.baseStackName = "vamstest";
+    // The shipped template has the add-on off; the rules under test need it on, and a mutate may change that.
+    config.app.addons.useAssetDataCatalog.enabled = true;
     mutate(config);
     (fs.readFileSync as unknown as jest.Mock).mockImplementation(
         (p: string, ...rest: unknown[]) => {
@@ -102,7 +104,7 @@ afterEach(() => {
 });
 
 const DEFAULTS = {
-    enabled: true,
+    enabled: false,
     launcher: {
         maxConcurrency: 5,
         batchingWindowSeconds: 60,
@@ -386,6 +388,7 @@ describe("defaults", () => {
         })();
         expect(block(cfg)).toEqual({
             ...DEFAULTS,
+            enabled: true,
             query: { ...DEFAULTS.query, maxConcurrentQueries: 8 },
         });
     });
@@ -597,6 +600,7 @@ describe("validation", () => {
 
     test("the lane reports the Fargate extractor as a VPC-requiring feature", () => {
         const stub: any = JSON.parse(JSON.stringify(commercialTemplate));
+        stub.app.addons.useAssetDataCatalog.enabled = true;
         stub.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
         expect(addonVpcRequiringFeatures(stub)).toContain(
             "addons.useAssetDataCatalog.catalog.useFargateExtractor"
@@ -609,9 +613,11 @@ describe("validation", () => {
 });
 
 describe("the default commercial configuration needs no VPC", () => {
-    test("the shipped add-on setting is on, the global VPC is off, and no VPC-requiring feature is reported", () => {
-        const cfg = resolve(() => undefined)();
-        expect(block(cfg).enabled).toBe(true);
+    test("the shipped add-on setting is off, the global VPC is off, and no VPC-requiring feature is reported", () => {
+        const cfg = resolve((c) => {
+            A(c).enabled = commercialTemplate.app.addons.useAssetDataCatalog.enabled;
+        })();
+        expect(block(cfg).enabled).toBe(false);
         expect(block(cfg).catalog.useFargateExtractor).toBe(false);
         expect(cfg.app.useGlobalVpc.enabled).toBe(false);
         expect(addonVpcRequiringFeatures(cfg)).toEqual([]);
@@ -833,6 +839,7 @@ describe("ConfigBuilder mirror", () => {
         // getConfig() refuses the setting before it reaches the VPC check, so the label is checked on the
         // lane's own report.
         const stub: any = JSON.parse(JSON.stringify(commercialTemplate));
+        stub.app.addons.useAssetDataCatalog.enabled = true;
         stub.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
         expect(addonVpcRequiringFeatures(stub)).toContain(label);
     });
