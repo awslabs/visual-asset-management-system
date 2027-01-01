@@ -14,7 +14,13 @@ const mockList = jest.fn();
 const mockAllUsers = jest.fn();
 const mockKinds = jest.fn();
 const mockCancel = jest.fn();
+const mockOutputUrl = jest.fn();
+const mockDownload = jest.fn();
+jest.mock("../zipDownloads/zipDownloads", () => ({
+    triggerBrowserDownload: (...a: any[]) => mockDownload(...a),
+}));
 jest.mock("../../services/APIService", () => ({
+    getJobOutputUrl: (...a: any[]) => mockOutputUrl(...a),
     fetchJobs: (...a: any[]) => mockList(...a),
     fetchJobsAllUsers: (...a: any[]) => mockAllUsers(...a),
     fetchJobKinds: (...a: any[]) => mockKinds(...a),
@@ -37,6 +43,7 @@ const ALL = {
     "GET /jobs": true,
     "GET /jobs/all-users": true,
     "POST /jobs/{jobId}/cancel": true,
+    "POST /jobs/{jobId}/outputs/{outputId}/url": true,
 };
 
 const job = (jobId: string, state: string, over: Partial<Job> = {}): Job => ({
@@ -68,6 +75,8 @@ describe("JobsTable", () => {
         mockList.mockReset();
         mockAllUsers.mockReset();
         mockCancel.mockReset();
+        mockOutputUrl.mockReset();
+        mockDownload.mockReset();
         mockKinds.mockReset();
         mockKinds.mockResolvedValue([
             true,
@@ -75,6 +84,38 @@ describe("JobsTable", () => {
         ]);
     });
     afterEach(() => jest.useRealTimers());
+
+    it("offers Download on a succeeded job with one output and opens the API's link", async () => {
+        mockList.mockResolvedValue(
+            page([job("01DDDDDD", "SUCCEEDED", { outputs: [{ id: "o1", name: "a.zip" }] as any })])
+        );
+        mockOutputUrl.mockResolvedValue([true, { url: "https://example.test/a.zip" }]);
+        renderTable();
+        await userEvent.click(await screen.findByRole("button", { name: "Download a.zip" }));
+        expect(mockOutputUrl).toHaveBeenCalledWith({ jobId: "01DDDDDD", outputId: "o1" });
+        await waitFor(() =>
+            expect(mockDownload).toHaveBeenCalledWith("https://example.test/a.zip", "a.zip")
+        );
+    });
+
+    it("greys Download with a reason when the role's routes deny the link", async () => {
+        mockAllowed = { ...ALL, "POST /jobs/{jobId}/outputs/{outputId}/url": false };
+        mockList.mockResolvedValue(
+            page([job("01EEEEEE", "SUCCEEDED", { outputs: [{ id: "o1", name: "a.zip" }] as any })])
+        );
+        renderTable();
+        const button = await screen.findByRole("button", { name: "Download a.zip" });
+        expect(button).toBeDisabled();
+    });
+
+    it("points to the detail page when a succeeded job has several outputs", async () => {
+        mockList.mockResolvedValue(
+            page([job("01FFFFFF", "SUCCEEDED", { outputs: [{ id: "o1" }, { id: "o2" }] as any })])
+        );
+        renderTable();
+        expect(await screen.findByText("View outputs")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
+    });
 
     it("lists the caller's jobs across assets with the asset column", async () => {
         mockList.mockResolvedValue(page([job("01AAAAAA", "SUCCEEDED")]));

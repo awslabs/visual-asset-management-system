@@ -27,7 +27,7 @@ Your role's permissions decide whether the control is enabled. A control that yo
 
 ## Job details
 
-The detail page (`#/jobs/<job ID>`) shows the status, the reason code for a capped or failed job, the times, the asset, the parameters the job was started with (labelled from the kind's parameter schema), its progress and the number of outputs. It follows an open job until it ends. A job that does not exist, has expired or belongs to someone else reads as **Job not found**, and the page does not tell which.
+The detail page (`#/jobs/<job ID>`) shows the status, the reason code for a capped or failed job, the times, the asset, the parameters the job was started with (labelled from the kind's parameter schema), its progress and the number of outputs. Structured values show as readable text with the raw JSON behind a **Raw JSON** expander. It follows an open job until it ends. A job that does not exist, has expired or belongs to someone else reads as **Job not found**, and the page does not tell which.
 
 ## Jobs on an asset
 
@@ -39,7 +39,7 @@ A job can belong to a database as a whole instead of to one asset (a query over 
 
 ## Download a job's output
 
-When a job lists outputs, the detail page shows each with a **Download** button. The button asks the service for a short-lived link and opens it; the service checks your access again at that moment, so a download can be refused later even when the output is listed. A refusal is shown on the page and announced to screen readers. The button is greyed when your role does not allow output downloads. Another user's job lists its outputs only where its kind allows that.
+When a job lists outputs, the detail page shows each with a **Download** button. The button asks the service for a short-lived link and opens it; the service checks your access again at that moment, so a download can be refused later even when the output is listed. A refusal is shown on the page and announced to screen readers. The button is greyed when your role does not allow output downloads. Another user's job lists its outputs only where its kind allows that. On the Jobs list and the asset's Jobs tab, a succeeded job with exactly one output has the same **Download** button in its Actions column, and a job with several outputs has a **View outputs** link to the detail page.
 
 ## How long jobs are kept
 

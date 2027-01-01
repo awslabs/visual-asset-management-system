@@ -18,7 +18,14 @@ import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table, { TableProps } from "@cloudscape-design/components/table";
 import TextFilter from "@cloudscape-design/components/text-filter";
 import { useNavigate } from "react-router-dom";
-import { cancelJob, fetchJobKinds, fetchJobs, fetchJobsAllUsers } from "../../services/APIService";
+import {
+    cancelJob,
+    fetchJobKinds,
+    fetchJobs,
+    fetchJobsAllUsers,
+    getJobOutputUrl,
+} from "../../services/APIService";
+import { triggerBrowserDownload } from "../zipDownloads/zipDownloads";
 import ListToolbar from "../list/ListToolbar";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
@@ -39,6 +46,8 @@ import {
     JOB_ROUTES,
     JOB_STATES,
     jobKindLabel,
+    jobOutputsOf,
+    outputLabel,
     JobKind,
     jobRefetchInterval,
     mergeJobs,
@@ -142,6 +151,14 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         canCancelRoute,
         "Your role does not allow cancelling jobs."
     );
+
+    const outputReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        can("POST", JOB_ROUTES.outputUrl),
+        "Your role does not allow downloading job outputs."
+    );
+    const [busyJob, setBusyJob] = useState<string | null>(null);
 
     const [scope, setScope] = useState<"mine" | "all">("mine");
     const showAllUsers = canListAllUsers && scope === "all";
@@ -333,6 +350,26 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         load(true);
     };
 
+    // Requests a short-lived link for the job's one output and opens it. The link is never shown.
+    const downloadOutput = async (job: Job, output: { id: string }) => {
+        setBusyJob(job.jobId);
+        const result: any = await getJobOutputUrl({ jobId: job.jobId, outputId: output.id });
+        if (!mounted.current) return;
+        setBusyJob(null);
+        if (!Array.isArray(result) || result[0] !== true) {
+            setNotice({
+                type: "error",
+                text: `Download of ${outputLabel(output)} failed: ${
+                    result?.[2] === 404
+                        ? "the output is not available."
+                        : result?.[1] || "the download link could not be created."
+                }`,
+            });
+            return;
+        }
+        triggerBrowserDownload(result[1].url, outputLabel(output));
+    };
+
     const openDetail = (job: Job) => navigate(`/jobs/${encodeURIComponent(job.jobId)}`);
 
     const columns: TableProps.ColumnDefinition<Job>[] = [
@@ -435,6 +472,41 @@ export const JobsTable: React.FC<JobsTableProps> = ({
             id: "actions",
             header: "Actions",
             cell: (job) => {
+                // A succeeded job with one output offers Download (greyed with the reason when the
+                // role's route listing denies the link); with several outputs it points to the
+                // detail page. The API decides the link again when it is requested.
+                const outputs = job.state === "SUCCEEDED" ? jobOutputsOf(job) : [];
+                if (outputs.length === 1) {
+                    return (
+                        <Button
+                            iconName="download"
+                            variant="inline-icon"
+                            onClick={() => downloadOutput(job, outputs[0])}
+                            loading={busyJob === job.jobId}
+                            disabled={!!outputReason}
+                            disabledReason={outputReason}
+                            ariaLabel={`Download ${outputLabel(outputs[0])}`}
+                        >
+                            Download
+                        </Button>
+                    );
+                }
+                if (outputs.length > 1) {
+                    return (
+                        <Link
+                            href={`#/jobs/${encodeURIComponent(job.jobId)}`}
+                            onFollow={(event) => {
+                                event.preventDefault();
+                                openDetail(job);
+                            }}
+                            ariaLabel={`View outputs of ${jobKindLabel(job.kind, kinds)} job ${
+                                job.jobId
+                            }`}
+                        >
+                            View outputs
+                        </Link>
+                    );
+                }
                 // The API's decision for this row: another user's job and a kind without cancel
                 // carry canCancel false, and no control is offered.
                 if (job.capabilities?.canCancel !== true || isTerminalState(job.state)) return null;
