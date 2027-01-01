@@ -20,7 +20,7 @@ dependencies = [
     "xatlas==0.0.11",
     # The Responses-to-Converse bridge, the OpenAI client the adapter uses to check it, and boto3, at the versions the
     # Dockerfile has always pinned (LITELLM_VERSION in the Dockerfile).
-    "litellm[proxy]==1.100.0",
+    "litellm[proxy]==1.101.3",
     "openai==2.54.0",
     "boto3==1.44.5",
     # The scripted refit's depth model runs on the CUDA 12.8 torch (TORCH_VERSION in the Dockerfile).
@@ -62,7 +62,7 @@ required-version = "==0.13.8"
 exclude-newer = "2026-11-23T22:10:30Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # A dependency the image never needs, left out:
-#   litellm-enterprise: litellm[proxy] names it, under BerriAI's proprietary Enterprise License. LiteLLM 1.100.0
+#   litellm-enterprise: litellm[proxy] names it, under BerriAI's proprietary Enterprise License. LiteLLM 1.101.3
 #   imports it only inside a try that catches ImportError or Exception (36 imports in 15 modules), and the bridge
 #   uses none of its features (single key, no database, no SSO, no guardrails). The Dockerfile checks at build time
 #   that it is absent and that the proxy server module imports without it.
@@ -136,8 +136,8 @@ constraint-dependencies = [
     "jsonschema-specifications==2025.9.1",
     "kiwisolver==1.5.1",
     "lazy-loader==0.6",
-    "litellm==1.100.0",
-    "litellm-proxy-extras==0.4.91",
+    "litellm==1.101.3",
+    "litellm-proxy-extras==0.4.94",
     "llvmlite==0.50.0",
     "manifold3d==3.5.5",
     "markdown-it-py==4.3.0",

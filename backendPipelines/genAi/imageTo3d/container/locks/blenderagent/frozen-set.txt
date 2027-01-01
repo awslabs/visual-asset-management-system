@@ -2,8 +2,10 @@
 # `pip freeze --all` in the built image, without the packages built from source (recorded in out-of-lock.json). It is
 # the baseline #1726 locks: pyproject.toml's constraint-dependencies are these lines, so the lock reproduces the
 # shipped versions and no build-day resolution can move them.
-# Moved on purpose since: litellm-enterprise 0.1.62 left out (pyproject.toml override-dependencies); litellm[proxy]
-# names it, and nothing the bridge runs needs it.
+# Moved on purpose since: litellm-enterprise left out (pyproject.toml override-dependencies); litellm[proxy]
+# names it, and nothing the bridge runs needs it. litellm 1.100.0 -> 1.101.3 and litellm-proxy-extras 0.4.91 -> 0.4.94
+# (the version litellm[proxy] 1.101.3 pins), for GHSA-7hp6-4w63-5g45 and GHSA-237m-2qxv-ww7c (#1893); every other
+# requirement of litellm 1.101.3 is met by the versions below, so nothing else moved.
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aiosignal==1.4.0
@@ -65,8 +67,8 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 kiwisolver==1.5.1
 lazy-loader==0.6
-litellm==1.100.0
-litellm-proxy-extras==0.4.91
+litellm==1.101.3
+litellm-proxy-extras==0.4.94
 llvmlite==0.50.0
 manifold3d==3.5.5
 markdown-it-py==4.3.0
