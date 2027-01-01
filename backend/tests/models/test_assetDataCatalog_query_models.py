@@ -598,10 +598,7 @@ def test_reprocess_request_refuses_an_empty_segment_path(value):
 
 def test_response_lists_bounded():
     from models.addon.assetDataCatalog import (
-        DataCatalogQueryResultsResponseModel, DataCatalogQueryStartResponseModel, DataCatalogResolveResponseModel)
-    with pytest.raises(ValidationError):
-        DataCatalogQueryStartResponseModel(queryId="q", status="QUEUED", warnings=["w"] * 21)
-    DataCatalogQueryStartResponseModel(queryId="q", status="QUEUED", warnings=["w"] * 20)
+        DataCatalogQueryResultsResponseModel, DataCatalogResolveResponseModel)
     with pytest.raises(ValidationError):
         DataCatalogQueryResultsResponseModel(columns=[], rows=[[1]] * 1001)
     DataCatalogQueryResultsResponseModel(columns=[], rows=[[1]] * 1000)

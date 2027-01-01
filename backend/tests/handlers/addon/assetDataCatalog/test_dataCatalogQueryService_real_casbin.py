@@ -87,7 +87,7 @@ def test_another_user_cannot_see_stop_or_learn_of_a_query_even_with_full_access(
     with as_user(world, [ALLOW_ALL], claims=INTRUDER):
         got = world.run(a7_get(query_id))
         deleted = world.run(a7_delete(query_id))
-        unknown = world.run(a7_get("3" * 32))
+        unknown = world.run(a7_get("3" * 26))
     for response in (got, deleted):
         assert response["statusCode"] == 404
         assert body_of(response) == {"message": "Query not found", "code": "DATA_CATALOG_QUERY_NOT_FOUND"}
@@ -95,15 +95,16 @@ def test_another_user_cannot_see_stop_or_learn_of_a_query_even_with_full_access(
     assert world.athena.stopped == [] and world.query_row(query_id)["status"] == "QUEUED"
 
 
-def test_the_owner_who_lost_access_to_the_stored_scope_is_refused_on_every_a7_call(world):
+def test_the_owner_who_lost_access_to_the_stored_scope_reads_no_results(world):
+    """A status or cancel call is the core job's read or cancel: the jobs service checks asset GET on every one
+    (tests/common/jobs). The results route checks the stored scope itself."""
     with as_user(world, [ALLOW_ALL]):
         _, query_id = world.start()
+    world.athena.set_all("SUCCEEDED")
     with as_user(world, NOT_THE_ASSET):
-        assert world.run(a7_get(query_id))["statusCode"] == 403
-        assert world.run(a7_delete(query_id))["statusCode"] == 403
-    assert world.athena.stopped == [] and world.athena.reads == 0
-    with as_user(world, [ALLOW_ALL]):  # access restored: the same query answers again
-        assert world.run(a7_get(query_id))["statusCode"] == 200
+        assert world.run(a8(query_id))["statusCode"] == 403
+    with as_user(world, [ALLOW_ALL]):  # access restored: the stored-scope check passes again
+        assert world.run(a8(query_id))["statusCode"] != 403
 
 
 def test_a_database_query_status_follows_the_callers_live_class(world):
@@ -113,8 +114,9 @@ def test_a_database_query_status_follows_the_callers_live_class(world):
         # The stored class was FULL; the live classification is PARTIAL, which still passes the database GET. The
         # status of the query answers; the result rows are filtered per asset by the page filter.
         assert world.run(a7_get(query_id))["statusCode"] == 200
+    world.athena.set_all("SUCCEEDED")
     with as_user(world, []):
-        assert world.run(a7_get(query_id))["statusCode"] == 403
+        assert world.run(a8(query_id))["statusCode"] == 403
 
 
 def test_a6_names_only_the_assets_the_real_policy_lets_the_caller_read(world):
@@ -147,8 +149,9 @@ def test_a_scope_class_stored_on_the_record_is_never_trusted(world):
         _, query_id = world.start(a6())
     world.queries.update_item(Key={"queryKey": f"QUERY#{query_id}"}, UpdateExpression="SET scopeClass = :c",
                               ExpressionAttributeValues={":c": "FULL"})
+    world.athena.set_all("SUCCEEDED")
     with as_user(world, []):
-        assert world.run(a7_get(query_id))["statusCode"] == 403
+        assert world.run(a8(query_id))["statusCode"] == 403
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -170,7 +173,7 @@ def _database_files_query(world, query_id=Q1):
 def test_a8_and_a9_of_another_user_answer_the_unknown_query_404(world):
     world.finished_query(rows=[["1"]], user=USER_ID)
     with as_user(world, [ALLOW_ALL], claims=INTRUDER):
-        got, resolved, unknown = world.run(a8(Q1)), world.run(a9(Q1)), world.run(a8("3" * 32))
+        got, resolved, unknown = world.run(a8(Q1)), world.run(a9(Q1)), world.run(a8("3" * 26))
     assert got["statusCode"] == resolved["statusCode"] == 404
     assert got["body"] == resolved["body"] == unknown["body"]
     assert world.athena.results_calls == []

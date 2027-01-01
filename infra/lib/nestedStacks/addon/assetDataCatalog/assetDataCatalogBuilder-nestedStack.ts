@@ -135,6 +135,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public catalogPipeline!: AssetDataCatalogConstruct;
     /** The ROS 2 job launcher, while a ROS 2 compute sub-switch is on. */
     public ros2JobFunction?: lambda.Function;
+    /** The query function: the backend of the addon.assetDataCatalog.query job kind and the results routes. */
+    public queryFunction!: lambda.Function;
 
     constructor(parent: Construct, name: string, props: AssetDataCatalogBuilderNestedStackProps) {
         super(parent, name);
@@ -381,6 +383,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             ...base,
             environment: commonEnvironment,
         });
+        this.queryFunction = queryService;
         const fileSync = buildAssetDataCatalogFileSyncFunction(this, {
             ...base,
             environment: commonEnvironment,
@@ -556,24 +559,21 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         afterInvokePermission(sweepRule);
         afterInvokePermission(reaperRule);
 
-        // Routes (the nine catalog routes, ten route-methods).
+        // Routes (six catalog routes, six route-methods). A query is started, read and cancelled as a core job (kind
+        // addon.assetDataCatalog.query): the core jobs service invokes the query function (infra/common/addonJobKinds.ts).
         const base_ = "/addon/data-catalog";
         const asset = `${base_}/database/{databaseId}/assets/{assetId}`;
         const routes: [lambda.Function, string, apigwv2.HttpMethod][] = [
             [service, `${asset}/status`, apigwv2.HttpMethod.GET],
             [service, `${asset}/schema`, apigwv2.HttpMethod.GET],
             [service, `${asset}/reprocess`, apigwv2.HttpMethod.POST],
-            [queryService, `${asset}/queries`, apigwv2.HttpMethod.POST],
             [service, `${base_}/database/{databaseId}/schema`, apigwv2.HttpMethod.GET],
-            [queryService, `${base_}/database/{databaseId}/queries`, apigwv2.HttpMethod.POST],
-            [queryService, `${base_}/queries/{queryId}`, apigwv2.HttpMethod.GET],
-            [queryService, `${base_}/queries/{queryId}`, apigwv2.HttpMethod.DELETE],
             [queryService, `${base_}/queries/{queryId}/results`, apigwv2.HttpMethod.GET],
             [queryService, `${base_}/queries/{queryId}/resolve`, apigwv2.HttpMethod.POST],
         ];
         // The ROS 2 job function: it and its two add-on routes (outputs, promote) exist only while a ROS 2 compute
         // sub-switch is on (the pipeline then builds the ROS 2 job definition). The core jobs service invokes it for
-        // the three ROS 2 job kinds; the core stack grants that invoke (core-stack.ts).
+        // the three ROS 2 job kinds; the add-on lane grants that invoke (infra/common/addonJobKinds.ts).
         if (this.catalogPipeline.ros2Job) {
             this.ros2JobFunction = buildRos2JobFunction(this, {
                 ...base,

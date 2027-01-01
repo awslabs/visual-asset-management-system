@@ -25,7 +25,10 @@ import { LAMBDA_NODE_RUNTIME } from "../../../config/config";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
 import type { JobKindResources } from "../../../common/jobKinds";
-import { ASSET_DATA_CATALOG_ROS2_JOB_FUNCTION_KEY } from "../../../common/addonJobKinds";
+import {
+    ASSET_DATA_CATALOG_QUERY_JOB_FUNCTION_KEY,
+    ASSET_DATA_CATALOG_ROS2_JOB_FUNCTION_KEY,
+} from "../../../common/addonJobKinds";
 import { suppressCdkNagLambda } from "../../helper/security";
 import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
 import { assetDataCatalogRos2FeatureSwitches } from "../../../config/addon/assetDataCatalogRos2Config";
@@ -239,6 +242,12 @@ export class AddonBuilderNestedStack extends NestedStack {
             this.enabledFeatures.push(ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON);
             // One switch per ROS 2 sub-switch that is on, so the web shows a control only for what runs.
             this.enabledFeatures.push(...assetDataCatalogRos2FeatureSwitches(props.config));
+            // The catalog query kind's backend (the query function, always built with the add-on), published for
+            // the kind's entry in infra/common/addonJobKinds.ts, which grants the jobs service invoke on it.
+            props.jobKindResources?.addFunction(
+                ASSET_DATA_CATALOG_QUERY_JOB_FUNCTION_KEY,
+                assetDataCatalogBuilderNestedStack.queryFunction
+            );
             // The ROS 2 job kinds' backend (exists only while a ROS 2 compute sub-switch is on), published for the
             // kinds' entries in infra/common/addonJobKinds.ts, which grant the jobs service invoke on it.
             if (assetDataCatalogBuilderNestedStack.ros2JobFunction) {

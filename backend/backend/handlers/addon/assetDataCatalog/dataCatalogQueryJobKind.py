@@ -1,0 +1,232 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The Asset Data Catalog query as a job kind of the core Jobs framework: ``addon.assetDataCatalog.query``.
+
+A catalog query is a job on one asset (scope ``(databaseId, assetId)``) or on a whole database (scope
+``(databaseId, None)``, a database-level job: the framework checks database GET and lists it under
+``GET /jobs?databaseId=``). ``common/addonJobKinds.py`` lists the kind; the registry offers it while the add-on's
+switch (``ASSET_DATA_CATALOG_ADDON``) is listed in ``ADDON_FEATURES_ENABLED``.
+
+The core jobs service runs the hooks and holds no catalog, Athena or asset-bucket permission: ``launch``,
+``reconcile`` and ``cancel`` call the add-on's query function (``dataCatalogQueryService.py``) synchronously with
+``{"jobKindCall": {"op": launch|status|cancel, ...}}``. The add-on lane (``infra/common/addonJobKinds.ts``) grants the
+jobs service invoke on that one function and passes its name in ``ADDON_DATA_CATALOG_QUERY_FUNCTION_NAME``.
+
+* ``launch(job, caller)`` is the query start. The scope is computed in the function from the caller's claims
+  (``caller.claims_dict()``, forwarded in the call and never stored: the function uses them for this call's Tier 2
+  checks, the database scope and the slot lease, and writes only what it decided, the compiled scope digest, onto
+  its own query record). The query id is the job id, so a repeated launch answers the query that exists. The user
+  and deployment slots, the hourly bytes budget and the cheap refusal of a user at the cap stay in the function;
+  their refusals come back as ``JobLaunchRejected`` 429 with the codes ``DATA_CATALOG_CONCURRENCY_LIMIT`` and
+  ``DATA_CATALOG_BYTES_BUDGET_EXCEEDED``.
+* ``reconcile`` observes the query (Athena state, the terminal write, the slot release) and answers the framework
+  state: ``QUEUED``, ``RUNNING``, ``SUCCEEDED``, ``FAILED`` (``stateReason`` the catalog error code) or ``CANCELLED``
+  (``stateReason`` ``runtimeCap`` when the runtime cap ended it). ``progress`` carries the mode, the asset count,
+  the scanned bytes once ended and the start warnings.
+* ``cancel`` stops the query's Athena executions.
+
+Results and file resolution stay on the add-on routes, ``/addon/data-catalog/queries/{jobId}/results`` and
+``.../resolve``, which check the caller and the stored scope again on every page. The kind has no ``outputs``.
+
+``authorize`` adds nothing (``NO_EXTRA_CHECKS``): the framework checks asset GET or database GET, which is what a
+query start needs, and the function checks the asset (capability, distribution, quarantine) or builds the
+caller's database scope again at launch. The stored params keep the scope and the query's table, mode and limit only
+(``redact_params``): the filters hold the caller's search literals, which the row does not need.
+
+This module imports nothing that reads the add-on's tables at import, so the core service can load it.
+"""
+
+import json
+import os
+from typing import Any, Dict, Optional, Tuple
+
+from aws_lambda_powertools.utilities.parser import BaseModel
+from pydantic import Field, StrictStr, validator
+
+from common.addonFeatures import ADDON_FEATURE_ASSET_DATA_CATALOG
+from common.jobs import states
+from common.jobs.kinds import (
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, JobKind, JobLaunchRejected,
+    LaunchContext,
+)
+
+FUNCTION_NAME_ENV = "ADDON_DATA_CATALOG_QUERY_FUNCTION_NAME"
+KIND_ID = "addon.assetDataCatalog.query"
+# A finished query's job row is kept as long as its results are by default (query.resultsRetentionDays, 7).
+RETENTION_DAYS = 7
+# The framework's per-user cap is its ceiling: the function's user slots (query.maxConcurrentQueriesPerUser, at most
+# query.maxConcurrentQueries) decide, with the catalog's own 429 and code.
+MAX_OPEN_PER_USER = 50
+# One synchronous call of the function: an observation (Athena reads, the terminal write) under its own 6 s budget.
+RECONCILE_TIMEOUT_SECONDS = 9.0
+REFUSAL_STATUSES = (400, 404, 409, 429, 503)
+# What the function answers as a query status, in framework states.
+_STATES = {"QUEUED": states.QUEUED, "RUNNING": states.RUNNING, "SUCCEEDED": states.SUCCEEDED,
+           "FAILED": states.FAILED, "CANCELLED": states.CANCELLED}
+_MAX_PROGRESS_WARNINGS = 8
+
+# A launch is sent once (no SDK retry): a retry after a read timeout could race the first start of the same query id.
+# The read timeout is above the query function's API timeout (29 s less its budget), so the answer is not cut short.
+launch_invoke_config = None
+_launch_client = None
+_client = None
+
+
+def _lambda(for_launch: bool):
+    """The Lambda client. A launch is sent once (no SDK retry): a retry after a read timeout could race the first
+    start of the same query id; the function answers a repeat of a finished start with the query it made. The other
+    calls are idempotent and retry."""
+    global _launch_client, _client
+    import boto3
+    from botocore.config import Config
+
+    if for_launch:
+        if _launch_client is None:
+            _launch_client = boto3.client("lambda", config=_launch_config())
+        return _launch_client
+    if _client is None:
+        _client = boto3.client("lambda", config=Config(retries={"max_attempts": 5, "mode": "adaptive"},
+                                                       read_timeout=12))
+    return _client
+
+
+def _launch_config():
+    global launch_invoke_config
+    if launch_invoke_config is None:
+        from botocore.config import Config
+
+        launch_invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=28)
+    return launch_invoke_config
+
+
+def _call(op: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    name = os.environ.get(FUNCTION_NAME_ENV)
+    if not name:
+        raise RuntimeError(f"{FUNCTION_NAME_ENV} is not configured")
+    response = _lambda(op == "launch").invoke(
+        FunctionName=name, InvocationType="RequestResponse",
+        Payload=json.dumps({"jobKindCall": {"op": op, **payload}}).encode("utf-8"))
+    if response.get("FunctionError"):
+        raise RuntimeError("The job kind function failed")
+    answer = json.loads(response["Payload"].read() or b"{}")
+    if not isinstance(answer, dict):
+        raise RuntimeError("The job kind function answered with no object")
+    return answer
+
+
+class DataCatalogQueryJobParamsModel(BaseModel, extra="forbid"):
+    """The params of a catalog query job: its scope and the query, as the old start routes took it in the body."""
+
+    databaseId: StrictStr = Field(min_length=1, max_length=256)
+    assetId: Optional[StrictStr] = Field(None, min_length=1, max_length=256)
+    query: Dict[str, Any]
+
+    @validator("query")
+    def _query_is_a_valid_request(cls, value):
+        # The same parser and limits as the function's; a refusal is the framework's 400 before any row is written.
+        from models.addon.assetDataCatalog import DataCatalogQueryBodyError, parse_query_body
+
+        try:
+            parse_query_body(json.dumps(value))
+        except DataCatalogQueryBodyError as error:
+            raise ValueError(str(error)) from None
+        return value
+
+
+def _scope(params: DataCatalogQueryJobParamsModel) -> Tuple[Optional[str], Optional[str]]:
+    return params.databaseId, params.assetId
+
+
+def _redact(params: Dict[str, Any]) -> Dict[str, Any]:
+    query = params.get("query") or {}
+    kept = {name: query[name] for name in ("table", "mode", "limit") if name in query}
+    return {"databaseId": params.get("databaseId"), **({"assetId": params["assetId"]} if params.get("assetId") else {}),
+            "query": kept}
+
+
+def _refused(answer: Dict[str, Any]) -> JobLaunchRejected:
+    refusal = answer.get("refusal") if isinstance(answer.get("refusal"), dict) else {}
+    status, message = refusal.get("statusCode"), refusal.get("message")
+    code = refusal.get("code") if isinstance(refusal.get("code"), str) else None
+    if status == 403:
+        # The framework already decided read access; a Tier 2 refusal in the function (the caller lost access in
+        # between, or a database scope the caller may not build) names nothing.
+        return JobLaunchRejected("Not found", 404)
+    if status in REFUSAL_STATUSES and isinstance(message, str) and message:
+        return JobLaunchRejected(message, status, code)
+    raise RuntimeError("The query function refused the launch without a reason")
+
+
+def _launch(job: Dict[str, Any], caller: LaunchContext) -> Dict[str, Any]:
+    params = job.get("params") or {}
+    answer = _call("launch", {"jobId": job.get("idempotencyToken") or job["jobId"], "ownerUserId": job["ownerUserId"],
+                              "databaseId": params.get("databaseId"), "assetId": params.get("assetId"),
+                              "query": params.get("query") or {}, "claims": caller.claims_dict()})
+    ok = answer.get("ok") if isinstance(answer.get("ok"), dict) else None
+    if ok and isinstance(ok.get("queryId"), str):
+        return {"backendRef": {"type": "athenaQuery", "id": ok["queryId"]}}
+    raise _refused(answer)
+
+
+def _ref(job: Dict[str, Any]) -> Dict[str, Any]:
+    return {"jobId": job["jobId"], "ownerUserId": job.get("ownerUserId"), "databaseId": job.get("databaseId"),
+            "assetId": job.get("assetId")}
+
+
+def _progress(body: Dict[str, Any]) -> Dict[str, Any]:
+    scope = body.get("scope") if isinstance(body.get("scope"), dict) else {}
+    progress: Dict[str, Any] = {"mode": body.get("mode"), "assetCount": scope.get("assetCount")}
+    if isinstance(body.get("dataScannedInBytes"), int):
+        progress["dataScannedInBytes"] = body["dataScannedInBytes"]
+    warnings = [w for w in (body.get("warnings") or []) if isinstance(w, str) and len(w) <= 64]
+    if warnings:
+        progress["warnings"] = warnings[:_MAX_PROGRESS_WARNINGS]
+    return {k: v for k, v in progress.items() if v is not None}
+
+
+def _reconcile(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    answer = _call("status", _ref(job))
+    body = answer.get("ok") if isinstance(answer.get("ok"), dict) else None
+    if body is None:
+        # The query record is gone (expired, or never written): the job cannot be followed.
+        return {"state": states.FAILED, "stateReason": "queryRecordGone"}
+    update: Dict[str, Any] = {"progress": _progress(body)}
+    state = _STATES.get(body.get("status"))
+    if state and state != job.get("state"):
+        update["state"] = state
+    if state == states.FAILED and isinstance(body.get("code"), str):
+        update["stateReason"] = body["code"]
+    elif state == states.CANCELLED and body.get("cancelReason") == "runtime":
+        update["stateReason"] = "runtimeCap"
+    return update
+
+
+def _cancel(job: Dict[str, Any]) -> str:
+    answer = _call("cancel", _ref(job))
+    body = answer.get("ok") if isinstance(answer.get("ok"), dict) else {}
+    status = body.get("status")
+    if status == "CANCELLED":
+        return CANCEL_CANCELLED
+    if status in ("QUEUED", "RUNNING"):
+        return CANCEL_ACCEPTED
+    return CANCEL_NOT_CANCELLABLE
+
+
+ASSET_DATA_CATALOG_QUERY_JOB_KIND = JobKind(
+    id=KIND_ID,
+    version=1,
+    display_name_key="jobs.kinds.assetDataCatalog.query",
+    params_model=DataCatalogQueryJobParamsModel,
+    launch=_launch,
+    authorize=NO_EXTRA_CHECKS,
+    authorize_read=NO_EXTRA_CHECKS,
+    redact_params=_redact,
+    reconcile=_reconcile,
+    cancel=_cancel,
+    scope=_scope,
+    reconcile_timeout_seconds=RECONCILE_TIMEOUT_SECONDS,
+    retention_days=RETENTION_DAYS,
+    max_open_per_user=MAX_OPEN_PER_USER,
+    feature=ADDON_FEATURE_ASSET_DATA_CATALOG,
+)

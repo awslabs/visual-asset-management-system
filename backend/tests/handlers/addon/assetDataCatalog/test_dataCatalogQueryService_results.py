@@ -28,7 +28,7 @@ BAD_TOKEN = {"message": "Invalid paging token", "code": "DATA_CATALOG_QUERY_INVA
 QUARANTINE_TEXT = {"message": "Asset is quarantined and cannot be queried"}
 FILE_COLUMNS = [{"name": n, "type": "string"} for n in ("database_id", "asset_id", "relative_key", "version_id")]
 DB_ROWS_HIDDEN = {"databaseId": "h0", "assetId": "h1"}
-Q2 = "2" * 32
+Q2 = "2" * 26
 
 
 @pytest.fixture

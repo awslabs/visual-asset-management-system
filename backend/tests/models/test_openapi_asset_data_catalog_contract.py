@@ -14,13 +14,10 @@ import pytest
 yaml = pytest.importorskip("yaml")
 
 from common.addonApiRoutes import (  # noqa: E402
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
-    API_ADDON_DATA_CATALOG_QUERY,
 )
 from models.addon import assetDataCatalog as models  # noqa: E402
 
@@ -28,8 +25,7 @@ pytestmark = pytest.mark.unit
 
 SPEC_PATH = Path(__file__).resolve().parents[3] / "documentation" / "VAMS_API.yaml"
 ROUTES = (API_ADDON_DATA_CATALOG_ASSET_STATUS, API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
-          API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
-          API_ADDON_DATA_CATALOG_ASSET_QUERIES, API_ADDON_DATA_CATALOG_DATABASE_QUERIES, API_ADDON_DATA_CATALOG_QUERY)
+          API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_DATABASE_SCHEMA)
 
 
 @pytest.fixture(scope="module")
@@ -123,26 +119,15 @@ def test_every_reference_in_the_spec_resolves(spec):
             target = target[part]
 
 
-def test_query_lifecycle_responses_match_the_models(spec):
+def test_the_query_request_schema_matches_the_model(spec):
+    """A query starts as a core job (``POST /jobs``, kind ``addon.assetDataCatalog.query``); the request schema is its
+    ``params.query``. The start, status and cancel routes are gone from the spec."""
     schemas = spec["components"]["schemas"]
-    status = schemas["DataCatalogQueryStatusResponse"]
-    assert set(status["properties"]) == set(models.DataCatalogQueryStatusResponseModel.__fields__)
-    assert set(status["properties"]["status"]["enum"]) == set(
-        models.DataCatalogQueryStatusResponseModel.__fields__["status"].type_.__args__)
-    assert set(schemas["DataCatalogQueryStartResponse"]["properties"]) == set(
-        models.DataCatalogQueryStartResponseModel.__fields__)
-    assert set(schemas["DataCatalogQueryCancelResponse"]["properties"]) == set(
-        models.DataCatalogQueryCancelResponseModel.__fields__)
-    assert schemas["DataCatalogQueryStartResponse"]["properties"]["warnings"]["maxItems"] == models.MAX_WARNINGS
     request = schemas["DataCatalogQueryRequest"]["properties"]
     assert request["limit"]["maximum"] == models.MAX_QUERY_LIMIT and request["select"]["maxItems"] == 64
-
-
-def test_429_on_both_start_routes_and_409_on_the_asset_start_only(spec):
     paths = spec["paths"]
-    for route in (API_ADDON_DATA_CATALOG_ASSET_QUERIES, API_ADDON_DATA_CATALOG_DATABASE_QUERIES):
-        assert "Retry-After" in paths[route.path]["post"]["responses"]["429"]["headers"]
-    assert "409" in paths[API_ADDON_DATA_CATALOG_ASSET_QUERIES.path]["post"]["responses"]
-    assert "409" not in paths[API_ADDON_DATA_CATALOG_DATABASE_QUERIES.path]["post"]["responses"]
-    assert "409" not in paths[API_ADDON_DATA_CATALOG_QUERY.path]["get"]["responses"]
-    assert "409" not in paths[API_ADDON_DATA_CATALOG_QUERY.path]["delete"]["responses"]
+    for gone in ("/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
+                 "/addon/data-catalog/database/{databaseId}/queries", "/addon/data-catalog/queries/{queryId}"):
+        assert gone not in paths
+    for name in ("DataCatalogQueryStartResponse", "DataCatalogQueryStatusResponse", "DataCatalogQueryCancelResponse"):
+        assert name not in schemas

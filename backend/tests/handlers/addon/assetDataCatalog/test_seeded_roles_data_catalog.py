@@ -25,7 +25,6 @@ import backend.backend.handlers.authz as authz_module
 from backend.backend.common.addonApiRoutes import (
     ADDON_ASSET_DATA_CATALOG_ROUTES,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
-    API_ADDON_DATA_CATALOG_QUERY,
 )
 from tests.handlers.authz import shipped_constraints
 
@@ -104,7 +103,6 @@ def _allowed(enforcer, route):
 
 READ_ONLY_DENIED = {
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS.path: {"POST"},
-    API_ADDON_DATA_CATALOG_QUERY.path: {"DELETE"},
 }
 
 
@@ -129,5 +127,6 @@ class TestSeededRolesOnTheCatalogRoutes:
 
     def test_the_add_on_criteria_are_found(self):
         # Control: the parse reads the four criteria the seed appends.
-        assert len(_catalog_criteria("addonReadOnlyApiRouteCriteria")) == 1
-        assert len(_catalog_criteria("addonReadOnlyApiPostRouteCriteria")) == 3
+        # GET: the catalog routes and a query's job; POST: a query start (POST /jobs) and the resolve route.
+        assert len(_catalog_criteria("addonReadOnlyApiRouteCriteria")) == 2
+        assert len(_catalog_criteria("addonReadOnlyApiPostRouteCriteria")) == 2

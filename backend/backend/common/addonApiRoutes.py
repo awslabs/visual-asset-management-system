@@ -161,15 +161,10 @@ API_ADDON_DATA_CATALOG_ASSET_SCHEMA = ApiRoute(
 API_ADDON_DATA_CATALOG_ASSET_REPROCESS = ApiRoute(
     "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess", (POST,), "addons",
     addon_feature=_ASSET_DATA_CATALOG)
-API_ADDON_DATA_CATALOG_ASSET_QUERIES = ApiRoute(
-    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries", (POST,), "addons",
-    addon_feature=_ASSET_DATA_CATALOG)
 API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = ApiRoute(
     "/addon/data-catalog/database/{databaseId}/schema", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
-API_ADDON_DATA_CATALOG_DATABASE_QUERIES = ApiRoute(
-    "/addon/data-catalog/database/{databaseId}/queries", (POST,), "addons", addon_feature=_ASSET_DATA_CATALOG)
-API_ADDON_DATA_CATALOG_QUERY = ApiRoute(
-    "/addon/data-catalog/queries/{queryId}", (GET, DELETE), "addons", addon_feature=_ASSET_DATA_CATALOG)
+# A catalog query is started, read and cancelled as a core job (kind addon.assetDataCatalog.query, common/addonJobKinds.py):
+# the query id is the job id. Its results and file resolution stay here.
 API_ADDON_DATA_CATALOG_QUERY_RESULTS = ApiRoute(
     "/addon/data-catalog/queries/{queryId}/results", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = ApiRoute(
@@ -194,10 +189,7 @@ ADDON_ASSET_DATA_CATALOG_ROUTES: Tuple[ApiRoute, ...] = (
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
-    API_ADDON_DATA_CATALOG_QUERY,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS,
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
 )

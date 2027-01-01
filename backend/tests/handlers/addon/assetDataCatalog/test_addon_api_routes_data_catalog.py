@@ -16,10 +16,7 @@ SPEC = [
     ("API_ADDON_DATA_CATALOG_ASSET_STATUS", f"{_BASE}/database/{{databaseId}}/assets/{{assetId}}/status", ("GET",)),
     ("API_ADDON_DATA_CATALOG_ASSET_SCHEMA", f"{_BASE}/database/{{databaseId}}/assets/{{assetId}}/schema", ("GET",)),
     ("API_ADDON_DATA_CATALOG_ASSET_REPROCESS", f"{_BASE}/database/{{databaseId}}/assets/{{assetId}}/reprocess", ("POST",)),
-    ("API_ADDON_DATA_CATALOG_ASSET_QUERIES", f"{_BASE}/database/{{databaseId}}/assets/{{assetId}}/queries", ("POST",)),
     ("API_ADDON_DATA_CATALOG_DATABASE_SCHEMA", f"{_BASE}/database/{{databaseId}}/schema", ("GET",)),
-    ("API_ADDON_DATA_CATALOG_DATABASE_QUERIES", f"{_BASE}/database/{{databaseId}}/queries", ("POST",)),
-    ("API_ADDON_DATA_CATALOG_QUERY", f"{_BASE}/queries/{{queryId}}", ("GET", "DELETE")),
     ("API_ADDON_DATA_CATALOG_QUERY_RESULTS", f"{_BASE}/queries/{{queryId}}/results", ("GET",)),
     ("API_ADDON_DATA_CATALOG_QUERY_RESOLVE", f"{_BASE}/queries/{{queryId}}/resolve", ("POST",)),
 ]
@@ -38,21 +35,21 @@ def test_the_table_covers_the_whole_route_group():
 
 
 def test_each_data_catalog_route_is_deployed_under_the_data_catalog_switch():
-    assert len(routes.ADDON_ASSET_DATA_CATALOG_ROUTES) == 9
+    assert len(routes.ADDON_ASSET_DATA_CATALOG_ROUTES) == 6
     for route in routes.ADDON_ASSET_DATA_CATALOG_ROUTES:
         assert route.addon_feature == ADDON_FEATURE_ASSET_DATA_CATALOG
 
 
 def test_addon_routes_end_with_the_data_catalog_routes():
-    # The add-on's own routes close the registry: the nine catalog routes, then the ROS 2 job routes (three
+    # The add-on's own routes close the registry: the six catalog routes (a query starts, is read and is cancelled as a core job), then the ROS 2 job routes (three
     # paths, five methods), which carry their own feature switch.
     ros2 = routes.ADDON_ASSET_DATA_CATALOG_ROS2_ROUTES
-    assert len(routes.ADDON_ASSET_DATA_CATALOG_ROUTES) == 9
+    assert len(routes.ADDON_ASSET_DATA_CATALOG_ROUTES) == 6
     # The two add-on job actions (outputs, promote); start, list, read and cancel are the core /jobs routes.
     assert sum(len(route.methods) for route in ros2) == 2
     assert not any("ros2-jobs" in route.path for route in routes.ADDON_ROUTES)
     assert routes.ADDON_ROUTES[-len(ros2):] == ros2
-    assert routes.ADDON_ROUTES[-(9 + len(ros2)):-len(ros2)] == routes.ADDON_ASSET_DATA_CATALOG_ROUTES
+    assert routes.ADDON_ROUTES[-(6 + len(ros2)):-len(ros2)] == routes.ADDON_ASSET_DATA_CATALOG_ROUTES
     assert routes.ADDON_ROUTES[0] is routes.API_ADDON_PHYSNA_VIEWER
 
 

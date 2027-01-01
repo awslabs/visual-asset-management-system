@@ -24,7 +24,7 @@ from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryServ
 from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
 
 from .query_lifecycle_world import (
-    A, AGG_BODY, CLAIMS, D, NOW, OTHER_CLAIMS, Q1, ROWS_BODY, SENSOR_COLUMNS, USER, a4, a6, a7_delete, a7_get, a8, a9,
+    A, AGG_BODY, CLAIMS, D, NOW, OTHER, OTHER_CLAIMS, Q1, ROWS_BODY, SENSOR_COLUMNS, USER, a4, a6, a7_delete, a7_get, a8, a9,
     body_of, client_error, event, make_world, rest_event)
 
 pytestmark = pytest.mark.unit
@@ -38,7 +38,7 @@ TOO_MANY = {"message": "Too many concurrent queries. Retry later.", "code": "DAT
 UNAVAILABLE = {"message": "Service unavailable"}
 QUARANTINE_TEXT = "Asset is quarantined and cannot be queried"
 STATUS_KEYS = {"queryId", "status", "scope", "mode", "dataScannedInBytes", "code", "message", "createdAt",
-               "completedAt"}
+               "completedAt", "warnings"}  # warnings: the start's, for the job's progress
 
 
 @pytest.fixture
@@ -52,7 +52,9 @@ def world(monkeypatch):
 # Authorization
 # --------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("request_event", [a4(), a6(), a7_get(Q1), a7_delete(Q1)])
+# A query starts, is read and is cancelled as a core job (Tier 1 is the core /jobs route, decided by the jobs
+# service); the results and resolve routes check Tier 1 themselves.
+@pytest.mark.parametrize("request_event", [a8(Q1), a9(Q1)])
 def test_tier1_denied_returns_403(world, request_event):
     world.enforcer.tier1 = False
     response = world.run(request_event)
@@ -62,7 +64,7 @@ def test_tier1_denied_returns_403(world, request_event):
     assert world.athena.started == [] and world.rows("SLOT#") == [] and world.rows("QUERY#") == []
 
 
-@pytest.mark.parametrize("request_event", [a4(), a6(), a7_get(Q1), a7_delete(Q1)])
+@pytest.mark.parametrize("request_event", [a4(), a6(), a8(Q1), a9(Q1)])
 def test_empty_tokens_returns_403(world, request_event):
     world.claims = {"tokens": []}
     with patch.object(svc, "CasbinEnforcer") as never:
@@ -98,17 +100,43 @@ def test_a6_none_class_403(world):
     assert world.athena.started == []
 
 
-def test_rest_event_shape_a4_post(world):
-    response = world.run(rest_event("POST", f"/addon/data-catalog/database/{D}/assets/{A}/queries",
-                                    {"databaseId": D, "assetId": A}, ROWS_BODY))
-    assert response["statusCode"] == 200
-    assert re.fullmatch(r"[0-9a-f]{32}", body_of(response)["queryId"])
+def test_a_launch_answers_the_job_id_as_the_query_id(world):
+    response = world.run(a4(job_id="0" * 25 + "1"))
+    assert response["statusCode"] == 200 and body_of(response)["queryId"] == "0" * 25 + "1"
 
 
-def test_rest_event_shape_a7_delete(world):
-    _, query_id = world.start()
-    response = world.run(rest_event("DELETE", f"/addon/data-catalog/queries/{query_id}", {"queryId": query_id}))
-    assert response["statusCode"] == 200 and body_of(response) == {"queryId": query_id, "status": "CANCELLED"}
+def test_a_launch_whose_claims_name_another_user_is_refused_and_takes_nothing(world):
+    call = {"op": "launch", "jobId": "0" * 25 + "2", "ownerUserId": OTHER, "databaseId": D, "assetId": A,
+            "query": ROWS_BODY, "claims": CLAIMS}
+    answer = svc.lambda_handler({"jobKindCall": call}, None)
+    assert answer == {"refusal": {"statusCode": 403, "message": "Not Authorized"}}
+    assert world.athena.started == [] and world.rows("SLOT#") == [] and world.rows("QUERY#") == []
+
+
+def test_a_repeated_launch_answers_the_query_it_made_and_starts_nothing(world):
+    job_id = "0" * 25 + "3"
+    first = body_of(world.run(a4(job_id=job_id)))
+    again = body_of(world.run(a4(job_id=job_id)))
+    assert first["queryId"] == again["queryId"] == job_id and again["status"] == "QUEUED"
+    assert len(world.athena.started) == 1 and len(world.rows("USERSLOT#")) == 1
+    world.claims = OTHER_CLAIMS
+    try:
+        assert world.run(a4(job_id=job_id))["statusCode"] == 409
+    finally:
+        world.claims = CLAIMS
+
+
+def test_an_unknown_job_kind_call_is_refused(world):
+    answer = svc.lambda_handler({"jobKindCall": {"op": "authorize"}}, None)
+    assert answer == {"refusal": {"statusCode": 400, "message": "Unknown job kind call"}}
+
+
+def test_a_job_kind_call_logs_the_op_and_the_job_id_only(world):
+    with patch.object(svc, "logger", MagicMock()) as spy:
+        world.run(a4(job_id="0" * 25 + "4"))
+    assert spy.info.call_args_list[0].args == ("Job kind call",)
+    assert spy.info.call_args_list[0].kwargs["extra"] == {"op": "launch", "jobId": "0" * 25 + "4"}
+    assert "u1" not in str(spy.info.call_args_list[0])  # the claims are never logged
 
 
 def test_invalid_path_ids_answer_400(world):
@@ -130,9 +158,10 @@ def test_start_call_shape(world):
     response, query_id = world.start()
     body = body_of(response)
     assert body == {"queryId": query_id, "status": "QUEUED", "catalogStatus": "ready", "warnings": []}
+    assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", query_id)  # the job id
     call = world.athena.started[0]
     assert "ResultConfiguration" not in call
-    assert call["ClientRequestToken"] == f"{query_id}-0"
+    assert call["ClientRequestToken"] == f"vams-dc-{query_id}-0"
     assert call["WorkGroup"] == svc._env("ASSET_DATA_CATALOG_WORKGROUP")
     assert call["QueryExecutionContext"]["Database"] == svc._env("ASSET_DATA_CATALOG_GLUE_DATABASE")
     assert "ExecutionParameters" not in call  # an empty list is omitted: boto3 rejects it
@@ -142,7 +171,7 @@ def test_start_call_shape(world):
 def test_start_puts_queued_record_then_stores_execution_ids(world):
     _, query_id = world.start()
     record = world.query_row(query_id)
-    assert re.fullmatch(r"[0-9a-f]{32}", record["queryId"]) and record["queryId"] == query_id
+    assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", record["queryId"]) and record["queryId"] == query_id
     assert record["createdBy"] == USER and record["databaseId"] == D and record["assetId"] == A
     assert record["status"] == "QUEUED" and record["mode"] == "rows" and record["assetCount"] == 1
     assert record["scopeClass"] == "asset" and record["chunkCount"] == 1
@@ -215,7 +244,6 @@ def test_slots_unavailable_returns_503(world):
         response = world.run(request_event)
     assert response["statusCode"] == 503 and body_of(response) == UNAVAILABLE
     spy.assert_called_once()
-    assert spy.call_args.kwargs["event"] is request_event
     assert world.athena.started == []
 
 
@@ -338,12 +366,12 @@ def test_a4_a_tampered_table_record_is_500_not_a_query(world):
     assert response["statusCode"] == 500 and world.athena.started == [] and world.rows("SLOT#") == []
 
 
-@pytest.mark.parametrize("body", [None, "not json", [], {"table": "file_index"}, {"table": "Bad Name"},
+# A query that is not an object never reaches the function: the job kind's params model refuses it
+# (test_dataCatalogQueryJobKind.py).
+@pytest.mark.parametrize("body", [{}, {"table": "file_index"}, {"table": "Bad Name"},
                                   {"table": "file_index", "select": [{"kind": "column", "ref": {"column": "nope"}}]}])
 def test_a4_invalid_body_400(world, body):
-    request_event = a4()
-    request_event["body"] = body if isinstance(body, str) or body is None else json.dumps(body)
-    response = world.run(request_event)
+    response = world.run(a4(body))
     assert response["statusCode"] == 400
     answer = body_of(response)
     assert answer["code"] == "DATA_CATALOG_QUERY_INVALID" and answer["message"]
@@ -510,7 +538,7 @@ def test_status_non_owner_and_unknown_both_404(world):
     _, query_id = world.start()
     reads = world.athena.reads
     other = _status(world, query_id, OTHER_CLAIMS)
-    unknown = _status(world, "2" * 32)
+    unknown = _status(world, "2" * 26)
     malformed = _status(world, "z" * 32)
     for response in (other, unknown, malformed):
         assert response["statusCode"] == 404 and body_of(response) == NOT_FOUND
@@ -532,19 +560,20 @@ def test_status_expired_record_404(world):
     assert response["statusCode"] == 404 and body_of(response) == NOT_FOUND
 
 
-def test_status_rechecks_tier2_on_stored_scope_403(world):
+def test_a_status_call_is_bound_to_the_jobs_scope(world):
+    """The framework checks asset or database GET on every read of the job; the function also refuses a call whose
+    scope is not the record's (an id of another asset reads as unknown)."""
     _, query_id = world.start()
+    call = {"op": "status", "jobId": query_id, "ownerUserId": USER, "databaseId": D, "assetId": "a-other"}
+    answer = svc.lambda_handler({"jobKindCall": call}, None)
+    assert answer["refusal"]["statusCode"] == 404
+
+
+def test_the_results_routes_still_recheck_tier2_on_the_stored_scope(world):
+    _, query_id = world.start()
+    world.athena.set_all("SUCCEEDED")
     world.enforcer.denied = {A}
-    response = _status(world, query_id)
-    assert response["statusCode"] == 403 and body_of(response) == {"message": "Not Authorized"}
-    assert world.run(a7_delete(query_id))["statusCode"] == 403
-    assert world.athena.stopped == []
-
-
-def test_status_for_a_database_scope_rechecks_the_database_get(world, monkeypatch):
-    _, query_id = world.start(a6())
-    world.enforcer.classes[D] = "NONE"
-    assert _status(world, query_id)["statusCode"] == 403
+    assert world.run(a8(query_id))["statusCode"] == 403
 
 
 def test_status_body_keys(world):
@@ -952,7 +981,7 @@ def test_reaper_stops_at_its_time_budget_and_leaves_the_rest(world, monkeypatch)
 
 def test_reaper_ignored_for_api_event_with_operation_key(world):
     """An event with a requestContext is an API call, whatever else it carries: it is routed and authorized."""
-    request_event = a7_get(Q1)
+    request_event = a8(Q1)
     request_event["operation"] = "reapQueries"
     world.enforcer.tier1 = False
     with patch.object(svc, "reap_queries") as reaper:
@@ -1070,45 +1099,18 @@ def test_a6_and_a7_read_no_bucket_row(world):
 # Audit, logging
 # --------------------------------------------------------------------------------------------------------------
 
-def test_a4_records_the_search_with_typed_text_under_search_text(world):
-    body = {"table": "file_index", "select": [{"kind": "column", "ref": {"column": "file_name"}}],
-            "where": {"kind": "cmp", "ref": {"column": "file_name"}, "op": "eq", "literal": "needle-8b3a"}}
-    _, query_id = world.start(a4(body))
-    calls = [call for call in world.audit.call_args_list if call.args[1] == "assetDataCatalogQueryStart"]
-    assert len(calls) == 1
-    call = calls[0]
-    assert call.kwargs["entity_id"] == query_id and call.kwargs["database_id"] == D and call.kwargs["asset_id"] == A
-    parameters = call.kwargs["request_parameters"]
-    assert parameters["searchText"] == {"literals": ["needle-8b3a"]}
-    assert "needle-8b3a" not in json.dumps({k: v for k, v in parameters.items() if k != "searchText"})
-    assert parameters["databaseId"] == D and parameters["assetId"] == A and parameters["table"] == "file_index"
-    assert "needle-8b3a" not in json.dumps({k: v for k, v in call.kwargs.items() if k != "request_parameters"})
-
-
-def test_a6_records_the_search_with_asset_count(world):
-    world.asset("a2")
-    _, query_id = world.start(a6())
-    call = [c for c in world.audit.call_args_list if c.args[1] == "databaseDataCatalogQueryStart"][0]
-    assert call.kwargs["item_count"] == 2 and call.kwargs["entity_id"] == query_id
-    assert "assetId" not in call.kwargs["request_parameters"]
-
-
-def test_a7_get_and_delete_record_their_actions(world):
+def test_a_job_kind_call_records_no_add_on_action(world):
+    """The core jobs service records the create, read and cancel of a query's job (jobCreate, jobGet, jobCancel)."""
     _, query_id = world.start()
     world.run(a7_get(query_id))
     world.run(a7_delete(query_id))
-    actions = {call.args[1]: call for call in world.audit.call_args_list}
-    assert actions["dataCatalogQueryGet"].kwargs["entity_id"] == query_id
-    assert actions["dataCatalogQueryGet"].kwargs["request_parameters"] == {"queryId": query_id}
-    assert actions["dataCatalogQueryCancel"].kwargs["request_parameters"] == {"queryId": query_id}
+    assert world.audit.call_args_list == []
 
 
 def test_429_and_errors_record_no_action_in_the_handler(world):
     slots.add_user_bytes(world.queries, USER, slots.hour_bucket(NOW), svc.MAX_BYTES_SCANNED_PER_USER_PER_HOUR)
     assert world.run(a4())["statusCode"] == 429
-    bad = a4()
-    bad["body"] = "nope"
-    assert world.run(bad)["statusCode"] == 400
+    assert world.run(a4({"table": "Bad Name"}))["statusCode"] == 400
     with patch.object(svc.slots, "read_user_bytes", side_effect=slots.SlotsUnavailable("x")):
         assert world.run(a4())["statusCode"] == 503
     assert world.audit.call_args_list == []
@@ -1118,17 +1120,14 @@ def test_the_registered_audit_actions_exist():
     from backend.backend.common import addonAuditActions as registry
     from backend.backend.common import addonApiRoutes as routes
     for route, method, action in (
-            (routes.API_ADDON_DATA_CATALOG_ASSET_QUERIES, "POST", "assetDataCatalogQueryStart"),
-            (routes.API_ADDON_DATA_CATALOG_DATABASE_QUERIES, "POST", "databaseDataCatalogQueryStart"),
-            (routes.API_ADDON_DATA_CATALOG_QUERY, "GET", "dataCatalogQueryGet"),
-            (routes.API_ADDON_DATA_CATALOG_QUERY, "DELETE", "dataCatalogQueryCancel")):
+            (routes.API_ADDON_DATA_CATALOG_QUERY_RESULTS, "GET", "dataCatalogQueryResultsGet"),
+            (routes.API_ADDON_DATA_CATALOG_QUERY_RESOLVE, "POST", "dataCatalogQueryResolve")):
         assert registry.ADDON_AUDIT_ROUTE_ACTIONS[(route.path, method)].action == action
         assert (route.path, method) not in registry.ADDON_AUDIT_EXEMPT
 
 
 def test_entry_logs_the_event_summary(world):
-    request_event = a4({**ROWS_BODY, "where": {"kind": "cmp", "ref": {"column": "file_name"}, "op": "eq",
-                                               "literal": "needle-7e11"}})
+    request_event = a8(Q1)
     with patch.object(svc, "logger", MagicMock()) as spy:
         world.run(request_event)
     assert spy.info.call_args_list[0].args == (event_log_summary(request_event),)

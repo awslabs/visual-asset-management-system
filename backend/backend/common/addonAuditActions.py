@@ -12,13 +12,10 @@ deployed, as its route is.
 from typing import Dict, Tuple
 
 from common.addonApiRoutes import (
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
-    API_ADDON_DATA_CATALOG_QUERY,
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS,
     API_ADDON_DATA_CATALOG_JOB_OUTPUTS,
@@ -180,12 +177,8 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_SCHEMA, {GET: read("assetDataCatalogSchemaGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, {POST: spec("assetDataCatalogReprocess", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, {GET: read("databaseDataCatalogSchemaGet", "database")}),
-    **route_entries(API_ADDON_DATA_CATALOG_ASSET_QUERIES, {
-        POST: spec("assetDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
-    **route_entries(API_ADDON_DATA_CATALOG_DATABASE_QUERIES, {
-        POST: spec("databaseDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
-    **route_entries(API_ADDON_DATA_CATALOG_QUERY, {
-        GET: read("dataCatalogQueryGet", "search"), DELETE: spec("dataCatalogQueryCancel", "search")}),
+    # A catalog query starts, is read and is cancelled as a core job (jobCreate, jobGet, jobCancel name the kind and
+    # the scope); its results and file resolution stay on these two routes.
     **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESULTS, {GET: read("dataCatalogQueryResultsGet", "search")}),
     **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESOLVE, {POST: read("dataCatalogQueryResolve", "search")}),
     # Asset Data Catalog ROS 2 jobs: a job runs on the isolated batch compute; promote copies its outputs into the asset.

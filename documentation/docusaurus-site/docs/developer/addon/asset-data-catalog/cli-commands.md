@@ -69,7 +69,7 @@ vamscli data-catalog reprocess -d my-db -a my-asset --file /runs/a.csv
 
 ### data-catalog query start
 
-Start a query on one asset (`-a`) or across the database's cataloged assets. A query is billed for the data it scans. The command returns at once with the `queryId` unless `--wait` is given.
+Start a query on one asset (`-a`) or across the database's cataloged assets. A query is billed for the data it scans. The command returns at once with the `queryId` unless `--wait` is given. A query is a core job of kind `addon.assetDataCatalog.query` and the query id is its job id, so `vamscli job list` and `vamscli job get` show it too; `query start`, `status` and `cancel` call the job routes and print the query fields.
 
 A query is a JSON document in the query DSL, never SQL. The DSL is described in the add-on's [user guide](user-guide.md). Give it with `--json-input` (a JSON string or a file path), or build a simple one with `--table`, `--select` and `--where`.
 

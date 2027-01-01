@@ -106,6 +106,22 @@ export function addonReadOnlyApiRouteCriteria(config: Config.Config, roleIdClean
                           },
                       },
                   },
+                  {
+                      M: {
+                          field: {
+                              S: "route__path",
+                          },
+                          id: {
+                              S: `21_${roleIdClean}_api_paths`,
+                          },
+                          operator: {
+                              S: "equals",
+                          },
+                          value: {
+                              S: "/jobs/[^/]+", //a catalog query's job (the jobs service binds a job to its owner and re-checks the asset or database)
+                          },
+                      },
+                  },
               ]
             : []),
     ];
@@ -155,23 +171,7 @@ export function addonReadOnlyApiPostRouteCriteria(
                               S: "equals",
                           },
                           value: {
-                              S: "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries", //Asset Data Catalog asset query (a read through a POST body)
-                          },
-                      },
-                  },
-                  {
-                      M: {
-                          field: {
-                              S: "route__path",
-                          },
-                          id: {
-                              S: `19_${roleIdClean}_api_paths_post`,
-                          },
-                          operator: {
-                              S: "equals",
-                          },
-                          value: {
-                              S: "/addon/data-catalog/database/[^/]+/queries", //Asset Data Catalog database query (a read through a POST body)
+                              S: "/jobs", //Asset Data Catalog query start: a core job (a read through a POST body; each kind checks its own permissions)
                           },
                       },
                   },

@@ -92,12 +92,12 @@ describe.each(CELLS)("auth default seeds, %s", (name, template) => {
 // once. Only a change to an item that already exists must move the timestamp. The digest still changes.
 const PINNED: Record<string, { timestamp: string; sha256: string }> = {
     commercial: {
-        timestamp: "2026-12-17T00:00:00.000Z",
-        sha256: "54634137145583b8e71003669e31f9a2cb3d4122e5c50723b38673ca0fe4108c", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        timestamp: "2027-01-01T00:00:00.000Z",
+        sha256: "2761a557e1ec39c3b705b10c35ae100e82db5b40ea4e825ca269c09200c6d6f0", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
     govcloud: {
-        timestamp: "2026-12-17T00:00:00.000Z",
-        sha256: "988a961425d624faef3d8cf85e7c9f323a98d87951b205a9ce4a7e252819f171", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        timestamp: "2027-01-01T00:00:00.000Z",
+        sha256: "8f336a758e7dcb849a2300c67eadcab76dcfb58796904672299c5823ed9d391e", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
 };
 

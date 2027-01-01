@@ -26,11 +26,10 @@ pytestmark = [pytest.mark.unit,
 
 SERVICE = {routes.API_ADDON_DATA_CATALOG_ASSET_STATUS, routes.API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
            routes.API_ADDON_DATA_CATALOG_ASSET_REPROCESS, routes.API_ADDON_DATA_CATALOG_DATABASE_SCHEMA}
-# The query handler (the query start, status, results and resolve routes) replaced its shell: the asset and database query start routes answer 400 to an event with no path
-# parameters; the query status, results and resolve routes answer their own 404 for an id that is not a query id.
-QUERY_START = {routes.API_ADDON_DATA_CATALOG_ASSET_QUERIES, routes.API_ADDON_DATA_CATALOG_DATABASE_QUERIES}
-QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY, routes.API_ADDON_DATA_CATALOG_QUERY_RESULTS,
-                routes.API_ADDON_DATA_CATALOG_QUERY_RESOLVE}
+# The query handler (the results and resolve routes; a query starts, is read and is cancelled as a core job) replaced
+# its shell: the results and resolve routes answer their own 404 for an id that is not a query id.
+QUERY_START = set()
+QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY_RESULTS, routes.API_ADDON_DATA_CATALOG_QUERY_RESOLVE}
 PAIRS = [(route, method) for route in routes.ADDON_ASSET_DATA_CATALOG_ROUTES for method in route.methods]
 
 
@@ -52,8 +51,8 @@ def _call(route, method, constraints, template_enforcer):  # noqa: F811
     return response, audit
 
 
-def test_there_are_ten_route_methods():
-    assert len(PAIRS) == 10
+def test_there_are_six_route_methods():
+    assert len(PAIRS) == 6
 
 
 @pytest.mark.parametrize("route,method", PAIRS, ids=lambda x: getattr(x, "path", x))

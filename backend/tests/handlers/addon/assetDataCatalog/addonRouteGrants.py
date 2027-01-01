@@ -6,21 +6,20 @@
 ``tests/handlers/auth/test_permission_templates_addon_routes.py`` reads ``ROUTE_GRANTS`` from this file
 and checks every entry against the real policy generation and Casbin evaluation of every template in
 ``documentation/permissionsTemplates``. A template absent from a route's entry allows no method on it.
-``asset-data-catalog-user.json`` reaches every method of each route: it runs and resolves queries,
-reprocesses an asset (the reprocess route), cancels a query (the query DELETE route), and reads the outputs of and promotes ROS 2 jobs (start, read and cancel are the core /jobs routes, which the core templates grant). ``asset-data-catalog-readonly.json`` reads the
-status, schema and query result routes (GET on the status, schema, database schema, query status and results routes) and runs and resolves queries
-(POST on the asset query, database query and file resolution routes), and reads the outputs of a ROS 2 job, but cannot reprocess an asset, cancel a query or promote a ROS 2 job. No core
-template allows a data catalog route.
+``asset-data-catalog-user.json`` reaches every method of each route: it reads and resolves query results,
+reprocesses an asset (the reprocess route), and reads the outputs of and promotes ROS 2 jobs. A catalog query and a ROS 2
+job are core jobs: they start, are read and are cancelled through the core /jobs routes, which the core templates
+grant. ``asset-data-catalog-readonly.json`` reads the status, schema and query result routes (GET on the status,
+schema, database schema and results routes) and resolves query results (POST on the file resolution route), and reads
+the outputs of a ROS 2 job, but cannot reprocess an asset or promote a ROS 2 job. No core template allows a data
+catalog route.
 """
 
 from backend.backend.common.addonApiRoutes import (
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
-    API_ADDON_DATA_CATALOG_QUERY,
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS,
     API_ADDON_DATA_CATALOG_JOB_OUTPUTS,
@@ -31,10 +30,7 @@ ROUTE_GRANTS = {
     API_ADDON_DATA_CATALOG_ASSET_STATUS: {"asset-data-catalog-readonly.json": ("GET",), "asset-data-catalog-user.json": ("GET",)},
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA: {"asset-data-catalog-readonly.json": ("GET",), "asset-data-catalog-user.json": ("GET",)},
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS: {"asset-data-catalog-user.json": ("POST",)},
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES: {"asset-data-catalog-readonly.json": ("POST",), "asset-data-catalog-user.json": ("POST",)},
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA: {"asset-data-catalog-readonly.json": ("GET",), "asset-data-catalog-user.json": ("GET",)},
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES: {"asset-data-catalog-readonly.json": ("POST",), "asset-data-catalog-user.json": ("POST",)},
-    API_ADDON_DATA_CATALOG_QUERY: {"asset-data-catalog-readonly.json": ("GET",), "asset-data-catalog-user.json": ("GET", "DELETE")},
     API_ADDON_DATA_CATALOG_QUERY_RESULTS: {"asset-data-catalog-readonly.json": ("GET",), "asset-data-catalog-user.json": ("GET",)},
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE: {"asset-data-catalog-readonly.json": ("POST",), "asset-data-catalog-user.json": ("POST",)},
     # ROS 2 job actions: both templates read a job's outputs; the user template also promotes.

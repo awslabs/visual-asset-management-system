@@ -31,10 +31,9 @@ pytestmark = pytest.mark.unit
 
 READONLY = "asset-data-catalog-readonly.json"
 USER = "asset-data-catalog-user.json"
-EXPECTED_COUNTS = {READONLY: 3, USER: 4}
+EXPECTED_COUNTS = {READONLY: 3, USER: 3}
+# A query starts as a core job (POST /jobs, granted by the core template); the add-on route left is the resolve.
 READONLY_POST_PAIRS = [
-    ("equals", "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries"),
-    ("equals", "/addon/data-catalog/database/[^/]+/queries"),
     ("equals", "/addon/data-catalog/queries/[^/]+/resolve"),
 ]
 
@@ -89,18 +88,18 @@ def test_the_readonly_post_criteria_are_the_three_anchored_equals_values_in_orde
 
 def test_the_readonly_role_can_read_through_post_and_nothing_more(template_enforcer):  # noqa: F811
     enforcer = template_enforcer(_stored_constraints(READONLY))
-    for path in ("/addon/data-catalog/database/d/assets/a/queries",
-                 "/addon/data-catalog/database/d/queries",
-                 "/addon/data-catalog/queries/q/resolve"):
+    # A query starts as a core job: the template holds POST /jobs, as the seeded read-only role does.
+    for path in ("/addon/data-catalog/queries/q/resolve", "/jobs"):
         assert enforcer.enforce(_api_request(path), "POST") is True, path
     for path in ("/addon/data-catalog/database/d/assets/a/reprocess",
                  "/auth/constraints/queries",
                  "/database/d/assets/a/revertFileVersion/resolve",
-                 "/addon/data-catalog/database/d/assets/a/queries/x"):
+                 "/addon/data-catalog/database/d/assets/a/queries",
+                 "/addon/data-catalog/database/d/queries",
+                 "/jobs/j/cancel"):
         assert enforcer.enforce(_api_request(path), "POST") is False, path
-    # GET reads, and no cancel.
-    for path in ("/addon/data-catalog/queries/q", "/addon/data-catalog/queries/q/results",
-                 "/addon/data-catalog/database/d/schema"):
+    # GET reads; no DELETE anywhere.
+    for path in ("/addon/data-catalog/queries/q/results", "/addon/data-catalog/database/d/schema", "/jobs/j"):
         assert enforcer.enforce(_api_request(path), "GET") is True, path
     assert enforcer.enforce(_api_request("/addon/data-catalog/queries/q"), "DELETE") is False
 
@@ -122,9 +121,10 @@ def test_a_prefix_grant_would_allow_reprocess_so_the_deny_half_is_not_vacuous(te
         _api_request("/addon/data-catalog/database/d/assets/a/reprocess"), "POST") is True
 
 
-def test_the_user_role_reprocesses_and_cancels(template_enforcer):  # noqa: F811
+def test_the_user_role_reprocesses_and_has_no_delete(template_enforcer):  # noqa: F811
+    """A query is cancelled as a core job (POST /jobs/{jobId}/cancel, granted by the core template)."""
     enforcer = template_enforcer(_stored_constraints(USER))
     assert enforcer.enforce(
         _api_request("/addon/data-catalog/database/d/assets/a/reprocess"), "POST") is True
-    assert enforcer.enforce(_api_request("/addon/data-catalog/queries/q"), "DELETE") is True
+    assert enforcer.enforce(_api_request("/addon/data-catalog/queries/q"), "DELETE") is False
     assert enforcer.enforce(_api_request("/addon/data-catalog/database/d/queries"), "DELETE") is False

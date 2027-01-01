@@ -19,6 +19,15 @@ export const ASSET_DATA_CATALOG_ROS2_JOB_FUNCTION_KEY = "assetDataCatalogRos2Job
  */
 export const ASSET_DATA_CATALOG_JOB_KIND_FUNCTION_ENV = "ADDON_JOB_KIND_FUNCTION_NAME";
 
+/** The key the Asset Data Catalog add-on publishes its query function under (AddonBuilderNestedStack). */
+export const ASSET_DATA_CATALOG_QUERY_JOB_FUNCTION_KEY = "assetDataCatalogQueryService";
+/**
+ * The variable that names the query function on the jobs service, read by
+ * backend/backend/handlers/addon/assetDataCatalog/dataCatalogQueryJobKind.py (FUNCTION_NAME_ENV).
+ */
+export const ASSET_DATA_CATALOG_QUERY_JOB_KIND_FUNCTION_ENV =
+    "ADDON_DATA_CATALOG_QUERY_FUNCTION_NAME";
+
 /**
  * The Asset Data Catalog ROS 2 kinds (addon.assetDataCatalog.ros2.camera, .pointCloud, .conversion): each hook of
  * the kind calls the add-on's ROS 2 job function, so the jobs service may invoke that one function and holds no
@@ -33,8 +42,17 @@ const assetDataCatalogRos2Grant: JobKindDeployment["grant"] = (fn, { config, res
     grantInvokeJobKindFunction(fn, target, ASSET_DATA_CATALOG_JOB_KIND_FUNCTION_ENV);
 };
 
+/** The catalog query kind: the jobs service may invoke the add-on's query function, and knows its name. */
+const assetDataCatalogQueryGrant: JobKindDeployment["grant"] = (fn, { config, resources }) => {
+    if (!config.app.addons.useAssetDataCatalog.enabled) return;
+    const target = resources.optionalFunction(ASSET_DATA_CATALOG_QUERY_JOB_FUNCTION_KEY);
+    if (!target) return;
+    grantInvokeJobKindFunction(fn, target, ASSET_DATA_CATALOG_QUERY_JOB_KIND_FUNCTION_ENV);
+};
+
 export const ADDON_JOB_KIND_DEPLOYMENTS: ReadonlyArray<JobKindDeployment> = [
     { kindId: "addon.assetDataCatalog.ros2.camera", grant: assetDataCatalogRos2Grant },
     { kindId: "addon.assetDataCatalog.ros2.pointCloud", grant: () => undefined },
     { kindId: "addon.assetDataCatalog.ros2.conversion", grant: () => undefined },
+    { kindId: "addon.assetDataCatalog.query", grant: assetDataCatalogQueryGrant },
 ];

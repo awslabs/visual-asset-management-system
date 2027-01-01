@@ -44,4 +44,6 @@ _register("common.jobs.kinds", ("common", "jobs", "kinds.py"))
 _register("models.addon.assetDataCatalogRos2", ("models", "addon", "assetDataCatalogRos2.py"))
 _register("handlers.addon.assetDataCatalog.dataCatalogJobKinds",
           ("handlers", "addon", "assetDataCatalog", "dataCatalogJobKinds.py"))
+_register("handlers.addon.assetDataCatalog.dataCatalogQueryJobKind",
+          ("handlers", "addon", "assetDataCatalog", "dataCatalogQueryJobKind.py"))
 _register("common.addonJobKinds", ("common", "addonJobKinds.py"))

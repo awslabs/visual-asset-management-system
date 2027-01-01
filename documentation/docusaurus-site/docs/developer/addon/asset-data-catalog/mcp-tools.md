@@ -15,6 +15,8 @@ The `data-catalog` set holds every tool of the add-on. Write tools need `VAMS_EN
 
 After an administrator enables the add-on, sign in again with `vamscli auth login` and restart the server in the client, because the server reads the feature switches once, when it starts.
 
+A catalog query is a core job (kind `addon.assetDataCatalog.query`): the query tools start, read and cancel it through the job routes, the query id is its job id, and the core job tools `list_jobs` and `get_job` show it too. A start's warnings come with the first `get_data_catalog_query` read.
+
 | Tool                               | Tier                    | What it does                                                                                                                                                                                                                  | Parameters                                                                 |
 | ---------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `get_asset_data_catalog_status`    | Read                    | Reads an asset's catalog status (`catalogStatus`, `failureReason`, `failureDetail`, `noTableReason`) and its tables.                                                                                                          | `database_id`, `asset_id`                                                  |

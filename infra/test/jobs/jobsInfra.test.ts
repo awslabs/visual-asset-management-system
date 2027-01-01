@@ -145,9 +145,19 @@ describe.each(PARTITIONS)("the jobs function (%s)", (template) => {
                 ([] as string[]).concat(st.Action).map((a) => a.split(":")[0])
             )
         );
-        // The authz and resource-name reads, the paging secret, the audit log writes and the key.
+        // The authz and resource-name reads, the paging secret, the audit log writes and the key, and the
+        // invoke of the add-on job kind functions their lanes grant (the catalog query function in this template).
         for (const service of services) {
-            expect(["dynamodb", "ssm", "secretsmanager", "logs", "kms", "ec2"]).toContain(service);
+            expect(["dynamodb", "ssm", "secretsmanager", "logs", "kms", "ec2", "lambda"]).toContain(
+                service
+            );
+        }
+        const invokes = statements.filter((st) =>
+            ([] as string[]).concat(st.Action).some((a) => a.startsWith("lambda:"))
+        );
+        for (const st of invokes) {
+            expect(([] as string[]).concat(st.Action)).toEqual(["lambda:InvokeFunction"]);
+            expect(JSON.stringify(st.Resource)).not.toContain('"*"');
         }
     });
 

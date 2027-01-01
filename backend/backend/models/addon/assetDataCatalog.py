@@ -1204,13 +1204,6 @@ class DataCatalogDatabaseSchemaResponseModel(BaseModel, extra="ignore"):
     catalogedAssetCountTruncated: Optional[StrictBool] = None
 
 
-class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):
-    queryId: StrictStr
-    status: StrictStr
-    catalogStatus: Optional[StrictStr] = None
-    warnings: conlist(StrictStr, max_items=MAX_WARNINGS) = Field(default_factory=list)
-
-
 class DataCatalogQueryScopeModel(BaseModel, extra="ignore"):
     databaseId: StrictStr
     assetId: Optional[StrictStr] = None
@@ -1218,6 +1211,8 @@ class DataCatalogQueryScopeModel(BaseModel, extra="ignore"):
 
 
 class DataCatalogQueryStatusResponseModel(BaseModel, extra="ignore"):
+    """A query's status, as the query function answers the job kind's ``status`` call (dataCatalogQueryJobKind.py
+    maps it onto the job: state, stateReason and progress)."""
     queryId: StrictStr
     status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]
     scope: DataCatalogQueryScopeModel
@@ -1227,11 +1222,6 @@ class DataCatalogQueryStatusResponseModel(BaseModel, extra="ignore"):
     message: Optional[StrictStr] = None
     createdAt: Optional[StrictStr] = None
     completedAt: Optional[StrictStr] = None
-
-
-class DataCatalogQueryCancelResponseModel(BaseModel, extra="ignore"):
-    queryId: StrictStr
-    status: StrictStr
 
 
 def _strict_page_size(cls, value):

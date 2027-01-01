@@ -1401,47 +1401,41 @@ Path rules for a single file: a path with an empty folder name (such as `//x.csv
 
 Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: the catalogued assets that are live (not archived) and that the caller may read, counted up to the deployment's per-query asset cap and within five seconds, so on a very large database the count is a lower bound. When more readable assets exist than the cap (or the time budget ran out), the response also carries `catalogedAssetCountTruncated: true` and the count is the cap; exactly the cap is not flagged. The field is absent otherwise. It never counts an asset the caller may not read. A quarantined asset stays in the count.
 
-### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries
+### Queries are core jobs
 
-Needs `GET` on the asset and the capability. The body is a query in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference) for one table of the asset or `file_index`. The call returns at once and never waits for Athena.
-
-```json
-{ "queryId": "<32 hex>", "status": "QUEUED", "catalogStatus": "ready", "warnings": [] }
-```
-
-The body is validated first, so a malformed body, an unknown table and a body that names a column the table lacks answer `400 DATA_CATALOG_QUERY_INVALID` before any permission check beyond the route (the answer depends on the body alone and reveals nothing about the asset). Then, in the order they are made: `403` (route or asset `GET`), `404 Asset not found`, `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` with the message "Asset not distributable" and no `code` (the asset's `isDistributable` flag is not true), `400` with the message "Asset is quarantined and cannot be queried" and no `code` (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (a table the asset has not registered), `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `429 DATA_CATALOG_CONCURRENCY_LIMIT`. A `429` carries `Retry-After` and `retryAfterSeconds` (5 for the slot limit, the seconds to the next hour for the budget). `503` (`Service unavailable`) means a dependency could not answer in time and nothing is left held. `catalogStatus` is `building` with the warning `catalog:building` while the asset's catalog is being built.
-
-### POST /addon/data-catalog/database/{databaseId}/queries
-
-Needs `GET` on the database and on at least one asset in it. Accepts the `file_index` table only. The answer is the one above without `catalogStatus`. A caller who reads no catalogued asset gets `200` with `status: "SUCCEEDED"` and no rows; nothing runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers `400 DATA_CATALOG_SCOPE_TOO_LARGE`. Quarantined assets are left out with the warning `excluded:quarantined`; a bucket that is not connected does not change the answer.
-
-### GET /addon/data-catalog/queries/{queryId}
-
-Only the user who started the query can read it; every other caller, an unknown id and an expired record get `404 DATA_CATALOG_QUERY_NOT_FOUND`. The caller's permissions on the stored scope are checked again (`403` once they are gone).
+A catalog query is a job of the core Jobs framework, kind `addon.assetDataCatalog.query`, offered while the add-on is on. Start it with `POST /jobs`, read it with `GET /jobs/{jobId}` and cancel it with `POST /jobs/{jobId}/cancel` ([Jobs API](jobs.md)); the query id is the job id. Its results and file resolution stay on the two routes below.
 
 ```json
 {
-    "queryId": "<32 hex>",
-    "status": "FAILED",
-    "scope": { "databaseId": "my-database", "assetId": "my-asset", "assetCount": 1 },
-    "mode": "rows",
-    "dataScannedInBytes": 10737418240,
-    "code": "DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED",
-    "message": "The query exceeded the bytes-scanned limit.",
-    "createdAt": "2026-12-12T09:00:00Z",
-    "completedAt": "2026-12-12T09:00:07Z"
+    "kind": "addon.assetDataCatalog.query",
+    "params": {
+        "databaseId": "my-database",
+        "assetId": "my-asset",
+        "query": {
+            "table": "file_index",
+            "select": [{ "kind": "column", "ref": { "column": "file_name" } }]
+        }
+    }
 }
 ```
 
-`status` is `RUNNING` while any part runs (Athena's `QUEUED` is reported as `RUNNING`), then `SUCCEEDED`, `FAILED` or `CANCELLED`. `code` is set only for the bytes-scanned cutoff. A query past `query.maxQueryRuntimeSeconds` is `CANCELLED` with the message "The query exceeded the maximum runtime." and no code. Any other failure reads "The query failed." with no code; Athena's own reason is never returned. Poll with a back-off of 1, 2 and 4 seconds, then every 10.
+`query` is a query in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference). With `assetId` the job is on one asset and the query may name any table of the asset or `file_index`; without it the job is a database-level job and the query searches the `file_index` of the assets of that database the caller may read. The create answers `202` with the job (`QUEUED`) and never waits for Athena. The params hold at most 8 KB; the job record keeps the scope and the query's `table`, `mode` and `limit`, never its filters.
 
-### DELETE /addon/data-catalog/queries/{queryId}
+The query is started with the caller's own permissions at that moment (an MFA-less or API-key session keeps its narrowed roles), and nothing of them is stored. In the order they are made:
 
-Same ownership and permission checks as the status route. Stops every running part and returns `{"queryId": "...", "status": "CANCELLED"}`; a query that had already finished keeps its end state and the answer shows it. A cancelled query is still billed for the data it scanned. It counts toward the hourly budget at the figure Athena reports after the stop, or at the per-query bytes-scanned limit when that figure cannot be read in time (`dataScannedEstimated` on the record).
+-   `403` without `POST /jobs` or the asset (or database) `GET`; `404` for a missing asset or database.
+-   `400` for a query the DSL refuses (the job is not created).
+-   `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` "Asset not distributable" (the asset's `isDistributable` flag is not true), `400` "Asset is quarantined and cannot be queried" (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (a table the asset has not registered, or a table that reads a folder another asset is stored in). For a database query, `400 DATA_CATALOG_SCOPE_TOO_LARGE` for an `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery`; quarantined assets are left out with the warning `excluded:quarantined`.
+-   `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED` once the caller's queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour (wait for the next hour), and `429 DATA_CATALOG_CONCURRENCY_LIMIT` while the caller's or the deployment's query slots are all held (retry in a few seconds). A caller already at the cap is refused before a database's scope is enumerated.
+-   `503` when a dependency could not answer in time; nothing is left held.
+
+A refused create leaves no job. A database query whose caller may read no catalogued asset is a job that ends `SUCCEEDED` with no rows; nothing runs.
+
+The job's state follows the query: `QUEUED`, `RUNNING`, then `SUCCEEDED`, `FAILED` (`stateReason` is the catalog code, for example `DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED`, or `DATA_CATALOG_QUERY_FAILED`; Athena's own reason is never returned) or `CANCELLED` (`stateReason: runtimeCap` past `query.maxQueryRuntimeSeconds`). `progress` carries `mode`, `assetCount`, `dataScannedInBytes` once ended and the start `warnings` (`catalog:building` while the asset's catalog is being built). Only the user who started a query reads or cancels it. A cancel stops every running part; a query that had already finished keeps its end state. A cancelled query is still billed for the data it scanned, and counts toward the hourly budget at the figure Athena reports after the stop, or at the per-query bytes-scanned limit when that figure cannot be read in time.
 
 ### GET /addon/data-catalog/queries/{queryId}/results
 
-Query parameters: `startingToken` (optional, the `NextToken` of the previous page) and `pageSize` (1 to 1,000, default 200). Same ownership and permission checks as the status route; the caller's permissions on the stored scope are checked again on every page, and a database query's rows are filtered to the assets the caller may read at that moment.
+`{queryId}` is the query's job id. Query parameters: `startingToken` (optional, the `NextToken` of the previous page) and `pageSize` (1 to 1,000, default 200). Only the user who started the query reads its results; every other caller, an unknown id and an expired record get `404 DATA_CATALOG_QUERY_NOT_FOUND`. The caller's permissions on the stored scope are checked again on every page (`403` once they are gone), and a database query's rows are filtered to the assets the caller may read at that moment.
 
 ```json
 {
@@ -1542,4 +1536,4 @@ The answer lists the keys this call copied (relative to the job's output folder)
 
 ### Read-only roles
 
-A read-only role reaches the status, schema and database schema routes, starts queries, reads their status, results and file identities. Reprocess and cancelling a query need write access and are denied to it.
+A read-only role reaches the status, schema and database schema routes, starts queries (`POST /jobs`) and reads their job, results and file identities. Reprocess needs write access and is denied to it. Cancelling a query is `POST /jobs/{jobId}/cancel`, which the core templates grant with the other job routes; the seeded read-only role does not hold it.

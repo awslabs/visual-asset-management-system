@@ -118,6 +118,9 @@ DELIBERATE_DEPARTURES = {
     ("handlers/osVectorSearch/systemWorkflowLauncher.py", "invoke_config"),
     # The same executeWorkflowV2 Invoke, issued per catalog launch message (not idempotent).
     ("handlers/addon/assetDataCatalog/catalogLauncher.py", "invoke_config"),
+    # The catalog query job kind's launch invoke, one attempt: a botocore retry after a read timeout could race the
+    # first start of the same query id (the query function answers a repeat of a finished start with that query).
+    ("handlers/addon/assetDataCatalog/dataCatalogQueryJobKind.py", "_launch_config()"),
     # The file subscriber's prune invoke waits for the callee's run and delivers once per attempt: the queue
     # redelivers a failed record, and a botocore retry after a read timeout would start a second prune beside the
     # first. Its read timeout is 910 s, above the prune function's 900 s (a test below pins both).

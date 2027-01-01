@@ -95,6 +95,11 @@ const catalogValues = (row: any): string[] =>
     criteria(row)
         .map((c: any) => c.value)
         .filter((v: string) => v.includes("/addon/data-catalog/"));
+/** The core job routes a read-only row names (the add-on adds the catalog query's start and read). */
+const jobValues = (row: any): string[] =>
+    criteria(row)
+        .map((c: any) => c.value)
+        .filter((v: string) => v === "/jobs" || v.startsWith("/jobs/"));
 
 describe("the seeded roles and the Asset Data Catalog", () => {
     test("admin: the api row matches every path for every method, with the add-on on or off", () => {
@@ -121,11 +126,10 @@ describe("the seeded roles and the Asset Data Catalog", () => {
         const get = [...on.values()].find((r) => r.constraintId.S.includes("_allow_get_apis"));
         const post = [...on.values()].find((r) => r.constraintId.S.includes("_allow_post_apis"));
         expect(catalogValues(get)).toEqual(["/addon/data-catalog/"]);
-        expect(catalogValues(post)).toEqual([
-            "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries",
-            "/addon/data-catalog/database/[^/]+/queries",
-            "/addon/data-catalog/queries/[^/]+/resolve",
-        ]);
+        // A catalog query is a core job: the add-on's read-only rows also hold its start and its read.
+        expect(jobValues(get)).toEqual(["/jobs/[^/]+"]);
+        expect(catalogValues(post)).toEqual(["/addon/data-catalog/queries/[^/]+/resolve"]);
+        expect(jobValues(post)).toEqual(["/jobs"]);
         expect(permissions(get)).toEqual(["allow:GET"]);
         expect(permissions(post)).toEqual(["allow:POST"]);
 

@@ -886,7 +886,8 @@ def start_query_execution_kwargs(compiled: CompiledQuery, chunk: CompiledChunk, 
                                  glue_database: str, reuse_max_age_minutes: int) -> Dict[str, Any]:
     """The ``StartQueryExecution`` arguments of one chunk. No ``ResultConfiguration`` (the workgroup enforces it),
     one ``ClientRequestToken`` per chunk and ``ResultReuseConfiguration`` only for an eligible query."""
-    token = f"{query_id}-{chunk.index}"
+    # A job id is 26 characters; the prefix keeps every chunk token inside Athena's 32 to 128.
+    token = f"vams-dc-{query_id}-{chunk.index}"
     if not 32 <= len(token) <= 128:
         raise DataCatalogCompilerError("the client request token is outside 32 to 128 characters")
     kwargs: Dict[str, Any] = {
