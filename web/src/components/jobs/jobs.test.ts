@@ -52,6 +52,27 @@ describe("jobs helpers", () => {
         expect(paramLabel(undefined, "depth")).toBe("Depth");
     });
 
+    it("ignores a title Pydantic generated from the field name", () => {
+        // The shape the zip kind's /jobs/kinds schema has: generated titles on every property.
+        const kind: JobKind = {
+            kind: "core.ZipArchive",
+            paramsSchema: {
+                properties: {
+                    archiveFormat: { title: "Archiveformat", type: "string" },
+                    assetId: { title: "Assetid", type: "string" },
+                    databaseId: { title: "Databaseid", type: "string" },
+                    file_names: { title: "File Names", type: "array" },
+                    depth: { title: "Search depth", type: "integer" },
+                },
+            },
+        };
+        expect(paramLabel(kind, "archiveFormat")).toBe("Archive format");
+        expect(paramLabel(kind, "assetId")).toBe("Asset ID");
+        expect(paramLabel(kind, "databaseId")).toBe("Database ID");
+        expect(paramLabel(kind, "file_names")).toBe("File names");
+        expect(paramLabel(kind, "depth")).toBe("Search depth");
+    });
+
     it("humanizes keys of mixed casing", () => {
         expect(humanizeKey("Archiveformat")).toBe("Archive format");
         expect(humanizeKey("Databaseid")).toBe("Database ID");

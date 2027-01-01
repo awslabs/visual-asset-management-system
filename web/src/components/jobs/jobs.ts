@@ -237,16 +237,35 @@ export function humanizeKey(key: string): string {
     return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
-/** The label of a params field: the kind's schema title when it has one, else a readable name. */
+/**
+ * The title Pydantic v1 generates for a field with no explicit title: the name with underscores as
+ * spaces and the first letter of each letter run capitalised, the rest lower case (Python's `str.title`).
+ */
+function generatedTitle(key: string): string {
+    return key
+        .replace(/_/g, " ")
+        .replace(/[A-Za-z]+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+}
+
+/** A schema title worth showing: not the one Pydantic generates from the field name itself. */
+function usableTitle(key: string, title: unknown): string | undefined {
+    if (!title || typeof title !== "string") return undefined;
+    return title === generatedTitle(key) ? undefined : title;
+}
+
+/**
+ * The label of a params field: the kind's own schema title when it has one (a title Pydantic only
+ * generated from the field name, such as "Archiveformat", is ignored), else a readable name.
+ */
 export function paramLabel(kind: JobKind | undefined, field: string): string {
     const props = kind?.paramsSchema?.properties;
-    const direct = props?.[field]?.title;
-    if (direct && typeof direct === "string") return direct;
+    const direct = usableTitle(field, props?.[field]?.title);
+    if (direct) return direct;
     const match = props
         ? Object.keys(props).find((k) => k.toLowerCase() === field.toLowerCase())
         : undefined;
-    const title = match ? props?.[match]?.title : undefined;
-    return title && typeof title === "string" ? title : humanizeKey(field);
+    const title = match ? usableTitle(match, props?.[match]?.title) : undefined;
+    return title ?? humanizeKey(field);
 }
 
 /**
