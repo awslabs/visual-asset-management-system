@@ -278,16 +278,53 @@ def _format_schema(body: Dict[str, Any]) -> str:
         header = table.get("table", "")
         if table.get("source"):
             header += f" ({table['source']})"
+        count = table.get("assetCount")
+        if isinstance(count, int) and not isinstance(count, bool):
+            # A logical table of the database schema: the readable assets that hold it (a query across assets).
+            at_least = "at least " if table.get("assetCountTruncated") else ""
+            header += f" (held by {at_least}{count} asset{'' if count == 1 else 's'})"
         rows = [[column.get("name", ""), column.get("type", "")] for column in table.get("columns") or []]
         blocks.append(f"{header}\n{_table_text(['column', 'type'], rows)}")
     if body.get("catalogedAssetCount") is not None:
         at_least = "at least " if body.get("catalogedAssetCountTruncated") else ""
         blocks.append(f"Cataloged assets: {at_least}{body['catalogedAssetCount']}")
+    if body.get("logicalTablesTruncated"):
+        blocks.append("More tables may exist: not every readable asset could be read in time.")
     return "\n\n".join(blocks)
+
+
+# The reason an older API gave readable assets that do not hold the table at all.
+NOT_A_HOLDER_REASON = "noSuchTable"
+# Assets whose table reads files in place (inPlace or catalog): only extract tables join a query across assets.
+IN_PLACE_REASON = "unsupportedSource"
+IN_PLACE_HINT = "Tables that read files in place are not queried across assets: query them with --asset-id."
+
+
+def _assets_line(body: Dict[str, Any]) -> Optional[str]:
+    """For a database query over one table across assets: how many readable assets it reads, and how many it left
+    out by reason (counts only, as the API gives them)."""
+    included = body.get("assetsIncluded")
+    if not isinstance(included, int) or isinstance(included, bool):
+        return None
+    # An older API counted readable assets that never held the table as noSuchTable: they were never left out,
+    # so that reason is never shown (and never counted as a holder), in either path.
+    excluded = {reason: count for reason, count in (body.get("assetsExcluded") or {}).items()
+                if reason != NOT_A_HOLDER_REASON and isinstance(count, int) and not isinstance(count, bool)}
+    parts = [f"{count} {reason}" for reason, count in sorted(excluded.items()) if count > 0]
+    readable = body.get("assetsReadable")
+    if not isinstance(readable, int) or isinstance(readable, bool):
+        # An API before assetsReadable: the readable holders are the read ones plus those left out with the table.
+        readable = included + sum(int(count) for count in excluded.values())
+    line = f"Assets: {included} of {readable} read"
+    line += f" (left out: {', '.join(parts)})" if parts else ""
+    return line + (f"\n{IN_PLACE_HINT}" if excluded.get(IN_PLACE_REASON, 0) > 0 else "")
 
 
 def _format_query_status(body: Dict[str, Any]) -> str:
     lines = [f"Query {body.get('queryId')}: {body.get('status')}"]
+    assets = _assets_line(body)
+    if assets:
+        lines.append(assets)
     if body.get("dataScannedInBytes") is not None:
         lines.append(f"Data scanned: {body['dataScannedInBytes']} bytes")
     if body.get("code"):
@@ -421,7 +458,9 @@ def _finish_query(body: Dict[str, Any], json_output: bool) -> None:
 @click.option("-d", "--database-id", required=True, help="Database ID")
 @click.option("-a", "--asset-id", default=None,
               help="Asset ID. Without it, the query reads the database's cataloged assets")
-@click.option("--table", default=None, help="Table to query (see `data-catalog schema`)")
+@click.option("--table", default=None,
+              help="Table to query (see `data-catalog schema`). Without --asset-id, a table name other than "
+                   "file_index reads that table across every readable asset that holds it")
 @click.option("--select", default=None, help="Comma-separated column names, for example t,x")
 @click.option("--where", "where", multiple=True,
               help="A filter clause <column> <op> <value>, op one of = != < <= > >=; repeat to combine with AND "
@@ -466,6 +505,10 @@ def start(ctx: click.Context, database_id: str, asset_id: Optional[str], table: 
     warnings = _merge_warnings(started.get("warnings"), final.get("warnings"))
     if warnings:
         final = {**final, "warnings": warnings}
+    # The status route does not repeat the start answer's asset counts of a query across assets: keep them.
+    for key in ("assetsIncluded", "assetsReadable", "assetsExcluded"):
+        if key in started and key not in final:
+            final = {**final, key: started[key]}
     if timed_out:
         output_result(final, json_output, cli_formatter=_format_query_status)
         output_info(f"Query {started['queryId']} is still running; check it with "

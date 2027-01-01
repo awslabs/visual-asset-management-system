@@ -188,6 +188,23 @@ class TestDataCatalogErrorMapping:
             "DATA_CATALOG_CONCURRENCY_LIMIT", "DATA_CATALOG_BYTES_BUDGET_EXCEEDED",
             "ROS2_KIND_NOT_ENABLED", "ROS2_ACTIVE_JOB_LIMIT"}
 
+    def test_a_table_read_in_place_keeps_its_reason_and_message(self, offline_client):
+        # Deploy smoke L1: the API says why instead of "Unknown table"; --json-output and MCP keep the reason.
+        message = "This table reads files in place and cannot be queried across assets. Query it from its asset."
+        body = {"message": message, "code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+        with patch("requests.Session.request", return_value=_response(400, body)):
+            with pytest.raises(DataCatalogQueryError) as excinfo:
+                offline_client.query_database_data_catalog("db1", QUERY)
+        assert str(excinfo.value) == message
+        assert excinfo.value.json_fields == {"code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+
+    def test_an_answer_without_a_reason_adds_none(self, offline_client):
+        body = {"message": "Unknown table", "code": "DATA_CATALOG_QUERY_INVALID", "reason": ["not", "text"]}
+        with patch("requests.Session.request", return_value=_response(400, body)):
+            with pytest.raises(DataCatalogQueryError) as excinfo:
+                offline_client.query_database_data_catalog("db1", QUERY)
+        assert excinfo.value.json_fields == {"code": "DATA_CATALOG_QUERY_INVALID"}
+
     def test_a_message_under_another_key_is_read(self, offline_client):
         body = {"Message": "m2", "code": "DATA_CATALOG_QUERY_INVALID"}
         with patch("requests.Session.request", return_value=_response(400, body)):

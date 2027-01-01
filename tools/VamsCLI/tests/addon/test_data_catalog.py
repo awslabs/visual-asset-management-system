@@ -384,3 +384,94 @@ class TestResultsOutput:
         for path in (MODULE, CLIENT_MODULE):
             assert not _float_uses(path.read_text(encoding="utf-8"))
         assert len(_float_uses("float(x); json.loads(s, parse_float=float)")) == 2
+
+
+class TestLogicalTableAcrossAssets:
+    """A database query over one table across assets (#3181): the start answer's asset counts are shown."""
+
+    STARTED = {"queryId": "q1", "status": "QUEUED", "warnings": ["excluded:schemaMismatch"],
+               "assetsIncluded": 2, "assetsReadable": 4,
+               "assetsExcluded": {"schemaMismatch": 1, "outOfTimeRange": 0, "noSuchTable": 5}}
+
+    def test_start_shows_included_and_left_out_assets(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].query_database_data_catalog.return_value = dict(self.STARTED)
+            result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "--table", "imu"])
+            assert result.exit_code == 0, result.output
+            assert "Assets: 2 of 4 read (left out: 1 schemaMismatch)" in result.output
+            assert "noSuchTable" not in result.output
+            assert "Warning: excluded:schemaMismatch" in result.output
+
+    def test_wait_keeps_the_counts_of_the_start_answer(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            api = mocks["api_client"]
+            api.query_database_data_catalog.return_value = dict(self.STARTED)
+            api.get_data_catalog_query.return_value = {"queryId": "q1", "status": "SUCCEEDED"}
+            with patch(f"{MODULE_NAME}._poll_delays", return_value=iter([0])), \
+                    patch(f"{MODULE_NAME}.time.sleep", return_value=None, create=True):
+                result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "--table", "imu", "--wait",
+                                                 "--json-output"])
+            assert result.exit_code == 0, result.output
+            body = json.loads(result.output[result.output.index("{"):])
+            assert body["assetsIncluded"] == 2 and body["assetsReadable"] == 4
+            assert body["assetsExcluded"] == {"schemaMismatch": 1, "outOfTimeRange": 0, "noSuchTable": 5}
+
+    def test_an_asset_query_shows_no_asset_line(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].query_asset_data_catalog.return_value = {"queryId": "q1", "status": "QUEUED"}
+            result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "-a", "a1", "--table", "imu"])
+            assert result.exit_code == 0, result.output
+            assert "Assets:" not in result.output
+
+    def test_help_says_a_table_reads_across_assets(self, cli_runner):
+        out = " ".join(cli_runner.invoke(cli, [GROUP, "query", "start", "--help"]).output.split())
+        assert "across every readable asset that holds it" in out
+
+
+def test_assets_line_without_assets_readable_counts_holders_only():
+    from vamscli.commands.addon.data_catalog import _assets_line
+    line = _assets_line({"assetsIncluded": 2, "assetsExcluded": {"schemaMismatch": 1, "noSuchTable": 9}})
+    assert line.startswith("Assets: 2 of 3 read")
+
+
+
+class TestReviewQ1Q2Q9:
+    """Review Q1: the database schema lists logical tables with their holder counts. Q2/Q9: readable assets that
+    never held the table are never shown as left out, in the main path and in the older-API path alike."""
+
+    def test_never_shows_assets_that_do_not_hold_the_table(self):
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 3, "assetsReadable": 3, "assetsExcluded": {"noSuchTable": 9997}})
+        assert line == "Assets: 3 of 3 read"
+
+    def test_older_api_path_skips_them_too(self):
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 3, "assetsExcluded": {"noSuchTable": 9997, "schemaMismatch": 1}})
+        assert line == "Assets: 3 of 4 read (left out: 1 schemaMismatch)"
+
+    def test_shows_a_table_glue_no_longer_holds(self):
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 1, "assetsReadable": 2, "assetsExcluded": {"tableNotRegistered": 1}})
+        assert line == "Assets: 1 of 2 read (left out: 1 tableNotRegistered)"
+
+    def test_assets_left_out_for_reading_in_place_get_the_hint(self):
+        # Deploy smoke L1: say why, and what to do instead.
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 1, "assetsReadable": 2, "assetsExcluded": {"unsupportedSource": 1}})
+        assert line == ("Assets: 1 of 2 read (left out: 1 unsupportedSource)\n"
+                        "Tables that read files in place are not queried across assets: query them with --asset-id.")
+
+    def test_no_hint_without_in_place_assets(self):
+        from vamscli.commands.addon.data_catalog import _assets_line
+        line = _assets_line({"assetsIncluded": 2, "assetsReadable": 2, "assetsExcluded": {"unsupportedSource": 0}})
+        assert line == "Assets: 2 of 2 read"
+
+    def test_schema_shows_logical_tables_with_holder_counts(self):
+        from vamscli.commands.addon.data_catalog import _format_schema
+        text = _format_schema({"tables": [
+            {"table": "file_index", "columns": [{"name": "asset_id", "type": "string"}]},
+            {"table": "imu", "assetCount": 42, "columns": [{"name": "ax", "type": "double"}]},
+            {"table": "gps", "assetCount": 1, "assetCountTruncated": True, "columns": []}],
+            "catalogedAssetCount": 50, "logicalTablesTruncated": True})
+        assert "imu (held by 42 assets)" in text and "gps (held by at least 1 asset)" in text
+        assert "file_index\n" in text and "More tables may exist" in text

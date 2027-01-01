@@ -43,6 +43,8 @@ vamscli data-catalog status -d my-db -a my-asset
 
 Show the tables and columns a query can use. With `-a` the command shows one asset's schema. Without it, it shows the combined schema of the database's cataloged assets.
 
+Without `-a`, the output also lists the database's logical tables, the tables a query across assets can name, each with the number of readable assets that hold it (`held by 42 assets`; `at least` when the count was cut by time). A note follows when more tables may exist.
+
 | Option                | Description            |
 | --------------------- | ---------------------- |
 | `-d`, `--database-id` | Database ID (required) |
@@ -73,24 +75,30 @@ Start a query on one asset (`-a`) or across the database's cataloged assets. A q
 
 A query is a JSON document in the query DSL, never SQL. The DSL is described in the add-on's [user guide](user-guide.md). Give it with `--json-input` (a JSON string or a file path), or build a simple one with `--table`, `--select` and `--where`.
 
-| Option                | Description                                                                                    |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| `-d`, `--database-id` | Database ID (required)                                                                         |
-| `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                           |
-| `--json-input`        | The query as a JSON string or the path of a JSON file. Not combined with the shorthand options |
-| `--table`             | Table to query: lowercase letters, digits and underscores, starting with a letter              |
-| `--select`            | Comma-separated lowercase column names (1 to 64)                                               |
-| `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)             |
-| `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`         |
-| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500          |
-| `--wait`              | Poll until the query ends and show its final status                                            |
-| `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running          |
+| Option                | Description                                                                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--database-id` | Database ID (required)                                                                                                                                                             |
+| `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                                                                                                               |
+| `--json-input`        | The query as a JSON string or the path of a JSON file. Not combined with the shorthand options                                                                                     |
+| `--table`             | Table to query: lowercase letters, digits and underscores, starting with a letter. Without `-a`, a table other than `file_index` is read across every readable asset that holds it |
+| `--select`            | Comma-separated lowercase column names (1 to 64)                                                                                                                                   |
+| `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)                                                                                                 |
+| `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`                                                                                             |
+| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500                                                                                              |
+| `--wait`              | Poll until the query ends and show its final status                                                                                                                                |
+| `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running                                                                                              |
 
 The `--where` shorthand supports `=`, `!=`, `<`, `<=`, `>`, `>=`. The column name is lowercase. The value is a number, `true`, `false` or a double-quoted string, so write strings as `name = "abc"`. `null`, lists, objects, `NaN`, `Infinity` and numbers too large to be finite (such as `1e400`) are refused. Integers keep every digit. Anything else (`in`, `between`, `or`, text matching) goes through `--json-input`.
 
 ```bash
 vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x --where "x > 1" --wait
 vamscli data-catalog query start -d my-db --json-input ./query.json --json-output
+```
+
+Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`. Assets left out as `unsupportedSource` hold the table as one that reads its files in place, and the output says to query those with `--asset-id`. When every readable asset that holds the table reads it in place, nothing runs and the command reports "This table reads files in place and cannot be queried across assets. Query it from its asset."; `--json-output` carries `"reason": "tableNotJoinable"` beside the code.
+
+```bash
+vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait
 ```
 
 With `--wait` the command polls with a back-off of 1, 2, 4 and 8 seconds, then every 10 seconds. With `--json-output` it prints the final status body, and its `warnings` hold the start response's warnings followed by the final ones, without repeats.
