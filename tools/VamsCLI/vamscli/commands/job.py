@@ -74,7 +74,7 @@ def job():
     """Jobs: list the job kinds, start a job, follow it and cancel it.
 
     A job belongs to the user who created it and is removed after its kind's retention period.
-    'job list' shows your own jobs; with -d and -a it can also show every user's jobs for one asset
+    'job list' shows your own jobs; with -d (and -a) it can also show every user's jobs for one database or asset
     (--all-users) when your role allows it.
     """
     pass
@@ -109,10 +109,10 @@ def kinds(ctx: click.Context, json_output: bool):
 @job.command()
 @click.option('--kind', default=None, help='Only jobs of this kind')
 @click.option('--state', type=click.Choice(JOB_STATES), default=None, help='Only jobs in this state')
-@click.option('-d', '--database-id', default=None, help='Database ID (with -a: one asset only)')
-@click.option('-a', '--asset-id', default=None, help='Asset ID (with -d: one asset only)')
+@click.option('-d', '--database-id', default=None, help='Database ID (alone: that database\'s jobs; with -a: one asset)')
+@click.option('-a', '--asset-id', default=None, help='Asset ID (needs -d: one asset only)')
 @click.option('--all-users', is_flag=True,
-              help="List every user's jobs for the asset (needs -d and -a, and a role the API allows "
+              help="List every user's jobs for the database (-d) or asset (-d and -a), with a role the API allows "
                    "that list for)")
 @click.option('--page-size', type=click.IntRange(1, JOB_PAGE_SIZE_MAX), default=None,
               help=f'Jobs per page (1-{JOB_PAGE_SIZE_MAX})')
@@ -123,7 +123,7 @@ def kinds(ctx: click.Context, json_output: bool):
 def list(ctx: click.Context, kind: Optional[str], state: Optional[str], database_id: Optional[str],
          asset_id: Optional[str], all_users: bool, page_size: Optional[int],
          starting_token: Optional[str], json_output: bool):
-    """List jobs, newest first: yours, yours for one asset, or (--all-users) every user's for one asset.
+    """List jobs, newest first: yours, yours for one database or asset, or (--all-users) every user's for one.
 
     A page can hold fewer jobs than the page size and still carry a next-page token.
 
@@ -179,7 +179,7 @@ def get(ctx: click.Context, job_id: str, json_output: bool):
 @click.option('--kind', required=True, help='[REQUIRED] Job kind ID (see "job kinds")')
 @click.option('--params-file', default=None,
               type=click.Path(exists=True, dir_okay=False, readable=True),
-              help='JSON file holding the params object (at most 8 KB)')
+              help='JSON file holding the params object (the kind sets the size limit)')
 @click.option('--param', 'param_options', multiple=True,
               help='One param as KEY=VALUE (repeat for several). VALUE is read as JSON when it is '
                    'valid JSON (5, true, ["a"]), otherwise as text. Overrides the same key in '

@@ -76,9 +76,16 @@ class TestRequests:
         assert wire.sends[0][1] == BASE + "/jobs/all-users"
         assert wire.sends[0][2]["params"] == {"databaseId": "db", "assetId": "a"}
 
-    @pytest.mark.parametrize("kwargs", [
-        {"database_id": "db"}, {"asset_id": "a"}, {"all_users": True},
-    ])
+    def test_a_database_alone_is_a_valid_scope(self, monkeypatch):
+        client = _client()
+        wire = _Wire(monkeypatch, client, _response({"Items": []}))
+        client.list_jobs(database_id="db")
+        client.list_jobs(database_id="db", all_users=True)
+        assert wire.sends[0][2]["params"] == {"databaseId": "db"}
+        assert wire.sends[1][1] == BASE + "/jobs/all-users"
+        assert wire.sends[1][2]["params"] == {"databaseId": "db"}
+
+    @pytest.mark.parametrize("kwargs", [{"asset_id": "a"}, {"all_users": True}])
     def test_a_bad_scope_is_refused_before_any_request(self, monkeypatch, kwargs):
         client = _client()
         wire = _Wire(monkeypatch, client, _response({"Items": []}))
@@ -182,6 +189,39 @@ class TestErrors:
         with pytest.raises(JobLimitError, match="Too many open jobs"):
             client.create_job("core.Example")
         assert len(wire.sends) == 1
+
+    def test_create_409_is_a_request_refusal_not_a_cancel_message(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "A query is already running"}, 409))
+        with pytest.raises(InvalidJobRequestError, match="A query is already running") as caught:
+            client.create_job("core.Example")
+        assert not isinstance(caught.value, JobNotCancellableError)
+
+    def test_create_404_from_a_kind_is_not_a_missing_job(self, monkeypatch):
+        client = _client()
+        _Wire(monkeypatch, client, _response({"message": "Asset not found"}, 404))
+        with pytest.raises(InvalidJobRequestError, match="Asset not found") as caught:
+            client.create_job("core.Example", {"assetId": "a"})
+        assert not isinstance(caught.value, JobNotFoundError)
+
+    def test_a_kind_429_carries_code_and_wait_and_is_sent_once(self, monkeypatch):
+        client = _client()
+        body = {"message": "The queue is full", "code": "QUEUE_FULL", "retryAfterSeconds": 30}
+        wire = _Wire(monkeypatch, client, _response(body, 429, url=BASE + "/jobs"))
+        with pytest.raises(JobLimitError, match="QUEUE_FULL") as caught:
+            client.create_job("core.Example")
+        assert "30 seconds" in str(caught.value)
+        assert caught.value.json_fields == {"code": "QUEUE_FULL", "retryAfterSeconds": 30}
+        assert len(wire.sends) == 1
+
+    def test_a_503_with_a_header_wait_is_a_job_limit_error(self, monkeypatch):
+        client = _client()
+        response = _response({"message": "Busy", "code": "BUSY"}, 503, url=BASE + "/jobs")
+        response.headers["Retry-After"] = "12"
+        _Wire(monkeypatch, client, response)
+        with pytest.raises(JobLimitError) as caught:
+            client.create_job("core.Example")
+        assert caught.value.json_fields == {"code": "BUSY", "retryAfterSeconds": 12}
 
     def test_handler_403_is_a_permission_denial(self, monkeypatch):
         client = _client()

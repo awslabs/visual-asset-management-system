@@ -222,7 +222,10 @@ def _is_business_refusal_429(response) -> bool:
     Matched on the exact message, so a throttling 429 from API Gateway, AWS WAF or another handler
     keeps the backoff."""
     try:
-        return _api_error_message(response, "") in _BUSINESS_REFUSAL_429_MESSAGES
+        # A jobs kind's launch refusal carries a machine-readable `code`; throttling from API Gateway
+        # or WAF never does, so it keeps the backoff. Re-sending a refused create would only repeat it.
+        return (_api_error_message(response, "") in _BUSINESS_REFUSAL_429_MESSAGES
+                or (_api_error_code(response) is not None and "/jobs" in str(getattr(response, "url", ""))))
     except Exception:
         return False
 
@@ -8711,30 +8714,67 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _job_http_error(e: "requests.exceptions.HTTPError", action: str) -> Exception:
+    def _job_http_error(e: "requests.exceptions.HTTPError", action: str, route: str = "") -> Exception:
         """Map a jobs route's HTTP error onto the CLI's exception for it.
 
-        The API answers with fixed, generic texts; they are shown as sent. A 404 on create names the
-        kind, on every other route the job. A status with no mapping ends as a scrubbed generic error.
+        ``route`` is ``create``, ``cancel`` or another jobs route: the same status means different
+        things on each (a 409 on create is a kind's refusal, on cancel the job's state). The API's
+        texts are shown as sent. A body ``code`` and ``retryAfterSeconds`` (or a Retry-After header)
+        are carried in the message and in the JSON error as ``code`` and ``retryAfterSeconds``.
         """
         status = e.response.status_code
         message = _api_error_message(e.response, "no reason was given")
+        code = _api_error_code(e.response)
+        retry_after = None
+        try:
+            body = e.response.json() if getattr(e.response, "content", None) else None
+            value = body.get("retryAfterSeconds") if isinstance(body, dict) else None
+            if value is None:
+                value = e.response.headers.get("Retry-After")
+            retry_after = int(value) if value is not None else None
+        except Exception:
+            retry_after = None
+
+        def finish(error: Exception) -> Exception:
+            fields = {}
+            if code:
+                fields["code"] = code
+            if retry_after is not None:
+                fields["retryAfterSeconds"] = retry_after
+            if fields:
+                error.json_fields = fields
+            return _json_as_api_error(e, error)
+
+        def with_hints(text: str) -> str:
+            if code:
+                text += f" (code: {code})"
+            if retry_after is not None:
+                text += f" Try again in about {retry_after} seconds."
+            return text
+
         if status == 400:
-            return _json_as_api_error(e, InvalidJobRequestError(f"Job request refused: {message}"))
+            return finish(InvalidJobRequestError(with_hints(f"Job request refused: {message}")))
         if status == 404:
             if message == JOB_KIND_NOT_FOUND_API_MESSAGE:
-                return _json_as_api_error(e, JobKindNotFoundError(
+                return finish(JobKindNotFoundError(
                     "Job kind not found (it is unknown, its add-on is off, or it is not offered to your "
                     "role). Use 'vamscli job kinds' to list the kinds you may use"))
-            return _json_as_api_error(e, JobNotFoundError(
+            if route == "create":
+                # A kind's own refusal of the request, not a missing job.
+                return finish(InvalidJobRequestError(with_hints(f"Job request refused: {message}")))
+            return finish(JobNotFoundError(
                 "Job not found (no such job, or it is not yours, or it has expired)"))
         if status == 409:
-            return _json_as_api_error(e, JobNotCancellableError(f"Job cannot be cancelled: {message}"))
-        if status == 429:
-            return _json_as_api_error(e, JobLimitError(message))
+            if route == "create":
+                return finish(InvalidJobRequestError(with_hints(f"Job request refused: {message}")))
+            if route == "cancel":
+                return finish(JobNotCancellableError(f"Job cannot be cancelled: {message}"))
+            return finish(JobError(with_hints(f"The request conflicts with the job's state: {message}")))
+        if status in (429, 503):
+            return finish(JobLimitError(with_hints(message)))
         return _generic_api_error(e, f"Failed to {action}: ")
 
-    def _job_request(self, method: str, endpoint: str, action: str, **kwargs) -> Dict[str, Any]:
+    def _job_request(self, method: str, endpoint: str, action: str, route: str = "", **kwargs) -> Dict[str, Any]:
         """Issue one jobs call and map its errors."""
         try:
             response = self._make_request(method, endpoint, include_auth=True,
@@ -8742,7 +8782,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return response.json()
 
         except requests.exceptions.HTTPError as e:
-            raise self._job_http_error(e, action)
+            raise self._job_http_error(e, action, route)
 
         except GlobalInfrastructureError:
             raise
@@ -8778,8 +8818,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         Args:
             kind: Only jobs of this kind
             state: Only jobs in this state (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED)
-            database_id: Database ID (together with asset_id, or neither; required with all_users)
-            asset_id: Asset ID (together with database_id, or neither; required with all_users)
+            database_id: Database ID (alone: the database's jobs; required with all_users)
+            asset_id: Asset ID (needs database_id: one asset's jobs)
             page_size: Jobs per page (1-100, optional)
             starting_token: NextToken of a previous page (optional); sealed to the caller, the route
                 and the filters, and valid for 24 hours
@@ -8789,16 +8829,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             still carry a NextToken.
 
         Raises:
-            InvalidJobRequestError: When the asset IDs are not both given, or the API refuses a
+            InvalidJobRequestError: When an asset ID comes without its database ID, or the API refuses a
                 filter or token
             APIError: When the API call fails (a role the API does not allow gets PermissionDeniedError)
         """
-        if bool(database_id) != bool(asset_id):
-            raise InvalidJobRequestError(
-                "Give both the database ID and the asset ID to list one asset's jobs, or neither")
+        if asset_id and not database_id:
+            raise InvalidJobRequestError("An asset ID needs the database ID it belongs to")
         if all_users and not database_id:
             raise InvalidJobRequestError(
-                "Listing every user's jobs needs the database ID and the asset ID")
+                "Listing every user's jobs needs at least the database ID (with the asset ID for one asset)")
         params: Dict[str, Any] = {}
         if kind:
             params['kind'] = kind
@@ -8806,6 +8845,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             params['state'] = state
         if database_id:
             params['databaseId'] = database_id
+        if asset_id:
             params['assetId'] = asset_id
         if page_size is not None:
             params['pageSize'] = page_size
@@ -8831,7 +8871,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         Args:
             kind: Kind ID, for example "core.Example" (see list_job_kinds)
-            params: The kind's params object (at most 8 KB; validated by the kind's model)
+            params: The kind's params object (validated by the kind's model; the API names the kind's size limit)
 
         Returns:
             The job (HTTP 202), usually QUEUED or RUNNING.
@@ -8846,7 +8886,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When the API call fails
         """
         body = {"kind": kind, "params": params if params is not None else {}}
-        return self._job_request('POST', API_JOBS, "create the job", json=body)
+        return self._job_request('POST', API_JOBS, "create the job", route="create", json=body)
 
     def cancel_job(self, job_id: str) -> Dict[str, Any]:
         """
@@ -8862,7 +8902,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When the API call fails
         """
         return self._job_request('POST', route_path(API_JOB_CANCEL, jobId=job_id),
-                                 "cancel the job", json={})
+                                 "cancel the job", route="cancel", json={})
 
     def get_job_output_url(self, job_id: str, output_id: str) -> Dict[str, Any]:
         """

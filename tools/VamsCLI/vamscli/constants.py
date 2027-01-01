@@ -581,12 +581,10 @@ AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deploym
 AUDIT_SEARCH_UNAVAILABLE_MESSAGE = (
     "Audit Log Search is not available on this deployment. Sign in again to refresh the feature list.")
 
-# Jobs. The job states (backend/backend/common/jobs/states.py), the largest params object the create
-# route accepts, and the API's fixed texts the CLI maps onto its own errors. A 429 with JOB_LIMIT_API_MESSAGE
+# Jobs. The job states (backend/backend/common/jobs/states.py), and the API's fixed texts the CLI maps onto its own errors. A 429 with JOB_LIMIT_API_MESSAGE
 # is the per-user open-job cap of a kind, a business refusal that retrying does not clear.
 JOB_STATES = ("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED")
 JOB_OPEN_STATES = ("QUEUED", "RUNNING")
-JOB_PARAMS_MAX_BYTES = 8 * 1024
 JOB_PAGE_SIZE_MAX = 100
 JOB_NOT_FOUND_API_MESSAGE = "Job not found"
 JOB_KIND_NOT_FOUND_API_MESSAGE = "Job kind not found"

@@ -94,6 +94,14 @@ class TestGet:
             result = _invoke(cli_runner, "get", "-j", "J1")
             assert "Can cancel: yes" in result.output and "State: RUNNING" in result.output
 
+    def test_text_shows_each_output_id(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].get_job.return_value = {
+                **JOB, "outputs": [{"id": "out-1", "name": "a.zip"}, {"id": "out-2"}]}
+            result = _invoke(cli_runner, "get", "-j", "J1")
+            assert "Outputs: 2" in result.output
+            assert "Output ID: out-1  (a.zip)" in result.output and "Output ID: out-2" in result.output
+
 
 class TestCreate:
     def test_params_file_then_param_overrides(self, cli_runner, generic_command_mocks, tmp_path):
@@ -123,12 +131,13 @@ class TestCreate:
             assert json.loads(result.output)["error_type"] == "InvalidJobRequestError"
             mocks["api_client"].create_job.assert_not_called()
 
-    def test_oversized_params_are_refused(self, cli_runner, generic_command_mocks):
+    def test_large_params_are_sent_and_the_api_names_the_limit(self, cli_runner, generic_command_mocks):
         with generic_command_mocks("job") as mocks:
-            result = _invoke(cli_runner, "create", "--kind", "k", "--param", "x=" + "a" * 9000,
+            mocks["api_client"].create_job.return_value = JOB
+            result = _invoke(cli_runner, "create", "--kind", "k", "--param", "x=" + "a" * 40000,
                              "--json-output")
-            assert result.exit_code == 1
-            mocks["api_client"].create_job.assert_not_called()
+            assert result.exit_code == 0, result.output
+            assert len(mocks["api_client"].create_job.call_args.args[1]["x"]) == 40000
 
     def test_a_params_file_must_hold_an_object(self, cli_runner, generic_command_mocks, tmp_path):
         path = tmp_path / "p.json"
