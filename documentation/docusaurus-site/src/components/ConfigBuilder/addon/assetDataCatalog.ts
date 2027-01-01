@@ -27,10 +27,10 @@ export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
     "app.addons.useAssetDataCatalog",
 ];
 
-/** The add-on block of the template JSONs (the commercial values; the restricted presets turn `enabled` off). */
+/** The add-on block of the template JSONs (the shipped values; `enabled` is off, an operator turns it on). */
 export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
     useAssetDataCatalog: {
-        enabled: true,
+        enabled: false,
         launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
         catalog: {
             distributedMapMaxConcurrency: 10,
@@ -53,8 +53,8 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
 };
 
 /**
- * Turns the add-on off in a restricted-partition preset (GovCloud, EU Sovereign): the presets turn it on
- * in the commercial partition only. `getConfig()` treats a configuration with no block as off.
+ * Keeps the add-on off in a restricted-partition preset (GovCloud, EU Sovereign); no preset turns it on
+ * `getConfig()` treats a configuration with no block as off.
  */
 export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShape): void {
     const block = getByPath(cfg, BLOCK);
@@ -186,7 +186,7 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "addons",
         advanced: true,
-        help: "Query tabular and structured data in assets with Amazon Athena. On by default in the commercial partition; off in GovCloud and EU Sovereign, where it needs the operator's export-control review.",
+        help: "Query tabular and structured data in assets with Amazon Athena. Off by default in every partition. In GovCloud and EU Sovereign, turn it on only after the export-control review.",
     },
     ...RANGES.map(
         (r): FieldMeta => ({
