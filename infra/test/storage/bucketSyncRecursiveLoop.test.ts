@@ -31,6 +31,7 @@
 
 import * as Config from "../../config/config";
 import { Resource, SynthResult, synthTemplate, TemplateName } from "../support/templateSynth";
+import { assetDataCatalogSynth } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
 
 const TEMPLATES: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 
@@ -43,7 +44,8 @@ const LAUNCHER_HANDLER = "handlers.osVectorSearch.systemWorkflowLauncher.lambda_
 const VECTOR_SELF_CONTINUING_HANDLERS = [REINDEXER_HANDLER, INDEXER_HANDLER, LAUNCHER_HANDLER];
 const COMPLIANCE_TRIGGER_HANDLER = "handlers.compliance.complianceTrigger.lambda_handler";
 const COMPLIANCE_JOBS_HANDLER = "handlers.compliance.complianceJobs.lambda_handler";
-// The Asset Data Catalog add-on ships on in the commercial template. Its launcher re-sends to its own
+// The Asset Data Catalog add-on is off in every shipped template; the recursive-loop cell below turns it
+// on so its functions are checked. Its launcher re-sends to its own
 // queue and its sweep invokes itself, so both opt out where the partition has detection; the add-on's
 // own test (assetDataCatalogStackFunctions.test.ts) pins which functions do and which do not.
 const ADDON_SELF_CONTINUING_HANDLERS = [
@@ -164,7 +166,7 @@ describe.each(TEMPLATES)("%s: bucket-sync recursive-loop setting", (templateName
     let synth: SynthResult;
 
     beforeAll(() => {
-        synth = synthTemplate(templateName);
+        synth = assetDataCatalogSynth(templateName);
     });
 
     test("both bucket-sync directions emit functions", () => {
