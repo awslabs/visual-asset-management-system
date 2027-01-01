@@ -11,6 +11,7 @@ jest.mock("./apiClient", () => ({
 import { apiClient } from "./apiClient";
 import {
     cancelJob,
+    JOB_NOT_AVAILABLE_MESSAGE,
     getJobOutputUrl,
     fetchJob,
     fetchJobKinds,
@@ -92,5 +93,33 @@ describe("Jobs service calls", () => {
         const failed: any = await getJobOutputUrl({ jobId: "j", outputId: "o" });
         expect(failed[0]).toBe(false);
         expect(failed[2]).toBe(404);
+    });
+});
+
+describe("Jobs service failures", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it("words a 403 on a read as not available to the role", async () => {
+        get.mockRejectedValueOnce({ status: 403, message: "Not Authorized" });
+        const result: any = await fetchJobsAllUsers({ databaseId: "db", assetId: "a" });
+        expect(result[0]).toBe(false);
+        expect(result[1]).toBe(JOB_NOT_AVAILABLE_MESSAGE);
+        expect(result[2]).toBe(403);
+    });
+
+    it("carries the code and wait of a refusal", async () => {
+        get.mockRejectedValueOnce({
+            status: 429,
+            message: "The queue is full",
+            body: { code: "QUEUE_FULL", retryAfterSeconds: 30 },
+        });
+        const result: any = await fetchJobs();
+        expect(result.slice(0, 3)).toEqual([false, "The queue is full", 429]);
+        expect(result[3]).toEqual({ code: "QUEUE_FULL", retryAfterSeconds: 30 });
+    });
+
+    it("leaves an ordinary failure as three elements", async () => {
+        get.mockRejectedValueOnce({ status: 500, message: "boom" });
+        expect(((await fetchJob({ jobId: "j" })) as any).length).toBe(3);
     });
 });
