@@ -76,9 +76,9 @@ const vectorSearchOff = (c: any) => {
 // natural-language search (app.vectorSearch.enabled), both on there.
 const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH];
 
-// The Asset Data Catalog add-on ships on in the commercial template (and off in the other two), so
-// its switch is part of what the commercial template publishes; the other add-ons stay off.
-const COMMERCIAL_ADDON = [ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON];
+// Every shipped template has every add-on off, the Asset Data Catalog included, so no add-on switch
+// is part of what a shipped template publishes.
+const COMMERCIAL_ADDON: string[] = [];
 
 // What each shipped template publishes with no add-on: GovCloud has audit log search but ships
 // vector search off, and EU Sovereign ships both off.
@@ -161,7 +161,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 ADDON_APP_FEATURES.EDH_CONTAINERS,
                 ADDON_APP_FEATURES.EDH_AMI_RECIPES,
                 ADDON_APP_FEATURES.MIRIS_ADDON,
-                ...COMMERCIAL_ADDON,
+                ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,
                 ...COMMERCIAL_CORE,
             ].join(",")
         );
