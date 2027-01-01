@@ -2222,70 +2222,75 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     S: "bucket",
                 },
             },
-            // Jobs of the core Jobs framework: the shared view (GET /jobs/all-users) for admin only.
-            // Appended after the bucket item so no earlier seed resource moves.
-            {
-                entityType: {
-                    S: "constraint",
-                },
-                sk: {
-                    S: "initial_admin_allow_all_jobs",
-                },
-                constraintId: {
-                    S: "initial_admin_allow_all_jobs",
-                },
-                criteriaAnd: {
-                    L: [
-                        {
-                            M: {
-                                field: {
-                                    S: "jobId",
-                                },
-                                id: {
-                                    S: "admin_all_jobs",
-                                },
-                                operator: {
-                                    S: "contains",
-                                },
-                                value: {
-                                    S: ".*",
-                                },
-                            },
-                        },
-                    ],
-                },
-                description: {
-                    S: "Allow GET on all jobs (the shared view) for admin",
-                },
-                groupPermissions: {
-                    L: [
-                        {
-                            M: {
-                                groupId: {
-                                    S: roleNameAdmin,
-                                },
-                                id: {
-                                    S: "admin-allow-get-all-jobs",
-                                },
-                                permission: {
-                                    S: "GET",
-                                },
-                                permissionType: {
-                                    S: "allow",
-                                },
-                            },
-                        },
-                    ],
-                },
-                name: {
-                    S: "admin-allow-all-jobs",
-                },
-                objectType: {
-                    S: "job",
-                },
-            },
             ...addonAdminDefaultConstraints(props.config, roleNameAdmin),
+            // Jobs of the core Jobs framework: the shared view (GET /jobs/all-users) for admin only.
         ];
+
+        // Jobs of the core Jobs framework: the shared view (GET /jobs/all-users) for admin only. Seeded
+        // apart from the indexed list, under ids of its own: every seed resource of the list is keyed by its
+        // position, so an item inside the list would move either the add-on seeds that follow it (on the
+        // upgrade that adds it) or itself (each time an add-on is turned on or off), and a moved resource
+        // re-puts its default over an administrator's edit. test/auth/authDefaultsSeedAddonOn.test.ts pins it.
+        const adminJobConstraint: any = {
+            entityType: {
+                S: "constraint",
+            },
+            sk: {
+                S: "initial_admin_allow_all_jobs",
+            },
+            constraintId: {
+                S: "initial_admin_allow_all_jobs",
+            },
+            criteriaAnd: {
+                L: [
+                    {
+                        M: {
+                            field: {
+                                S: "jobId",
+                            },
+                            id: {
+                                S: "admin_all_jobs",
+                            },
+                            operator: {
+                                S: "contains",
+                            },
+                            value: {
+                                S: ".*",
+                            },
+                        },
+                    },
+                ],
+            },
+            description: {
+                S: "Allow GET on all jobs (the shared view) for admin",
+            },
+            groupPermissions: {
+                L: [
+                    {
+                        M: {
+                            groupId: {
+                                S: roleNameAdmin,
+                            },
+                            id: {
+                                S: "admin-allow-get-all-jobs",
+                            },
+                            permission: {
+                                S: "GET",
+                            },
+                            permissionType: {
+                                S: "allow",
+                            },
+                        },
+                    },
+                ],
+            },
+            name: {
+                S: "admin-allow-all-jobs",
+            },
+            objectType: {
+                S: "job",
+            },
+        };
 
         let i = 0;
         for (const constraint of adminInitialConstraints) {
@@ -2320,5 +2325,30 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                 i++;
             }
         }
+
+        // The job constraint, with ids that no list position can move.
+        convertConstraintToNewFormat(adminJobConstraint).forEach((item: any, n: number) => {
+            const awsSdkCall: AwsSdkCall = {
+                service: "DynamoDB",
+                action: "putItem",
+                parameters: {
+                    TableName: props.storageResources.dynamo.constraintsStorageTable.tableName,
+                    Item: item,
+                },
+                physicalResourceId: PhysicalResourceId.of(
+                    `${props.storageResources.dynamo.constraintsStorageTable.tableName}_initialization${roleNameIDCleanAdmin}_job_${n}`
+                ),
+            };
+            new AwsCustomResource(
+                this,
+                `constraintsStorageTable_${roleNameIDCleanAdmin}CustomResource_job_${n}`,
+                {
+                    onCreate: awsSdkCall,
+                    onUpdate: awsSdkCall,
+                    role: props.customResourceRole,
+                    serviceTimeout: SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
+                }
+            );
+        });
     }
 }
