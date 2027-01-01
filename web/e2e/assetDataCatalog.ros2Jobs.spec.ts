@@ -135,8 +135,12 @@ async function openRos2Jobs(page: any, api: Api, databaseId: string, assetId: st
     await expect(page.getByTestId("data-catalog-view-ros2-jobs")).toBeVisible({ timeout: 30_000 });
 }
 
+/** ROS 2 jobs are core jobs: the asset's jobs are `GET /jobs?databaseId&assetId`, a start is `POST /jobs`. */
 const jobsPath = (databaseId: string, assetId: string) =>
-    `/addon/data-catalog/database/${databaseId}/assets/${assetId}/ros2-jobs`;
+    `/jobs?databaseId=${encodeURIComponent(databaseId)}&assetId=${encodeURIComponent(assetId)}`;
+const ROS2_KIND_PREFIX = "addon.assetDataCatalog.ros2.";
+const ros2Jobs = (body: any): any[] =>
+    (body?.Items ?? []).filter((j: any) => String(j.kind).startsWith(ROS2_KIND_PREFIX));
 
 const TERMINAL_STATES = ["succeeded", "capped", "failed", "cancelled"];
 
@@ -204,7 +208,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         await expect(page.getByText(/No ROS 2 jobs on this/)).toBeVisible({ timeout: 30_000 });
         const listed = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
         expect(listed.status).toBe(200);
-        expect(listed.body?.jobs ?? listed.body?.message?.jobs).toEqual([]);
+        expect(ros2Jobs(listed.body)).toEqual([]);
         expect(errors).toEqual([]);
     });
 
@@ -222,7 +226,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         // The scratch asset holds no bag, so the form takes a typed path.
         await chooseBag(page, form, `/e2e-missing-${uniqueSuffix()}/none.mcap`);
         const reply = page.waitForResponse(
-            (r) => r.request().method() === "POST" && /\/ros2-jobs$/.test(new URL(r.url()).pathname)
+            (r) => r.request().method() === "POST" && /\/jobs$/.test(new URL(r.url()).pathname)
         );
         await form.getByTestId("ros2-start-submit").click();
         const answer = await reply;
@@ -232,7 +236,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         expect(typeof message).toBe("string");
         await expect(page.getByText(message, { exact: false }).first()).toBeVisible();
         const listed = await scratch.api.get(jobsPath(scratch.databaseId, assetId));
-        expect(listed.body?.jobs ?? listed.body?.message?.jobs).toEqual([]);
+        expect(ros2Jobs(listed.body)).toEqual([]);
     });
 
     test("the view follows the limited role's allowed routes, and the API refuses its start", async ({
@@ -244,16 +248,16 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         // The role's routes as the API lists them (the list the app's own gate reads).
         const allowed = (method: string, suffix: RegExp) =>
             limited!.routes.some(
-                (r) => r.methods.includes(method) && /ros2-jobs/.test(r.path) && suffix.test(r.path)
+                (r) => r.methods.includes(method) && /^\/jobs/.test(r.path) && suffix.test(r.path)
             );
-        const mayStart = allowed("POST", /ros2-jobs$/);
+        const mayStart = allowed("POST", /^\/jobs$/);
         test.skip(
             mayStart,
             "The limited role may start ROS 2 jobs, so there is no refusal to check"
         );
-        const res = await limited!.api.post(jobsPath(scratch.databaseId, assetId), {
-            kind: "camera",
-            relativeFileKey: "none.mcap",
+        const res = await limited!.api.post("/jobs", {
+            kind: `${ROS2_KIND_PREFIX}camera`,
+            params: { databaseId: scratch.databaseId, assetId, relativeFileKey: "/none.mcap" },
         });
         expect([401, 403]).toContain(res.status);
 
@@ -264,7 +268,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         await tab.click();
         const view = limited!.page.getByText("ROS 2 jobs", { exact: true }).first();
         await view.click();
-        if (allowed("GET", /ros2-jobs$/)) {
+        if (allowed("GET", /^\/jobs$/)) {
             const button = limited!.page.getByTestId("ros2-start-open");
             await expect(button).toHaveAttribute("aria-disabled", "true");
         } else {
@@ -317,8 +321,7 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         await chooseKind(page, form, KIND_LABELS[kind!]);
         await chooseBag(page, form, bagPath);
         const reply = page.waitForResponse(
-            (r: any) =>
-                r.request().method() === "POST" && /\/ros2-jobs$/.test(new URL(r.url()).pathname)
+            (r: any) => r.request().method() === "POST" && /\/jobs$/.test(new URL(r.url()).pathname)
         );
         await form.getByTestId("ros2-start-submit").click();
         const answer = await reply;
@@ -336,8 +339,9 @@ test.describe("Asset Data Catalog ROS 2 jobs", () => {
         await expect
             .poll(
                 async () => {
+                    // The add-on's report of the job (its own states: capped is kept apart).
                     const res = await scratch.api.get(
-                        `${jobsPath(scratch.databaseId, assetId)}/${jobId}`
+                        `/addon/data-catalog/database/${scratch.databaseId}/assets/${assetId}/jobs/${jobId}/outputs`
                     );
                     state = (res.body?.state ?? res.body?.message?.state ?? "") as string;
                     return TERMINAL_STATES.includes(state);

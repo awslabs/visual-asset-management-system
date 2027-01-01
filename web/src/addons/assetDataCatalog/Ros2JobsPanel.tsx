@@ -280,7 +280,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
     const promoteStop = useRef(false);
 
     const kinds = enabledRos2JobKinds();
-    const listAllowed = can("GET", DATA_CATALOG_API_ROUTES.ros2Jobs);
+    const listAllowed = can("GET", DATA_CATALOG_API_ROUTES.jobs);
 
     useEffect(() => {
         mounted.current = true;
@@ -496,7 +496,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
         routeDisabledReason(
             loading,
             failed,
-            can("POST", DATA_CATALOG_API_ROUTES.ros2Jobs),
+            can("POST", DATA_CATALOG_API_ROUTES.jobs),
             ROS2_START_DENIED_MESSAGE
         ) ??
         (bucketDisconnected ? BUCKET_DISCONNECTED_REASON : undefined) ??
@@ -504,14 +504,14 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
     const cancelReason = routeDisabledReason(
         loading,
         failed,
-        can("DELETE", DATA_CATALOG_API_ROUTES.ros2Job),
+        can("POST", DATA_CATALOG_API_ROUTES.jobCancel),
         ROS2_CANCEL_DENIED_MESSAGE
     );
     const promoteReason =
         routeDisabledReason(
             loading,
             failed,
-            can("POST", DATA_CATALOG_API_ROUTES.ros2JobPromote),
+            can("POST", DATA_CATALOG_API_ROUTES.jobPromote),
             ROS2_PROMOTE_DENIED_MESSAGE
         ) ?? (bucketDisconnected ? BUCKET_DISCONNECTED_REASON : undefined);
 
@@ -906,18 +906,19 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                         header: "Actions",
                         cell: (job) => (
                             <SpaceBetween direction="horizontal" size="xs">
-                                {isActiveState(job.state) && (
-                                    <Button
-                                        variant="inline-link"
-                                        ariaLabel={`Cancel job ${job.jobId}`}
-                                        disabled={cancelReason !== undefined}
-                                        disabledReason={cancelReason}
-                                        loading={cancelling === job.jobId}
-                                        onClick={() => setConfirmCancel(job)}
-                                    >
-                                        Cancel
-                                    </Button>
-                                )}
+                                {isActiveState(job.state) &&
+                                    (job as { canCancel?: boolean }).canCancel !== false && (
+                                        <Button
+                                            variant="inline-link"
+                                            ariaLabel={`Cancel job ${job.jobId}`}
+                                            disabled={cancelReason !== undefined}
+                                            disabledReason={cancelReason}
+                                            loading={cancelling === job.jobId}
+                                            onClick={() => setConfirmCancel(job)}
+                                        >
+                                            Cancel
+                                        </Button>
+                                    )}
                                 {isPromotable(job.state) && (
                                     <Button
                                         variant="inline-link"

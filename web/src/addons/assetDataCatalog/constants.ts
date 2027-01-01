@@ -108,10 +108,12 @@ export const DATA_CATALOG_API_ROUTES = {
     databaseQueries: "/addon/data-catalog/database/{databaseId}/queries",
     query: "/addon/data-catalog/queries/{queryId}",
     queryResolve: "/addon/data-catalog/queries/{queryId}/resolve",
-    ros2Jobs: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs",
-    ros2Job: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}",
-    ros2JobPromote:
-        "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote",
+    // ROS 2 jobs are job kinds of the core Jobs framework: start, list and cancel are the core routes.
+    jobs: "/jobs",
+    jobCancel: "/jobs/{jobId}/cancel",
+    // The add-on's own job actions.
+    jobOutputs: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs",
+    jobPromote: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote",
 } as const;
 
 /** The web route of the database page (the route addonRoutes.tsx registers). */
@@ -171,6 +173,10 @@ export const ROS2_JOB_KINDS = [
     },
 ] as const;
 export type Ros2JobKind = (typeof ROS2_JOB_KINDS)[number]["kind"];
+
+/** The core job kind id of a ROS 2 job kind (backend dataCatalogJobKinds.KIND_IDS). */
+export const ROS2_KIND_ID_PREFIX = "addon.assetDataCatalog.ros2.";
+export const ros2KindId = (kind: string): string => `${ROS2_KIND_ID_PREFIX}${kind}`;
 
 /**
  * The kinds whose sub-switch this deployment publishes. A display hint only: the API refuses a kind

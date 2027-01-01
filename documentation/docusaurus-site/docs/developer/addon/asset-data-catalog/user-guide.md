@@ -274,11 +274,13 @@ An abort that reaches a catalog run after it finished leaves the workflow execut
 
 While a ROS 2 compute sub-switch is on, a user with `POST` on a catalogued asset can run a ROS 2 job on one of its bags: camera topics to an image set (`camera`), PointCloud2 topics to LAS point clouds (`pointCloud`), or a conversion, split or merge to MCAP (`conversion`). The job runs on the add-on's isolated batch compute and writes into the asset's `.vams-catalog/ros2/<jobId>/` folder, which the catalog, the GenAI metadata pipeline and the file subscriber leave alone. The bag is never changed.
 
-1. Start a job (`POST .../ros2-jobs`, `vamscli data-catalog ros2 start`, the MCP tool `start_data_catalog_ros2_job` or the **ROS 2 jobs** view of the Data Catalog tab). It is `submitted`, then `running`.
-2. Read it (`GET .../ros2-jobs/{jobId}`): a job that ended is `succeeded`, `capped` (a cap stopped it and its files so far are kept), `failed` (with a reason code) or `cancelled`.
-3. Promote it (`POST .../ros2-jobs/{jobId}/promote`): the outputs are copied, as ordinary file copies, into a folder you name, by default one beside the bag. From there the image set opens in the Image Set viewer and a `.las` file in the point-cloud viewer, as any uploaded file would.
+ROS 2 jobs are jobs of the core Jobs framework, with the kinds `addon.assetDataCatalog.ros2.camera`, `.pointCloud` and `.conversion`, so they also show on the Jobs page and the asset's **Jobs** tab.
 
-A read-only role (the `asset-data-catalog-readonly.json` template, and the seeded read-only role) can list and read jobs but not start, cancel or promote one. Only the user who started a job, or a user who may also update the asset, can cancel or promote it. An asset may have 4 active jobs at once; the limit holds when several users start jobs at the same moment, and a fifth start answers `429` until one of the four ends. Nothing starts a job on its own: there is no trigger on upload.
+1. Start a job (`POST /jobs`, `vamscli job create`, the core job tools of the MCP server or the **ROS 2 jobs** view of the Data Catalog tab). It is `submitted`, then `running`.
+2. Follow it (`GET /jobs/{jobId}`, or its report and outputs with `GET .../assets/{assetId}/jobs/{jobId}/outputs`): a job that ended is `succeeded`, `capped` (a cap stopped it and its files so far are kept), `failed` (with a reason code) or `cancelled`.
+3. Promote it (`POST .../assets/{assetId}/jobs/{jobId}/promote`): the outputs are copied, as ordinary file copies, into a folder you name, by default one beside the bag. From there the image set opens in the Image Set viewer and a `.las` file in the point-cloud viewer, as any uploaded file would.
+
+A read-only role (the `asset-data-catalog-readonly.json` template, and the seeded read-only role) cannot start or promote a job. Only the user who started a job can cancel it (the ROS 2 jobs view shows Cancel from the API's decision); the user who started it, or a user who may also update the asset, reads its outputs and promotes it. An asset may have 4 active jobs at once; the limit holds when several users start jobs at the same moment, and a fifth start answers `429` until one of the four ends. Nothing starts a job on its own: there is no trigger on upload.
 
 ## Web interface
 

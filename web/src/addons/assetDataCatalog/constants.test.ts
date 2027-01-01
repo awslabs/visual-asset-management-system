@@ -37,8 +37,14 @@ describe("constants", () => {
     test("the route templates", () => {
         expect(Object.values(DATA_CATALOG_API_ROUTES).length).toBeGreaterThan(0);
         for (const route of Object.values(DATA_CATALOG_API_ROUTES)) {
-            expect(route.startsWith("/addon/data-catalog/")).toBe(true);
+            // The add-on's own routes, and the core job routes ROS 2 jobs start, list and cancel through.
+            expect(route.startsWith("/addon/data-catalog/") || route.startsWith("/jobs")).toBe(
+                true
+            );
         }
+        expect(Object.values(DATA_CATALOG_API_ROUTES).some((r) => r.includes("ros2-jobs"))).toBe(
+            false
+        );
     });
 
     test("poll delays", () => {
