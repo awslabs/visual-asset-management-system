@@ -77,6 +77,7 @@ TOOLS = {
     "get_job": ("get_job",),
     "create_job": ("create_job",),
     "cancel_job": ("cancel_job",),
+    "get_job_output_url": ("get_job_output_url",),
     "download_asset_files_bulk": ("generate_download_urls_bulk",),
     # --- Asset versions ---
     "get_asset_versions": ("find_and_summarize", "list_asset_versions"),
