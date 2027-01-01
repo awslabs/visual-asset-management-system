@@ -44,7 +44,11 @@ import {
     TaggedBatchSubmitJob,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
-import { assertRecordedPinPosture, disableColmapOnnxFetch } from "./dockerfilePinAudit";
+import {
+    assertRecordedPinPosture,
+    disableColmapOnnxFetch,
+    pinAttentiveEraserSource,
+} from "./dockerfilePinAudit";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
@@ -245,9 +249,9 @@ export class SplatToolboxConstruct extends Construct {
                 enablePrivilegedMode: true,
                 vcpus: 16,
                 memory: 60000,
-                // G6 only in AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5;
-                // elsewhere the construct's default list.
-                instanceTypes: Config.splatToolboxInstanceTypes(props.config.env.partition),
+                // VAMS's list without the types the deployment Region does not offer (G6 alone in AWS
+                // GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5).
+                instanceTypes: Config.splatToolboxInstanceTypes(props.config.env),
                 retryAttempts: 1,
                 timeoutSeconds: 259200, // 72 hours
                 // Runtime variables are passed via Step Functions containerOverrides
@@ -909,6 +913,15 @@ export class SplatToolboxConstruct extends Construct {
                 if (fs.existsSync(dockerfilePath)) {
                     const patched = disableColmapOnnxFetch(fs.readFileSync(dockerfilePath, "utf8"));
                     fs.writeFileSync(dockerfilePath, patched);
+                }
+
+                // Point the image build's AttentiveEraser fetches at its current repository and a recorded
+                // commit: the clone is reset to that commit and the two pipeline files are read at it.
+                if (fs.existsSync(dockerfilePath)) {
+                    const pinned = pinAttentiveEraserSource(
+                        fs.readFileSync(dockerfilePath, "utf8")
+                    );
+                    fs.writeFileSync(dockerfilePath, pinned);
                 }
 
                 // The Batch job runs `python __main__.py`, which imports `from vams_utils import

@@ -15,6 +15,7 @@ import os
 import collections
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -65,10 +66,6 @@ REASONER_MODE = "reasoner"
 REASONER_VIDEO_FPS = 2.0
 REASONER_TEXT_FILE = "reasoner_text.txt"
 JOB_LOG_TAIL_FILE = "_job_log_tail.txt"
-REASONER_VIDEO_EXTENSIONS = (".mp4", ".mov")
-# The video types the framework's sample check accepts (cosmos_framework/inference/common/args.py
-# VIDEO_EXTENSIONS at the pinned commit). Any other reasoning video is remuxed to .mp4 first.
-FRAMEWORK_VIDEO_EXTENSIONS = (".mp4",)
 DEFAULT_VIDEO_REASONING_PROMPT = "Caption the video in detail."
 DEFAULT_IMAGE_REASONING_PROMPT = "Describe the image in detail."
 
@@ -95,10 +92,42 @@ TRANSFER_MODEL_MODE = "video2video"
 # Supported control-signal types (cosmos-framework transfer controls).
 TRANSFER_CONTROL_TYPES = ("edge", "blur", "depth", "seg", "wsm")
 
+# The video types an input file may have: the video extensions the launch Lambda accepts
+# (`ALLOWED_INPUT_FILEEXTENSIONS` in lambda/openPipeline.py and the cosmos3 construct) and the
+# vamsSchema file filters allow. `tests/test_cosmos3_mov_input.py` holds them to those lists. A reasoning
+# input of one of these types is a video, which frames are sampled from; any other input is an image.
+INPUT_VIDEO_EXTENSIONS = (".mp4", ".mov")
+# The video types the framework's sample check accepts (`VIDEO_EXTENSIONS` in
+# cosmos_framework/inference/common/args.py at the pinned commit). It refuses any other video with
+# "Invalid vision extension", so every other input video is converted to .mp4 before the sample
+# names it. A pre-computed control video is read by the framework's media reader, which takes .mov,
+# so control paths are passed as they are.
+FRAMEWORK_VIDEO_EXTENSIONS = (".mp4",)
+# The ffmpeg demuxer each convertible input type is read with. Naming the demuxer stops ffmpeg from
+# probing the file's contents for another format, such as a playlist or a concat list that would make
+# it open other files or URLs.
+CONVERTIBLE_VIDEO_DEMUXERS = {".mov": "mov"}
+# Where a converted input is written, outside the output directory, every video in which is uploaded as
+# a run artifact. None: a new private folder in the system temporary directory for each conversion.
+VISION_WORK_DIR: Optional[str] = None
+# Time limit for each ffmpeg attempt. A stream copy takes seconds; the re-encode is the long one.
+CONVERT_TIMEOUT_SECONDS = 900
+# The conversion attempts, in order: copy the video stream into an MP4 container, then re-encode it to
+# H.264 when the MP4 muxer cannot hold that stream (ProRes, for example). Only the video stream is
+# kept: the framework reads sound from its own `sound_path`, never from the vision input, and an audio
+# codec MP4 cannot hold would otherwise fail the copy. The scale filter rounds an odd width or height
+# down to an even one, which H.264 in yuv420p requires.
+CONVERT_ATTEMPTS = (
+    ("stream copy", ["-an", "-sn", "-dn", "-c", "copy", "-movflags", "+faststart"]),
+    ("H.264 re-encode", ["-an", "-sn", "-dn", "-c:v", "libx264", "-preset", "veryfast",
+                         "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                         "-movflags", "+faststart"]),
+)
+
 
 def is_reasoner_video(input_file_path: Optional[str]) -> bool:
     """Whether a reasoning input is a video (frames are sampled from it) rather than an image."""
-    return Path(input_file_path or "").suffix.lower() in REASONER_VIDEO_EXTENSIONS
+    return Path(input_file_path or "").suffix.lower() in INPUT_VIDEO_EXTENSIONS
 
 
 def default_reasoning_prompt(input_file_path: Optional[str]) -> str:
@@ -108,40 +137,20 @@ def default_reasoning_prompt(input_file_path: Optional[str]) -> str:
     return DEFAULT_IMAGE_REASONING_PROMPT
 
 
-def reasoner_vision_path(input_file_path: str) -> str:
-    """The path the reasoner reads: the input itself, or an .mp4 remux of a video the framework
-    refuses by extension (a .mov). Copies the streams; transcodes to H.264 when they cannot be copied."""
-    path = Path(input_file_path)
-    if not is_reasoner_video(input_file_path) or path.suffix.lower() in FRAMEWORK_VIDEO_EXTENSIONS:
-        return input_file_path
-    target = str(path.with_name(path.stem + "_reasoner.mp4"))
-    attempts = (
-        ["-c", "copy", "-movflags", "+faststart"],
-        ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"],
-    )
-    for codec_args in attempts:
-        result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", input_file_path, *codec_args, target],
-            capture_output=True, text=True, check=False)
-        if result.returncode == 0 and os.path.exists(target):
-            logger.info("Remuxed %s to %s for the reasoner (%s)", path.name, Path(target).name, " ".join(codec_args))
-            return target
-        logger.warning("ffmpeg %s on %s failed: %s", " ".join(codec_args), path.name, (result.stderr or "")[-400:])
-    raise RuntimeError(f"The input video {path.name} could not be converted to MP4 for the reasoner; "
-                       "upload it as .mp4.")
-
-
-def build_reasoner_sample(prompt: str, seed: int, input_file_path: str) -> dict:
+def build_reasoner_sample(prompt: str, seed: int, input_file_path: str,
+                          vision_path: Optional[str] = None) -> dict:
     """The sample for `model_mode=reasoner`: the prompt and the image or video it conditions on.
 
-    The generation fields (frames, guidance, negative prompt) are not reasoner inputs and are left
-    out; `video_fps` is set only for a video, since the framework reads an image as one frame.
+    `vision_path` is the file the framework reads (the `mp4_vision_path` conversion of a `.mov` input),
+    the input itself when not given. The generation fields (frames, guidance, negative prompt) are not
+    reasoner inputs and are left out; `video_fps` is set only when the input is a video, decided by the
+    input's own type, since the framework reads an image as one frame.
     """
     sample = {
         "model_mode": REASONER_MODE,
         "prompt": prompt,
         "seed": seed,
-        "vision_path": input_file_path,
+        "vision_path": vision_path or input_file_path,
     }
     if is_reasoner_video(input_file_path):
         sample["video_fps"] = REASONER_VIDEO_FPS
@@ -252,6 +261,50 @@ def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
     return proc.returncode, "\n".join(tail)
 
 
+def mp4_vision_path(input_file_path: str, work_dir: Optional[str] = None) -> str:
+    """The path the framework reads an input file from: the input itself, or an .mp4 conversion of a
+    video type the framework refuses (a .mov).
+
+    An image, an .mp4 and any type not in CONVERTIBLE_VIDEO_DEMUXERS are returned unchanged. The
+    conversion runs ffmpeg as an argument list on absolute local paths, with the demuxer named and only
+    local files readable, under a time limit per attempt, and writes `<input stem>.mp4` in `work_dir`
+    (VISION_WORK_DIR when not given, else a new private temporary folder). A conversion that fails
+    raises RuntimeError naming the input's type, not its path; ffmpeg's own error is in the job log.
+    """
+    extension = Path(input_file_path).suffix.lower()
+    demuxer = CONVERTIBLE_VIDEO_DEMUXERS.get(extension)
+    if demuxer is None:
+        return input_file_path
+    source = os.path.abspath(input_file_path)
+    folder = Path(os.path.abspath(work_dir or VISION_WORK_DIR or tempfile.mkdtemp(prefix="cosmos3-vision-")))
+    folder.mkdir(parents=True, exist_ok=True)
+    target = str(folder / f"{Path(source).stem}.mp4")
+    failure = (f"The {extension} input video could not be converted to MP4, the only video type the "
+               f"Cosmos 3 framework reads")
+    for label, codec_args in CONVERT_ATTEMPTS:
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+               "-protocol_whitelist", "file", "-f", demuxer, "-i", source,
+               *codec_args, "-f", "mp4", target]
+        try:
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                timeout=CONVERT_TIMEOUT_SECONDS, check=False,
+            )  # nosemgrep: dangerous-subprocess-use-audit
+        except subprocess.TimeoutExpired:
+            logger.warning(f"ffmpeg {label} of the {extension} input stopped at the "
+                           f"{CONVERT_TIMEOUT_SECONDS} s limit")
+            continue
+        except OSError as err:
+            raise RuntimeError(f"{failure}: ffmpeg could not be started ({err.strerror}).") from None
+        if result.returncode == 0 and os.path.isfile(target) and os.path.getsize(target) > 0:
+            logger.info(f"Converted the {extension} input to MP4 by {label}: {target}")
+            return target
+        error_tail = (result.stderr or "").strip()[-_TAIL_LINE_CHARS:]
+        logger.warning(f"ffmpeg {label} of the {extension} input failed with exit code "
+                       f"{result.returncode}: {error_tail}")
+    raise RuntimeError(f"{failure}. ffmpeg's error is in the job log; upload the video as .mp4 to run it.")
+
+
 def run_inference(
     variant: str,
     task_mode: str,
@@ -301,11 +354,17 @@ def run_inference(
     effective_prompt = prompt
     if model_mode in ("image2video", "video2video") and (not prompt or not prompt.strip()):
         effective_prompt = "Continue the scene from the input"
+    # The framework reads only .mp4 video, so an input video of another type (transfer included, which
+    # runs on video2video, and reasoning) is converted before the sample names it; images and .mp4 pass
+    # as they are.
+    vision_input = input_file_path
+    if input_file_path and model_mode in ("image2video", "video2video", REASONER_MODE):
+        vision_input = mp4_vision_path(input_file_path)
 
     if is_reasoner:
         if not prompt or not prompt.strip():
             effective_prompt = default_reasoning_prompt(input_file_path)
-        sample = build_reasoner_sample(effective_prompt, seed, reasoner_vision_path(input_file_path))
+        sample = build_reasoner_sample(effective_prompt, seed, input_file_path, vision_path=vision_input)
     else:
         sample = build_sample(
             model_mode=model_mode,
@@ -316,7 +375,7 @@ def run_inference(
             num_frames=1 if (variant in EDGE_VARIANTS and model_mode == "text2image") else num_frames,
             guidance=guidance,
             seed=seed,
-            input_file_path=input_file_path,
+            input_file_path=vision_input,
             control_blocks=control_blocks if is_transfer else None,
             control_guidance=control_guidance if is_transfer else None,
         )

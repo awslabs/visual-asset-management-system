@@ -107,7 +107,9 @@ recorded instead in `RECORDED_UNPINNED_SOURCES`
 compares the synced Dockerfile against that record and fails the synth when it changes in either
 direction — a new unrecorded unpinned source, or a recorded one upstream has since pinned. The audit runs
 for any deployment that instantiates this pipeline; a deployment with the pipeline disabled never syncs
-and never audits.
+and never audits. Before the audit, the sync rewrites the Dockerfile so the image build fetches
+AttentiveEraser from its current repository, `Alibaba-VELLDEPTH/AttentiveEraser`, at the commit recorded
+as `ATTENTIVE_ERASER_COMMIT`, for its clone and for the two pipeline files it downloads.
 
 ## Usage
 
