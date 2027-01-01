@@ -57,7 +57,7 @@ _API_KEY_RESPONSE_BODY = {
     "description": "d",
     "userId": "u1",
     "createdBy": "u1",
-    "expiresAt": "2027-01-01T00:00:00Z",
+    "expiresAt": "2099-01-01T00:00:00Z",
     "isActive": "true",
     "apiKey": _SECRET,
 }

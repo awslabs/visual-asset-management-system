@@ -19,13 +19,16 @@
  * from upstream; what closes that is `assertRecordedPinPosture`, which the container source sync calls
  * at synth against the real file.
  *
- * The fixture is verbatim, quoting the line ranges named in each chunk marker. It carries the traps a
- * naive matcher gets wrong, and each is asserted by name below:
+ * The fixture is verbatim upstream text, quoting the line ranges named in each chunk marker, before the
+ * sync's rewrites. `synced()` is the same text after the rewrites `dockerfilePinAudit.ts` exports, applied
+ * in the order the sync applies them; the posture assertions read that, because the sync audits the
+ * rewritten file. The fixture carries the traps a naive matcher gets wrong, and each is asserted by name
+ * below, on the upstream text where it occurs:
  *
  *   - Two clones in ONE `RUN` where both are pinned by their own following reset (backgroundremover,
  *     then sam2) — a matcher that stops at the first reset clears only one of them.
- *   - Two clones in ONE `RUN` where only the FIRST is pinned (3dgrut, then AttentiveEraser) — a
- *     per-RUN "has any reset" heuristic silently clears the second.
+ *   - Two clones in ONE `RUN` where only the FIRST is pinned (3dgrut, then AttentiveEraser as upstream
+ *     writes it) — a per-RUN "has any reset" heuristic silently clears the second.
  *   - A clone pinned by `--branch`, where the branch is a version tag (eigen) — while a `--branch`
  *     naming a moving branch is not a pin at all. The Dockerfile proves branch-shaped values live in
  *     hash-named variables (`ENV DN_SPLATTER_HASH="main"`, never applied), so `--branch` cannot be
@@ -44,10 +47,16 @@ import {
     pinRecordKey,
     RECORDED_UNPINNED_SOURCES,
     disableColmapOnnxFetch,
+    pinAttentiveEraserSource,
+    ATTENTIVE_ERASER_COMMIT,
+    ATTENTIVE_ERASER_REPOSITORY,
 } from "../../lib/nestedStacks/pipelines/3dRecon/splatToolbox/constructs/dockerfilePinAudit";
 
-/** Verbatim excerpts of the synced Dockerfile at the recorded upstream commit. */
-const SYNCED_DOCKERFILE_LINES: string[] = [
+/** The AttentiveEraser commit the image build fetches, written out so a change to the pin shows in this file. */
+const PINNED_COMMIT = "e5a19e0603355553b43a4c73be7a06f26f15816c"; // pragma: allowlist secret
+
+/** Verbatim excerpts of the upstream Dockerfile at the recorded upstream commit, before the sync's rewrites. */
+const UPSTREAM_DOCKERFILE_LINES: string[] = [
     "# --- Dockerfile lines 25-25 ---",
     "FROM pytorch/pytorch:2.9.1-cuda13.0-cudnn9-devel",
     "# --- Dockerfile lines 28-51 ---",
@@ -152,6 +161,15 @@ const SYNCED_DOCKERFILE_LINES: string[] = [
     "# Install gsplat-specific pycolmap to separate location",
     "RUN mkdir -p /opt/gsplat_pycolmap \\",
     "    && pip install --target=/opt/gsplat_pycolmap git+https://github.com/rmbrualla/pycolmap@cc7ea4b7301720ac29287dbe450952511b32125e",
+    "# --- Dockerfile lines 354-361 ---",
+    "# Install COLMAP from source",
+    "RUN wget https://github.com/colmap/colmap/archive/refs/tags/${COLMAP_VERSION}.zip \\",
+    "    && unzip ${COLMAP_VERSION}.zip && rm ${COLMAP_VERSION}.zip \\",
+    "    && cd colmap-${COLMAP_VERSION}/ && mkdir build && cd build \\",
+    '    && cmake .. -GNinja -DCMAKE_CUDA_ARCHITECTURES="${TCNN_CUDA_ARCHITECTURES}" -DMARCH_NATIVE=OFF -DCMAKE_PREFIX_PATH=/usr/local -Dcudss_DIR=/usr/lib/x86_64-linux-gnu/libcudss/13/cmake/cudss && ninja -j${NINJA_JOBS} install \\',
+    "    && cd ${CODE_PATH}/colmap-${COLMAP_VERSION} \\",
+    "    && python -m pip install . \\",
+    "    && cd ${CODE_PATH}",
     "# --- Dockerfile lines 362-370 ---",
     "",
     "# Download vocab tree as fallback if not provided via S3 models archive",
@@ -243,7 +261,25 @@ const SYNCED_DOCKERFILE_LINES: string[] = [
     "    && pip install --target=/opt/gsplat_pycolmap --upgrade 'numpy==1.26.4'",
 ];
 
-const SYNCED_DOCKERFILE = SYNCED_DOCKERFILE_LINES.join("\n");
+const UPSTREAM_DOCKERFILE = UPSTREAM_DOCKERFILE_LINES.join("\n");
+
+let syncedDockerfile: string | undefined;
+
+/**
+ * The fixture after the sync's rewrites from `dockerfilePinAudit.ts`, in the order the sync applies them.
+ * Computed on first use, so a rewrite that throws fails the tests that read it rather than the whole file.
+ */
+function synced(): string {
+    if (syncedDockerfile === undefined) {
+        syncedDockerfile = pinAttentiveEraserSource(disableColmapOnnxFetch(UPSTREAM_DOCKERFILE));
+    }
+    return syncedDockerfile;
+}
+
+/** Every URL in the text that names an AttentiveEraser repository, in order. */
+function attentiveEraserUrls(dockerfile: string): string[] {
+    return dockerfile.match(/https?:\/\/[^\s'"`\\]*\/AttentiveEraser\b[^\s'"`\\]*/g) ?? [];
+}
 
 const CONSTRUCT_SOURCE = path.join(
     __dirname,
@@ -263,7 +299,11 @@ function keysOf(dockerfile: string): string[] {
 }
 
 describe("splat Dockerfile pin audit", () => {
-    const keys = keysOf(SYNCED_DOCKERFILE);
+    const upstreamKeys = keysOf(UPSTREAM_DOCKERFILE);
+    let keys: string[];
+    beforeAll(() => {
+        keys = keysOf(synced());
+    });
 
     it("reads a fixture that still carries every trap it claims to", () => {
         // Control. Every absence asserted below is satisfied by a fixture that lost the line, so the
@@ -280,16 +320,16 @@ describe("splat Dockerfile pin audit", () => {
             'ENV DN_SPLATTER_HASH="main"',
             "raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/pipelines/",
         ]) {
-            expect(SYNCED_DOCKERFILE).toContain(required);
+            expect(UPSTREAM_DOCKERFILE).toContain(required);
         }
         // Both pycolmap sites, so "pinned by @<sha>" is not proved by one of the two.
-        expect(SYNCED_DOCKERFILE.split("rmbrualla/pycolmap@").length - 1).toBe(2);
+        expect(UPSTREAM_DOCKERFILE.split("rmbrualla/pycolmap@").length - 1).toBe(2);
     });
 
     it("reports exactly the recorded set of unpinned sources", () => {
         // The count is asserted in band: a matcher that extracted nothing would satisfy every
         // "must be absent" assertion in this file, and set equality alone reads as agreement.
-        expect(keys.length).toBe(11);
+        expect(keys.length).toBe(8);
         expect(keys).toEqual([...RECORDED_UNPINNED_SOURCES].sort());
     });
 
@@ -304,10 +344,13 @@ describe("splat Dockerfile pin audit", () => {
     });
 
     it("flags the unpinned clone that shares a RUN with a pinned one", () => {
-        // 3dgrut is pinned by the reset that follows it; AttentiveEraser is cloned afterwards in the
-        // same RUN with no reset of its own. One of the two must be flagged and the other must not.
-        expect(keys).not.toContain("git-clone https://github.com/nv-tlabs/3dgrut.git");
-        expect(keys).toContain("git-clone https://github.com/Anonym0u3/AttentiveEraser.git");
+        // In the upstream text 3dgrut is pinned by the reset that follows it, and AttentiveEraser is
+        // cloned afterwards in the same RUN with no reset of its own. One of the two must be flagged and
+        // the other must not.
+        expect(upstreamKeys).not.toContain("git-clone https://github.com/nv-tlabs/3dgrut.git");
+        expect(upstreamKeys).toContain(
+            "git-clone https://github.com/Anonym0u3/AttentiveEraser.git"
+        );
     });
 
     it("treats a version tag on --branch as a pin and a moving branch as not one", () => {
@@ -331,9 +374,9 @@ describe("splat Dockerfile pin audit", () => {
     });
 
     it("flags a remote fetch of a repository path at a moving ref", () => {
-        // The source class neither a clone nor a pip-git matcher can see. Both files are fetched from
-        // the same repository at `master` while the image builds.
-        const rawRefs = keys.filter((key) => key.startsWith("raw-ref "));
+        // The source class neither a clone nor a pip-git matcher can see. In the upstream text both
+        // files are fetched from the same repository at `master` while the image builds.
+        const rawRefs = upstreamKeys.filter((key) => key.startsWith("raw-ref "));
         expect(rawRefs.length).toBe(2);
         for (const key of rawRefs) {
             expect(key).toContain("/AttentiveEraser/master/pipelines/");
@@ -350,18 +393,25 @@ describe("splat Dockerfile pin audit", () => {
         // The version-bearing downloads in the same file are not flagged, so the rule is not
         // "every download".
         expect(keys.filter((key) => key.startsWith("download ")).length).toBe(2);
-        expect(SYNCED_DOCKERFILE).toContain("cmake-${CMAKE_VERSION}-linux-x86_64.sh");
+        expect(UPSTREAM_DOCKERFILE).toContain("cmake-${CMAKE_VERSION}-linux-x86_64.sh");
     });
 });
 
 describe("assertRecordedPinPosture", () => {
     it("accepts the recorded Dockerfile", () => {
-        expect(() => assertRecordedPinPosture(SYNCED_DOCKERFILE)).not.toThrow();
+        expect(() => assertRecordedPinPosture(synced())).not.toThrow();
+    });
+
+    it("rejects the upstream text without the sync's AttentiveEraser rewrite", () => {
+        // The record describes the rewritten file, so a sync that skipped the rewrite fails the synth.
+        expect(() => assertRecordedPinPosture(UPSTREAM_DOCKERFILE)).toThrow(
+            /unrecorded unpinned source.*github\.com\/Anonym0u3\/AttentiveEraser\.git/s
+        );
     });
 
     it("throws naming an unrecorded unpinned source", () => {
         const withEighthClone = [
-            SYNCED_DOCKERFILE,
+            synced(),
             "RUN git clone https://github.com/example/newly-added.git ${CODE_PATH}/newly-added \\",
             "    && cd ${CODE_PATH}/newly-added && pip install -e .",
         ].join("\n");
@@ -373,13 +423,13 @@ describe("assertRecordedPinPosture", () => {
     it("throws when a recorded source has been pinned upstream", () => {
         // The other direction. Without it a stale record is invisible: the audit would keep reporting a
         // posture the Dockerfile no longer has, and the review-visible record silently becomes wrong.
-        const nowPinned = SYNCED_DOCKERFILE.replace(
+        const nowPinned = synced().replace(
             "git clone https://github.com/maturk/dn-splatter.git ${CODE_PATH}/dn-splatter \\",
             "git clone https://github.com/maturk/dn-splatter.git ${CODE_PATH}/dn-splatter \\\n" +
                 "    && cd ${CODE_PATH}/dn-splatter \\\n" +
                 "    && git reset --hard 0123456789abcdef0123456789abcdef01234567 \\"
         );
-        expect(nowPinned).not.toEqual(SYNCED_DOCKERFILE);
+        expect(nowPinned).not.toEqual(synced());
         expect(() => assertRecordedPinPosture(nowPinned)).toThrow(
             /no longer unpinned.*maturk\/dn-splatter/s
         );
@@ -420,5 +470,313 @@ describe("the COLMAP ONNX Runtime download", () => {
 
     it("fails the sync when the COLMAP build step is not found", () => {
         expect(() => disableColmapOnnxFetch("RUN echo nothing here")).toThrow(/COLMAP/);
+    });
+});
+
+/**
+ * Verbatim, lines 402-460 of the upstream Dockerfile at the recorded upstream commit: the `RUN` that builds
+ * 3DGRUT and AttentiveEraser, through the end of its heredoc.
+ */
+const ERASER_BLOCK_LINES: string[] = [
+    "# Build NVIDIA 3DGRUT and Attentive Eraser in single layer",
+    "# Stable Diffusion XL model will be downloaded from HuggingFace at runtime if using eraser",
+    "RUN git clone --recursive https://github.com/nv-tlabs/3dgrut.git \\",
+    "    && cd ${CODE_PATH}/3dgrut \\",
+    "    && git reset --hard ${THREEDGRUT_HASH} \\",
+    "    && sed -i 's/checkpoint = torch.load(checkpoint_path)/checkpoint = torch.load(checkpoint_path, weights_only=False)/' threedgrut/render.py \\",
+    "    && sed -i 's/checkpoint = torch.load(conf.resume)/checkpoint = torch.load(conf.resume, weights_only=False)/' threedgrut/trainer.py \\",
+    "    && sed -i '/fused-ssim/d' requirements.txt \\",
+    "    && sed -i 's/^xformers/#xformers/' requirements.txt \\",
+    "    && python -m pip install --no-build-isolation -r requirements.txt \\",
+    "    && python -m pip install --no-build-isolation -e . \\",
+    "    && cd ${CODE_PATH} \\",
+    "    && git clone https://github.com/Anonym0u3/AttentiveEraser.git \\",
+    "    && cd ${CODE_PATH}/AttentiveEraser \\",
+    "    && sed -i 's/^torchvision/#torchvision/' requirements.txt \\",
+    "    && sed -i 's/^transformers/#transformers/' requirements.txt \\",
+    "    && sed -i 's/^xformers/#xformers/' requirements.txt \\",
+    "    && sed -i 's/^diffusers/#diffusers/' requirements.txt \\",
+    "    && pip install -r requirements.txt \\",
+    "    && cd ${CODE_PATH} \\",
+    "    && python3 - <<'PATCH_SCRIPT'",
+    "import urllib.request, re",
+    "",
+    "# Download latest SIP pipeline from AttentiveEraser repo",
+    "urls = [",
+    "    ('https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/pipelines/pipeline_stable_diffusion_xl_attentive_eraser.py',",
+    "     '/opt/ml/code/AttentiveEraser/pipelines/pipeline_stable_diffusion_xl_attentive_eraser.py'),",
+    "    ('https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py',",
+    "     '/opt/ml/code/AttentiveEraser/pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py'),",
+    "]",
+    "for url, path in urls:",
+    "    urllib.request.urlretrieve(url, path)",
+    "    print(f'Downloaded: {path}')",
+    "",
+    "# Patch DIP inversion pipeline for PyTorch 2.9 + diffusers 0.37+ compatibility",
+    "with open('/opt/ml/code/AttentiveEraser/pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py') as f:",
+    "    content = f.read()",
+    "",
+    "# Fix 1: record_list dtype cast to prevent Half/Float mismatch",
+    "content = content.replace(",
+    "    'latents = (1 - mask) * self._record_list[i] + mask * latents',",
+    "    'latents = (1 - mask) * self._record_list[i].to(latents.dtype) + mask * latents'",
+    ")",
+    "# Fix 2: x0_latents dtype cast",
+    "content = content.replace(",
+    "    'latents = latents * mask + (1-mask) * self._x0_latents',",
+    "    'latents = latents * mask + (1-mask) * self._x0_latents.to(latents.dtype)'",
+    ")",
+    "# Fix 3: init_image cast - use VAE dtype instead of hardcoded float32",
+    "content = content.replace(",
+    "    'init_image = init_image.to(dtype=torch.float32)',",
+    "    'init_image = init_image.to(dtype=next(self.vae.parameters()).dtype)'",
+    ")",
+    "",
+    "with open('/opt/ml/code/AttentiveEraser/pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py', 'w') as f:",
+    "    f.write(content)",
+    "print('Patched DIP inversion pipeline for PyTorch 2.9 compatibility')",
+    "PATCH_SCRIPT",
+    "",
+];
+
+const ERASER_BLOCK = ERASER_BLOCK_LINES.join("\n");
+
+const UPSTREAM_CLONE_LINE = "    && git clone https://github.com/Anonym0u3/AttentiveEraser.git \\";
+const CD_LINE = "    && cd ${CODE_PATH}/AttentiveEraser \\";
+const ERASER_FILE = "pipelines/pipeline_stable_diffusion_xl_attentive_eraser.py";
+const INVERSION_FILE = "pipelines/pipeline_stable_diffusion_xl_attentive_eraser_inversion.py";
+const upstreamDownloadLine = (file: string) =>
+    `    ('https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/${file}',`;
+
+describe("fetching AttentiveEraser at the recorded commit", () => {
+    it("names the current repository and the recorded commit", () => {
+        expect(ATTENTIVE_ERASER_REPOSITORY).toBe("Alibaba-VELLDEPTH/AttentiveEraser");
+        expect(ATTENTIVE_ERASER_COMMIT).toBe(PINNED_COMMIT);
+    });
+
+    it("reads a block that still has the lines the rewrite anchors on", () => {
+        // Control for the assertions below: the block must carry the upstream clone, the cd that follows
+        // it and both downloads, or a rewrite that matched nothing would look like one that changed nothing.
+        const cloneAt = ERASER_BLOCK_LINES.indexOf(UPSTREAM_CLONE_LINE);
+        expect(cloneAt).toBeGreaterThan(0);
+        expect(ERASER_BLOCK_LINES[cloneAt + 1]).toBe(CD_LINE);
+        expect(ERASER_BLOCK_LINES).toContain(upstreamDownloadLine(ERASER_FILE));
+        expect(ERASER_BLOCK_LINES).toContain(upstreamDownloadLine(INVERSION_FILE));
+        expect(ERASER_BLOCK_LINES[ERASER_BLOCK_LINES.length - 2]).toBe("PATCH_SCRIPT");
+    });
+
+    it("clones the current repository and resets the clone to the recorded commit after the cd", () => {
+        const out = pinAttentiveEraserSource(ERASER_BLOCK).split("\n");
+        const clone = out.indexOf(
+            "    && git clone https://github.com/Alibaba-VELLDEPTH/AttentiveEraser.git \\"
+        );
+        expect(clone).toBeGreaterThan(0);
+        // The reset comes before the sed edits and the requirements install, so both run on that tree.
+        expect(out.slice(clone, clone + 9)).toEqual([
+            "    && git clone https://github.com/Alibaba-VELLDEPTH/AttentiveEraser.git \\",
+            CD_LINE,
+            `    && git reset --hard ${PINNED_COMMIT} \\`,
+            "    && sed -i 's/^torchvision/#torchvision/' requirements.txt \\",
+            "    && sed -i 's/^transformers/#transformers/' requirements.txt \\",
+            "    && sed -i 's/^xformers/#xformers/' requirements.txt \\",
+            "    && sed -i 's/^diffusers/#diffusers/' requirements.txt \\",
+            "    && pip install -r requirements.txt \\",
+            "    && cd ${CODE_PATH} \\",
+        ]);
+    });
+
+    it("downloads both pipeline files from the current repository at the recorded commit", () => {
+        const out = pinAttentiveEraserSource(ERASER_BLOCK).split("\n");
+        for (const file of [ERASER_FILE, INVERSION_FILE]) {
+            expect(out).toContain(
+                `    ('https://raw.githubusercontent.com/Alibaba-VELLDEPTH/AttentiveEraser/${PINNED_COMMIT}/${file}',`
+            );
+        }
+    });
+
+    it("changes no other line and keeps the instruction's continuations and heredoc", () => {
+        const after = pinAttentiveEraserSource(ERASER_BLOCK).split("\n");
+        expect(after.length).toBe(ERASER_BLOCK_LINES.length + 1);
+        const reset = after.indexOf(`    && git reset --hard ${PINNED_COMMIT} \\`);
+        const withoutReset = [...after.slice(0, reset), ...after.slice(reset + 1)];
+        const changed = ERASER_BLOCK_LINES.filter((line, index) => line !== withoutReset[index]);
+        expect(changed).toEqual([
+            UPSTREAM_CLONE_LINE,
+            upstreamDownloadLine(ERASER_FILE),
+            upstreamDownloadLine(INVERSION_FILE),
+        ]);
+    });
+
+    it("leaves no AttentiveEraser source in the audit", () => {
+        // Control: the same block before the rewrite reports the clone and both downloads.
+        expect(keysOf(ERASER_BLOCK).filter((key) => key.includes("AttentiveEraser"))).toHaveLength(
+            3
+        );
+        // Filtered, because the block alone does not carry the ENV that names 3DGRUT's commit.
+        expect(
+            keysOf(pinAttentiveEraserSource(ERASER_BLOCK)).filter((key) =>
+                key.includes("AttentiveEraser")
+            )
+        ).toEqual([]);
+    });
+
+    it("is idempotent", () => {
+        const once = pinAttentiveEraserSource(ERASER_BLOCK);
+        expect(pinAttentiveEraserSource(once)).toBe(once);
+        expect(pinAttentiveEraserSource(synced())).toBe(synced());
+    });
+
+    it("keeps CRLF line endings", () => {
+        const crlf = pinAttentiveEraserSource(ERASER_BLOCK.replace(/\n/g, "\r\n"));
+        expect(crlf).toBe(pinAttentiveEraserSource(ERASER_BLOCK).replace(/\n/g, "\r\n"));
+    });
+
+    const replaceLine = (from: string, to: string[]) => {
+        expect(ERASER_BLOCK_LINES).toContain(from);
+        return ERASER_BLOCK_LINES.flatMap((line) => (line === from ? to : [line])).join("\n");
+    };
+
+    /** A pip install of a repository's default branch: the control below and its failing case add one. */
+    const pipInstallOf = (repository: string) =>
+        `RUN pip install git+https://github.com/${repository}.git`;
+
+    it("accepts local paths and comments that name AttentiveEraser, and other repositories' fetches", () => {
+        // Control for the cases below that add a fetch of the AttentiveEraser repository: the same pip line
+        // for another repository passes, and so do the local paths and the comment the block already has.
+        expect(ERASER_BLOCK).toContain("&& cd ${CODE_PATH}/AttentiveEraser \\");
+        expect(ERASER_BLOCK).toContain("'/opt/ml/code/AttentiveEraser/pipelines/");
+        expect(ERASER_BLOCK).toContain("# Download latest SIP pipeline from AttentiveEraser repo");
+        const extra = [
+            pipInstallOf("example/other"),
+            "RUN ls ${CODE_PATH}/AttentiveEraser/pipelines",
+        ];
+        expect(pinAttentiveEraserSource([ERASER_BLOCK, ...extra].join("\n"))).toBe(
+            [pinAttentiveEraserSource(ERASER_BLOCK), ...extra].join("\n")
+        );
+    });
+
+    it.each<[string, () => string, RegExp]>([
+        ["the clone line is missing", () => replaceLine(UPSTREAM_CLONE_LINE, []), /found 0/],
+        [
+            "the clone line has other options",
+            () =>
+                replaceLine(UPSTREAM_CLONE_LINE, [
+                    "    && git clone --depth 1 https://github.com/Anonym0u3/AttentiveEraser.git \\",
+                ]),
+            /the clone line reads/,
+        ],
+        [
+            "the clone names another repository",
+            () =>
+                replaceLine(UPSTREAM_CLONE_LINE, [
+                    "    && git clone https://github.com/example/AttentiveEraser.git \\",
+                ]),
+            /the clone line reads/,
+        ],
+        [
+            "a second AttentiveEraser clone is added",
+            () =>
+                `${ERASER_BLOCK}\nRUN git clone https://github.com/Anonym0u3/AttentiveEraser.git /tmp/second`,
+            /found 2/,
+        ],
+        ["the cd line is missing", () => replaceLine(CD_LINE, []), /the line after the clone/],
+        [
+            "the cd line names another directory",
+            () => replaceLine(CD_LINE, ["    && cd /opt/AttentiveEraser \\"]),
+            /the line after the clone/,
+        ],
+        [
+            "the clone is already reset to another revision",
+            () =>
+                replaceLine(CD_LINE, [
+                    CD_LINE,
+                    "    && git reset --hard 0123456789abcdef0123456789abcdef01234567 \\",
+                ]),
+            /the line after the cd reads/,
+        ],
+        [
+            "the first download is missing",
+            () => replaceLine(upstreamDownloadLine(ERASER_FILE), []),
+            /one download of pipelines\/pipeline_stable_diffusion_xl_attentive_eraser\.py, found 0/,
+        ],
+        [
+            "the second download is missing",
+            () => replaceLine(upstreamDownloadLine(INVERSION_FILE), []),
+            /one download of pipelines\/pipeline_stable_diffusion_xl_attentive_eraser_inversion\.py, found 0/,
+        ],
+        [
+            "a download reads another revision",
+            () =>
+                replaceLine(upstreamDownloadLine(ERASER_FILE), [
+                    upstreamDownloadLine(ERASER_FILE).replace("/master/", "/main/"),
+                ]),
+            /pipeline_stable_diffusion_xl_attentive_eraser\.py, found 0/,
+        ],
+        [
+            "a download is repeated",
+            () =>
+                replaceLine(upstreamDownloadLine(ERASER_FILE), [
+                    upstreamDownloadLine(ERASER_FILE),
+                    upstreamDownloadLine(ERASER_FILE),
+                ]),
+            /pipeline_stable_diffusion_xl_attentive_eraser\.py, found 2/,
+        ],
+        [
+            "another AttentiveEraser file is downloaded",
+            () =>
+                replaceLine(upstreamDownloadLine(ERASER_FILE), [
+                    upstreamDownloadLine(ERASER_FILE),
+                    "    ('https://raw.githubusercontent.com/Anonym0u3/AttentiveEraser/master/README.md',",
+                ]),
+            /names AttentiveEraser at .*https:\/\/raw\.githubusercontent\.com\/Anonym0u3\/AttentiveEraser\/master\/README\.md/,
+        ],
+        [
+            "the current repository is also installed with pip at its default branch",
+            () => `${ERASER_BLOCK}\n${pipInstallOf(ATTENTIVE_ERASER_REPOSITORY)}`,
+            /names AttentiveEraser at .*git\+https:\/\/github\.com\/Alibaba-VELLDEPTH\/AttentiveEraser\.git/,
+        ],
+        [
+            "the current repository is downloaded by a URL without a scheme",
+            () =>
+                `${ERASER_BLOCK}\nRUN wget -q github.com/Alibaba-VELLDEPTH/AttentiveEraser/archive/refs/heads/master.zip`,
+            /names AttentiveEraser at .*github\.com\/Alibaba-VELLDEPTH\/AttentiveEraser\/archive\/refs\/heads\/master\.zip/,
+        ],
+        ["the block is absent", () => "RUN echo nothing here", /found 0/],
+    ])("fails the sync when %s", (_name, dockerfile, message) => {
+        expect(() => pinAttentiveEraserSource(dockerfile())).toThrow(message);
+    });
+});
+
+describe("the synced Dockerfile's AttentiveEraser source", () => {
+    it("names only the current repository, at the recorded commit", () => {
+        const dockerfile = synced();
+        expect(dockerfile).not.toMatch(/Anonym0u3/i);
+        // Every AttentiveEraser fetch, in order: the clone and both downloads. Listing them all is also
+        // the control, since an empty list would satisfy the absence above.
+        expect(attentiveEraserUrls(dockerfile)).toEqual([
+            "https://github.com/Alibaba-VELLDEPTH/AttentiveEraser.git",
+            `https://raw.githubusercontent.com/Alibaba-VELLDEPTH/AttentiveEraser/${PINNED_COMMIT}/${ERASER_FILE}`,
+            `https://raw.githubusercontent.com/Alibaba-VELLDEPTH/AttentiveEraser/${PINNED_COMMIT}/${INVERSION_FILE}`,
+        ]);
+        expect(dockerfile).toContain(`${CD_LINE}\n    && git reset --hard ${PINNED_COMMIT} \\\n`);
+    });
+
+    it("records no AttentiveEraser source as unpinned", () => {
+        expect(RECORDED_UNPINNED_SOURCES.filter((key) => key.includes("AttentiveEraser"))).toEqual(
+            []
+        );
+    });
+
+    it("is rewritten by the sync after the COLMAP rewrite and before the pin posture check", () => {
+        const source = fs.readFileSync(CONSTRUCT_SOURCE, "utf8");
+        const callOn = (rewrite: string) =>
+            source.search(new RegExp(`${rewrite}\\(\\s*fs\\.readFileSync\\(dockerfilePath`));
+        const onnx = callOn("disableColmapOnnxFetch");
+        const pin = callOn("pinAttentiveEraserSource");
+        const posture = source.indexOf("assertRecordedPinPosture(finalDockerfile)");
+        expect(onnx).toBeGreaterThan(-1);
+        expect(pin).toBeGreaterThan(onnx);
+        expect(posture).toBeGreaterThan(pin);
+        expect(source).toContain("fs.writeFileSync(dockerfilePath, pinned)");
     });
 });
