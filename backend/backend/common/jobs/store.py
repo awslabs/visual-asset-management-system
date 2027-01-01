@@ -166,10 +166,15 @@ class JobStore:
     def create(self, item: Dict[str, Any]) -> None:
         self.table.put_item(Item=item, ConditionExpression="attribute_not_exists(jobId)")
 
-    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, job_id: str, consistent: bool = False) -> Optional[Dict[str, Any]]:
+        """One row. An eventual read by default (half the cost): a read that finds nothing is repeated
+        consistently, so a job created a moment ago is not answered 404. ``consistent`` reads consistently at
+        once, for a read that decides a write (cancel) or follows one."""
         if not is_valid_job_id(job_id):
             return None
-        item = self.table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get("Item")
+        item = self.table.get_item(Key={"jobId": job_id}, ConsistentRead=consistent).get("Item")
+        if not item and not consistent:
+            item = self.table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get("Item")
         if not item:
             return None
         if int(item.get("expiresAt", 0)) and int(item["expiresAt"]) < self._clock():

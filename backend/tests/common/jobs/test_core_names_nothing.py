@@ -10,7 +10,9 @@ a list of features (and make a deployment without the add-on carry its code).
 
 The names come from the tree itself: the add-on handler folders, the add-on feature switches and the
 pipeline folders under ``backendPipelines``, so a new add-on or pipeline is covered without editing this
-test. ``test_the_scan_can_fail`` plants a name in a temporary file and proves the scan reports it.
+test. A name of several words (``assetDataCatalog``, ``rapidPipeline``, ``metadata-extraction``) matches however
+the words are joined: run together, with spaces, hyphens or underscores, in any case ("Data Catalog"). ``test_the_scan_can_fail``
+plants names in a temporary file and proves the scan reports them.
 """
 
 import pathlib
@@ -39,8 +41,17 @@ STOP = {"common", "multi", "preview", "system", "addon", "utility", "tests", "co
         "asset"}
 
 
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
+
+
+def words_of(name):
+    """A name as its lower-case words joined by one space: assetDataCatalog, asset-data-catalog and
+    asset_data_catalog are all "asset data catalog"."""
+    return " ".join(w.lower() for w in _WORD.findall(name))
+
+
 def _addon_names():
-    names = {p.name.lower() for p in (BACKEND / "handlers" / "addon").iterdir()
+    names = {words_of(p.name) for p in (BACKEND / "handlers" / "addon").iterdir()
              if p.is_dir() and not p.name.startswith("__")}
     features = (BACKEND / "common" / "addonFeatures.py").read_text()
     for value in re.findall(r'^ADDON_FEATURE_[A-Z_]+ = "([A-Z_]+)"', features, re.M):
@@ -54,15 +65,16 @@ def _pipeline_names():
         if group.is_dir():
             for pipeline in group.iterdir():
                 if pipeline.is_dir():
-                    names.add(pipeline.name.lower())
+                    names.add(words_of(pipeline.name))
     return names
 
 
 def _forbidden():
-    names = {n for n in (_addon_names() | _pipeline_names()) if n not in STOP and len(n) >= 3}
+    names = {n for n in (_addon_names() | _pipeline_names())
+             if n not in STOP and len(n.replace(" ", "")) >= 3}
     # The folder "garnetFramework" is named by its first word in code, and an add-on's data catalog by
-    # its feature name.
-    names |= {"garnet", "assetdatacatalog", "data-catalog", "datacatalog"}
+    # its feature name, with or without "asset".
+    names |= {"garnet", "data catalog", "asset data catalog"}
     return names
 
 
@@ -77,10 +89,12 @@ def _files():
 
 
 def find_names(text, names):
-    """The forbidden names a text mentions as a word (case-insensitive)."""
+    """The forbidden names a text mentions as a word (case-insensitive); the words of a name of several
+    words may be run together or joined by whitespace, hyphens or underscores."""
     found = set()
     for name in names:
-        if re.search(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![a-z0-9])", text, re.I):
+        pattern = r"[\s_-]*".join(re.escape(word) for word in name.split(" "))
+        if re.search(r"(?<![A-Za-z0-9])" + pattern + r"(?![a-z0-9])", text, re.I):
             found.add(name)
     return found
 
@@ -120,7 +134,11 @@ def test_the_scan_can_fail(tmp_path):
     planted = tmp_path / "service.py"
     planted.write_text("# starts the Physna sync and the rapidPipeline run\n", encoding="utf-8")
     found = find_names(planted.read_text(), _forbidden())
-    assert "physna" in found and "rapidpipeline" in found
+    assert "physna" in found and "rapid pipeline" in found
+    # A name of several words in any spelling (D-L1: "the Asset Data Catalog query kind" slipped through).
+    for spelling in ("the Asset Data Catalog query kind", "a Data Catalog kind", "data_catalog", "ASSET-DATA-CATALOG",
+                     "the rapid pipeline run", "assetDataCatalog"):
+        assert find_names(spelling, _forbidden()) & {"data catalog", "asset data catalog", "rapid pipeline"}, spelling
     clean = tmp_path / "clean.py"
     clean.write_text("# nothing of any feature here\n", encoding="utf-8")
     assert find_names(clean.read_text(), _forbidden()) == set()

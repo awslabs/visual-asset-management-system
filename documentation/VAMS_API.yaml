@@ -14334,7 +14334,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /jobs/all-users:
         get:
             summary: "List one asset's jobs of every user."
-            description: "The shared view of one asset (databaseId and assetId) or one database (databaseId alone). Needs GET on the asset, or on the database (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state only: no params, progress or outputs. databaseId is required; there is no deployment-wide list."
+            description: "The shared view of one asset (databaseId and assetId) or one database (databaseId alone). Needs GET on the asset, or on the database (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state: never its params or progress, and its outputs only when its kind shares them. Jobs of a kind that keeps them to their creator are never listed. databaseId is required; there is no deployment-wide list."
             parameters:
                 - name: databaseId
                   in: query

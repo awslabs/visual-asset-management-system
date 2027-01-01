@@ -207,9 +207,13 @@ def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, me
         log_action(event, "jobGet", jobId=job["jobId"])
         return success(body=job)
     if method == "POST" and API_JOB_OUTPUT_URL.matches(path):
-        link = service.output_url(ctx, path_params.get("jobId", ""), path_params.get("outputId", ""))
-        # The record names the job and the output, never the link.
-        log_action(event, "jobOutputUrl", jobId=link["jobId"], details={"outputId": link["outputId"]})
+        link, audit_ids = service.output_url_audited(
+            ctx, path_params.get("jobId", ""), path_params.get("outputId", ""))
+        # The record names the job, its scope, its owner (a reader may fetch another user's output) and the
+        # output, never the link; the owner and scope are not returned to the caller.
+        log_action(event, "jobOutputUrl", jobId=link["jobId"], database_id=audit_ids.get("databaseId"),
+                   asset_id=audit_ids.get("assetId"),
+                   details={"outputId": link["outputId"], "ownerUserId": audit_ids.get("ownerUserId")})
         return success(body=link)
     if method == "POST" and API_JOB_CANCEL.matches(path):
         job, kind_detail = service.cancel_job_audited(ctx, path_params.get("jobId", ""))
