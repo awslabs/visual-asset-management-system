@@ -869,11 +869,16 @@ in both directions (the API Gateway authorizer cache for 30 seconds and the
 authorizer's API key record cache for 15 seconds): a disabled key can keep working
 for up to about 45 seconds, and a re-enabled key can stay refused for as long.
 
-Jobs: `create_job`. It takes a `kind` and the kind's `params` (at most 8 KB, checked by the kind),
+Jobs: `create_job`, `get_job_output_url`. `create_job` takes a `kind` and the kind's `params` (at most 8 KB, checked by the kind),
 creates a job owned by the caller and returns it (usually QUEUED or RUNNING); follow it with
 `get_job`. A refusal names up to five `field: reason` pairs. `JobLimitError` ("Too many open jobs")
 means the caller already holds the most open jobs of that kind, which retrying does not clear. A job
 can start billed compute, so keep `create_job` out of `autoApprove`.
+`get_job_output_url` takes a `job_id` and an `output_id` (an `id` in the job's `outputs`, read with
+`get_job`) and returns a presigned `url` with `expiresInSeconds`. The URL is a bearer credential and
+lands in the transcript, so the tool is write tier and stays out of `autoApprove`. The API decides
+who may ask (the job's owner, or a reader with the shared view), and the job's kind checks the output
+again; an unknown job, an unreadable job and an unknown output all answer "Job output not found".
 
 Zip downloads: `create_zip_download`, `get_zip_download_url`.
 

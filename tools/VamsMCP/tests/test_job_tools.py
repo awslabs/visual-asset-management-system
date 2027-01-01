@@ -139,9 +139,44 @@ def test_cancel_job_and_its_refusal(gated):
     assert module.cancel_job("j1")["error_type"] == "JobNotCancellableError"
 
 
+def test_get_job_output_url_is_a_write_tool_kept_out_of_autoapprove(gated):
+    module, client = gated
+    client.api.get_job_output_url.return_value = {"url": "https://x/y", "expiresInSeconds": 60}
+    assert module.get_job_output_url("j1", "o1")["expiresInSeconds"] == 60
+    client.api.get_job_output_url.assert_called_once_with("j1", "o1")
+    assert "autoApprove" in module.get_job_output_url.__doc__
+    assert writes_line() < _def_line("get_job_output_url") < _line_of("if CONFIG.enable_destructive:")
+    assert '"get_job_output_url"' not in _autoapprove_sample()
+
+
+def test_get_job_output_url_not_found_is_data(gated):
+    module, client = gated
+    client.api.get_job_output_url.side_effect = JobNotFoundError("Job output not found")
+    result = module.get_job_output_url("j1", "nope")
+    assert result["error_type"] == "JobNotFoundError" and "Job output not found" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_get_job_output_url_is_gated_and_annotated(gated):
+    module, _ = gated
+    tools = {tool.name: tool for tool in await module.mcp.list_tools()}
+    assert tools["get_job_output_url"].annotations == annotations.WRITE
+
+
+def writes_line():
+    return _line_of("if CONFIG.enable_writes:")
+
+
+def _autoapprove_sample():
+    text = README.read_text()
+    sample = text[text.index('"autoApprove"'):]
+    return sample[: sample.index("]")]
+
+
 def test_outcome_checks_name_the_read_tools():
     assert server_module.outcome_check_tool("create_job") == "list_jobs"
     assert server_module.outcome_check_tool("cancel_job") == "get_job"
+    assert server_module.outcome_check_tool("get_job_output_url") == "get_job"
 
 
 def test_docstrings_state_the_contract(gated):

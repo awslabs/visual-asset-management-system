@@ -269,9 +269,9 @@ asymmetry other callers rely on):
    (`DESTRUCTIVE_COMPUTE`); the reads `list_job_kinds`, `list_jobs` (`all_users=True`: one asset's
    jobs of every user, the API decides who may ask) and `get_job` may be auto-approved. No tool
    derives a permission: `canCancel` and the rows come back as the API returned them. `create_job`
-   is checked with `list_jobs` and `cancel_job` with `get_job` (`_CORE_OUTCOME_CHECKS`). There is no
-   `get_job_output_url` yet: the outputs link route is not in the contract, and the first kind with
-   outputs adds it (write tier, out of `autoApprove`, a presigned URL).
+   is checked with `list_jobs` and `cancel_job` with `get_job` (`_CORE_OUTCOME_CHECKS`). `get_job_output_url` (write tier,
+   `WRITE`, out of `autoApprove`) returns a presigned URL to a job output, a bearer credential like
+   `get_zip_download_url`; it is checked with `get_job`.
    The asset bucket registration writes (`register_bucket`, `update_bucket`, `validate_bucket`,
    `delete_bucket`) are destructive tier, register and validate included: they change which Amazon S3
    locations VAMS reads, writes and syncs, and a validation writes and removes a test object in the

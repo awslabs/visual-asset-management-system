@@ -404,6 +404,7 @@ _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     # A create's job id is not yet known, so a created job is checked with the caller's list.
     ("create_job", "list_jobs"),
     ("cancel_job", "get_job"),
+    ("get_job_output_url", "get_job"),
     # The one non-read audit tool (stops the caller's own search): checked with the results read.
     ("vams_audit_stop", "vams_audit_results"),
     # The compliance writes, each checked with a read of the compliance set (before the generic
@@ -3574,6 +3575,16 @@ if CONFIG.enable_writes:
         of the kind, and retrying does not clear it. A job can start billed compute: keep out of
         `autoApprove`."""
         return CLIENT.api.create_job(kind, params)
+
+    @mcp.tool(title="Get a job output URL", annotations=WRITE)
+    @tool_result
+    def get_job_output_url(job_id: str, output_id: str) -> Dict[str, Any]:
+        """Use only when the user asked to download an output of a job: `output_id` is an `id` in the
+        job's `outputs` (get_job). Answers a presigned `url` with `expiresInSeconds`. The URL is a
+        bearer credential and lands in the transcript: keep this tool out of `autoApprove` and treat
+        a URL as disclosed. The API decides who may ask; "Job output not found" covers an unknown job,
+        an unreadable job and an unknown output alike."""
+        return CLIENT.api.get_job_output_url(job_id, output_id)
     # --- Compliance (write) ----------------------------------------------
 
     @mcp.tool(title="Create compliance schema", annotations=WRITE)

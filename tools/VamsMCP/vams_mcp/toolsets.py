@@ -124,6 +124,7 @@ OPERATOR: FrozenSet[str] = CONSUMER | frozenset(
         "delete_zip_download",
         "create_job",
         "cancel_job",
+        "get_job_output_url",
     }
 )
 

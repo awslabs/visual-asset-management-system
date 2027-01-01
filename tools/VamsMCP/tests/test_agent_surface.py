@@ -62,7 +62,7 @@ BUCKET_REGISTRATION_TOOLS = {"get_bucket", "get_bucket_access_policy", "register
 # The core job tools (#3344): the generic Jobs API, with a total of their own, as the compliance and
 # bucket tools have, so a new job kind's tools take no room from the other core tools.
 MAX_JOB_TOTAL_CHARS = 2600
-JOB_TOOLS = {"list_job_kinds", "list_jobs", "get_job", "create_job", "cancel_job"}
+JOB_TOOLS = {"list_job_kinds", "list_jobs", "get_job", "create_job", "cancel_job", "get_job_output_url"}
 # The only tools allowed past MAX_DESCRIPTION_CHARS, each with its own ceiling and the reason. Keep
 # this list short: a long description is read on every session by every connected agent.
 DESCRIPTION_EXCEPTIONS = {
