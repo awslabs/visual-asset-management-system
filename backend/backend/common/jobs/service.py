@@ -39,7 +39,7 @@ from common.jobs import states
 from common.jobs.kinds import (
     AUDIT_DETAIL_KEY_PATTERN, AUDIT_DETAIL_OMITTED_KEY, CANCEL_ACCEPTED, CANCEL_CANCELLED, DEFAULT_MAX_PARAMS_BYTES,
     ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES, MAX_AUDIT_DETAIL_BYTES, MAX_AUDIT_DETAIL_KEYS,
-    JobActionRejected, JobContext, JobKind, JobLaunchRejected, LaunchContext, bounded_retry_after,
+    JobAccessDenied, JobActionRejected, JobContext, JobKind, JobLaunchRejected, LaunchContext, bounded_retry_after,
 )
 from common.jobs.store import (
     REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
@@ -61,6 +61,12 @@ RECONCILE_MAX_PER_LIST = 3
 RECONCILE_MAX_PER_CAP_CHECK = 10
 RECONCILE_MAX_PER_GET = 1
 RECONCILE_TIME_BUDGET_SECONDS = 2.0
+# An open row without a backend reference is a launch that may still be running in another request (the
+# row is written before the launch). It is left alone for this long, longer than any API request can run,
+# and then reconciled by the kind with the job id only: the kind finds its run by ``jobId`` (its
+# idempotency token) and may adopt its reference, or reports what became of it.
+LAUNCH_SETTLE_SECONDS = 60
+MAX_BACKEND_REF_BYTES = 1024
 MAX_STATE_REASON_LENGTH = 64
 MAX_PROGRESS_BYTES = 1024
 MAX_OUTPUTS = 20
@@ -342,6 +348,14 @@ class JobService:
                     or len(json.dumps(outputs, default=str)) > MAX_OUTPUTS_BYTES):
                 return None
             values["outputs"] = json.loads(json.dumps(outputs, default=str))
+        backend_ref = update.get("backendRef")
+        if backend_ref is not None:
+            # Only a row whose launch recorded none adopts one (the run the kind found by job id); a
+            # recorded reference never changes.
+            if job.get("backendRef") or not isinstance(backend_ref, dict) or not backend_ref or len(
+                    json.dumps(backend_ref, default=str)) > MAX_BACKEND_REF_BYTES:
+                return None
+            values["backendRef"] = json.loads(json.dumps(backend_ref, default=str))
         return values or None
 
     def _reconcile_one(self, job: Dict[str, Any], deadline: float) -> Dict[str, Any]:
@@ -387,7 +401,9 @@ class JobService:
         result = []
         for job in jobs:
             last = max(int(job.get("updatedAt", 0)), int(job.get("reconciledAt", 0)))
-            if budget > 0 and states.is_open(job.get("state", "")) and now - last >= RECONCILE_MIN_AGE_SECONDS:
+            settled = bool(job.get("backendRef")) or now - int(job.get("createdAt", 0)) >= LAUNCH_SETTLE_SECONDS
+            if (budget > 0 and settled and states.is_open(job.get("state", ""))
+                    and now - last >= RECONCILE_MIN_AGE_SECONDS):
                 budget -= 1
                 job = self._reconcile_one(job, deadline)
             result.append(job)
@@ -395,8 +411,8 @@ class JobService:
 
     # ----- own jobs -----
 
-    def _own_job(self, ctx: JobContext, job_id: str) -> Dict[str, Any]:
-        job = self.store.get(job_id) if is_valid_job_id(job_id) else None
+    def _own_job(self, ctx: JobContext, job_id: str, consistent: bool = False) -> Dict[str, Any]:
+        job = self.store.get(job_id, consistent=consistent) if is_valid_job_id(job_id) else None
         if not job or job.get("ownerUserId") != ctx.user_id or self._is_hidden(job):
             raise JobError(404, MESSAGE_NOT_FOUND)
         return job
@@ -457,10 +473,13 @@ class JobService:
         visible = []
         for job in items:
             registered = self._registry().get(job.get("kind", ""))
-            if registered is None or self._is_hidden(job):
-                continue  # hidden or unknown kinds are never shared
+            if registered is None or self._is_hidden(job) or not registered.shared_view:
+                continue  # hidden or unknown kinds, and kinds that keep their jobs creator-bound, are never shared
             if self._may_read_shared(ctx, job, registered):
                 visible.append(job)
+        # S-9 (decided): the shared view reconciles within the same per-request budget as a list (3 rows,
+        # 2 s), through the kind's own hook, and its writes are the same conditional state moves (exact state
+        # and version) plus the reconciledAt marker; it never writes another field of another user's row.
         visible = self.reconcile_page(visible)
         return [self.view(job, ctx.user_id, include_owner=True) for job in visible], key
 
@@ -476,6 +495,8 @@ class JobService:
             for obj, action in kind.authorize_read(ctx, job):
                 if not ctx.enforcer.enforce(obj, action):
                     return False
+        except JobAccessDenied:
+            return False
         except Exception:
             logger.exception("Job read authorization failed")
             return False
@@ -486,6 +507,8 @@ class JobService:
             for obj, action in kind.authorize_read(ctx, job):
                 if not ctx.enforcer.enforce(obj, action):
                     return False
+        except JobAccessDenied:
+            return False
         except Exception:
             logger.exception("Job read authorization failed")
             return False
@@ -581,6 +604,8 @@ class JobService:
                     raise JobError(403, MESSAGE_NOT_AUTHORIZED)
         except JobError:
             raise
+        except JobAccessDenied:
+            raise JobError(403, MESSAGE_NOT_AUTHORIZED)
         except Exception:
             logger.exception("Job kind authorization failed")
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
@@ -596,8 +621,13 @@ class JobService:
         # The row first: a backend run never exists without one, and the job id is the run's
         # idempotency token.
         self.store.create(record)
-        # The row counts itself: more than the cap open now means parallel creates overshot.
-        if len(self.store.open_job_ids(ctx.user_id, kind.id, cap + 1)) > cap:
+        # A soft cap: the row counts itself (added here, since the index may not show it yet), and more than
+        # the cap open now means parallel creates overshot. The open index is eventually consistent, so
+        # parallel creates can still pass together, by at most their number; a kind that needs a hard limit
+        # enforces it in launch.
+        open_now = set(self.store.open_job_ids(ctx.user_id, kind.id, cap + 1))
+        open_now.add(job_id)
+        if len(open_now) > cap:
             self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
             raise JobError(429, MESSAGE_LIMIT)
         try:
@@ -623,12 +653,18 @@ class JobService:
                 record = self.store.update(job_id, {states.QUEUED}, values, expected_version=1)
             except JobNotUpdated:
                 # Cancelled or reconciled in the instant since the row was written: show what is stored.
-                record = self.store.get(job_id) or record
+                record = self.store.get(job_id, consistent=True) or record
         return self.view(record, ctx.user_id), kind, audit_detail_of(kind, record)
 
     # ----- output links -----
 
     def output_url(self, ctx: JobContext, job_id: str, output_id: str) -> Dict[str, Any]:
+        return self.output_url_audited(ctx, job_id, output_id)[0]
+
+    def output_url_audited(self, ctx: JobContext, job_id: str, output_id: str
+                           ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """An output link and the ids its audit record names (databaseId, assetId, ownerUserId), which are
+        not returned to the caller."""
         """A short-lived link to one output of a job.
 
         The owner, or a reader who passes the shared-view checks (the ``job`` grant), may ask; the kind's
@@ -645,6 +681,11 @@ class JobService:
         owner = job.get("ownerUserId") == ctx.user_id
         if not callable(getattr(ctx.enforcer, "enforce", None)):
             raise JobError(404, MESSAGE_NOT_FOUND)
+        # Another user's job only when it could be in a shared view: never a deployment-level job, never a job
+        # of a kind that keeps its jobs creator-bound.
+        if not owner and (scope_level(job.get("databaseId"), job.get("assetId")) not in (SCOPE_ASSET, SCOPE_DATABASE)
+                          or not kind.shared_view):
+            raise JobError(404, MESSAGE_NOT_FOUND)
         try:
             ctx = self._require_scope_read(ctx, job.get("databaseId"), job.get("assetId"))
         except JobError:
@@ -659,6 +700,9 @@ class JobService:
             raise JobError(404, MESSAGE_OUTPUT_NOT_FOUND)
         try:
             link = kind.output_url(ctx, dict(job), output_id)
+        except JobAccessDenied:
+            # The kind's own route check: the owner learns it is not allowed, another reader learns nothing.
+            raise JobError(403, MESSAGE_NOT_AUTHORIZED) if owner else JobError(404, MESSAGE_NOT_FOUND)
         except JobActionRejected as rejected:
             raise _rejection(rejected, "Output not available", "an output link")
         except Exception:
@@ -673,7 +717,10 @@ class JobService:
                 or not 0 < seconds <= MAX_OUTPUT_URL_SECONDS):
             logger.error("Job kind output link is outside the contract")
             raise JobError(500, MESSAGE_INTERNAL)
-        return {"jobId": job["jobId"], "outputId": output_id, "url": url, "expiresInSeconds": seconds}
+        audit_ids = {"databaseId": job.get("databaseId"), "assetId": job.get("assetId"),
+                     "ownerUserId": job.get("ownerUserId")}
+        return ({"jobId": job["jobId"], "outputId": output_id, "url": url, "expiresInSeconds": seconds},
+                audit_ids)
 
     # ----- cancel -----
 
@@ -682,7 +729,8 @@ class JobService:
 
     def cancel_job_audited(self, ctx: JobContext, job_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """A cancel, with the kind's audit detail for the jobCancel record (see :func:`audit_detail_of`)."""
-        job = self._own_job(ctx, job_id)
+        # A consistent read: a stop already requested must be seen, so the backend is not called twice.
+        job = self._own_job(ctx, job_id, consistent=True)
         kind = self._registry().get(job.get("kind", ""))
         if kind is None or kind.cancel is None or not states.is_open(job.get("state", "")):
             raise JobError(409, MESSAGE_NOT_CANCELLABLE)
@@ -706,7 +754,7 @@ class JobService:
                 raise JobError(409, MESSAGE_NOT_CANCELLABLE)
         except JobNotUpdated:
             # The job ended or moved while the stop ran.
-            current = self.store.get(job_id)
+            current = self.store.get(job_id, consistent=True)
             if current and current.get("state") in states.TERMINAL_STATES:
                 raise JobError(409, MESSAGE_NOT_CANCELLABLE)
             raise JobError(404, MESSAGE_NOT_FOUND)
