@@ -564,7 +564,7 @@ class BlenderAgentAdapter(ModelAdapter):
                     if response.status == 200:
                         return
             except urllib.error.HTTPError as e:
-                # Any 4xx is a bridge that answered and refused this run's key: LiteLLM 1.100.0 without a
+                # Any 4xx is a bridge that answered and refused this run's key: LiteLLM 1.101.3 without a
                 # database answers a foreign key with 400 ("No connected db."), not 401.
                 refused = refused or 400 <= e.code < 500
             except Exception:

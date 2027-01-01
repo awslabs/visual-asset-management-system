@@ -201,7 +201,7 @@ class _FakeBridgeProcess:
 def _bridge_stand_in(accepted_key: str, refusal: int = 400):
     """A loopback server answering /v1/models with 200 for ``accepted_key`` and ``refusal`` for any other key.
 
-    400 with "No connected db." is what the pinned LiteLLM 1.100.0, run without a database as the adapter
+    400 with "No connected db." is what the pinned LiteLLM 1.101.3, run without a database as the adapter
     runs it, answers to a key it does not hold.
     """
     import http.server

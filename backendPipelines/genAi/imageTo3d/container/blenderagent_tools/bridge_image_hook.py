@@ -224,7 +224,7 @@ if _BRIDGE_MODEL_ID:
 # and whether a ``thinking`` field is dropped. So ``openai.gpt-6-astra`` was handled as an Anthropic model,
 # was sent ``thinking``, and Bedrock answered ``Unknown parameter: 'thinking'`` before the agent's first
 # turn. The check is widened here to any ``openai.gpt-<digit>`` id, GPT-OSS excepted, which is what the
-# id means. Pinned LiteLLM 1.100.0; revisit if the pin moves.
+# id means. Pinned LiteLLM 1.101.3; revisit if the pin moves.
 # ---------------------------------------------------------------------------------------------------------
 
 OPENAI_ON_BEDROCK = re.compile(r"openai\.gpt-\d")

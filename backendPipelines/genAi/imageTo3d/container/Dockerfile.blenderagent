@@ -40,7 +40,7 @@ ARG BLENDER_SERIES="4.5"
 # (models/blenderagent.py).
 ARG CODEX_RELEASE="rust-v0.153.4"
 # The bridge that turns the Responses API Codex speaks into Bedrock Converse calls on the task role.
-ARG LITELLM_VERSION="1.100.0"
+ARG LITELLM_VERSION="1.101.3"
 # The GPL-3.0 mesh-repair rungs (pymeshfix, pymeshlab) complete the repair ladder. A run selects which
 # rungs it walks through the template's REPAIR_BACKENDS setting.
 ARG ENABLE_GPL_MESH_REPAIR=true
