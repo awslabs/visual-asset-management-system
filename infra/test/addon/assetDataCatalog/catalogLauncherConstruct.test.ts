@@ -48,6 +48,8 @@ const ENVIRONMENT_NAMES = [
     "LAUNCHER_CONFLICT_POLICY_WHOLE_ASSET",
     "LAUNCHER_REQUIRED_ASSET_CAPABILITIES",
     "LAUNCHER_SLOT_COUNT",
+    "LAUNCHER_LAUNCH_RATE_PER_ASSET",
+    "LAUNCHER_LAUNCH_RATE_PER_WORKFLOW",
     "LAUNCHER_QUEUE_URL",
     "LAUNCHER_DLQ_URL",
 ];
@@ -329,6 +331,8 @@ describe.each(CELLS)("CatalogLauncherConstruct ($name)", (cell) => {
         expect(variables.LAUNCHER_CONFLICT_POLICY_WHOLE_ASSET).toBe("defer");
         expect(variables.LAUNCHER_REQUIRED_ASSET_CAPABILITIES).toBe("dataCatalogued");
         expect(variables.LAUNCHER_SLOT_COUNT).toBe("5");
+        expect(variables.LAUNCHER_LAUNCH_RATE_PER_ASSET).toBe("6");
+        expect(variables.LAUNCHER_LAUNCH_RATE_PER_WORKFLOW).toBe("60");
         expect(variables.LAUNCHER_QUEUE_URL).toEqual({ Ref: launchQueueId });
         expect(variables.LAUNCHER_DLQ_URL.Ref).toMatch(/^LauncherCatalogLaunchDLQ/);
     });

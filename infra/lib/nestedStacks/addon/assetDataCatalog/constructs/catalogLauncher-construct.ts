@@ -114,6 +114,12 @@ export class CatalogLauncherConstruct extends Construct {
                 LAUNCHER_CONFLICT_POLICY_WHOLE_ASSET: props.conflictPolicy.wholeAsset,
                 LAUNCHER_REQUIRED_ASSET_CAPABILITIES: props.requiredAssetCapabilities.join(","),
                 LAUNCHER_SLOT_COUNT: String(maxConcurrency),
+                LAUNCHER_LAUNCH_RATE_PER_ASSET: String(
+                    config.app.addons.useAssetDataCatalog.launcher.launchRate.perAssetPerMinute
+                ),
+                LAUNCHER_LAUNCH_RATE_PER_WORKFLOW: String(
+                    config.app.addons.useAssetDataCatalog.launcher.launchRate.perWorkflowPerMinute
+                ),
                 LAUNCHER_QUEUE_URL: this.queue.queueUrl,
                 LAUNCHER_DLQ_URL: this.dlq.queueUrl,
             }
@@ -161,7 +167,8 @@ export class CatalogLauncherConstruct extends Construct {
         attachExecutionLockPolicy(this.function, [
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
-                actions: ["dynamodb:BatchGetItem"],
+                // UpdateItem: the per-minute launch-rate counter rows (launchThrottle), conditional writes.
+                actions: ["dynamodb:BatchGetItem", "dynamodb:UpdateItem"],
                 resources: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
             }),
         ]);

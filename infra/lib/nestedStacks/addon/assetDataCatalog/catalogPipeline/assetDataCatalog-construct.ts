@@ -660,6 +660,9 @@ export class AssetDataCatalogConstruct extends Construct {
                 workflowId: SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID,
                 workflowDatabaseId: SYSTEM_WORKFLOW_DATABASE_ID,
             },
+            // The catalog launcher enforces the same limits (LAUNCHER_LAUNCH_RATE_*); the registration stores them
+            // on the workflow record, re-asserted on every deploy.
+            launchRate: props.config.app.addons.useAssetDataCatalog.launcher.launchRate,
         });
     }
 

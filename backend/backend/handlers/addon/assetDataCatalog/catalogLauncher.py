@@ -65,6 +65,7 @@ from common.batchItemFailures import (
 from common.resourceNames import ResourceKeys, get_table_name
 from common.workflows import executeWorkflowInvoke as ewi
 from common.workflows import executionLocks as el
+from common.workflows import launchThrottle as lt
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from customLogging.logger import safeLogger
 from models.common import APIGatewayProxyResponseV2, internal_error, success
@@ -102,6 +103,14 @@ _MAX_SLOT_READS = 100
 # holder's record): such a slot is offered as a candidate when no slot reads as free.
 SLOT_STRANDED_CHECK_SECONDS = 900
 
+def _int_env(name: str) -> int:
+    """A whole number from the environment; an absent or malformed value is 0 (unlimited)."""
+    try:
+        return max(0, int(os.environ.get(name, "") or 0))
+    except ValueError:
+        return 0
+
+
 try:
     execute_workflow_v2_function = os.environ["EXECUTE_WORKFLOW_V2_LAMBDA_FUNCTION_NAME"]
     workflow_id = os.environ["LAUNCHER_WORKFLOW_ID"]
@@ -122,6 +131,11 @@ try:
                    if required_asset_capabilities else None)
     state_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE))
     locks_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE)
+    # The workflow's launch limits (runs per minute; 0 or absent is unlimited), from the same deploy setting the
+    # registration stores as the workflow's systemConfig.launchRate.
+    launch_rate = lt.parse_launch_rate({lt.LAUNCH_RATE_KEY: {
+        lt.PER_ASSET_FIELD: _int_env("LAUNCHER_LAUNCH_RATE_PER_ASSET"),
+        lt.PER_WORKFLOW_FIELD: _int_env("LAUNCHER_LAUNCH_RATE_PER_WORKFLOW")}})
 except Exception:
     logger.exception("Failed loading environment variables or resolving resource names")
     raise
@@ -213,6 +227,33 @@ def _slot_candidates() -> List[int]:
     return free[:cl.sp.MAX_CONCURRENCY_SLOT_CANDIDATES]
 
 
+_limiter = None
+
+
+def _launch_limiter() -> lt.LaunchRateLimiter:
+    global _limiter
+    if _limiter is None:
+        _limiter = lt.LaunchRateLimiter(dynamodb.Table(locks_table_name))
+    return _limiter
+
+
+def _within_launch_rate(message: cl.CatalogLaunchMessageModel) -> bool:
+    """Whether this launch fits the workflow's per-minute limits (``common/workflows/launchThrottle``). A
+    launch over a limit waits like one with no free slot; one whose counter cannot be read goes ahead (a
+    limit is never a reason to lose a launch)."""
+    if not launch_rate.limited:
+        return True
+    try:
+        decision = _launch_limiter().acquire(
+            f"{workflow_database_id}:{workflow_id}", f"{message.databaseId}:{message.assetId}", launch_rate)
+    except Exception as error:  # noqa: BLE001
+        logger.warning(f"Could not check the launch rate ({type(error).__name__}); launching")
+        return True
+    if not decision.allowed:
+        logger.info(f"Catalog launch run {message.runId} is over the {decision.scope} launch rate; it waits")
+    return decision.allowed
+
+
 def _asset_gate(message: cl.CatalogLaunchMessageModel) -> str:
     """``dataCatalogState.launch_gate`` on a consistent read of the asset's record; a next run that is due is
     promoted here (one more read and try when the record changed under it)."""
@@ -264,6 +305,9 @@ def _launch(message: cl.CatalogLaunchMessageModel, body: str) -> str:
         return _wait(message, body)
     candidates = _slot_candidates()
     if not candidates:
+        return _wait(message, body)
+    # The rate limit is taken last, so a launch that waits for a slot spends none of the minute's budget.
+    if not _within_launch_rate(message):
         return _wait(message, body)
     event = cl.build_execute_event(
         message, workflow_database_id=workflow_database_id, workflow_id=workflow_id,

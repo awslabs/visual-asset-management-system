@@ -364,6 +364,8 @@ describe("the launcher instance", () => {
         expect(v.LAUNCHER_CONFLICT_POLICY_WHOLE_ASSET).toBe("defer");
         expect(v.LAUNCHER_REQUIRED_ASSET_CAPABILITIES).toBe("dataCatalogued");
         expect(v.LAUNCHER_SLOT_COUNT).toBe("5");
+        expect(v.LAUNCHER_LAUNCH_RATE_PER_ASSET).toBe("6");
+        expect(v.LAUNCHER_LAUNCH_RATE_PER_WORKFLOW).toBe("60");
         expect(v.LAUNCHER_QUEUE_URL.Ref).toBeDefined();
         expect(v.LAUNCHER_DLQ_URL.Ref).toBeDefined();
         expect("LAUNCHER_GROUP_ID_FORMAT" in v).toBe(false);

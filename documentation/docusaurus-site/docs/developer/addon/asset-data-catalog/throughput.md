@@ -26,6 +26,20 @@ Launches that wait retry on their own jittered timers, so when more assets wait 
 
 A launch that waits (no free slot, or its asset busy) or defers (a held lock) is sent back to the launch queue after 30, 60, then 120 s, each delay a random point between half of it and all of it. A launch waits at most 180 times (about 6 hours) and defers at most 10 times; past that it goes to the launcher dead-letter queue with the reason `slotWaitLimit` or `deferLimit`. A launch given up this way, or one dead-lettered after its fifth receive, releases the asset's waiting run and sets `coverageCheckDue` on the asset, so the reconcile sweep's next pass (`catalog.reconcileSweepIntervalHours`, daily by default) runs the coverage diff and launches what the lost run would have catalogued.
 
+## Launch limits
+
+Three limits shape how fast catalog runs start, from the tightest to the loosest at the shipped settings:
+
+1.  **Launch slots.** At most `launcher.maxConcurrency` runs (5 by default) hold a slot at once, so at most 5 catalog runs are in flight.
+2.  **The workflow execution queue.** A catalog run is a system run, so it counts against the queue's `system` lane (25 in flight by default, shared with the preview and metadata pipelines). With 5 slots the catalog leaves 20 of them to the others. A run over the cap waits in the queue and starts when a slot frees.
+3.  **Launch rate.** `launcher.launchRate` limits how many runs the launcher starts per minute: 6 per asset and 60 for the workflow by default (0 is unlimited). At 5 slots it does not bind. It is the limit for a deployment that raises `launcher.maxConcurrency`: 60 runs a minute is about 600 extraction functions in flight at a minute per run, inside Lambda's default account concurrency of 1,000.
+
+The launcher takes the rate after the asset check and the slot read, just before it calls the execute-workflow function, so a launch that waits for an asset or a slot spends none of the minute's count. A launch over a rate limit waits like one with no free slot: it is sent back to the launch queue after 30, 60, then 120 s with jitter and counts toward the same 180 waits, so it is deferred and never dropped. A rate counter that cannot be read lets the launch through. The value is stored on the catalog workflow as `systemConfig.launchRate` and set again on every deploy; the system workflow itself is read-only through the API, so you change it in the configuration.
+
+ROS 2 jobs are not catalog runs. They go straight to AWS Batch and are limited by 4 active jobs per asset, the per-job caps, and the Batch compute environment's maximum vCPUs.
+
+To check the limits under load, run `r16_catalog_launch_load.py` (burst of uploads across assets and to one asset), then read the launch queue depth, the `waited` results of the launcher's audit log and the dead-letter queue, which stays empty.
+
 ## Backlog alarms and catalog lag
 
 The add-on adds three alarms beside its dead-letter queue alarms. Like them they have no action; attach your own.
