@@ -1515,9 +1515,11 @@ until the server restarts. `get_data_catalog_query_results` and `resolve_data_ca
 and returns `NextToken`, which the agent passes back as `starting_token`. The results tool also returns
 `columns`, `warnings` and `resultTruncated` (the query's own row limit cut the result).
 
-`list_data_catalog_ros2_jobs` and `get_data_catalog_ros2_job` read an asset's ROS 2 jobs. They and the three
-ROS 2 write tools answer `ROS 2 jobs are not enabled for this deployment ...` before any request unless the
-deployment publishes `ASSET_DATA_CATALOG_ROS2_JOBS` (a ROS 2 compute sub-switch is on).
+ROS 2 jobs are job kinds of the core Jobs framework (`addon.assetDataCatalog.ros2.camera`, `.pointCloud`,
+`.conversion`): the core job tools start, list, read and cancel them. `get_data_catalog_job_outputs` reads a job's
+report and a page of its outputs. It and `promote_data_catalog_job` answer `ROS 2 jobs are not enabled for this
+deployment ...` before any request unless the deployment publishes `ASSET_DATA_CATALOG_ROS2_JOBS` (a ROS 2 compute
+sub-switch is on).
 
 The reads that are safe to add to the sample's `autoApprove`:
 
@@ -1529,8 +1531,7 @@ The reads that are safe to add to the sample's `autoApprove`:
     "get_data_catalog_query",
     "get_data_catalog_query_results",
     "resolve_data_catalog_query_files",
-    "list_data_catalog_ros2_jobs",
-    "get_data_catalog_ros2_job"
+    "get_data_catalog_job_outputs"
 ]
 ```
 
@@ -1543,9 +1544,8 @@ above and both carry `readOnlyHint: false`.
 `reprocess_asset_data_catalog` (starts a catalog pipeline run) and `cancel_data_catalog_query`. Both are compute
 tools and stay out of `autoApprove`.
 
-`start_data_catalog_ros2_job` (starts billed batch compute) and `cancel_data_catalog_ros2_job` are compute tools;
-`promote_data_catalog_ros2_job` is a write tool that copies a job's outputs into the asset as new file versions,
-one bounded batch a call (pass the answer's `nextStart` back as `start`). All three stay out of `autoApprove`.
+`promote_data_catalog_job` is a write tool that copies a ROS 2 job's outputs into the asset as new file versions,
+one bounded batch a call (pass the answer's `nextStart` back as `start`). It stays out of `autoApprove`.
 
 ## Adding tools in a fork
 

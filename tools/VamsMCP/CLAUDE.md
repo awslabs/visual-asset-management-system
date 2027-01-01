@@ -803,14 +803,14 @@ import ...`): the reads directly in its body, write tools under `if config.enabl
     `paginate()`'s result (items key `rows`); a catalog warning withholds no row the tool returns, so
     `truncated` and `note` come from `paginate()` alone. `resolve_data_catalog_query_files` pages by
     `files`.
--   The ROS 2 job tools (`list_data_catalog_ros2_jobs`, `get_data_catalog_ros2_job`; under `enable_writes`
-    `start_data_catalog_ros2_job` and `cancel_data_catalog_ros2_job` as `COMPUTE`, `promote_data_catalog_ros2_job`
+-   ROS 2 jobs are job kinds of the core Jobs framework, so the core job tools start, list, read and cancel them.
+    The add-on's own job tools (`get_data_catalog_job_outputs`; under `enable_writes` `promote_data_catalog_job`
     as `WRITE`) are registered with the add-on and pre-flight `FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS` instead, so a
     deployment with no ROS 2 compute sub-switch answers the CLI's refusal before any request. The promote tool
     sends one batch and returns the API's `nextStart`; it does not loop. Tests:
     `tests/addon/test_data_catalog_ros2_tools.py`.
 -   `OUTCOME_CHECKS` names `get_data_catalog_query`, `get_asset_data_catalog_status` and
-    `get_data_catalog_ros2_job`. The tools form the `data-catalog` tool set (`ADDON_TOOLSETS["data_catalog"]`).
+    `get_data_catalog_job_outputs`. The tools form the `data-catalog` tool set (`ADDON_TOOLSETS["data_catalog"]`).
 -   The CLI's `DataCatalogAPIClientMixin` exceptions carry `code` and `retryAfterSeconds` in
     `json_fields`, which `@tool_result` passes through.
 -   Tests: `tests/addon/test_data_catalog_tools.py`. The tools are listed on

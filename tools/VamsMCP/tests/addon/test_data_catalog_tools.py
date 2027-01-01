@@ -54,8 +54,8 @@ ALL_TOOLS = READ_TOOLS + WRITE_TOOLS
 QUERY_TOOLS = ("query_asset_data_catalog", "query_database_data_catalog")
 PLAIN_READS = tuple(name for name in READ_TOOLS if name not in QUERY_TOOLS)
 # The ROS 2 job tools (tests/addon/test_data_catalog_ros2_tools.py holds their own switch and requests).
-ROS2_READ_TOOLS = ("list_data_catalog_ros2_jobs", "get_data_catalog_ros2_job")
-ROS2_WRITE_TOOLS = ("start_data_catalog_ros2_job", "cancel_data_catalog_ros2_job", "promote_data_catalog_ros2_job")
+ROS2_READ_TOOLS = ("get_data_catalog_job_outputs",)
+ROS2_WRITE_TOOLS = ("promote_data_catalog_job",)
 ROS2_TOOLS = ROS2_READ_TOOLS + ROS2_WRITE_TOOLS
 
 TITLES = {
@@ -69,11 +69,8 @@ TITLES = {
     "resolve_data_catalog_query_files": "Resolve a data catalog query's files",
     "reprocess_asset_data_catalog": "Reprocess an asset's data catalog",
     "cancel_data_catalog_query": "Cancel a data catalog query",
-    "list_data_catalog_ros2_jobs": "List an asset's ROS 2 jobs",
-    "get_data_catalog_ros2_job": "Get a ROS 2 job",
-    "start_data_catalog_ros2_job": "Start a ROS 2 job",
-    "cancel_data_catalog_ros2_job": "Cancel a ROS 2 job",
-    "promote_data_catalog_ros2_job": "Promote a ROS 2 job's outputs",
+    "get_data_catalog_job_outputs": "Get a ROS 2 job's outputs",
+    "promote_data_catalog_job": "Promote a ROS 2 job's outputs",
 }
 
 MAX_DESCRIPTION_CHARS = 1200
@@ -165,7 +162,7 @@ def test_the_module_declares_its_switch_and_outcome_checks():
         ("query_database_data_catalog", "get_data_catalog_query"),
         ("data_catalog_query", "get_data_catalog_query"),
         ("asset_data_catalog", "get_asset_data_catalog_status"),
-        ("data_catalog_ros2_job", "get_data_catalog_ros2_job"),
+        ("data_catalog_job", "get_data_catalog_job_outputs"),
     )
 
 
@@ -412,11 +409,7 @@ def _check_docs_page(text, registered):
         _, tier, _, parameters = rows[f"`{name}`"][0]
         if name in QUERY_TOOLS:
             assert tier == "Read (billed query)", name
-        elif name in ("start_data_catalog_ros2_job",):
-            assert tier == "Write (starts compute)", name
-        elif name == "cancel_data_catalog_ros2_job":
-            assert tier == "Write (cancels a job)", name
-        elif name == "promote_data_catalog_ros2_job":
+        elif name == "promote_data_catalog_job":
             assert tier == "Write (copies files)", name
         elif name == "cancel_data_catalog_query":
             assert tier == "Write (cancels a query)", name

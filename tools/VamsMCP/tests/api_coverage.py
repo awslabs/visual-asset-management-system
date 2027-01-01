@@ -246,11 +246,8 @@ TOOLS = {
     "cancel_data_catalog_query": ("cancel_data_catalog_query",),
     "get_data_catalog_query_results": ("get_data_catalog_query_results",),
     "resolve_data_catalog_query_files": ("resolve_data_catalog_query_files",),
-    "list_data_catalog_ros2_jobs": ("list_data_catalog_ros2_jobs",),
-    "get_data_catalog_ros2_job": ("get_data_catalog_ros2_job",),
-    "start_data_catalog_ros2_job": ("start_data_catalog_ros2_job",),
-    "cancel_data_catalog_ros2_job": ("cancel_data_catalog_ros2_job",),
-    "promote_data_catalog_ros2_job": ("promote_data_catalog_ros2_job",),
+    "get_data_catalog_job_outputs": ("get_data_catalog_job_outputs",),
+    "promote_data_catalog_job": ("promote_data_catalog_job",),
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"
@@ -316,7 +313,6 @@ NOT_YET_EXPOSED = {
     "get_job": "one of the caller's own jobs",
     "create_job": "create a job of a registered kind",
     "cancel_job": "stop one of the caller's own jobs",
-    "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",
     "delete_file_metadata_v2": "delete a file's metadata or attribute keys",

@@ -83,7 +83,6 @@ COMPUTE_TOOLS = {
     "stop_edh_admin_instance", "submit_edh_container_job", "start_edh_ami_recipe_build",
     "deactivate_edh_admin_instance", "kill_edh_container_job",
     "reprocess_asset_data_catalog", "cancel_data_catalog_query",
-    "start_data_catalog_ros2_job", "cancel_data_catalog_ros2_job",
     "create_zip_download", "cancel_zip_download",
     # A compliance evaluation runs the schema's pipeline rules as workflow executions; a binding
     # change under automatic evaluation queues the evaluations of the assets it reaches.

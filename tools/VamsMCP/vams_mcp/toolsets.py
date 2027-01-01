@@ -333,11 +333,8 @@ DATA_CATALOG: FrozenSet[str] = frozenset(
         "resolve_data_catalog_query_files",
         "reprocess_asset_data_catalog",
         "cancel_data_catalog_query",
-        "list_data_catalog_ros2_jobs",
-        "get_data_catalog_ros2_job",
-        "start_data_catalog_ros2_job",
-        "cancel_data_catalog_ros2_job",
-        "promote_data_catalog_ros2_job",
+        "get_data_catalog_job_outputs",
+        "promote_data_catalog_job",
     }
 )
 
