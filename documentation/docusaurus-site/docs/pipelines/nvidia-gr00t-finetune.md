@@ -380,6 +380,20 @@ By default, the pipeline looks for training data in a `dataset/` subfolder withi
 -   **Template configuration body:** Set `"datasetPath": "my-custom-folder"` (Priority 2)
 -   **Asset metadata:** Set the `GROOT_DATASET_PATH` key (Priority 3)
 
+### Brotli-Compressed Parquet Is Refused
+
+The pipeline does not read Parquet files compressed with Brotli. The image's pyarrow cannot move to the release that fixes a security advisory in its bundled Brotli decoder, so before training or evaluation reads any data, the container reads the footer of every Parquet file it downloaded (the asset's files and, for an evaluation, the checkpoint folder) and fails the run when any column uses Brotli, or when a footer cannot be read. The message names the first such file. A file counts as Parquet by its `.parquet` name or by the Parquet marker at its end, because the dataset's `meta/info.json` decides which files the dataset loader reads.
+
+LeRobot, Hugging Face `datasets`, pandas and pyarrow write Snappy by default, so most datasets are not affected. To use a Brotli dataset, write its files again with another codec, such as Snappy or Zstandard, on your own computer with pyarrow 26.0.1 or later, then upload them again:
+
+```python
+import pathlib
+import pyarrow.parquet as pq
+
+for path in pathlib.Path("dataset/data").rglob("*.parquet"):
+    pq.write_table(pq.read_table(path), path, compression="snappy")
+```
+
 ### gr00t_config.json
 
 Place a `gr00t_config.json` file in the asset root to override all training parameters. All fields are optional -- only specified fields override lower-priority sources.

@@ -9,6 +9,12 @@
                 ]
             }
         },
+        "backendPipelines/genAi/nvidia/gr00t/container/tests": {
+            "extraRequirements": {
+                "reason": "The Parquet compression check reads file footers with pyarrow, and its tests write LeRobot episode files with it. Keep it at the pin of the image's Isaac-GR00T checkout (pyproject.toml at STABLE_COMMIT), so the tests read footers with the image's pyarrow; no test reads a Brotli page. numpy<2 is needed by that pyarrow.",
+                "requirements": ["pyarrow==14.0.1", "numpy<2"]
+            }
+        },
         "backendPipelines/preview/3dThumbnail/container/tests": {
             "headlessDisplay": {
                 "reason": "The thumbnail tests render frames through PyVista/VTK (preview_pipeline/renderer.py), as the container does under Xvfb. Without a display VTK segfaults on the first render."
