@@ -9,21 +9,22 @@ Three kinds, one per ROS 2 compute sub-switch: ``addon.assetDataCatalog.ros2.cam
 the switch off hides its jobs and refuses its creates.
 
 The core jobs service (``handlers/jobs/jobsService.py``) runs these hooks. It holds no catalog, asset-bucket or Batch
-permission: every hook calls the add-on's ROS 2 job function (``dataCatalogRos2Jobs.py``) with a synchronous
-internal invocation, and that function does the work with its own role. The core service may invoke that one
+permission: ``launch``, ``reconcile`` and ``cancel`` call the add-on's ROS 2 job function (``dataCatalogRos2Jobs.py``)
+with a synchronous internal invocation, and that function does the work with its own role. The core service may invoke that one
 function only (granted by the core stack while the function exists); its name arrives in
 ``ADDON_JOB_KIND_FUNCTION_NAME``.
 
 The internal call is ``{"jobKindCall": {"op": <op>, ...}}``:
 
-* ``authorize``: asset ``POST`` on the live asset row with the caller's claims (the framework has already
-  checked asset ``GET``). Any answer but ``{"allowed": true}`` denies.
 * ``launch``: validate the bag, take an asset slot, submit the Batch job. The framework has written the QUEUED row
   and passes its ``jobId`` as the idempotency token, so the function answers a repeated launch of the same job
-  with the reference it already has. ``{"backendRef": ...}`` or a refusal ``{"status", "message", "code"?}``.
+  with the reference it already has. ``{"backendRef": ...}`` or a refusal ``{"status", "message", "code"?}``, raised as ``JobLaunchRejected``
+  with its status and code.
 * ``reconcile`` and ``cancel``: the job's own row, brought to what Batch says, in framework terms.
 
-The shared view needs no check of the kind's own (``NO_EXTRA_CHECKS``): the framework requires asset ``GET`` and the
+``authorize`` needs asset ``POST`` and evaluates it in the service on the asset record the framework loaded and
+checked ``GET`` on (``ctx.asset``), so a create makes no call for it. The shared view needs no check of the kind's
+own (``NO_EXTRA_CHECKS``): the framework requires asset ``GET`` and the
 ``job`` grant. The params hold nothing secret (``PARAMS_NOT_SENSITIVE``). ``outputs`` is reserved by the framework;
 a job's outputs are read through the add-on's own outputs route, which checks the caller again.
 
@@ -93,25 +94,17 @@ def _call(op: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return answer
 
 
-def _claims(ctx: JobContext) -> Dict[str, Any]:
-    claims = getattr(ctx.enforcer, "claims_and_roles", None)
-    if not isinstance(claims, dict) or not claims.get("tokens"):
-        raise PermissionError("no caller claims")
-    return claims
-
-
 def _scope(params: Any) -> Tuple[Optional[str], Optional[str]]:
     return params.databaseId, params.assetId
 
 
 def _authorize(ctx: JobContext, params: Any) -> List:
-    """A create needs asset ``POST``, decided by the add-on on the live asset row (the framework checked ``GET``).
-    A denial raises, which the framework answers with its generic 403."""
-    answer = _call("authorize", {"claims": _claims(ctx), "databaseId": params.databaseId,
-                                 "assetId": params.assetId, "action": "POST"})
-    if answer.get("allowed") is not True:
-        raise PermissionError("asset POST denied")
-    return []
+    """A create needs asset ``POST`` on the asset record the framework loaded and checked ``GET`` on. No record
+    (which the framework never sends for a scoped job) raises, and the framework answers its generic 403."""
+    if not isinstance(ctx.asset, dict) or ctx.asset.get("databaseId") != params.databaseId \
+            or ctx.asset.get("assetId") != params.assetId:
+        raise PermissionError("no asset record")
+    return [({**ctx.asset, "object__type": "asset"}, "POST")]
 
 
 def _launch_for(ros2_kind: str):
@@ -123,7 +116,8 @@ def _launch_for(ros2_kind: str):
         status = answer.get("status")
         message = answer.get("message")
         if status in REFUSAL_STATUSES and isinstance(message, str) and message:
-            raise JobLaunchRejected(message, status)
+            code = answer.get("code") if isinstance(answer.get("code"), str) else None
+            raise JobLaunchRejected(message, status, code)
         raise RuntimeError("The job kind function refused the launch without a reason")
     return launch
 

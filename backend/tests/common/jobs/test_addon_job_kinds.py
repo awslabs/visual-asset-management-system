@@ -31,11 +31,16 @@ PARAMS = {"databaseId": "db1", "assetId": "asset1", "relativeFileKey": "/bags/ru
 
 
 class FakeEnforcer:
-    def __init__(self, claims=CLAIMS):
+    """Allows everything but the actions in ``denied`` and records every check."""
+
+    def __init__(self, claims=CLAIMS, denied=()):
         self.claims_and_roles = claims
+        self.denied = set(denied)
+        self.checks = []
 
     def enforce(self, obj, act):
-        return True
+        self.checks.append((obj.get("object__type"), obj.get("assetId"), act))
+        return act not in self.denied
 
     def policy_has_object_type(self, name):
         return True
@@ -46,8 +51,7 @@ class FakeLambda:
 
     def __init__(self):
         self.calls = []
-        self.answers = {"authorize": {"allowed": True},
-                        "launch": {"backendRef": {"type": "batch", "id": "b-1"}},
+        self.answers = {"launch": {"backendRef": {"type": "batch", "id": "b-1"}},
                         "reconcile": {"state": "RUNNING", "progress": {"outputCount": 0, "outputBytes": 0}},
                         "cancel": {"outcome": "cancelled"}}
         self.function_error = False
@@ -200,14 +204,15 @@ def test_the_framework_checks_the_asset_before_any_call(world):
     assert raised.value.status_code == 403 and world.calls == []
 
 
-def test_a_create_asks_the_asset_post_with_the_callers_claims_then_launches(world):
-    job = create(world, params=dict(PARAMS, caps={"maxFramesPerRun": 5}))
-    assert world.ops() == ["authorize", "launch"]
-    name, invocation, authorize = world.calls[0]
+def test_a_create_checks_asset_get_and_post_on_the_loaded_record_then_launches(world):
+    enforcer = FakeEnforcer()
+    job = world.service.create_job(JobContext(user_id="alice", enforcer=enforcer), CAMERA,
+                                   dict(PARAMS, caps={"maxFramesPerRun": 5}))[0]
+    # GET by the framework, POST by the kind, both on the asset record: no call for either.
+    assert [c for c in enforcer.checks if c[0] == "asset"] == [("asset", "asset1", "GET"), ("asset", "asset1", "POST")]
+    assert world.ops() == ["launch"]
+    name, invocation, launch = world.calls[0]
     assert name == "catalog-job-fn" and invocation == "RequestResponse"
-    assert authorize == {"op": "authorize", "claims": CLAIMS, "databaseId": "db1", "assetId": "asset1",
-                         "action": "POST"}
-    launch = world.calls[1][2]
     # The framework's job id is the idempotency token the function keys its job on.
     assert launch["kind"] == "camera" and launch["jobId"] == job["jobId"] and launch["ownerUserId"] == "alice"
     assert launch["params"]["caps"] == {"maxFramesPerRun": 5} and launch["params"]["databaseId"] == "db1"
@@ -217,33 +222,27 @@ def test_a_create_asks_the_asset_post_with_the_callers_claims_then_launches(worl
 
 
 def test_a_denied_asset_post_is_the_generic_403_and_launches_nothing(world):
-    world.answers["authorize"] = {"allowed": False}
     with pytest.raises(JobError) as raised:
-        create(world)
-    assert raised.value.status_code == 403 and world.ops() == ["authorize"]
-
-
-@pytest.mark.parametrize("answer", [{"allowed": "yes"}, {}, {"allowed": 1}])
-def test_anything_but_allowed_true_denies(world, answer):
-    world.answers["authorize"] = answer
-    with pytest.raises(JobError) as raised:
-        create(world)
-    assert raised.value.status_code == 403
-
-
-def test_a_context_without_claims_denies_without_a_call(world):
-    with pytest.raises(JobError) as raised:
-        world.service.create_job(JobContext(user_id="alice", enforcer=FakeEnforcer(claims={})), CAMERA,
+        world.service.create_job(JobContext(user_id="alice", enforcer=FakeEnforcer(denied={"POST"})), CAMERA,
                                  dict(PARAMS))
     assert raised.value.status_code == 403 and world.calls == []
+    assert world.service.list_jobs(ctx(), 25, None)[0] == []
+
+
+def test_authorize_refuses_a_context_without_the_matching_asset_record():
+    params = kinds.ROS2_JOB_PARAMS_MODELS["camera"].parse_obj(dict(PARAMS))
+    for asset in (None, {"databaseId": "db1", "assetId": "other"}, {"databaseId": "db2", "assetId": "asset1"}):
+        with pytest.raises(PermissionError):
+            kinds._authorize(JobContext(user_id="alice", enforcer=FakeEnforcer(), asset=asset), params)
 
 
 @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
 def test_a_launch_refusal_keeps_its_status_and_message_and_the_row_is_hidden(world, status):
-    world.answers["launch"] = {"status": status, "message": "File not found", "code": "X"}
+    world.answers["launch"] = {"status": status, "message": "File not found", "code": "ROS2_ACTIVE_JOB_LIMIT"}
     with pytest.raises(JobError) as raised:
         create(world)
     assert (raised.value.status_code, raised.value.message) == (status, "File not found")
+    assert raised.value.code == "ROS2_ACTIVE_JOB_LIMIT"  # the code reaches the error body
     assert world.service.list_jobs(ctx(), 25, None)[0] == []
 
 
@@ -255,17 +254,16 @@ def test_a_launch_answer_that_is_neither_a_reference_nor_a_refusal_is_a_500(worl
     assert raised.value.status_code == 500
 
 
-def test_a_function_error_or_a_missing_function_name_denies_the_create(world, monkeypatch):
+def test_a_function_error_or_a_missing_function_name_is_a_500(world, monkeypatch):
     world.function_error = True
     with pytest.raises(JobError) as raised:
         create(world)
-    assert raised.value.status_code == 403  # the authorize call failed: a denial
+    assert raised.value.status_code == 500
     world.function_error = False
-    world.answers["launch"] = lambda call: (_ for _ in ()).throw(RuntimeError("boom"))
     monkeypatch.delenv(kinds.FUNCTION_NAME_ENV)
     with pytest.raises(JobError) as raised:
         create(world)
-    assert raised.value.status_code == 403
+    assert raised.value.status_code == 500
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -320,7 +318,7 @@ def test_the_shared_view_makes_no_kind_call_and_shows_state_only(world):
     items, _ = world.service.list_all_users(ctx("bob", dict(CLAIMS, tokens=["bob"])), 25, None, "db1", "asset1")
     assert len(items) == 3 and all(item["params"] == {} and item["progress"] == {} for item in items)
     # No authorization call: the framework decides the shared view (asset GET and the job grant).
-    assert "authorize" not in [call["op"] for _, _, call in world.calls[calls:]]
+    assert [call["op"] for _, _, call in world.calls[calls:]] in ([], ["reconcile"] * 3)
 
 
 def test_the_shared_view_of_an_asset_the_framework_cannot_load_is_403(world):

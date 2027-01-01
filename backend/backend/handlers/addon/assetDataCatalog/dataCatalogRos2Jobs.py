@@ -9,8 +9,8 @@ framework (``addon.assetDataCatalog.ros2.camera``, ``.pointCloud``, ``.conversio
 Start, list, read and cancel are the core ``/jobs`` routes. The core jobs service calls this function with an
 internal event ``{"jobKindCall": {"op": ...}}`` (no ``requestContext``), which only that service's role may send:
 
-* ``authorize``  Tier 2 on the live asset row with the caller's claims the service passes (``POST`` or ``GET``).
-* ``launch``     validate the bag, take an asset slot, write the job row and submit the Batch job.
+* ``launch``     validate the bag, take an asset slot, write the job row and submit the Batch job. Tier 2 (asset
+  ``GET`` and ``POST``) is decided by the service before it calls; the job id is the idempotency token.
 * ``reconcile``  bring the job row to what Batch says and answer in framework terms.
 * ``cancel``     terminate the Batch job of an active job.
 
@@ -814,7 +814,7 @@ def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested,
 # --------------------------------------------------------------------------------------------------------------
 
 INTERNAL_KEY = "jobKindCall"
-_INTERNAL_OPS = ("authorize", "launch", "reconcile", "cancel")
+_INTERNAL_OPS = ("launch", "reconcile", "cancel")
 
 
 def _refusal_of(response: APIGatewayProxyResponseV2) -> Dict[str, Any]:
@@ -844,19 +844,6 @@ def _internal(call: Dict[str, Any]) -> Dict[str, Any]:
     API Gateway (for the two routes) and to the jobs service's role only; an API Gateway event always carries
     ``requestContext`` and never reaches this branch. Answers are small objects with no AWS error text."""
     op = call.get("op")
-    if op == "authorize":
-        claims = call.get("claims") if isinstance(call.get("claims"), dict) else {}
-        database_id, asset_id, action = call.get("databaseId"), call.get("assetId"), call.get("action")
-        valid, _ = validate({"databaseId": {"value": database_id, "validator": "ID"},
-                             "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
-        if not valid or action not in ("GET", "POST"):
-            return {"allowed": False}
-        try:
-            row = get_asset_record(asset_table, database_id, asset_id)
-            allowed = authorize_asset(row, database_id, asset_id, action, claims)
-        except (DataCatalogScopeForbidden, DataCatalogScopeUnavailable):
-            allowed = False
-        return {"allowed": bool(allowed)}
     if op == "launch":
         event: Dict[str, Any] = {}
         try:

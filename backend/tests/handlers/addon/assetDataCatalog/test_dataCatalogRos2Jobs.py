@@ -846,31 +846,6 @@ def test_another_s3_error_on_the_result_still_fails_loudly(world):
 # The core jobs service's calls
 # --------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("action", ["GET", "POST"])
-def test_authorize_decides_tier2_on_the_live_asset_with_the_claims_it_is_sent(world, action):
-    world.asset()
-    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action=action) == {"allowed": True}
-    assert world.enforcer.calls[-1] == (A, action)
-    world.enforcer.tier2 = False
-    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action=action) == {"allowed": False}
-
-
-@pytest.mark.parametrize("fields", [
-    {"claims": {"tokens": []}, "databaseId": D, "assetId": A, "action": "POST"},
-    {"claims": CLAIMS, "databaseId": "d b", "assetId": A, "action": "POST"},
-    {"claims": CLAIMS, "databaseId": D, "assetId": A, "action": "DELETE"},
-    {"databaseId": D, "assetId": A, "action": "GET"},
-])
-def test_authorize_denies_without_tokens_a_bad_id_or_another_action(world, fields):
-    world.asset()
-    assert internal("authorize", **fields) == {"allowed": False}
-
-
-def test_a_missing_asset_is_denied_like_a_denied_one(world):
-    world.enforcer.tier2 = False
-    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action="POST") == {"allowed": False}
-
-
 def test_a_launch_answers_the_batch_reference_and_writes_the_job_row_under_the_framework_id(world):
     world.asset()
     job_id = new_job_id()
@@ -931,6 +906,8 @@ def test_reconcile_and_cancel_of_a_job_with_no_row(world):
 def test_an_unknown_call_is_refused_and_an_api_event_never_takes_the_internal_path(world):
     world.asset()
     assert internal("promote", databaseId=D, assetId=A)["status"] == 400
+    # Tier 2 is the jobs service's: the function offers no authorize call.
+    assert internal("authorize", claims=CLAIMS, databaseId=D, assetId=A, action="POST")["status"] == 400
     event = job_event("GET", NO_JOB)
     event["jobKindCall"] = {"op": "authorize", "claims": CLAIMS, "databaseId": D, "assetId": A, "action": "GET"}
     world.enforcer.tier1 = False
