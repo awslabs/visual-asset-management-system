@@ -10,6 +10,7 @@
 # fix (#1909); upstream's requirements.txt pins 3.3.3, and no SAM 3D code imports it.
 # lightning 2.3.3 -> 2.6.6 (pyproject.toml override-dependencies), a security fix; upstream's requirements.txt pins
 # 2.3.3.
+# pillow 11.3.0 -> 13.0.0 (pyproject.toml override-dependencies), which lifts the pillow<12 cap of gradio 5.49.0.
 absl-py==2.5.1
 accelerate==1.15.0
 addict==2.4.0
@@ -276,7 +277,7 @@ pccm==0.4.16
 pdoc3==0.10.0
 peft==0.10.0
 pexpect==4.9.0
-pillow==11.3.0
+pillow==13.0.0
 pip==25.0.1
 pip-system-certs==4.0
 pipdeptree==4.2.3

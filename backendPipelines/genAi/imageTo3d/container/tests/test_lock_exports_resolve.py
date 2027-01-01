@@ -136,6 +136,19 @@ def test_an_image_dependency_metadata_reaches_the_resolution():
 
 
 @pytest.mark.unit
+def test_an_allowed_unmet_override_is_passed_with_its_hashes():
+    # sam3d holds Pillow 13 over gradio's pillow<12 (Dockerfile.sam3d allows that one pip check line); the dry-run
+    # needs the override, with the lock's hashes because --require-hashes wants one on every requirement.
+    sam3d = next(path for path in IMAGES if os.path.basename(path) == "sam3d")
+    text = resolvable.override_text(sam3d, resolvable.ALLOWED_UNMET_OVERRIDES["sam3d"])
+    assert text.startswith("pillow==13.0.0 ") and "--hash=sha256:" in text and "gradio" not in text
+    cmd = resolvable.resolve_command(sam3d, "/scratch/target", uv="uv", override_file="/scratch/overrides.txt")
+    assert cmd[cmd.index("--override") + 1] == "/scratch/overrides.txt"
+    triposr = next(path for path in IMAGES if os.path.basename(path) == "triposr")
+    assert "--override" not in resolvable.resolve_command(triposr, "/scratch/target", uv="uv")
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("text, expected", [
     ('requires-python = ">=3.12,<3.13"', "3.12"),
     ('requires-python = ">=3.11,<3.11.5"', "3.11"),
