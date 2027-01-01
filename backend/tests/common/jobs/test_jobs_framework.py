@@ -19,7 +19,8 @@ from common.jobs.kinds import (
     AUDIT_DETAIL_OMITTED_KEY, DEFAULT_MAX_PARAMS_BYTES, MAX_AUDIT_DETAIL_BYTES, MAX_AUDIT_DETAIL_KEYS,
     MAX_PARAMS_BYTES_CEILING, MAX_RETRY_AFTER_SECONDS, MIN_RETRY_AFTER_SECONDS,
     JobAccessDenied, JobActionRejected, LaunchContext, api_route_check, require_api_route,
-    JobContext, JobKind, JobKindError, JobLaunchRejected, bounded_retry_after, validate_kind,
+    JobContext, JobKind, JobKindError, JobLaunchRejected, bounded_details, bounded_retry_after, validate_kind,
+    MAX_REFUSAL_DETAILS_BYTES, MAX_REFUSAL_DETAIL_KEYS, MAX_REFUSAL_DETAIL_STRING,
 )
 from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
 from common.jobs.service import (
@@ -1031,6 +1032,61 @@ class TestRetryHint:
         assert (MIN_RETRY_AFTER_SECONDS, MAX_RETRY_AFTER_SECONDS) == (1, 900)
         assert bounded_retry_after(429, 12) == 12 and bounded_retry_after(200, 12) is None
 
+
+
+class TestRefusalDetails:
+    """Contract item 37: a refusal may carry a flat, bounded `details` object, answered beside the message and
+    code on 400, 404, 409, 429 and 503; a bad shape drops the details only, and a 500 never carries them."""
+
+    def _refuse(self, table, status, details):
+        def refuse(job, caller):
+            raise JobLaunchRejected("Query refused", status, code="QUERY_REFUSED", details=details)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        return error.value
+
+    @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
+    def test_details_are_answered_beside_the_message_and_code(self, table, status):
+        details = {"reason": "tableNotJoinable", "limit": 500, "ratio": 0.5, "partial": False}
+        error = self._refuse(table, status, details)
+        assert (error.status_code, error.message, error.code) == (status, "Query refused", "QUERY_REFUSED")
+        assert error.details == details
+
+    @pytest.mark.parametrize("details", [
+        "text", ["a"], {}, {"Reason": "x"}, {"a b": 1}, {1: "x"}, {"reason": None}, {"reason": ["x"]},
+        {"reason": {"nested": 1}}, {"reason": "x" * (MAX_REFUSAL_DETAIL_STRING + 1)}, {"n": float("nan")},
+        {"n": float("inf")}, {f"k{i}": i for i in range(MAX_REFUSAL_DETAIL_KEYS + 1)},
+        {f"k{i}": "x" * 250 for i in range(MAX_REFUSAL_DETAIL_KEYS)},
+    ])
+    def test_a_bad_shape_drops_the_details_and_keeps_the_message(self, table, caplog, details):
+        error = self._refuse(table, 409, details)
+        assert error.details is None and error.message == "Query refused" and error.code == "QUERY_REFUSED"
+        if details:
+            assert "outside the contract" in caplog.text
+        assert "x" * 250 not in caplog.text
+
+    def test_the_bounds(self):
+        assert (MAX_REFUSAL_DETAIL_KEYS, MAX_REFUSAL_DETAIL_STRING, MAX_REFUSAL_DETAILS_BYTES) == (8, 256, 2048)
+        full = {f"k{i}": "x" * 200 for i in range(MAX_REFUSAL_DETAIL_KEYS)}
+        assert bounded_details(full) == full
+        assert bounded_details(None) is None
+
+    def test_a_refusal_with_a_status_it_may_not_use_carries_no_details(self, table):
+        error = self._refuse(table, 418, {"reason": "x"})
+        assert error.status_code == 500 and error.details is None and error.code is None
+
+    def test_an_output_link_refusal_carries_its_details(self, table):
+        def output_url(c, job, output_id):
+            raise JobActionRejected("Archive not ready", 409, code="NOT_READY", details={"stage": "packing"})
+        service = make_service(table, [make_kind(outputs=lambda j: [{"id": "archive"}], output_url=output_url)])
+        job = create(service)
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx(), job["jobId"], "archive")
+        assert error.value.details == {"stage": "packing"}
+
+    def test_no_details_by_default(self, table):
+        assert self._refuse(table, 429, None).details is None
 
 class TestAuditDetail:
     """Contract item 26: a kind's audit_detail(job, params) goes into the jobCreate and jobCancel records,
