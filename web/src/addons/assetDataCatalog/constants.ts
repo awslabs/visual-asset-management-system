@@ -103,14 +103,13 @@ export function nextPollDelayMs(attempt: number): number {
 export const DATA_CATALOG_API_ROUTES = {
     assetStatus: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status",
     reprocess: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess",
-    assetQueries: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
     databaseSchema: "/addon/data-catalog/database/{databaseId}/schema",
-    databaseQueries: "/addon/data-catalog/database/{databaseId}/queries",
-    query: "/addon/data-catalog/queries/{queryId}",
     queryResolve: "/addon/data-catalog/queries/{queryId}/resolve",
-    // ROS 2 jobs are job kinds of the core Jobs framework: start, list and cancel are the core routes.
+    // A catalog query and the ROS 2 jobs are job kinds of the core Jobs framework: start (POST /jobs), read and
+    // cancel are the core routes; a query's results and file resolution stay on the add-on routes.
     jobs: "/jobs",
     jobCancel: "/jobs/{jobId}/cancel",
+    jobOutputUrl: "/jobs/{jobId}/outputs/{outputId}/url",
     // The add-on's own job actions.
     jobOutputs: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs",
     jobPromote: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote",
@@ -205,6 +204,7 @@ export const ROS2_PROMOTE_MAX_BATCHES = 50;
 export const ROS2_JOBS_DENIED_MESSAGE = `You do not have permission to list the ROS 2 jobs of this ${Synonyms.asset}.`;
 export const ROS2_START_DENIED_MESSAGE = `You do not have permission to start a ROS 2 job on this ${Synonyms.asset}.`;
 export const ROS2_CANCEL_DENIED_MESSAGE = `You do not have permission to cancel this ${Synonyms.asset}'s ROS 2 jobs.`;
+export const ROS2_DOWNLOAD_DENIED_MESSAGE = "Your role does not allow downloading job outputs.";
 export const ROS2_PROMOTE_DENIED_MESSAGE = `You do not have permission to copy job outputs into this ${Synonyms.asset}.`;
 export const ROS2_START_OUTCOME_UNKNOWN_MESSAGE =
     "The start request got no reply, so a job may have started. Refresh the job list before trying again.";

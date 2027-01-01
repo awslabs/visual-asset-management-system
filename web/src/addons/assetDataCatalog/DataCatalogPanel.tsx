@@ -116,7 +116,7 @@ export default function DataCatalogPanel({
     const cancelReason = routeDisabledReason(
         loading,
         failed,
-        can("DELETE", DATA_CATALOG_API_ROUTES.query),
+        can("POST", DATA_CATALOG_API_ROUTES.jobCancel),
         CANCEL_DENIED_MESSAGE
     );
     const history = useMemo(

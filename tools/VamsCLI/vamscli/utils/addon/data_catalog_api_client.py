@@ -7,8 +7,12 @@ aggregates, so each method here is an ordinary ``APIClient`` method that the ``d
 ``_api_error_code`` and ``_api_error_message`` are imported where they are called: ``utils/api_client.py``
 imports this module before it has finished loading.
 
-Every method returns the parsed response body unchanged. Result cells keep every digit because nothing
-here converts a number (the API sends integers beyond 2^53 as strings, and Python ints have no bound).
+Every method returns the parsed response body unchanged, except the query start, status and cancel: a catalog
+query is a core job (kind ``addon.assetDataCatalog.query``; the query id is the job id), so those three call
+``POST /jobs``, ``GET /jobs/{jobId}`` and ``POST /jobs/{jobId}/cancel`` and answer in the query shape the commands
+and the MCP tools print (``queryId``, ``status``, ``scope``, ``mode``, ...), with ``jobId`` beside it. Result cells
+keep every digit because nothing here converts a number (the API sends integers beyond 2^53 as strings, and Python
+ints have no bound).
 """
 
 from typing import Any, Dict, NoReturn, Optional
@@ -17,14 +21,48 @@ import requests
 
 from ...addon_constants import (
     API_ADDON_DATA_CATALOG_ASSET_STATUS, API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
-    API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_ASSET_QUERIES,
-    API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
-    API_ADDON_DATA_CATALOG_QUERY, API_ADDON_DATA_CATALOG_QUERY_RESULTS, API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
+    API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
+    API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
+    API_ADDON_DATA_CATALOG_QUERY_RESULTS, API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
     API_ADDON_DATA_CATALOG_JOB_OUTPUTS, API_ADDON_DATA_CATALOG_JOB_PROMOTE,
+    DATA_CATALOG_QUERY_JOB_KIND,
 )
+from ...constants import API_JOBS, API_JOB_BY_ID, API_JOB_CANCEL
 from ..exceptions import APIError, GlobalInfrastructureError, RateLimitExceededError
 from ..request_paths import route_path
-from .data_catalog_exceptions import DATA_CATALOG_ERROR_CLASSES
+from .data_catalog_exceptions import DATA_CATALOG_ERROR_CLASSES, DataCatalogQueryNotFoundError
+
+_TERMINAL_STATES = ("SUCCEEDED", "FAILED", "CANCELLED")
+
+
+def query_from_job(job: Dict[str, Any]) -> Dict[str, Any]:
+    """A catalog query job (the core job view) in the query shape: ``queryId`` (the job id), ``status`` (the job
+    state, the same five names), ``scope``, ``mode``, the scanned bytes and completion time once ended, the failure
+    ``code`` (the job's ``stateReason``) and the start warnings."""
+    progress = job.get("progress") if isinstance(job.get("progress"), dict) else {}
+    params = job.get("params") if isinstance(job.get("params"), dict) else {}
+    query = params.get("query") if isinstance(params.get("query"), dict) else {}
+    state = job.get("state")
+    answer: Dict[str, Any] = {
+        "queryId": job.get("jobId"), "jobId": job.get("jobId"), "status": state,
+        "scope": {"databaseId": job.get("databaseId"), "assetId": job.get("assetId"),
+                  "assetCount": progress.get("assetCount")},
+        "mode": progress.get("mode") or query.get("mode") or "rows",
+        "createdAt": job.get("createdAt"),
+    }
+    if state in _TERMINAL_STATES:
+        answer["completedAt"] = job.get("endedAt")
+        if progress.get("dataScannedInBytes") is not None:
+            answer["dataScannedInBytes"] = progress["dataScannedInBytes"]
+    if state == "FAILED" and job.get("stateReason"):
+        answer["code"] = job["stateReason"]
+    if state == "CANCELLED" and job.get("stateReason") == "runtimeCap":
+        answer["message"] = "The query ran past the runtime cap and was stopped."
+    if progress.get("warnings"):
+        answer["warnings"] = list(progress["warnings"])
+    if job.get("cancelRequestedAt"):
+        answer["cancelRequestedAt"] = job["cancelRequestedAt"]
+    return answer
 
 
 def _retry_after_seconds(response) -> Optional[int]:
@@ -93,13 +131,24 @@ class DataCatalogAPIClientMixin:
             "post", route_path(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, databaseId=database_id, assetId=asset_id),
             json=body)
 
+    def _query_job(self, verb: str, endpoint: str, **kwargs) -> Dict[str, Any]:
+        """One core jobs call of a catalog query: a 404 is the query-not-found error, as the query routes answered."""
+        try:
+            return query_from_job(self._data_catalog_request(verb, endpoint, **kwargs))
+        except APIError as error:
+            if getattr(getattr(error.__cause__, "response", None), "status_code", None) == 404:
+                raise DataCatalogQueryNotFoundError("Query not found", None) from error
+            raise
+
+    def _start_query_job(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        return self._query_job("post", API_JOBS, json={"kind": DATA_CATALOG_QUERY_JOB_KIND, "params": params})
+
     def query_asset_data_catalog(self, database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Start a JSON-DSL query on one asset's tables (route A4, POST .../assets/{assetId}/queries).
+        """Start a JSON-DSL query on one asset's tables: a core job of kind ``addon.assetDataCatalog.query`` with
+        asset scope (``POST /jobs``). The answer's ``queryId`` is the job id.
 
         A query is billed for the data it scans."""
-        return self._data_catalog_request(
-            "post", route_path(API_ADDON_DATA_CATALOG_ASSET_QUERIES, databaseId=database_id, assetId=asset_id),
-            json=query)
+        return self._start_query_job({"databaseId": database_id, "assetId": asset_id, "query": query})
 
     def get_database_data_catalog_schema(self, database_id: str) -> Dict[str, Any]:
         """Read the combined catalog schema of a database (route A5, GET .../database/{databaseId}/schema)."""
@@ -107,19 +156,19 @@ class DataCatalogAPIClientMixin:
             "get", route_path(API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, databaseId=database_id))
 
     def query_database_data_catalog(self, database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Start a JSON-DSL query across a database's cataloged assets (route A6, POST .../queries).
+        """Start a JSON-DSL query across a database's cataloged assets: a core job of kind
+        ``addon.assetDataCatalog.query`` with database scope (``POST /jobs``). The answer's ``queryId`` is the job id.
 
         A query is billed for the data it scans."""
-        return self._data_catalog_request(
-            "post", route_path(API_ADDON_DATA_CATALOG_DATABASE_QUERIES, databaseId=database_id), json=query)
+        return self._start_query_job({"databaseId": database_id, "query": query})
 
     def get_data_catalog_query(self, query_id: str) -> Dict[str, Any]:
-        """Read a query's status (route A7, GET /addon/data-catalog/queries/{queryId})."""
-        return self._data_catalog_request("get", route_path(API_ADDON_DATA_CATALOG_QUERY, queryId=query_id))
+        """Read a query's status: the query's job (``GET /jobs/{jobId}``), which the API brings up to date."""
+        return self._query_job("get", route_path(API_JOB_BY_ID, jobId=query_id))
 
     def cancel_data_catalog_query(self, query_id: str) -> Dict[str, Any]:
-        """Cancel a query (route A7, DELETE /addon/data-catalog/queries/{queryId})."""
-        return self._data_catalog_request("delete", route_path(API_ADDON_DATA_CATALOG_QUERY, queryId=query_id))
+        """Cancel a query: cancel its job (``POST /jobs/{jobId}/cancel``)."""
+        return self._query_job("post", route_path(API_JOB_CANCEL, jobId=query_id))
 
     def get_data_catalog_query_results(self, query_id: str, starting_token: Optional[str] = None,
                                        page_size: Optional[int] = None) -> Dict[str, Any]:

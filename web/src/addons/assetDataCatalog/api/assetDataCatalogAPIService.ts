@@ -60,6 +60,8 @@ export interface DataCatalogQueryStatus {
     message?: string | null;
     createdAt: string;
     completedAt?: string | null;
+    /** The start warnings (the core job's progress carries them after its first read). */
+    warnings?: string[];
 }
 export interface DataCatalogResultsPage {
     columns: { name: string; type: string }[];
@@ -167,22 +169,70 @@ export const reprocessAssetDataCatalog = (
         })
     );
 
-/** The asset query start route: no retry on a 429, the user decides. */
+/** The kind of a catalog query job: a query starts, is read and is cancelled through the core job routes. */
+export const DATA_CATALOG_QUERY_JOB_KIND = "addon.assetDataCatalog.query";
+
+const QUERY_TERMINAL = new Set(["SUCCEEDED", "FAILED", "CANCELLED"]);
+const RUNTIME_CAP_MESSAGE = "The query ran past the runtime cap and was stopped.";
+
+/** A catalog query job (the core job view) as the query status the panels show; the query id is the job id. */
+export function queryFromJob(job: CoreJob): DataCatalogQueryStatus {
+    const progress = job.progress ?? {};
+    const params = job.params ?? {};
+    const query = (params.query ?? {}) as Record<string, unknown>;
+    const terminal = QUERY_TERMINAL.has(job.state);
+    const warnings = Array.isArray(progress.warnings)
+        ? (progress.warnings as unknown[]).filter((w): w is string => typeof w === "string")
+        : [];
+    return {
+        queryId: job.jobId,
+        status: job.state as DataCatalogQueryStatus["status"],
+        scope: {
+            databaseId: job.databaseId ?? "",
+            assetId: job.assetId ?? null,
+            assetCount: typeof progress.assetCount === "number" ? progress.assetCount : 0,
+        },
+        mode:
+            typeof progress.mode === "string"
+                ? progress.mode
+                : typeof query.mode === "string"
+                ? query.mode
+                : "rows",
+        dataScannedInBytes:
+            terminal && typeof progress.dataScannedInBytes === "number"
+                ? progress.dataScannedInBytes
+                : null,
+        code: job.state === "FAILED" ? job.stateReason ?? null : null,
+        message:
+            job.state === "CANCELLED" && job.stateReason === "runtimeCap"
+                ? RUNTIME_CAP_MESSAGE
+                : null,
+        createdAt: job.createdAt ?? "",
+        completedAt: terminal ? job.endedAt ?? null : null,
+        warnings,
+    };
+}
+
+const startQueryJob = async (
+    params: Record<string, unknown>
+): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+    mapResult(
+        await call<CoreJob>(() =>
+            apiClient.post("jobs", {
+                body: { kind: DATA_CATALOG_QUERY_JOB_KIND, params },
+                retryOnThrottle: false,
+            })
+        ),
+        (job) => ({ queryId: job.jobId, status: job.state, warnings: [] as string[] })
+    );
+
+/** Start a query on one asset (a core job with asset scope, `POST /jobs`): no retry on a 429, the user decides. */
 export const startAssetDataCatalogQuery = (
     databaseId: string,
     assetId: string,
     body: DataCatalogQueryBody
-): Promise<
-    DataCatalogResult<{
-        queryId: string;
-        status: string;
-        catalogStatus?: DataCatalogStatus;
-        warnings: string[];
-    }>
-> =>
-    call(() =>
-        apiClient.post(assetPath(databaseId, assetId, "queries"), { body, retryOnThrottle: false })
-    );
+): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+    startQueryJob({ databaseId, assetId, query: body });
 
 /** The database schema route */
 export const getDatabaseDataCatalogSchema = (
@@ -197,28 +247,38 @@ export const getDatabaseDataCatalogSchema = (
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
-/** The database query start route: no retry on a 429. */
+/** Start a query across a database (a core job with database scope, `POST /jobs`): no retry on a 429. */
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
 ): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
-    call(() =>
-        apiClient.post(databasePath(databaseId, "queries"), { body, retryOnThrottle: false })
-    );
+    startQueryJob({ databaseId, query: body });
 
-/** The query status route (GET) */
-export const getDataCatalogQuery = (
+/** A query's status: its job (`GET /jobs/{jobId}`), which the API brings up to date. */
+export const getDataCatalogQuery = async (
     queryId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<DataCatalogQueryStatus>> =>
-    call(() => apiClient.get(queryPath(queryId), { signal: options?.signal }));
+    mapResult(
+        await call<CoreJob>(() =>
+            apiClient.get(`jobs/${encodeURIComponent(queryId)}`, { signal: options?.signal })
+        ),
+        queryFromJob
+    );
 
-/** The query cancel route (DELETE) */
-export const cancelDataCatalogQuery = (
+/** Cancel a query: cancel its job (`POST /jobs/{jobId}/cancel`, the owner only). */
+export const cancelDataCatalogQuery = async (
     queryId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<{ queryId: string; status: string }>> =>
-    call(() => apiClient.del(queryPath(queryId), { signal: options?.signal }));
+    mapResult(
+        await call<CoreJob>(() =>
+            apiClient.post(`jobs/${encodeURIComponent(queryId)}/cancel`, {
+                signal: options?.signal,
+            })
+        ),
+        (job) => ({ queryId: job.jobId, status: job.state })
+    );
 
 /** The results route */
 export const getDataCatalogQueryResults = (
@@ -256,6 +316,8 @@ export type Ros2JobState =
     | "failed"
     | "cancelled";
 export interface Ros2JobOutput {
+    /** The output id a download link takes (core `POST /jobs/{jobId}/outputs/{outputId}/url`). */
+    id?: string;
     key: string;
     bytes: number;
 }
@@ -318,6 +380,7 @@ interface CoreJob {
     stateReason?: string | null;
     createdAt?: string | null;
     updatedAt?: string | null;
+    endedAt?: string | null;
     databaseId?: string | null;
     assetId?: string | null;
     ownerUserId?: string;

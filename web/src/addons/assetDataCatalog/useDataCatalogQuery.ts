@@ -251,6 +251,10 @@ export function useDataCatalogQuery(
                 refreshError: undefined,
                 mode: result.mode,
                 dataScannedInBytes: result.dataScannedInBytes ?? undefined,
+                // The start warnings come with the query's job after its first read.
+                ...(result.warnings && result.warnings.length > 0
+                    ? { warnings: result.warnings }
+                    : {}),
             };
             if (result.status === "SUCCEEDED") {
                 update({ ...patch, phase: "succeeded" });

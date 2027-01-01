@@ -90,10 +90,10 @@ FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS = "ASSET_DATA_CATALOG_ROS2_JOBS"
 API_ADDON_DATA_CATALOG_ASSET_STATUS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status"
 API_ADDON_DATA_CATALOG_ASSET_SCHEMA = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/schema"
 API_ADDON_DATA_CATALOG_ASSET_REPROCESS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess"
-API_ADDON_DATA_CATALOG_ASSET_QUERIES = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries"
 API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = "/addon/data-catalog/database/{databaseId}/schema"
-API_ADDON_DATA_CATALOG_DATABASE_QUERIES = "/addon/data-catalog/database/{databaseId}/queries"
-API_ADDON_DATA_CATALOG_QUERY = "/addon/data-catalog/queries/{queryId}"
+# A catalog query starts, is read and is cancelled as a core job of this kind (POST /jobs, GET /jobs/{jobId},
+# POST /jobs/{jobId}/cancel); the query id is the job id, and its results and file resolution stay on these routes.
+DATA_CATALOG_QUERY_JOB_KIND = "addon.assetDataCatalog.query"
 API_ADDON_DATA_CATALOG_QUERY_RESULTS = "/addon/data-catalog/queries/{queryId}/results"
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = "/addon/data-catalog/queries/{queryId}/resolve"
 # The ROS 2 job actions only the add-on has (deployed while a ROS 2 compute sub-switch is on; switch

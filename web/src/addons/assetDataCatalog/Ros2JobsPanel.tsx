@@ -38,14 +38,18 @@ import {
     startRos2Job,
     type DataCatalogApiFailure,
     type Ros2Job,
+    type Ros2JobOutput,
     type Ros2JobStartBody,
     type Ros2PromoteSkip,
 } from "./api/assetDataCatalogAPIService";
 import RefreshFailedLine from "./RefreshFailedLine";
+import { getJobOutputUrl } from "../../services/APIService";
+import { triggerBrowserDownload } from "../../components/zipDownloads/zipDownloads";
 import {
     DATA_CATALOG_API_ROUTES,
     ROS2_ACTIVE_STATES,
     ROS2_CANCEL_DENIED_MESSAGE,
+    ROS2_DOWNLOAD_DENIED_MESSAGE,
     ROS2_JOBS_DENIED_MESSAGE,
     ROS2_JOBS_EMPTY_TEXT,
     ROS2_JOB_KINDS,
@@ -261,6 +265,7 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
     const [selected, setSelected] = useState<Ros2Job | null>(null);
     const [selectedFailure, setSelectedFailure] = useState<DataCatalogApiFailure | null>(null);
     const [moreOutputs, setMoreOutputs] = useState(false);
+    const [downloading, setDownloading] = useState<string | null>(null);
     const [cancelling, setCancelling] = useState<string | null>(null);
     const [confirmCancel, setConfirmCancel] = useState<Ros2Job | null>(null);
     // With a listing that stopped early, the user may type a path the list does not hold.
@@ -507,6 +512,32 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
         can("POST", DATA_CATALOG_API_ROUTES.jobCancel),
         ROS2_CANCEL_DENIED_MESSAGE
     );
+    // Advisory only: the API decides each link (the job's creator or a user who may update the asset, a
+    // distributable asset that is not quarantined).
+    const downloadReason = routeDisabledReason(
+        loading,
+        failed,
+        can("POST", DATA_CATALOG_API_ROUTES.jobOutputUrl),
+        ROS2_DOWNLOAD_DENIED_MESSAGE
+    );
+    // Requests a short-lived link for one output and starts the download. The link is never shown or logged.
+    const downloadOutput = async (jobId: string, output: Ros2JobOutput) => {
+        if (!output.id) return;
+        setDownloading(output.id);
+        const result: any = await getJobOutputUrl({ jobId, outputId: output.id });
+        if (!mounted.current) return;
+        setDownloading(null);
+        const name = output.key.split("/").pop() || output.key;
+        if (!Array.isArray(result) || result[0] !== true) {
+            const reason =
+                result?.[2] === 404
+                    ? "the output is not available to you."
+                    : result?.[1] || "the download link could not be created.";
+            notify("error", `Download of ${name} failed: ${reason}`, { duration: 0 });
+            return;
+        }
+        triggerBrowserDownload(result[1].url, name);
+    };
     const promoteReason =
         routeDisabledReason(
             loading,
@@ -784,6 +815,22 @@ const Ros2JobsPanel: React.FC<Props> = ({ databaseId, assetId, isActive }) => {
                     columnDefinitions={[
                         { id: "key", header: "File", cell: (o) => o.key },
                         { id: "bytes", header: "Size", cell: (o) => formatBytes(o.bytes) },
+                        {
+                            id: "download",
+                            header: "Download",
+                            cell: (o) => (
+                                <Button
+                                    variant="inline-link"
+                                    ariaLabel={`Download ${o.key}`}
+                                    disabled={!o.id || !!downloadReason || downloading !== null}
+                                    disabledReason={downloadReason}
+                                    loading={downloading === o.id}
+                                    onClick={() => downloadOutput(selected.jobId, o)}
+                                >
+                                    Download
+                                </Button>
+                            ),
+                        },
                     ]}
                     empty={<Box color="text-body-secondary">No outputs.</Box>}
                     footer={

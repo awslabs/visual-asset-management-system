@@ -100,8 +100,8 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe("DataCatalogPanel run state", () => {
-    test("Cancel is greyed on the query route", async () => {
-        allow(DATA_CATALOG_API_ROUTES.query);
+    test("Cancel is greyed on the job cancel route", async () => {
+        allow(DATA_CATALOG_API_ROUTES.jobCancel);
         await view({ phase: "running", queryId: "q1" });
         expect(isDisabled(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
     });

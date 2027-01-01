@@ -286,25 +286,25 @@ describe("QueryBuilder", () => {
     });
 
     describe("Run permission", () => {
-        test("is greyed on the asset scope's query route", () => {
-            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.assetQueries });
+        test("is greyed on the job create route (a query is a core job)", () => {
+            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.jobs });
             const { wrapper } = setup();
             pickColumns(wrapper, "ts");
             expect(isDisabled(run())).toBe(true);
         });
-        test("asks the database route in database scope", () => {
-            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.assetQueries });
+        test("asks the job create route scoped to the database in database scope", () => {
+            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.jobCancel });
             const { wrapper } = setup({ scope: databaseScope });
             pickColumns(wrapper, "ts");
             expect(isDisabled(run())).toBe(false);
             expect(mockRoutes.mock.calls[0][0]).toEqual({ databaseId: "db1", assetId: undefined });
-            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.databaseQueries });
+            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.jobs });
             const again = setup({ scope: databaseScope });
             pickColumns(again.wrapper, "ts");
             expect(isDisabled(screen.getAllByRole("button", { name: "Run" })[1])).toBe(true);
         });
         test("states why Run is greyed beside the button, not only in its tooltip", () => {
-            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.assetQueries });
+            allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.jobs });
             const { wrapper } = setup();
             pickColumns(wrapper, "ts");
             expect(isDisabled(run())).toBe(true);

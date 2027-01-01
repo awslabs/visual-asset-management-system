@@ -38,6 +38,16 @@ import Ros2JobsPanel, {
     startBodyOf,
 } from "./Ros2JobsPanel";
 
+jest.mock("../../services/APIService", () => ({ getJobOutputUrl: jest.fn() }));
+jest.mock("../../components/zipDownloads/zipDownloads", () => ({
+    triggerBrowserDownload: jest.fn(),
+}));
+// eslint-disable-next-line import/first
+import { getJobOutputUrl } from "../../services/APIService";
+// eslint-disable-next-line import/first
+import { triggerBrowserDownload } from "../../components/zipDownloads/zipDownloads";
+const mockOutputUrl = getJobOutputUrl as jest.Mock;
+const mockTrigger = triggerBrowserDownload as jest.Mock;
 jest.mock("./api/assetDataCatalogAPIService", () => ({
     listRos2Jobs: jest.fn(),
     listAssetBagFiles: jest.fn(),
@@ -92,6 +102,7 @@ const ALL: [string, string][] = [
     ["POST", R.jobs],
     ["POST", R.jobCancel],
     ["POST", R.jobPromote],
+    ["POST", R.jobOutputUrl],
 ];
 
 const withKinds = (kinds: string[]) =>
@@ -451,6 +462,69 @@ describe("actions", () => {
         });
         expect(screen.getByText(CATALOG_BAG_HINT)).toBeInTheDocument();
         expect(mockStart).not.toHaveBeenCalled();
+    });
+
+    test("an output downloads through the core job output link", async () => {
+        mockGet.mockResolvedValueOnce([
+            true,
+            { ...job(), outputs: [{ id: "o0", key: "images/0001.png", bytes: 10 }] },
+        ]);
+        mockOutputUrl.mockResolvedValueOnce([
+            true,
+            {
+                jobId: job().jobId,
+                outputId: "o0",
+                url: "https://example.test/x",
+                expiresInSeconds: 300,
+            },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Open job/));
+        await flush();
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText("Download images/0001.png"));
+        });
+        expect(mockOutputUrl).toHaveBeenCalledWith({ jobId: job().jobId, outputId: "o0" });
+        expect(mockTrigger).toHaveBeenCalledWith("https://example.test/x", "0001.png");
+    });
+
+    test("a refused download link is reported and starts nothing", async () => {
+        mockGet.mockResolvedValueOnce([
+            true,
+            { ...job(), outputs: [{ id: "o0", key: "images/0001.png", bytes: 10 }] },
+        ]);
+        mockOutputUrl.mockResolvedValueOnce([false, "Output not found", 404]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Open job/));
+        await flush();
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText("Download images/0001.png"));
+        });
+        expect(mockTrigger).not.toHaveBeenCalled();
+        expect(mockNotify).toHaveBeenCalledWith(
+            "error",
+            "Download of 0001.png failed: the output is not available to you.",
+            { duration: 0 }
+        );
+    });
+
+    test("Download is greyed without the output link route or an output id", async () => {
+        allow(ALL.filter(([, r]) => r !== R.jobOutputUrl));
+        mockGet.mockResolvedValueOnce([
+            true,
+            {
+                ...job(),
+                outputs: [
+                    { id: "o0", key: "images/0001.png", bytes: 10 },
+                    { key: "images/0002.png", bytes: 10 },
+                ],
+            },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Open job/));
+        await flush();
+        expect(isOff(screen.getByLabelText("Download images/0001.png"))).toBe(true);
+        expect(isOff(screen.getByLabelText("Download images/0002.png"))).toBe(true);
     });
 
     test("opening a job reads it and pages its outputs", async () => {

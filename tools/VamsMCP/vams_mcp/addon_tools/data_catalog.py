@@ -6,8 +6,10 @@ profile's feature-switch snapshot carries ``FEATURE``, so a deployment without t
 of them. Each tool still opens with ``client.require_feature``, which answers the CLI's "not enabled"
 message after the profile signs in to a deployment that dropped the add-on while the server ran.
 
+A catalog query is a core job (kind ``addon.assetDataCatalog.query``; the query id is the job id): the query tools
+start it, read it and cancel it through the job routes, and the core job tools list and read it too.
 ``query_asset_data_catalog`` and ``query_database_data_catalog`` change no catalog or asset data, but each
-creates a short-lived query record and runs an Amazon Athena query billed for the data it scans, so they
+creates a short-lived query job and runs an Amazon Athena query billed for the data it scans, so they
 are not read-only (``BILLED_QUERY``) and stay out of ``autoApprove`` as ``search_nlp`` does. ``reprocess_asset_data_catalog`` and ``cancel_data_catalog_query`` are compute
 tools under ``config.enable_writes``. The two list-like reads (query results and resolved files) page
 through ``VamsClient.paginate`` by the real list field of each response (``rows`` and ``files``).
@@ -101,9 +103,9 @@ def register(
     def get_data_catalog_query(query_id: str) -> Dict[str, Any]:
         """Use to read the state of a data catalog query started by query_asset_data_catalog or
         query_database_data_catalog: its `status` (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED), `scope`,
-        `mode` and, on a failure, `code` and `message`. Poll it until it succeeds, then read the rows with
-        get_data_catalog_query_results. Only the user who started a query can read it; any other id is not
-        found."""
+        `mode`, the start `warnings` and, on a failure, `code`. Poll it until it succeeds, then read the rows with
+        get_data_catalog_query_results. The query id is a job id (get_job shows the same job). Only the user who
+        started a query can read it; any other id is not found."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_data_catalog_query(query_id)
 
@@ -115,10 +117,11 @@ def register(
         ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as}], where,
         groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`; `where` nests `and`/`or`/`not`/`cmp`/`in`/
         `between`/`null`/`text`/`timeRange` nodes. Name tables and columns from get_asset_data_catalog_schema.
-        Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read get_data_catalog_query_results
-        (or resolve_data_catalog_query_files for `files` mode). A warning on the answer describes what the scope
-        left out and withholds no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry
-        after `retryAfterSeconds`; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour."""
+        Returns `queryId` (the query's job id) and `status`: poll get_data_catalog_query, which also carries the
+        `warnings`, then read get_data_catalog_query_results (or resolve_data_catalog_query_files for `files`
+        mode). A warning describes what the scope left out and withholds no row the tool returns. Errors:
+        DATA_CATALOG_CONCURRENCY_LIMIT means retry in a few seconds; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait
+        for the next hour."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_asset_data_catalog(database_id, asset_id, query)
 
@@ -129,10 +132,10 @@ def register(
         and is billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql`
         key is ignored): `{table, select, where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`
         with the nodes of query_asset_data_catalog. Name tables and columns from
-        get_database_data_catalog_schema. Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read
-        get_data_catalog_query_results (or resolve_data_catalog_query_files for `files` mode). A warning on the
-        answer describes what the scope left out and withholds no row the tool returns. Errors:
-        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
+        get_database_data_catalog_schema. Returns `queryId` (the query's job id) and `status`: poll
+        get_data_catalog_query, which also carries the `warnings`, then read get_data_catalog_query_results (or
+        resolve_data_catalog_query_files for `files` mode). A warning describes what the scope left out and
+        withholds no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry in a few seconds;
         DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means
         narrow the query."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)

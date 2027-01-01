@@ -326,7 +326,7 @@ test("a role without the query route cannot load the list", async () => {
     mockRoutes.mockReturnValue({
         loading: false,
         failed: false,
-        can: (_m: string, path: string) => !path.endsWith("/queries"),
+        can: (_m: string, path: string) => path !== "/jobs",
     });
     renderPage();
     await settle();
