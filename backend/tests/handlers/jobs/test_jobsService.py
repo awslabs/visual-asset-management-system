@@ -203,7 +203,9 @@ def test_the_output_link_route_answers_the_link_and_records_the_output(harness):
                         path_params={"jobId": job_id, "outputId": "archive"})
     assert status == 200 and body["url"] == "https://example.com/x" and body["expiresInSeconds"] == 300
     action, kw = harness[-1]
-    assert action == "jobOutputUrl" and kw["jobId"] == job_id and kw["details"] == {"outputId": "archive"}
+    assert action == "jobOutputUrl" and kw["jobId"] == job_id
+    assert kw["details"] == {"outputId": "archive", "ownerUserId": "alice"}
+    assert kw["database_id"] == "db1" and kw["asset_id"] == "a1"
     assert "url" not in json.dumps(kw)
     status, _ = call("POST", f"/jobs/{job_id}/outputs/other/url",
                      path_params={"jobId": job_id, "outputId": "other"})

@@ -18,12 +18,13 @@ from common.jobs.kinds import (
     CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE,
     AUDIT_DETAIL_OMITTED_KEY, DEFAULT_MAX_PARAMS_BYTES, MAX_AUDIT_DETAIL_BYTES, MAX_AUDIT_DETAIL_KEYS,
     MAX_PARAMS_BYTES_CEILING, MAX_RETRY_AFTER_SECONDS, MIN_RETRY_AFTER_SECONDS,
-    JobActionRejected, LaunchContext,
+    JobAccessDenied, JobActionRejected, LaunchContext, api_route_check, require_api_route,
     JobContext, JobKind, JobKindError, JobLaunchRejected, bounded_retry_after, validate_kind,
 )
 from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
 from common.jobs.service import (
-    JobError, JobService, RECONCILE_MAX_PER_LIST, RECONCILE_MIN_AGE_SECONDS, RECONCILE_TIME_BUDGET_SECONDS,
+    JobError, JobService, LAUNCH_SETTLE_SECONDS, RECONCILE_MAX_PER_LIST, RECONCILE_MIN_AGE_SECONDS,
+    RECONCILE_TIME_BUDGET_SECONDS,
 )
 from common.jobs.store import (
     JobNotUpdated, JobStore, build_record, is_valid_job_id, is_valid_scope_id, new_job_id, scope_key,
@@ -1115,6 +1116,249 @@ class TestAuditDetail:
         with pytest.raises(JobKindError) as error:
             validate_kind(make_kind(audit_detail="nope"))
         assert "audit_detail" in str(error.value)
+
+ZIP_ROUTE = "/database/db1/assets/a1/download/zip"
+ZIP_ALL_USERS = "/database/db1/assets/a1/download/zip-all-users"
+ZIP_URL = "/database/db1/assets/a1/download/zip/req-1/url"
+
+
+def deny_api_route(path):
+    """An enforcer that allows everything but one Tier 1 route."""
+    return FakeEnforcer(allow=lambda obj, act: not (obj.get("object__type") == "api" and obj.get("route__path") == path))
+
+
+def route_kind(**overrides):
+    """A kind that replaces a feature with its own routes and checks those routes (wave 2 S-1)."""
+    def output_url(c, job, output_id):
+        require_api_route(c, "POST", ZIP_URL)
+        return {"url": "https://example.com/a", "expiresInSeconds": 60}
+    values = dict(
+        authorize=lambda c, p: [api_route_check("POST", ZIP_ROUTE)],
+        authorize_read=lambda c, job: [api_route_check("GET", ZIP_ALL_USERS)],
+        outputs=lambda j: [{"id": "archive"}], output_url=output_url,
+    )
+    values.update(overrides)
+    return make_kind(**values)
+
+
+class TestRouteChecksOfAReplacedFeature:
+    """Wave 2 S-1: a kind checks the Tier 1 route of the feature it replaces; a role denied that route gets
+    403 on create, is left out of the shared view and gets 404 on another user's output link."""
+
+    def test_a_denied_route_refuses_the_create_although_asset_get_and_the_kind_are_allowed(self, table):
+        service = make_service(table, [route_kind()])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(enforcer=deny_api_route(ZIP_ROUTE)), "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert error.value.status_code == 403 and error.value.message == "Not Authorized"
+        assert create(service)["state"] == "QUEUED"
+
+    def test_a_denied_shared_view_route_leaves_the_job_out(self, table):
+        service = make_service(table, [route_kind()])
+        create(service, user="alice")
+        items, _ = service.list_all_users(ctx("bob", deny_api_route(ZIP_ALL_USERS)), 25, None, "db1", "a1")
+        assert items == []
+        items, _ = service.list_all_users(ctx("bob"), 25, None, "db1", "a1")
+        assert len(items) == 1
+
+    def test_a_denied_link_route_is_404_for_a_reader_and_403_for_the_owner(self, table):
+        service = make_service(table, [route_kind()])
+        job_id = create(service, user="alice")["jobId"]
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx("bob", deny_api_route(ZIP_URL)), job_id, "archive")
+        assert error.value.status_code == 404
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx("alice", deny_api_route(ZIP_URL)), job_id, "archive")
+        assert error.value.status_code == 403
+        assert service.output_url(ctx("alice"), job_id, "archive")["url"] == "https://example.com/a"
+        assert service.output_url(ctx("bob"), job_id, "archive")["url"] == "https://example.com/a"
+
+    def test_the_check_names_the_route_as_tier_1_does(self):
+        assert api_route_check("POST", ZIP_ROUTE) == ({"object__type": "api", "route__path": ZIP_ROUTE}, "POST")
+
+    @pytest.mark.parametrize("method,path", [
+        ("FETCH", ZIP_ROUTE), ("POST", "database/db1"), ("POST", "/database/../admin"), ("POST", "/a?b=c"),
+        ("POST", "/a//b"), ("POST", "/" + "a" * 1100), ("POST", None),
+    ])
+    def test_a_malformed_check_is_a_denial(self, method, path):
+        with pytest.raises(JobKindError):
+            api_route_check(method, path)
+        with pytest.raises(JobAccessDenied):
+            require_api_route(ctx(), method, path)
+
+    def test_no_enforcer_or_a_failing_enforcer_is_a_denial(self):
+        with pytest.raises(JobAccessDenied):
+            require_api_route(JobContext(user_id="alice"), "POST", ZIP_ROUTE)
+
+        def boom(obj, act):
+            raise RuntimeError("x")
+        with pytest.raises(JobAccessDenied):
+            require_api_route(ctx(enforcer=FakeEnforcer(allow=boom)), "POST", ZIP_ROUTE)
+
+
+class TestSharedViewOptOut:
+    """Wave 2 S-3: a kind with shared_view=False keeps every job creator-bound."""
+
+    def test_another_user_in_the_same_database_sees_nothing(self, table):
+        kind = make_kind(shared_view=False, outputs=lambda j: [{"id": "o"}],
+                         output_url=lambda c, j, o: {"url": "https://example.com/o", "expiresInSeconds": 60})
+        service = make_service(table, [kind])
+        job_id = create(service, user="alice")["jobId"]
+        items, _ = service.list_all_users(ctx("bob"), 25, None, "db1", "a1")
+        assert items == []
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx("bob"), job_id, "o")
+        assert error.value.status_code == 404
+        assert service.output_url(ctx("alice"), job_id, "o")["url"] == "https://example.com/o"
+        assert [j["jobId"] for j in service.list_jobs(ctx("alice"), 25, None)[0]] == [job_id]
+
+    def test_the_default_shares_and_the_flag_must_be_a_bool(self):
+        assert make_kind().shared_view is True
+        with pytest.raises(JobKindError):
+            validate_kind(make_kind(shared_view="no"))
+
+
+class TestDeploymentLevelLinks:
+    """Wave 2 S-4: another user never gets a link to a deployment-level job."""
+
+    def test_a_non_owner_gets_404_on_a_deployment_level_output(self, table):
+        kind = deployment_kind(outputs=lambda j: [{"id": "o"}],
+                               output_url=lambda c, j, o: {"url": "https://example.com/o", "expiresInSeconds": 60})
+        service = make_service(table, [kind])
+        job, _ = service.create_job(ctx("alice"), "core.Global", {})
+        with pytest.raises(JobError) as error:
+            service.output_url(ctx("bob"), job["jobId"], "o")
+        assert error.value.status_code == 404
+        assert service.output_url(ctx("alice"), job["jobId"], "o")["expiresInSeconds"] == 60
+
+    def test_the_link_audit_ids_name_the_scope_and_the_owner(self, table):
+        service = make_service(table, [route_kind()])
+        job_id = create(service, user="alice")["jobId"]
+        link, ids = service.output_url_audited(ctx("bob"), job_id, "archive")
+        assert ids == {"databaseId": "db1", "assetId": "a1", "ownerUserId": "alice"}
+        assert "ownerUserId" not in link and set(link) == {"jobId", "outputId", "url", "expiresInSeconds"}
+
+
+class TestLaunchClaimsAreForwardedWhole:
+    """Wave 2 S-8: the launch context carries every claim the authorizer passed, still never stored."""
+
+    def test_external_attributes_and_custom_keys_reach_launch(self, table):
+        seen = {}
+
+        def launch(job, caller):
+            seen["caller"] = caller
+            return {}
+        service = make_service(table, [make_kind(launch=launch)])
+        claims = {"tokens": ["alice"], "roles": ["r"], "mfaEnabled": True,
+                  "externalAttributes": [{"k": "v"}], "forkClearance": "secret-tier"}
+        job, _ = service.create_job(JobContext(user_id="alice", enforcer=FakeEnforcer(), claims=claims),
+                                    "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        assert seen["caller"].claims_dict() == claims
+        assert "secret-tier" not in json.dumps(table.get_item(Key={"jobId": job["jobId"]})["Item"], default=str)
+
+
+class TestALaunchCutShort:
+    """Wave 2 D-H1, the framework rule: an open row without a backend reference is left alone while a launch
+    may still run, then reconciled by the kind with the job id only, and may adopt the run it finds."""
+
+    def _setup(self, table, reconcile):
+        clock = Clock()
+
+        def launch(job, caller):
+            raise RuntimeError("cut short")  # stands in for a Lambda stopped after the backend started
+        service = make_service(table, [make_kind(reconcile=reconcile)], clock=clock)
+        job_id = new_job_id()
+        table.put_item(Item=build_record(job_id, "core.Test", 1, "alice", states.QUEUED,
+                                         {"databaseId": "db1", "assetId": "a1"}, "db1", "a1", now=clock.now))
+        return service, clock, job_id
+
+    def test_a_young_row_without_a_reference_is_not_reconciled(self, table):
+        calls = []
+        service, clock, job_id = self._setup(table, lambda job: calls.append(job) or {"state": "FAILED"})
+        clock.now += RECONCILE_MIN_AGE_SECONDS + 1
+        assert LAUNCH_SETTLE_SECONDS > RECONCILE_MIN_AGE_SECONDS + 1
+        assert service.get_job(ctx(), job_id)["state"] == "QUEUED" and calls == []
+
+    def test_an_old_row_is_reconciled_by_job_id_and_adopts_the_run(self, table):
+        calls = []
+
+        def reconcile(job):
+            calls.append(job)
+            return {"state": "RUNNING", "backendRef": {"type": "internal", "id": "found-by-" + job["jobId"]}}
+        service, clock, job_id = self._setup(table, reconcile)
+        clock.now += LAUNCH_SETTLE_SECONDS
+        assert service.get_job(ctx(), job_id)["state"] == "RUNNING"
+        assert calls[0]["jobId"] == job_id and "backendRef" not in calls[0]
+        assert table.get_item(Key={"jobId": job_id})["Item"]["backendRef"] == {
+            "type": "internal", "id": "found-by-" + job_id}
+
+    def test_a_recorded_reference_is_never_replaced(self, table):
+        kind = make_kind(reconcile=lambda job: {"state": "RUNNING", "backendRef": {"type": "internal", "id": "other"}})
+        clock = Clock()
+        service = make_service(table, [kind], clock=clock)
+        job_id = create(service)["jobId"]
+        clock.now += LAUNCH_SETTLE_SECONDS
+        assert service.get_job(ctx(), job_id)["state"] == "QUEUED"
+        assert table.get_item(Key={"jobId": job_id})["Item"]["backendRef"]["id"] == "run-1"
+
+    @pytest.mark.parametrize("ref", ["text", {}, {"id": "x" * 2000}])
+    def test_a_malformed_reference_changes_nothing(self, table, ref):
+        service, clock, job_id = self._setup(table, lambda job: {"state": "RUNNING", "backendRef": ref})
+        clock.now += LAUNCH_SETTLE_SECONDS
+        assert service.get_job(ctx(), job_id)["state"] == "QUEUED"
+
+
+class TestSoftCapCountsItself:
+    """Wave 2 D-M1: the recheck after the write counts the new row even when the index does not show it yet."""
+
+    def test_a_parallel_create_the_index_has_not_seen_is_refused(self, table, monkeypatch):
+        service = make_service(table, [make_kind(max_open_per_user=1)])
+        store = service.store
+        # The index shows only the other request's row (cap 1), not this one's: the new row must count itself.
+        other = new_job_id()
+        calls = {"n": 0}
+
+        def open_job_ids(owner, kind, limit):
+            calls["n"] += 1
+            return [] if calls["n"] == 1 else [other]
+        monkeypatch.setattr(store, "open_job_ids", open_job_ids)
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.status_code == 429
+
+
+class TestReads:
+    """Wave 2 D-L3: a read is eventual unless it decides a write; a miss is read again consistently."""
+
+    def test_a_get_is_eventual_and_a_miss_is_read_again_consistently(self, table, monkeypatch):
+        service = make_service(table, [make_kind()])
+        job_id = create(service)["jobId"]
+        reads = []
+        original = table.get_item
+
+        def get_item(**kwargs):
+            reads.append(kwargs.get("ConsistentRead"))
+            return original(**kwargs)
+        monkeypatch.setattr(service.store, "table", type("T", (), {"get_item": staticmethod(get_item)})())
+        assert service.store.get(job_id)["jobId"] == job_id and reads == [False]
+        reads.clear()
+        assert service.store.get(new_job_id()) is None and reads == [False, True]
+        reads.clear()
+        assert service.store.get(job_id, consistent=True) and reads == [True]
+
+
+class TestSharedViewReconcileBound:
+    """Wave 2 S-9 (decided): a shared-view list reconciles other users' rows within the list budget only."""
+
+    def test_at_most_the_list_budget_of_other_users_rows_is_reconciled(self, table):
+        calls = []
+        clock = Clock()
+        service = make_service(table, [make_kind(max_open_per_user=10,
+                                                 reconcile=lambda job: calls.append(job["jobId"]) or None)], clock=clock)
+        for _ in range(RECONCILE_MAX_PER_LIST + 3):
+            create(service, user="alice")
+        clock.now += LAUNCH_SETTLE_SECONDS
+        service.list_all_users(ctx("bob"), 25, None, "db1", "a1")
+        assert len(calls) == RECONCILE_MAX_PER_LIST
 
 class TestOpenJobCap:
     def test_the_cap_is_enforced_per_user_and_kind(self, table):

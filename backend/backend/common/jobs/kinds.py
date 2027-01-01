@@ -19,8 +19,9 @@ work:
   :func:`PARAMS_NOT_SENSITIVE`. The stored copy is what the owner reads back and what the audit record
   of a create carries.
 * ``launch(job, caller)``: start the backend run and return its reference. ``caller`` is a
-  :class:`LaunchContext`: the create call's normalized claims as the authorizer passed them (``tokens``,
-  ``roles``, ``mfaEnabled``, ``apiKeyId``), the caller's Casbin enforcer, and the scope records the framework
+  :class:`LaunchContext`: the create call's normalized claims as the authorizer passed them (every key:
+  ``tokens``, ``roles``, ``mfaEnabled``, ``apiKeyId``, ``externalAttributes``, custom keys), the caller's Casbin
+  enforcer, and the scope records the framework
   loaded (``asset``, ``database``). A kind that decides what the run may touch from the caller (a query scope,
   a slot lease) uses it, so an MFA-less or API-key session keeps its narrowed roles; it never rebuilds claims
   from ``job["ownerUserId"]``. The context is transient: the framework never stores it on the job row, logs it
@@ -138,6 +139,46 @@ MIN_RETRY_AFTER_SECONDS = 1
 MAX_RETRY_AFTER_SECONDS = 900
 
 
+class JobAccessDenied(Exception):
+    """A kind's own check denied the caller (raised by :func:`require_api_route`). The framework answers it as
+    it answers any denied check: a generic ``403`` on a create, a job left out of the shared view, and a ``404``
+    on an output link of another user's job (``403`` for the owner). The message is never returned."""
+
+
+# A concrete API path a kind may name in a route check: absolute, no query, no dot segment, bounded.
+API_ROUTE_PATH_PATTERN = re.compile(r"^(/[A-Za-z0-9._~%@:+-]+)+/?$")
+API_ROUTE_METHODS = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH"})
+MAX_API_ROUTE_PATH_LENGTH = 1024
+
+
+def api_route_check(method: str, concrete_path: str) -> "AuthorizationCheck":
+    """The Tier 1 check of another route, as an ``(object, action)`` pair ``authorize`` and ``authorize_read``
+    return: the caller's roles must allow ``method`` on ``concrete_path`` (the real path, ids filled in, as API
+    Gateway would pass it). A kind that replaces a feature with its own routes returns the check of the route it
+    replaces, so a role an administrator denied that route cannot reach the same work through ``/jobs``.
+    Raises :class:`JobKindError` for a malformed method or path, which the framework answers as a denial."""
+    if method not in API_ROUTE_METHODS:
+        raise JobKindError("api_route_check needs an HTTP method")
+    if (not isinstance(concrete_path, str) or len(concrete_path) > MAX_API_ROUTE_PATH_LENGTH
+            or not API_ROUTE_PATH_PATTERN.match(concrete_path)
+            or any(segment in (".", "..") for segment in concrete_path.split("/"))):
+        raise JobKindError("api_route_check needs a concrete absolute path")
+    return {"object__type": "api", "route__path": concrete_path}, method
+
+
+def require_api_route(ctx: Any, method: str, concrete_path: str) -> None:
+    """The same check inside a hook that returns no check list (``output_url``): raises
+    :class:`JobAccessDenied` unless the caller's enforcer allows ``method`` on ``concrete_path``. A malformed
+    path, a missing enforcer or an enforcer error is a denial."""
+    try:
+        obj, action = api_route_check(method, concrete_path)
+        allowed = bool(getattr(ctx, "enforcer", None) is not None and ctx.enforcer.enforce(obj, action))
+    except Exception:
+        allowed = False
+    if not allowed:
+        raise JobAccessDenied("route not allowed")
+
+
 class JobActionRejected(Exception):
     """A kind refused an action (a launch, an output link). ``status_code`` is one of
     :data:`LAUNCH_REJECTED_STATUSES`, ``message`` is shown to the caller, so it must be generic,
@@ -201,9 +242,6 @@ class JobContext:
     database: Optional[Dict[str, Any]] = None
 
 
-_LAUNCH_CLAIM_KEYS = ("tokens", "roles", "mfaEnabled", "apiKeyId", "authMethod")
-
-
 def _frozen(value: Any) -> Any:
     if isinstance(value, dict):
         return MappingProxyType({k: _frozen(v) for k, v in value.items()})
@@ -215,8 +253,9 @@ def _frozen(value: Any) -> Any:
 class LaunchContext:
     """The caller of a create, handed to ``launch`` only. Transient: never stored, never logged.
 
-    ``claims`` is a read-only copy of the normalized claims the authorizer passed (``tokens``, ``roles``,
-    ``mfaEnabled``, ``apiKeyId``, ``authMethod``), so the effective roles are the caller's for this request:
+    ``claims`` is a read-only copy of every normalized claim the authorizer passed (``tokens``, ``roles``,
+    ``mfaEnabled``, ``apiKeyId``, ``authMethod``, ``externalAttributes`` and any custom claim key a fork adds), so
+    the effective roles are the caller's for this request:
     an MFA-less session or an API-key session carries its narrowed roles, not the owner's full roles.
     ``enforcer`` is the caller's Casbin enforcer for this request (built from those claims). ``asset`` and
     ``database`` are the scope records the framework loaded and checked. ``repr`` and ``str`` name no value,
@@ -228,7 +267,9 @@ class LaunchContext:
     def __init__(self, claims: Optional[Dict[str, Any]], enforcer: Any = None,
                  asset: Optional[Dict[str, Any]] = None, database: Optional[Dict[str, Any]] = None):
         source = claims if isinstance(claims, dict) else {}
-        object.__setattr__(self, "_claims", _frozen({k: source[k] for k in _LAUNCH_CLAIM_KEYS if k in source}))
+        # Every key the authorizer passed (externalAttributes and a fork's custom claim keys included), so a
+        # kind that builds an enforcer of its own decides with the same claims the create was decided with.
+        object.__setattr__(self, "_claims", _frozen({k: v for k, v in source.items() if isinstance(k, str)}))
         object.__setattr__(self, "_enforcer", enforcer)
         object.__setattr__(self, "_asset", _frozen(asset) if asset is not None else None)
         object.__setattr__(self, "_database", _frozen(database) if database is not None else None)
@@ -319,6 +360,9 @@ class JobKind:
     reconcile_timeout_seconds: float = DEFAULT_RECONCILE_TIMEOUT_SECONDS
     # An add-on switch (common/addonFeatures.py); the kind is registered only while it is deployed.
     feature: Optional[str] = None
+    # Whether other users may ever see a job of this kind (GET /jobs/all-users, an output link of another
+    # user's job). False keeps every job creator-bound, whatever the caller's job grant.
+    shared_view: bool = True
     # The largest create params (JSON text) the kind accepts, checked before any authorization hook.
     max_params_bytes: int = DEFAULT_MAX_PARAMS_BYTES
     # Extra fields for the core jobCreate and jobCancel audit records: audit_detail(job, params) with the
@@ -375,6 +419,8 @@ def validate_kind(kind: Any) -> JobKind:
             or not 1 <= kind.max_params_bytes <= MAX_PARAMS_BYTES_CEILING):
         raise JobKindError(
             f"Job kind {kind.id} max_params_bytes must be 1 to {MAX_PARAMS_BYTES_CEILING}")
+    if not isinstance(kind.shared_view, bool):
+        raise JobKindError(f"Job kind {kind.id}: shared_view must be True or False")
     if kind.audit_detail is not None and not callable(kind.audit_detail):
         raise JobKindError(f"Job kind {kind.id}: audit_detail must be callable")
     if (kind.outputs is None) != (kind.output_url is None):
