@@ -153,6 +153,7 @@ vamscli job create --kind core.Example --param databaseId=my-db
 vamscli job list --state RUNNING
 vamscli job get -j <jobId>
 vamscli job cancel -j <jobId> --confirm
+vamscli job output-url <jobId> <outputId>
 ```
 
 ### Industry Commands
