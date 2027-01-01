@@ -98,12 +98,6 @@ vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x -
 vamscli data-catalog query start -d my-db --json-input ./query.json --json-output
 ```
 
-Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`. Assets left out as `unsupportedSource` hold the table as one that reads its files in place, and the output says to query those with `--asset-id`. When every readable asset that holds the table reads it in place, nothing runs and the command reports "This table reads files in place and cannot be queried across assets. Query it from its asset."; `--json-output` carries `"reason": "tableNotJoinable"` beside the code.
-
-```bash
-vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait
-```
-
 **Time buckets.** `--bucket` builds an `aggregate` query with one row per time bucket. For an integer time column give the width in the column's own unit: `log_time_ns:1000000000` is one second for a nanosecond column. For a timestamp column give a unit: `second`, `minute`, `hour` or `day` (for example `ts:hour`). Each `--agg` adds one summary per bucket, named `<function>_<column>` (`avg:ax` gives `avg_ax`, `countDistinct:id` gives `count_distinct_id`, `count:*` counts rows as `count_rows`). The bucket start comes back as `bucket_start`, and the rows are ordered by it. `--select` names the series columns (for example `topic`, or `asset_id` for a table across assets): each gets its own rows and is grouped; the bucket groups itself. `--where` and `--limit` work as above; `--mode` may be left out or be `aggregate`. When a `timeRange` on the bucket column spans more buckets than `--limit` returns, the start answer warns `buckets:overLimit` and the text output says to choose a wider bucket or a shorter range. Anything else goes through `--json-input`; the projection is described in the [user guide](user-guide.md).
 
 ```bash
@@ -111,6 +105,12 @@ vamscli data-catalog query start -d my-db -a my-asset --table imu --select topic
   --bucket log_time_ns:1000000000 --agg avg:ax --agg min:ax --agg max:ax \
   --where "log_time_ns >= 1700000000000000000" --where "log_time_ns < 1700086400000000000" --wait
 vamscli data-catalog query start -d my-db --table events --bucket ts:hour --agg count:* --json-output
+```
+
+Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`. Assets left out as `unsupportedSource` hold the table as one that reads its files in place, and the output says to query those with `--asset-id`. When every readable asset that holds the table reads it in place, nothing runs and the command reports "This table reads files in place and cannot be queried across assets. Query it from its asset."; `--json-output` carries `"reason": "tableNotJoinable"` beside the code.
+
+```bash
+vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait
 ```
 
 With `--wait` the command polls with a back-off of 1, 2, 4 and 8 seconds, then every 10 seconds. With `--json-output` it prints the final status body, and its `warnings` hold the start response's warnings followed by the final ones, without repeats.

@@ -105,7 +105,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
     // templates and off in the EU Sovereign one, where Logs Insights is not available. Natural-language
     // search, the other one, is on in the commercial template only.
     test.each(ALL_TEMPLATES)(
-        "%s as shipped: each listing Lambda carries the variable, with no add-on",
+        "%s as shipped: each listing Lambda carries the variable, with no add-on but the shipped one",
         (name: TemplateName) => {
             expectEveryListingLambda(synthTemplate(name), SHIPPED[name]);
         }

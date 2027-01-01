@@ -227,8 +227,7 @@ describe("the seeded admin job constraint", () => {
         expect(seed[0]).not.toMatch(/admin-allow-(put|post|delete)-all-jobs/);
         expect(seed[0]).toContain('\\"field\\":\\"jobId\\"');
         expect(seed[0]).toContain('"objectType":{"S":"job"}');
-        // The seed time is not moved for the job item: a new item is created once, and the others are not
-        // rewritten. It carries the deployment's seed time, whatever moved that last.
+        // The item carries the shared seed time (the jobs lane adds no timestamp of its own).
         expect(seed[0]).toContain(AUTH_DEFAULTS_SEED_TIMESTAMP);
     });
 });

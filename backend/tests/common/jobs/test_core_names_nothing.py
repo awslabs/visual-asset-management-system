@@ -35,10 +35,9 @@ CORE_PATHS = [
 
 # Names too short or too common to scan for as a word (a pipeline folder called "common" or "ci").
 STOP = {"common", "multi", "preview", "system", "addon", "utility", "tests", "conversion", "simulation",
-        "genai", "python", "__pycache__",
-        # The first word of the Asset Data Catalog switches (ASSET_DATA_CATALOG_*), a core word; the add-on is
-        # covered by its feature name below.
-        "asset"}
+        "genai", "python", "asset", "__pycache__"}
+# ("asset" is the first word of the Asset Data Catalog feature value; the core names assets everywhere, and the
+# catalog itself is still caught by "asset data catalog" and "data catalog" below.)
 
 
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
