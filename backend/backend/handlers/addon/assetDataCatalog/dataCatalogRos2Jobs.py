@@ -66,6 +66,7 @@ from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import (
     presigned_get_object_params,
+    region_routing_s3_client,
     s3_client_for_bucket,
     validateUnallowedFileExtensionAndContentType,
 )
@@ -175,6 +176,9 @@ _retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.resource("dynamodb", config=_retry_config)
 batch_client = boto3.client("batch", config=_retry_config)
 aux_s3 = boto3.client("s3", config=_retry_config)
+# Output links are signed through the Region-routing client, which keeps the bucket's Region and the transfer
+# acceleration decision in common.s3, as every presign site does.
+presign_s3 = region_routing_s3_client()
 
 try:
     asset_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
@@ -670,7 +674,7 @@ def output_link(row: Dict[str, Any], output_id: Any) -> Dict[str, Any]:
             return {}
         return {"status": 400, "message": refusal.user_message}
     try:
-        details, _, s3 = _asset_location({}, _checked_asset({}, asset_row))
+        details, _, _ = _asset_location({}, _checked_asset({}, asset_row))
     except _Refusal:
         return {}
     outputs = _job_outputs(row)
@@ -679,7 +683,7 @@ def output_link(row: Dict[str, Any], output_id: Any) -> Dict[str, Any]:
     key = row["outputPrefix"] + outputs[index]["key"]
     if not validateUnallowedFileExtensionAndContentType(key, ""):
         return {}
-    url = s3.generate_presigned_url(
+    url = presign_s3.generate_presigned_url(
         "get_object",
         Params=presigned_get_object_params({"Bucket": details["bucketName"], "Key": key}, attachment=True),
         ExpiresIn=OUTPUT_LINK_SECONDS,

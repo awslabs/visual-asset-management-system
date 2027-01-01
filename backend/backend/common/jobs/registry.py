@@ -67,14 +67,6 @@ def all_kind_ids(core: Iterable = (), addon: Iterable = (), custom: Iterable = (
 _registry_cache = _UNSET
 
 
-def switch_listed(feature: Optional[str]) -> bool:
-    """Whether the deployment's switch list names ``feature``; false when the list is absent."""
-    from common.addonFeatures import deployed_addon_features
-
-    deployed = deployed_addon_features()
-    return bool(feature) and deployed is not None and feature in deployed
-
-
 def get_registry() -> Dict[str, JobKind]:
     """The registry of this deployment, merged once per process."""
     global _registry_cache

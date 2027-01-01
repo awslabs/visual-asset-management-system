@@ -984,7 +984,7 @@ def _linking(world, monkeypatch, quarantined=False):
         signed.append((operation, Params, ExpiresIn))
         return f"https://{Params['Bucket']}.s3.amazonaws.com/{Params['Key']}?X-Amz-Signature=s"
 
-    world.s3.generate_presigned_url = presign
+    monkeypatch.setattr(jobs, "presign_s3", MagicMock(generate_presigned_url=presign))
     monkeypatch.setattr(jobs, "presigned_get_object_params", lambda params, attachment=False: dict(params))
 
     def quarantine(database_id, asset_id):
