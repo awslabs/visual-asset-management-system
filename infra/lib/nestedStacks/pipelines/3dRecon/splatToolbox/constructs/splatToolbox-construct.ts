@@ -49,6 +49,7 @@ import {
     boundCompileJobs,
     disableColmapOnnxFetch,
     narrowCudaArchitectures,
+    pinAttentiveEraserSource,
 } from "./dockerfilePinAudit";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
@@ -923,6 +924,15 @@ export class SplatToolboxConstruct extends Construct {
                     );
                     patched = boundCompileJobs(patched);
                     fs.writeFileSync(dockerfilePath, patched);
+                }
+
+                // Point the image build's AttentiveEraser fetches at its current repository and a recorded
+                // commit: the clone is reset to that commit and the two pipeline files are read at it.
+                if (fs.existsSync(dockerfilePath)) {
+                    const pinned = pinAttentiveEraserSource(
+                        fs.readFileSync(dockerfilePath, "utf8")
+                    );
+                    fs.writeFileSync(dockerfilePath, pinned);
                 }
 
                 // The Batch job runs `python __main__.py`, which imports `from vams_utils import
