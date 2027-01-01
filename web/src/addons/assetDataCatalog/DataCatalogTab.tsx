@@ -36,6 +36,7 @@ import {
 import DataCatalogPanel from "./DataCatalogPanel";
 import TopicHealthPanel from "./TopicHealthPanel";
 import Ros2JobsPanel from "./Ros2JobsPanel";
+import PlaybackHost from "./playback/PlaybackHost";
 import RefreshFailedLine from "./RefreshFailedLine";
 import { getCachedAssetStatus, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import {
@@ -59,7 +60,7 @@ import {
 
 const FILE_INDEX = "file_index";
 
-type CatalogView = "overview" | "tables" | "query" | "topics" | "ros2Jobs";
+type CatalogView = "overview" | "tables" | "query" | "topics" | "ros2Jobs" | "playback";
 
 const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synonyms.asset}.`;
 
@@ -126,6 +127,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     // Set once ROS 2 jobs was shown: its list read starts then, not with the tab.
     const ros2JobsOpened = useRef(false);
     const ros2JobsOffered = isRos2JobsFeatureEnabled();
+    // Set once Playback was shown: its panes mount then and stay (hidden) so the playhead is kept.
+    const playbackOpened = useRef(false);
 
     useEffect(() => {
         mounted.current = true;
@@ -343,15 +346,16 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     // ROS 2 jobs read the asset's bags, not the catalog tables, so they open once the asset is set: as soon as the
     // API reports the capability, before the first catalog run (the job routes check the capability themselves).
     const view: CatalogView =
-        requested === "ros2Jobs"
+        requested === "ros2Jobs" || requested === "playback"
             ? isSet
-                ? "ros2Jobs"
+                ? requested
                 : "overview"
             : !queryable
             ? "overview"
             : requested;
     if (view === "topics") topicsOpened.current = true;
     else if (view === "ros2Jobs") ros2JobsOpened.current = true;
+    else if (view === "playback") playbackOpened.current = true;
     else if (view !== "overview") panelOpened.current = true;
 
     const statusLine = (
@@ -512,7 +516,14 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                                     ? [{ id: "topics", text: "Topics", disabled: !queryable }]
                                     : []),
                                 ...(ros2JobsOffered
-                                    ? [{ id: "ros2Jobs", text: "ROS 2 jobs", disabled: !isSet }]
+                                    ? [
+                                          { id: "ros2Jobs", text: "ROS 2 jobs", disabled: !isSet },
+                                          {
+                                              id: "playback",
+                                              text: "Playback",
+                                              disabled: !isSet,
+                                          },
+                                      ]
                                     : []),
                             ]}
                         />
@@ -539,9 +550,25 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                             />
                         </div>
                     )}
+                    {playbackOpened.current && (
+                        <div hidden={view !== "playback"} data-testid="data-catalog-playback">
+                            <PlaybackHost
+                                databaseId={databaseId}
+                                assetId={assetId}
+                                catalogStatus={status.catalogStatus}
+                                isDistributable={isDistributable}
+                                isActive={isActive && view === "playback"}
+                            />
+                        </div>
+                    )}
                     {panelOpened.current && (
                         <div
-                            hidden={view === "overview" || view === "topics" || view === "ros2Jobs"}
+                            hidden={
+                                view === "overview" ||
+                                view === "topics" ||
+                                view === "ros2Jobs" ||
+                                view === "playback"
+                            }
                         >
                             <DataCatalogPanel
                                 scope={{
