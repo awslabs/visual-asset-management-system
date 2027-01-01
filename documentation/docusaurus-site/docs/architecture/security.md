@@ -266,29 +266,30 @@ flowchart TD
 
 The following fields can be used in ABAC policy rules:
 
-| Field                      | Description                                                                                                           |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `databaseId`               | Database identifier                                                                                                   |
-| `assetName`                | Asset name                                                                                                            |
-| `assetType`                | Asset type classification                                                                                             |
-| `tags`                     | Asset tags -- a **list** of values, so it takes `is_one_of` / `is_not_one_of`                                         |
-| `tagName`                  | Tag name                                                                                                              |
-| `tagTypeName`              | Tag type name                                                                                                         |
-| `roleName`                 | Role name                                                                                                             |
-| `userId`                   | User identifier                                                                                                       |
-| `pipelineId`               | Pipeline identifier                                                                                                   |
-| `pipelineExecutionType`    | Pipeline execution type (`Lambda`, `SQS`, `EventBridge`, `DeadlineCloud`)                                             |
-| `workflowId`               | Workflow identifier                                                                                                   |
-| `category`                 | Pipeline or workflow category, the grouping label assigned when it is created                                         |
-| `name`                     | Pipeline name or workflow name (the display name, not the identifier)                                                 |
-| `metadataSchemaName`       | Metadata schema name                                                                                                  |
-| `metadataSchemaEntityType` | Metadata entity type                                                                                                  |
-| `complianceSchemaName`     | Compliance schema name                                                                                                |
-| `complianceState`          | Asset compliance state (for example `quarantined`); set on the quarantine routes and one asset's state read only      |
-| `cascadeId`                | Compliance cascade identifier                                                                                         |
-| `auditLogGroup`            | Audit log group key, on the `auditLog` object type; the seeded `admin` role is the only role that holds it by default |
-| `object__type`             | Entity type for Tier 2 enforcement                                                                                    |
-| `route__path`              | API route path for Tier 1 enforcement                                                                                 |
+| Field                                              | Description                                                                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`                                       | Database identifier                                                                                                   |
+| `assetName`                                        | Asset name                                                                                                            |
+| `assetType`                                        | Asset type classification                                                                                             |
+| `tags`                                             | Asset tags -- a **list** of values, so it takes `is_one_of` / `is_not_one_of`                                         |
+| `tagName`                                          | Tag name                                                                                                              |
+| `tagTypeName`                                      | Tag type name                                                                                                         |
+| `roleName`                                         | Role name                                                                                                             |
+| `userId`                                           | User identifier                                                                                                       |
+| `pipelineId`                                       | Pipeline identifier                                                                                                   |
+| `pipelineExecutionType`                            | Pipeline execution type (`Lambda`, `SQS`, `EventBridge`, `DeadlineCloud`)                                             |
+| `workflowId`                                       | Workflow identifier                                                                                                   |
+| `category`                                         | Pipeline or workflow category, the grouping label assigned when it is created                                         |
+| `name`                                             | Pipeline name or workflow name (the display name, not the identifier)                                                 |
+| `metadataSchemaName`                               | Metadata schema name                                                                                                  |
+| `metadataSchemaEntityType`                         | Metadata entity type                                                                                                  |
+| `complianceSchemaName`                             | Compliance schema name                                                                                                |
+| `complianceState`                                  | Asset compliance state (for example `quarantined`); set on the quarantine routes and one asset's state read only      |
+| `cascadeId`                                        | Compliance cascade identifier                                                                                         |
+| `auditLogGroup`                                    | Audit log group key, on the `auditLog` object type; the seeded `admin` role is the only role that holds it by default |
+| `jobId`, `jobKind`, `jobAssetId`, `jobOwnerUserId` | Job identifier, kind, scope asset and owner, on the `job` object type; checked on `GET /jobs/all-users` only          |
+| `object__type`                                     | Entity type for Tier 2 enforcement                                                                                    |
+| `route__path`                                      | API route path for Tier 1 enforcement                                                                                 |
 
 Each object type accepts only the fields that are meaningful for it. `category` and `name` are valid on the
 `pipeline` and `workflow` object types, which lets a role be scoped to a family of pipelines or workflows
@@ -312,6 +313,10 @@ object before enforcement, so a constraint on either one evaluates against the r
 Audit log search authorizes twice: the `/audit` route, then the `auditLog` object with the `auditLogGroup` field once per requested log group. A refused or unknown group returns one generic `403`, and a handle that is not the caller's returns one generic `404`. The search function can read the audit log groups and nothing more: no role holds an action that modifies or deletes audit records.
 
 The free-text terms an auditor types into a search are restricted-charset text (letters, digits and a few punctuation marks, at most 128 characters each). The search must apply them again to every page, so they are stored in the search's handle row in the KMS-encrypted `AuditLogQueriesStorageTable`, readable only by the search function. The row expires `app.auditLogging.search.handleRetentionMinutes` (default 60) after its last use, a row past its expiry is treated as not found before DynamoDB deletes it, and the terms are removed as soon as the search is stopped, fails, times out or its export is complete. Audit records and function logs of the search hold only the term count, total length and a SHA-256 digest. Do not put secrets in search terms; the terms are not redacted in the handle row.
+
+### Job access
+
+Jobs authorize in the API, never in the browser. A user's own jobs are decided by the `/jobs` route and by the owner binding: the owner is the authenticated user, a client-sent owner is ignored, and a job of another user, an unknown job and a malformed id are the same `404`. Creating a job runs the checks of its kind on existing permission objects, and every one must pass; a denial is a generic `403`. The shared view (`GET /jobs/all-users`) is a separate route, needs the `job` object type per job and the kind's own read checks, and is bounded to one asset. The `capabilities` the API returns with a job only show or hide a control; each route checks again. A kind's outputs are checked again when they are fetched. An unknown kind and a kind hidden because its add-on is off answer alike, so a response does not reveal which add-ons are installed. The record holds a redacted copy of the params and never returns the backend reference.
 
 ### Workflow state machine logging
 

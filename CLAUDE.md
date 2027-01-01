@@ -186,6 +186,8 @@ Upstream adding an add-on uses the add-on lane; a fork uses the custom lane. Def
 
 A change that meets any of the three conditions and lands in core is a review finding.
 
+**Asynchronous work.** New asynchronous or long-running processing runs through the core workflow engine, or registers a kind with the core Jobs framework (`backend/backend/common/jobs`; lanes `common/jobKinds.py`, `common/addonJobKinds.py` and `custom/customJobKinds.py`; routes `/jobs`). A feature does not add its own job table, status vocabulary, cancel route or polling route. A feature tracks its run by storing the run or backend id on its job and reading it at read time (`reconcile`); it does not register a callback in core. Core `common/jobs` names no add-on and no pipeline. A feature-specific job API needs a maintainer exception recorded on the issue. A job kind's params model is Pydantic v1, its Tier 2 checks map onto existing permission objects, and its outputs are checked again when fetched. See `documentation/docusaurus-site/docs/api/jobs.md`.
+
 ### **Pattern 1: Adding a New API Endpoint (multiple files)**
 
 Adding a new API endpoint requires coordinated changes across multiple components:

@@ -199,6 +199,22 @@ Stores system-generated file attributes (distinct from user-defined metadata).
 | `DatabaseIdAssetIdFilePathIndex` | `databaseId:assetId:filePath` | `attributeKey` | ALL        |
 | `DatabaseIdAssetIdIndex`         | `databaseId:assetId`          | `attributeKey` | ALL        |
 
+### Jobs Storage Table
+
+Stores one item per job of the core Jobs framework (`JobsStorageTable`, built in the second storage nested stack). The record is small; large or kind-private data stays in the table or bucket of the kind.
+
+| Attribute                                                                | Type              | Key                          | Notes                                                                                                                   |
+| ------------------------------------------------------------------------ | ----------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `jobId`                                                                  | String            | Partition Key                | 26 characters, time-sortable, opaque                                                                                    |
+| `kind`, `kindVersion`                                                    | String, Number    |                              | `core.*`, `addon.*` or `custom.*`, and the version of the kind that wrote the row                                       |
+| `ownerUserId`                                                            | String            | `ByOwnerIndex` partition key | The authenticated user who created the job; sort key `jobId`, so a user's jobs list newest first                        |
+| `scopeKey`, `databaseId`, `assetId`                                      | String            | `ByScopeIndex` partition key | `databaseId#assetId`; written only on a job that has an asset; sort key `jobId`                                         |
+| `state`, `stateReason`                                                   | String            |                              | `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`; a generic reason code. Every write is conditional |
+| `createdAt`, `updatedAt`, `reconciledAt`, `endedAt`, `cancelRequestedAt` | Number            |                              | Epoch seconds                                                                                                           |
+| `expiresAt`                                                              | Number            |                              | Time to live: 30 days after creation while open, then the end time plus the retention of the kind (1 to 90 days)        |
+| `paramsJson`, `progress`, `outputs`                                      | String, Map, List |                              | The redacted params (at most 4 KB), a small progress object and up to 20 output references                              |
+| `backendRef`                                                             | Map               |                              | The reference to the run in its backend; never returned by the API                                                      |
+
 ### Vector Embeddings Storage Table
 
 Stores one item per embedded file version, plus one item per segment (a video time window or a text chunk) a run published for that version, written only by the vector indexer in the search stack. The table exists in every deployment; its vector index exists only while `app.vectorSearch.enabled` is true.

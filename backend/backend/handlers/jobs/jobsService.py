@@ -1,0 +1,175 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Jobs service handler for VAMS API: the core Jobs framework's routes.
+
+Routes (``common/apiRoutes.py`` ``JOB_ROUTES``):
+  * ``GET /jobs``                 the caller's own jobs, newest first, paged
+  * ``POST /jobs``                create a job of a registered kind (202)
+  * ``GET /jobs/kinds``           the kinds the caller may use
+  * ``GET /jobs/all-users``       one asset's jobs of every user, where the caller may read them
+  * ``GET /jobs/{jobId}``         one of the caller's own jobs
+  * ``POST /jobs/{jobId}/cancel`` stop one of the caller's own jobs
+
+The work is in ``common/jobs/service.py``; this module authenticates the route (Tier 1), builds the
+caller's context, pages with sealed tokens and records the audit action. The routes are inert until
+a kind registers (``common/jobKinds.py``, ``common/addonJobKinds.py``, ``custom/customJobKinds.py``).
+"""
+
+import json
+from typing import Any, Dict, Optional
+
+import boto3
+from botocore.config import Config
+from aws_lambda_powertools.utilities.typing import LambdaContext
+
+from common.apiRoutes import API_JOB_BY_ID, API_JOB_CANCEL, API_JOBS, API_JOBS_ALL_USERS, API_JOBS_KINDS
+from common.jobs.kinds import JobContext
+from common.jobs.registry import get_registry
+from common.jobs.service import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, JobError, JobService
+from common.jobs.store import JobStore
+from common.pagingToken import InvalidPagingTokenError, bind_request, issue_token, read_optional_token
+from common.resourceNames import ResourceKeys, get_table_name
+from customLogging.auditLogging import audited_handler, log_action
+from customLogging.logger import safeLogger
+from handlers.auth import request_to_claims
+from handlers.authz import CasbinEnforcer
+from models.common import (
+    APIGatewayProxyResponseV2, VAMSGeneralErrorResponse, authorization_error, general_error,
+    internal_error, success, validation_error,
+)
+
+retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
+dynamodb = boto3.resource('dynamodb', config=retry_config)
+logger = safeLogger(service_name="JobsService")
+
+claims_and_roles = {}
+
+try:
+    jobs_table_name = get_table_name(ResourceKeys.JOBS_STORAGE_TABLE)
+except Exception as e:
+    logger.exception("Failed resolving resource names")
+    raise e
+
+# Merging the lanes here makes a malformed or repeated kind fail the Lambda at import (and the
+# build, through the registry tests), never a request.
+get_registry()
+
+store = JobStore(dynamodb.Table(jobs_table_name))
+service = JobService(store, get_registry)
+
+PAGING_PURPOSE = "jobs"
+
+
+def _tier1(event: Dict[str, Any]) -> Optional[CasbinEnforcer]:
+    """The enforcer when the caller may use this route, else None (empty tokens deny)."""
+    if len(claims_and_roles.get("tokens", [])) > 0:
+        enforcer = CasbinEnforcer(claims_and_roles)
+        if enforcer.enforceAPI(event):
+            return enforcer
+    return None
+
+
+def _error(error: JobError, event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
+    if error.status_code == 403:
+        return authorization_error(event=event)
+    if error.status_code == 400:
+        return validation_error(body={'message': error.message}, event=event)
+    return general_error(status_code=error.status_code, body={'message': error.message}, event=event)
+
+
+def _page_size(params: Dict[str, Any]) -> int:
+    for name in ("pageSize", "maxItems"):
+        if params.get(name):
+            try:
+                return max(1, min(int(params[name]), MAX_PAGE_SIZE))
+            except (TypeError, ValueError):
+                raise JobError(400, "Invalid page size")
+    return DEFAULT_PAGE_SIZE
+
+
+def _page_response(event: Dict[str, Any], items, next_key) -> Dict[str, Any]:
+    body: Dict[str, Any] = {"Items": items}
+    if next_key:
+        body["NextToken"] = issue_token(next_key, PAGING_PURPOSE)
+    return body
+
+
+def _handle(event: Dict[str, Any], enforcer: CasbinEnforcer, ctx: JobContext, method: str, path: str
+            ) -> APIGatewayProxyResponseV2:
+    params = event.get("queryStringParameters") or {}
+    path_params = event.get("pathParameters") or {}
+    # Literal routes first: /jobs/kinds and /jobs/all-users are not job ids.
+    if method == "GET" and API_JOBS_KINDS.matches(path):
+        kinds = service.list_kinds(ctx)
+        log_action(event, "jobKindList", item_count=len(kinds))
+        return success(body={"Items": kinds})
+    if method == "GET" and API_JOBS_ALL_USERS.matches(path):
+        start = read_optional_token(params.get("startingToken"), PAGING_PURPOSE)
+        items, key = service.list_all_users(
+            ctx, _page_size(params), start, params.get("databaseId"), params.get("assetId"),
+            kind=params.get("kind"), state=params.get("state"))
+        log_action(event, "jobListAllUsers", database_id=params.get("databaseId"),
+                   asset_id=params.get("assetId"), item_count=len(items))
+        return success(body=_page_response(event, items, key))
+    if method == "GET" and API_JOBS.matches(path):
+        start = read_optional_token(params.get("startingToken"), PAGING_PURPOSE)
+        items, key = service.list_jobs(
+            ctx, _page_size(params), start, kind=params.get("kind"), state=params.get("state"),
+            database_id=params.get("databaseId"), asset_id=params.get("assetId"))
+        log_action(event, "jobList", item_count=len(items))
+        return success(body=_page_response(event, items, key))
+    if method == "POST" and API_JOBS.matches(path):
+        body = event.get("body")
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                return validation_error(body={'message': "Invalid request body"}, event=event)
+        if not isinstance(body, dict):
+            return validation_error(body={'message': "Request body is required"}, event=event)
+        job, kind = service.create_job(ctx, body.get("kind"), body.get("params"))
+        log_action(event, "jobCreate", jobId=job["jobId"], database_id=job.get("databaseId"),
+                   asset_id=job.get("assetId"),
+                   changes={"kind": kind.id, "params": job.get("params", {})})
+        return success(status_code=202, body=job)
+    if method == "GET" and API_JOB_BY_ID.matches(path):
+        job = service.get_job(ctx, path_params.get("jobId", ""))
+        log_action(event, "jobGet", jobId=job["jobId"])
+        return success(body=job)
+    if method == "POST" and API_JOB_CANCEL.matches(path):
+        job = service.cancel_job(ctx, path_params.get("jobId", ""))
+        log_action(event, "jobCancel", jobId=job["jobId"], changes={"cancelRequested": True})
+        return success(body=job)
+    return validation_error(body={'message': "Method not allowed"}, event=event)
+
+
+@audited_handler
+def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
+    """Lambda handler for the Jobs APIs."""
+    global claims_and_roles
+    claims_and_roles = request_to_claims(event)
+
+    try:
+        method = event['requestContext']['http']['method']
+        path = event['requestContext']['http']['path']
+
+        # Tier 1: the route. An empty token list denies.
+        enforcer = _tier1(event)
+        if enforcer is None:
+            return authorization_error()
+
+        bind_request(event, claims_and_roles)
+        ctx = JobContext(user_id=claims_and_roles["tokens"][0], enforcer=enforcer)
+        return _handle(event, enforcer, ctx, method, path)
+
+    except JobError as error:
+        return _error(error, event)
+    except InvalidPagingTokenError:
+        return general_error(status_code=400, body={'message': "Invalid pagination token"}, event=event)
+    except VAMSGeneralErrorResponse as v:
+        return general_error(body={'message': str(v)}, event=event)
+    except Exception:
+        # The event, the params and any job content never reach the log.
+        logger.exception("Internal error in the jobs service")
+        return internal_error(event=event)

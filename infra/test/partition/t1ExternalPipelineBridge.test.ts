@@ -433,10 +433,10 @@ describe("SSM integration surface", () => {
         // its query results bucket.
         const addonNames = name === "commercial" ? 1 : 0;
         expect(names.length).toBeGreaterThanOrEqual(
-            83 + deployTimeValues + addonNames - searchOffCount
+            84 + deployTimeValues + addonNames - searchOffCount
         );
         expect(names.length).toBeLessThanOrEqual(
-            85 + deployTimeValues + addonNames - searchOffCount
+            86 + deployTimeValues + addonNames - searchOffCount
         );
     });
 

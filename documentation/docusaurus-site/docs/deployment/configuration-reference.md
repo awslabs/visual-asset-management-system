@@ -2269,3 +2269,7 @@ Map tiles are loaded as images, so `imgSrc` is the only category the panel needs
 :::warning[CSP security]
 Only add trusted domains to your CSP configuration. Avoid using wildcards (`*`) as they compromise security. Regularly audit your CSP configuration and test changes in a development environment before deploying to production.
 :::
+
+## Jobs (core Jobs framework)
+
+The core Jobs framework has no configuration key and no feature switch. `JobsStorageTable`, the `jobsService` function and the `/jobs` routes are deployed in every deployment and every partition. The framework is inert until a job kind registers: with none, `GET /jobs` returns an empty list and `POST /jobs` answers `404`. A kind comes from core, from an enabled add-on (the kind is offered only while the add-on is on) or from a fork. See [Jobs API](../api/jobs.md).

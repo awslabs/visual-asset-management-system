@@ -14494,6 +14494,301 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
                 - DefaultCognitoAuthorizer: []
+    /jobs:
+        get:
+            summary: "List the caller's own jobs."
+            description: "Core Jobs framework. Newest first, paged. Inert until a job kind registers: with none, the list is empty. Another user's jobs are never listed here; the shared view is `GET /jobs/all-users`."
+            parameters:
+                - name: kind
+                  in: query
+                  required: false
+                  description: "Only jobs of this kind."
+                  schema:
+                      type: string
+                - name: state
+                  in: query
+                  required: false
+                  description: "Only jobs in this state."
+                  schema:
+                      type: string
+                      enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                - name: databaseId
+                  in: query
+                  required: false
+                  description: "With assetId: only the caller's jobs of that asset."
+                  schema:
+                      type: string
+                - name: assetId
+                  in: query
+                  required: false
+                  description: "With databaseId: only the caller's jobs of that asset."
+                  schema:
+                      type: string
+                - name: pageSize
+                  in: query
+                  required: false
+                  description: "Items per page, 1 to 100. Default 25. A page can hold fewer items and still carry a NextToken."
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                - name: startingToken
+                  in: query
+                  required: false
+                  description: "The `NextToken` of the previous page."
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: A page of jobs.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobList"
+                "400":
+                    description: Invalid parameters or pagination token.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+        post:
+            summary: "Create a job of a registered kind."
+            description: "Validates `params` with the kind's model, runs the kind's authorization checks, starts the backend and stores the job for the authenticated user (never a client-sent owner). An unknown, hidden or not offered kind is the same 404."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/jobCreateRequest"
+            responses:
+                "202":
+                    description: The job was created.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "400":
+                    description: Invalid body or params.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job kind not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "429":
+                    description: Too many open jobs of this kind, or the backend refused the launch.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/kinds:
+        get:
+            summary: "List the job kinds the caller may use."
+            description: "Each kind with the JSON schema of its params. Empty until a kind registers."
+            responses:
+                "200":
+                    description: The offered kinds.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobKindList"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/all-users:
+        get:
+            summary: "List one asset's jobs of every user."
+            description: "The shared view. Needs the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. databaseId and assetId are required; there is no deployment-wide list."
+            parameters:
+                - name: databaseId
+                  in: query
+                  required: false
+                  description: "Required."
+                  schema:
+                      type: string
+                - name: assetId
+                  in: query
+                  required: false
+                  description: "Required."
+                  schema:
+                      type: string
+                - name: kind
+                  in: query
+                  required: false
+                  description: "Only jobs of this kind."
+                  schema:
+                      type: string
+                - name: state
+                  in: query
+                  required: false
+                  description: "Only jobs in this state."
+                  schema:
+                      type: string
+                      enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                - name: pageSize
+                  in: query
+                  required: false
+                  description: "Items per page, 1 to 100. Default 25."
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                - name: startingToken
+                  in: query
+                  required: false
+                  description: "The `NextToken` of the previous page."
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: A page of jobs, each with its owner.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobList"
+                "400":
+                    description: databaseId or assetId missing, or invalid parameters.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/{jobId}:
+        get:
+            summary: "Get one of the caller's own jobs."
+            description: "An unknown id, a malformed id and another user's job are the same 404. An open job idle for 30 seconds is reconciled with its backend before it is returned."
+            parameters:
+                - name: jobId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The job.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/{jobId}/cancel:
+        post:
+            summary: "Stop one of the caller's own jobs."
+            description: "Owner only. A kind that stops at once ends the job as CANCELLED; otherwise the job stays open with `cancelRequestedAt` set and ends when its backend confirms."
+            parameters:
+                - name: jobId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The job after the cancel request.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: The job already ended or its kind cannot be cancelled.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
 components:
     securitySchemes:
         DefaultCognitoAuthorizer:
@@ -14956,7 +15251,7 @@ components:
                         Type of object this constraint applies to. The core types are database,
                         asset, api, web, tag, tagType, role, userRole, pipeline, workflow,
                         metadataSchema, complianceSchema, complianceEvaluation, complianceCascade,
-                        complianceBinding, auditLog and bucket; a deployment can register more (permission object types in
+                        complianceBinding, auditLog, bucket and job; a deployment can register more (permission object types in
                         the fork or add-on constants files), so the set is not fixed. GET
                         /auth/constraints/permissionObjects lists the types the deployment accepts,
                         with the fields valid on each. Any other value is rejected with 400.
@@ -15032,7 +15327,7 @@ components:
                         Type of object this constraint applies to. The core types are database,
                         asset, api, web, tag, tagType, role, userRole, pipeline, workflow,
                         metadataSchema, complianceSchema, complianceEvaluation, complianceCascade,
-                        complianceBinding, auditLog and bucket; a deployment can register more (permission object types in
+                        complianceBinding, auditLog, bucket and job; a deployment can register more (permission object types in
                         the fork or add-on constants files), so the set is not fixed. GET
                         /auth/constraints/permissionObjects lists the types the deployment accepts,
                         with the fields valid on each. Any other value is rejected with 400.
@@ -17636,6 +17931,53 @@ components:
                 stats: {type: object, description: "The job's counters (frames written, skipped by reason, and so on)."}
                 outputCount: {type: integer}
                 outputBytes: {type: integer}
+        job:
+            type: object
+            description: "One job of the core Jobs framework. The backend reference never appears."
+            properties:
+                jobId:
+                    type: string
+                    description: "26 characters, time-sortable, opaque."
+                kind:
+                    type: string
+                    description: "core.*, addon.* or custom.*; `unknown` when the stored kind is no longer registered."
+                kindVersion:
+                    type: integer
+                state:
+                    type: string
+                    enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                stateReason:
+                    type: string
+                    nullable: true
+                    description: "A generic code, never error text."
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+                endedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                expiresAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                databaseId:
+                    type: string
+                    nullable: true
+                assetId:
+                    type: string
+                    nullable: true
+                ownerUserId:
+                    type: string
+                    description: "Only in the shared view."
+                params:
+                    type: object
+                    description: "The kind's redacted copy; the owner's jobs only, empty for another user's."
+                progress:
+                    type: object
                 outputs:
                     type: array
                     items:
@@ -17935,6 +18277,57 @@ components:
                     nullable: true
             required:
                 - files
+                cancelRequestedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                capabilities:
+                    type: object
+                    description: "Advisory, computed by the API. The routes enforce again."
+                    properties:
+                        canCancel:
+                            type: boolean
+        jobList:
+            type: object
+            properties:
+                Items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/job"
+                NextToken:
+                    type: string
+                    description: "Opaque, bound to the caller, route and filters; expires after 24 hours."
+        jobCreateRequest:
+            type: object
+            required: [kind]
+            properties:
+                kind:
+                    type: string
+                params:
+                    type: object
+                    description: "At most 8 KB; validated by the kind's params model."
+        jobKindList:
+            type: object
+            properties:
+                Items:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            kind:
+                                type: string
+                            version:
+                                type: integer
+                            displayNameKey:
+                                type: string
+                            cancellable:
+                                type: boolean
+                            maxOpenPerUser:
+                                type: integer
+                            retentionDays:
+                                type: integer
+                            paramsSchema:
+                                type: object
         error:
             type: object
             properties:

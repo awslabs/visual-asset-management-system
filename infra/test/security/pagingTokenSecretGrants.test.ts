@@ -45,6 +45,7 @@ const LISTING_HANDLERS = [
     "handlers.compliance.complianceAuditService.lambda_handler",
     "handlers.compliance.complianceCascadeService.lambda_handler",
     "handlers.compliance.complianceSchemaService.lambda_handler",
+    "handlers.jobs.jobsService.lambda_handler",
 ];
 
 const secretsOf = (s: SynthResult) =>

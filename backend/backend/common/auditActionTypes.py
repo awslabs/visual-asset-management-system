@@ -88,6 +88,8 @@ AUDIT_ENTITY_TYPES = frozenset({
     "auditQuery",
     # An asset bucket registration (a row of the S3 asset buckets table).
     "bucket",
+    # A job of the core Jobs framework (common/jobs).
+    "job",
 })
 
 # A canonical action name: lower camelCase <entity><Verb>, letters and digits only. It is written

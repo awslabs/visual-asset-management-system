@@ -1,0 +1,155 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The jobs handler: Tier 1, literal routes before {jobId}, paging, status mapping and audit actions.
+
+The service rules are tested in tests/common/jobs; here the handler is driven through its routes with
+a real service over moto's DynamoDB and a test kind that exists only in this file."""
+
+import json
+
+import boto3
+import pytest
+from moto import mock_aws
+from pydantic import BaseModel
+
+from backend.backend.handlers.jobs import jobsService as svc
+from common.jobs.kinds import CANCEL_CANCELLED, JobKind
+from common.jobs.service import JobService
+from common.jobs.store import JobStore
+
+pytestmark = pytest.mark.unit
+
+
+class Params(BaseModel):
+    databaseId: str
+    assetId: str
+
+
+class FakeEnforcer:
+    allow_route = True
+    allow_all = True
+
+    def __init__(self, claims):
+        self.claims = claims
+
+    def enforceAPI(self, event):
+        return FakeEnforcer.allow_route
+
+    def enforce(self, obj, act):
+        return FakeEnforcer.allow_all
+
+    def policy_has_object_type(self, name):
+        return True
+
+
+KIND = JobKind(
+    id="core.Test", version=1, display_name_key="jobs.test", params_model=Params,
+    launch=lambda job: {"backendRef": {"type": "internal", "id": "r"}},
+    cancel=lambda job: CANCEL_CANCELLED, scope=lambda p: (p.databaseId, p.assetId),
+)
+
+
+@pytest.fixture
+def harness(monkeypatch):
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(
+            TableName="jobs", BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"}
+                                  for n in ("jobId", "ownerUserId", "scopeKey")],
+            KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}],
+            GlobalSecondaryIndexes=[
+                {"IndexName": "ByOwnerIndex", "Projection": {"ProjectionType": "ALL"},
+                 "KeySchema": [{"AttributeName": "ownerUserId", "KeyType": "HASH"},
+                               {"AttributeName": "jobId", "KeyType": "RANGE"}]},
+                {"IndexName": "ByScopeIndex", "Projection": {"ProjectionType": "ALL"},
+                 "KeySchema": [{"AttributeName": "scopeKey", "KeyType": "HASH"},
+                               {"AttributeName": "jobId", "KeyType": "RANGE"}]},
+            ])
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table("jobs")
+        registry = {KIND.id: KIND}
+        FakeEnforcer.allow_route = FakeEnforcer.allow_all = True
+        records = []
+        monkeypatch.setattr(svc, "service", JobService(JobStore(table), lambda: registry))
+        monkeypatch.setattr(svc, "request_to_claims", lambda event: {
+            "tokens": [event["user"]], "roles": ["r"], "mfaEnabled": True})
+        monkeypatch.setattr(svc, "CasbinEnforcer", FakeEnforcer)
+        monkeypatch.setattr(svc, "bind_request", lambda e, c: None)
+        monkeypatch.setattr(svc, "issue_token", lambda cursor, purpose="list": json.dumps(cursor))
+        monkeypatch.setattr(svc, "read_optional_token",
+                            lambda token, purpose="list": json.loads(token) if token else None)
+        monkeypatch.setattr(svc, "log_action", lambda event, action=None, **kw: records.append(
+            (action, kw)))
+        yield records
+
+
+def call(method, path, user="alice", body=None, query=None, path_params=None):
+    event = {"user": user, "requestContext": {"http": {"method": method, "path": path}},
+             "queryStringParameters": query, "pathParameters": path_params,
+             "body": json.dumps(body) if body is not None else None}
+    response = svc.lambda_handler.__wrapped__(event, None) if hasattr(
+        svc.lambda_handler, "__wrapped__") else svc.lambda_handler(event, None)
+    return response["statusCode"], json.loads(response["body"])
+
+
+def create(user="alice"):
+    return call("POST", "/jobs", user, {"kind": "core.Test",
+                                        "params": {"databaseId": "db1", "assetId": "a1"}})
+
+
+def test_create_returns_202_and_records_the_action(harness):
+    status, body = create()
+    assert status == 202 and body["state"] == "QUEUED"
+    action, kw = harness[-1]
+    assert action == "jobCreate" and kw["jobId"] == body["jobId"] and kw["changes"]["kind"] == "core.Test"
+
+
+def test_the_route_decides_before_anything_else(harness):
+    FakeEnforcer.allow_route = False
+    assert call("GET", "/jobs")[0] == 403
+    assert call("POST", "/jobs", body={"kind": "core.Test", "params": {}})[0] == 403
+
+
+def test_literal_routes_are_not_job_ids(harness):
+    assert call("GET", "/jobs/kinds")[0] == 200
+    status, body = call("GET", "/jobs/all-users", query={"databaseId": "db1", "assetId": "a1"})
+    assert status == 200 and body == {"Items": []}
+    assert call("GET", "/jobs/all-users")[0] == 400
+
+
+def test_get_list_and_cancel_by_the_owner_only(harness):
+    _, job = create()
+    job_id = job["jobId"]
+    assert call("GET", f"/jobs/{job_id}", path_params={"jobId": job_id})[0] == 200
+    assert call("GET", f"/jobs/{job_id}", "bob", path_params={"jobId": job_id})[0] == 404
+    assert call("POST", f"/jobs/{job_id}/cancel", "bob", path_params={"jobId": job_id})[0] == 404
+    status, body = call("POST", f"/jobs/{job_id}/cancel", path_params={"jobId": job_id})
+    assert status == 200 and body["state"] == "CANCELLED"
+    assert call("POST", f"/jobs/{job_id}/cancel", path_params={"jobId": job_id})[0] == 409
+    assert [i["jobId"] for i in call("GET", "/jobs")[1]["Items"]] == [job_id]
+    assert call("GET", "/jobs", "bob")[1] == {"Items": []}
+
+
+def test_paging_returns_a_token_and_the_next_page(harness):
+    ids = [create()[1]["jobId"] for _ in range(3)]
+    status, first = call("GET", "/jobs", query={"pageSize": "2"})
+    assert status == 200 and len(first["Items"]) == 2 and first["NextToken"]
+    _, second = call("GET", "/jobs", query={"pageSize": "2", "startingToken": first["NextToken"]})
+    assert [i["jobId"] for i in first["Items"] + second["Items"]] == list(reversed(ids))
+    assert "NextToken" not in second
+    assert call("GET", "/jobs", query={"pageSize": "x"})[0] == 400
+
+
+def test_bad_bodies_are_400_and_unknown_kinds_404(harness):
+    assert call("POST", "/jobs", body=None)[0] == 400
+    assert call("POST", "/jobs", body={"kind": "core.Nope", "params": {}})[0] == 404
+    assert call("POST", "/jobs", body={"kind": "core.Test", "params": {"databaseId": "d"}})[0] == 400
+
+
+def test_a_denied_kind_check_is_a_generic_403(harness):
+    FakeEnforcer.allow_all = False
+    kind_with_check = JobKind(**{**KIND.__dict__, "authorize": lambda c, p: [({"object__type": "asset"}, "GET")]})
+    svc.service._registry = lambda: {kind_with_check.id: kind_with_check}
+    status, body = create()
+    assert status == 403

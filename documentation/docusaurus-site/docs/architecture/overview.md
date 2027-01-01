@@ -103,6 +103,10 @@ VAMS is designed to run on the commercial AWS, AWS GovCloud (US), and AWS Europe
 
 A centralized configuration system (`config.json`) controls which features, pipelines, and deployment options are enabled. Feature switches stored in Amazon DynamoDB propagate to the frontend at runtime, enabling conditional UI rendering without redeployment. See [Detailed Architecture](details.md) for the full configuration flow.
 
+## Jobs
+
+Long-running operations share one core Jobs layer instead of each owning a table, routes and status vocabulary. A job is one record in `JobsStorageTable` with one state machine (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED`, `EXPIRED`). A feature registers a job kind (core, add-on or fork lane) that supplies its params model, its authorization checks, how to launch and cancel its backend, and how to read the backend's state. The `jobsService` function serves the `/jobs` routes for every kind. A kind whose backend is a workflow run delegates to the core workflow engine, so the execution queue and its limits apply. Jobs do not replace the workflow engine. See [Jobs API](../api/jobs.md).
+
 ## Deployment Modes
 
 VAMS supports three deployment modes to accommodate different compliance and network isolation requirements.

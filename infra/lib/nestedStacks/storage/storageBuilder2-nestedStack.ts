@@ -16,8 +16,10 @@ import {
     CATALOGED_ASSETS_BY_DATABASE_INDEX,
     CATALOGED_ASSETS_INDEX,
     DEREGISTERED_ASSETS_INDEX,
+    JOBS_OWNER_INDEX,
+    JOBS_SCOPE_INDEX,
+    type storageResources,
 } from "./storageBuilder-nestedStack";
-import type { storageResources } from "./storageBuilder-nestedStack";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
 
 /**
@@ -27,7 +29,7 @@ import { dynamodbTableDefaultProps } from "./storageTableDefaults";
  */
 export type Storage2DynamoTables = Pick<
     storageResources["dynamo"],
-    "assetDataCatalogStateStorageTable" | "assetDataCatalogQueryStorageTable"
+    "assetDataCatalogStateStorageTable" | "assetDataCatalogQueryStorageTable" | "jobsStorageTable"
 >;
 
 /** What StorageResourcesBuilder2 hands back; the core stack merges it into `storageResources`. */
@@ -145,6 +147,31 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             }
         );
 
+        // The core Jobs framework's table (#3340): one row per job of any registered kind, owned by its
+        // requester. Built in every deployment whatever any feature switch says (the framework is core and
+        // inert until a kind registers), so its name never changes and a retained table is never orphaned.
+        // PK jobId (a time-sortable id); TTL expiresAt (open jobs 30 days, a finished job its kind's
+        // retention); ByOwnerIndex lists a user's jobs newest first, ByScopeIndex lists one asset's jobs
+        // (written only on rows that carry a scopeKey). A third index for open-job caps is left out: the
+        // cap counts through ByOwnerIndex with a filter. Encrypted with the shared CMK when
+        // app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN like every VAMS table, auto-named.
+        const jobsStorageTable = new dynamodb.Table(this, "JobsStorageTable", {
+            ...dynamodbDefaultProps,
+            partitionKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            timeToLiveAttribute: "expiresAt",
+        });
+        jobsStorageTable.addGlobalSecondaryIndex({
+            indexName: JOBS_OWNER_INDEX,
+            partitionKey: { name: "ownerUserId", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
+        jobsStorageTable.addGlobalSecondaryIndex({
+            indexName: JOBS_SCOPE_INDEX,
+            partitionKey: { name: "scopeKey", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
         // New tables go here (build each with `...dynamodbDefaultProps`), and their names register with
         // `props.resourceNameRegistry.register({ paramKey, value })` before the ResourceNames stack is
         // constructed (core-stack.ts builds this stack directly after StorageResourcesBuilder).
@@ -152,6 +179,7 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             dynamo: {
                 assetDataCatalogStateStorageTable: assetDataCatalogStateStorageTable,
                 assetDataCatalogQueryStorageTable: assetDataCatalogQueryStorageTable,
+                jobsStorageTable: jobsStorageTable,
             },
         };
         props.resourceNameRegistry.register({
@@ -161,6 +189,10 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
         props.resourceNameRegistry.register({
             paramKey: RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
             value: assetDataCatalogQueryStorageTable.tableName,
+        });
+        props.resourceNameRegistry.register({
+            paramKey: RESOURCE_PARAM_KEYS.dynamoTables.jobsStorage,
+            value: jobsStorageTable.tableName,
         });
 
         // Same IAM wildcard-shape suppressions as StorageResourcesBuilder; a no-op while the stack has

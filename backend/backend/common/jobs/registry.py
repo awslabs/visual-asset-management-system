@@ -1,0 +1,68 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The job kind registry: core, add-on and custom lanes merged, fail closed.
+
+``build_registry`` is pure so a test can merge any three lists. ``get_registry`` merges the shipped
+lanes once per process. A kind registers under its lane's prefix only (``core.``, ``addon.``,
+``custom.``); a repeated id, a malformed entry or a kind in the wrong lane raises at import, so a
+bad lane entry fails the build and never serves a request. An add-on kind is left out while its
+feature switch is off (``common/addonFeatures.py``), which hides its jobs and refuses its creates.
+"""
+
+from typing import Callable, Dict, Iterable, Optional
+
+from common.jobs.kinds import LANE_ADDON, LANE_CORE, LANE_CUSTOM, JobKind, JobKindError, validate_kind
+
+_UNSET = object()
+
+
+def build_registry(core: Iterable = (), addon: Iterable = (), custom: Iterable = (),
+                   feature_deployed: Optional[Callable[[Optional[str]], bool]] = None
+                   ) -> Dict[str, JobKind]:
+    """Merge the three lanes in the order core, add-on, custom.
+
+    ``feature_deployed`` answers whether an add-on switch is on; ``None`` offers every add-on kind.
+    """
+    registry: Dict[str, JobKind] = {}
+    for lane, entries in ((LANE_CORE, core), (LANE_ADDON, addon), (LANE_CUSTOM, custom)):
+        for entry in entries:
+            kind = validate_kind(entry)
+            if kind.lane != lane:
+                raise JobKindError(f"Job kind {kind.id} is in the {lane} lane but its id names {kind.lane}")
+            if kind.id in registry:
+                raise JobKindError(f"Job kind {kind.id} is registered twice")
+            if lane == LANE_ADDON and feature_deployed is not None and not feature_deployed(kind.feature):
+                # Registered ids still count for the duplicate check, but the kind is not offered.
+                registry[kind.id] = None  # type: ignore[assignment]
+                continue
+            registry[kind.id] = kind
+    return {kind_id: kind for kind_id, kind in registry.items() if kind is not None}
+
+
+def all_kind_ids(core: Iterable = (), addon: Iterable = (), custom: Iterable = ()) -> frozenset:
+    """Every id the lanes declare, whether or not its switch is on (to tell a hidden add-on kind
+    from an unknown one)."""
+    return frozenset(entry.id for entry in (*core, *addon, *custom))
+
+
+_registry_cache = _UNSET
+
+
+def get_registry() -> Dict[str, JobKind]:
+    """The registry of this deployment, merged once per process."""
+    global _registry_cache
+    if _registry_cache is _UNSET:
+        from common.addonFeatures import addon_feature_deployed
+        from common.addonJobKinds import ADDON_JOB_KINDS
+        from common.jobKinds import CORE_JOB_KINDS
+        from custom.customJobKinds import CUSTOM_JOB_KINDS
+        _registry_cache = build_registry(CORE_JOB_KINDS, ADDON_JOB_KINDS, CUSTOM_JOB_KINDS,
+                                         addon_feature_deployed)
+    return _registry_cache
+
+
+def reset_registry_cache() -> None:
+    """For tests: drop the merged registry so the next call merges again."""
+    global _registry_cache
+    _registry_cache = _UNSET

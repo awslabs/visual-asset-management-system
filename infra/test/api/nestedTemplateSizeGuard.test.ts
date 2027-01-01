@@ -386,8 +386,11 @@ describe("the third API stack carries only the audit search service", () => {
         ]) {
             expect(in2).toContain(h);
         }
-        // ApiBuilder3 holds the audit search Lambda and nothing else.
-        expect(in3).toEqual(["handlers.audit.auditLogService.lambda_handler"]);
+        // ApiBuilder3 holds the audit search Lambda and the core Jobs Lambda, and nothing else.
+        expect([...in3].sort()).toEqual([
+            "handlers.audit.auditLogService.lambda_handler",
+            "handlers.jobs.jobsService.lambda_handler",
+        ]);
     });
 
     test("the audit query table stays in the storage stack", () => {
