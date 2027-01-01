@@ -285,6 +285,14 @@ export const RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES: readonly string[
     "g6.8xlarge",
 ];
 
+// The CUDA compute capability of the NVIDIA GPU in each instance family of the two splat toolbox lists above:
+// the A10G of G5 (8.6) and the L4 of G6 (8.9). The splat toolbox image compiles its CUDA code for these
+// capabilities only (splatToolboxCudaArchitectures), so a family added to either list needs its entry here.
+export const SPLAT_TOOLBOX_GPU_COMPUTE_CAPABILITY: Readonly<Record<string, string>> = {
+    g5: "8.6",
+    g6: "8.9",
+};
+
 // The instance types, in the AWS GovCloud (US) and AWS European Sovereign Cloud partitions, of a Cosmos
 // compute environment that no enabled model uses: the Cosmos Predict environment of a deployment that
 // enables only Transfer or Reason models, and the Cosmos 3 Nano environment of one that enables only
@@ -2215,6 +2223,34 @@ export function splatToolboxInstanceTypes(
     env: { partition?: string; region?: string } | undefined
 ): string[] {
     return offeredDefaultInstanceTypes(splatToolboxPartitionInstanceTypes(env?.partition), env);
+}
+
+/**
+ * The CUDA compute capabilities the splat toolbox image compiles for, in ascending order: one per instance family
+ * of `instanceTypes`, which defaults to both splat toolbox lists, so one image serves every partition. Throws
+ * naming a family that has no SPLAT_TOOLBOX_GPU_COMPUTE_CAPABILITY entry: an image built without its
+ * capability fails on that GPU with "no kernel image is available for execution on the device".
+ */
+export function splatToolboxCudaArchitectures(
+    instanceTypes: readonly string[] = [
+        ...DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES,
+        ...RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES,
+    ]
+): string[] {
+    const capabilities = new Set<string>();
+    for (const instanceType of instanceTypes) {
+        const family = instanceType.split(".")[0];
+        const capability = SPLAT_TOOLBOX_GPU_COMPUTE_CAPABILITY[family];
+        if (!capability) {
+            throw new Error(
+                `The splat toolbox instance type ${instanceType} is of the family ${family}, which has no ` +
+                    "CUDA compute capability in SPLAT_TOOLBOX_GPU_COMPUTE_CAPABILITY (infra/config/config.ts). " +
+                    "Add it there, or the container image is not compiled for that GPU."
+            );
+        }
+        capabilities.add(capability);
+    }
+    return [...capabilities].sort((a, b) => Number(a) - Number(b));
 }
 
 /**

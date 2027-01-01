@@ -5,6 +5,10 @@ env:
         # Mutable alias pushed beside the immutable IMAGE_TAG and used for the Docker layer cache.
         # IMAGE_TAG itself is supplied by the CodeBuild project and is deliberately not defaulted here.
         CACHE_TAG: "latest"
+        # Build-host memory, in GiB, for each parallel compile job of the image build. The CUDA extension
+        # builds need about this much per nvcc job; one job per vCPU runs a host with less memory per vCPU
+        # out of memory. Override it on a start-build to trade build time against memory.
+        VAMS_BUILD_GIB_PER_JOB: "6"
 
 phases:
     pre_build:
@@ -14,13 +18,24 @@ phases:
             - aws ecr get-login-password --region ${AWS_DEFAULT_REGION} | docker login --username AWS --password-stdin ${ECR_REPO_URI%%/*}
             - IMAGE_URI="${ECR_REPO_URI}:${IMAGE_TAG}"
             - CACHE_URI="${ECR_REPO_URI}:${CACHE_TAG}"
+            # One bound for every compile step of the image (the Dockerfile's VAMS_BUILD_JOBS build argument):
+            # one job per VAMS_BUILD_GIB_PER_JOB GiB of the build's memory, at most one per vCPU, at least one.
+            # The memory is the host's, or the build container's memory limit when that is lower.
+            - test "${VAMS_BUILD_GIB_PER_JOB}" -ge 1 || (echo "VAMS_BUILD_GIB_PER_JOB must be a whole number of GiB, 1 or more" && exit 1)
+            - MEM_KIB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+            - MEM_LIMIT_BYTES=$(cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null | grep -E '^[0-9]+$' | head -n 1)
+            - if [ -n "${MEM_LIMIT_BYTES}" ] && [ $(( MEM_LIMIT_BYTES / 1024 )) -lt "${MEM_KIB}" ]; then MEM_KIB=$(( MEM_LIMIT_BYTES / 1024 )); fi
+            - VAMS_BUILD_JOBS=$(( MEM_KIB / (VAMS_BUILD_GIB_PER_JOB * 1024 * 1024) ))
+            - if [ "${VAMS_BUILD_JOBS}" -gt "$(nproc)" ]; then VAMS_BUILD_JOBS=$(nproc); fi
+            - if [ "${VAMS_BUILD_JOBS}" -lt 1 ]; then VAMS_BUILD_JOBS=1; fi
+            - echo "Compile jobs ${VAMS_BUILD_JOBS} (memory ${MEM_KIB} KiB, $(nproc) vCPUs, ${VAMS_BUILD_GIB_PER_JOB} GiB per job)"
             # Pull previous image from ECR to use as Docker layer cache (speeds up rebuilds significantly)
             - echo "Pulling previous image for layer cache..."
             - docker pull ${CACHE_URI} || true
     build:
         commands:
             - echo "Building container image..."
-            - docker build --cache-from ${CACHE_URI} -t ${IMAGE_URI} -t ${CACHE_URI} .
+            - docker build --cache-from ${CACHE_URI} --build-arg VAMS_BUILD_JOBS=${VAMS_BUILD_JOBS} -t ${IMAGE_URI} -t ${CACHE_URI} .
     post_build:
         commands:
             - echo "Pushing image to ECR..."

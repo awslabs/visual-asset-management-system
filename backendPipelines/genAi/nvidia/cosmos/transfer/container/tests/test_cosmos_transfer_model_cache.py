@@ -15,7 +15,7 @@ import pytest
 REPO = "nvidia/Cosmos-Transfer2.5-2B"
 BUCKET = "model-cache-bucket"
 # The file the edge control loads, at the revision the pinned upstream commit names.
-REVISION = "b67b64abda3801a9aceddbff2bdb86126c06db74"
+REVISION = "b67b64abda3801a9aceddbff2bdb86126c06db74"  # pragma: allowlist secret - a public model revision id
 EDGE_CHECKPOINT = "general/edge/61f5694b-0ad5-4ecd-8ad7-c8545627d125_ema_bf16.pt"
 
 
