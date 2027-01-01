@@ -14,7 +14,7 @@ import io
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,6 +28,11 @@ from backend.backend.handlers import auth as auth_module
 from backend.backend.handlers.addon.edh.common import edhSessionBootstrap as bootstrap
 from backend.backend.handlers.auth import apiKeyService
 from backend.backend.models.apiKeys import CreateApiKeyRequestModel
+
+# An API key expiry one year ahead of the test run; a fixed calendar date turns into a past date and the
+# key service refuses it.
+FUTURE_EXPIRY = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 USER = "user@example.com"
 BOOTSTRAP_ID = "5d1c8a2e-0b1f-4a6c-9d3e-7f8a9b0c1d2e"
@@ -50,7 +55,7 @@ RESERVED_NAME_REFUSAL = ("API key names starting with the temporary session key 
 # The key routes a desktop holding its session key is refused: (method, path, body).
 KEY_WRITES = [
     ("POST", "/auth/api-keys", {"apiKeyName": "forever", "userId": USER, "description": "x"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
-    ("POST", "/auth/user/api-keys", {"apiKeyName": "mine", "description": "x", "expiresAt": "2027-01-01T00:00:00Z"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+    ("POST", "/auth/user/api-keys", {"apiKeyName": "mine", "description": "x", "expiresAt": FUTURE_EXPIRY}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     ("PUT", f"/auth/api-keys/{TARGET_KEY_ID}", {"description": "changed"}),
     ("PUT", f"/auth/user/api-keys/{TARGET_KEY_ID}", {"description": "changed"}),
 ]
@@ -179,7 +184,7 @@ class TestTheRealApiKeyServiceHoldsTheEdhSessionKey:
     def test_a_signed_in_user_cannot_create_a_key_under_a_session_key_name(self, monkeypatch, name):
         table, _audit = _real_service(monkeypatch, {})
         event = _gateway_event("POST", "/auth/user/api-keys",
-                               {"apiKeyName": name, "description": "x", "expiresAt": "2027-01-01T00:00:00Z"})
+                               {"apiKeyName": name, "description": "x", "expiresAt": FUTURE_EXPIRY})
         response = apiKeyService.lambda_handler(event, {})
         assert response["statusCode"] == 400
         assert _message(response) == RESERVED_NAME_REFUSAL
