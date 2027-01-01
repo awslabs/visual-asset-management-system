@@ -79,10 +79,6 @@ def format_job(job: Dict[str, Any]) -> str:
             if isinstance(output, dict):
                 label = output.get('name') or output.get('fileName') or output.get('label')
                 lines.append(f"  Output ID: {output.get('id', 'N/A')}" + (f"  ({label})" if label else ""))
-        for output in outputs:
-            if isinstance(output, dict):
-                label = output.get('name') or output.get('fileName') or output.get('label')
-                lines.append(f"  Output ID: {output.get('id', 'N/A')}" + (f"  ({label})" if label else ""))
     lines.append(f"Created: {job.get('createdAt', 'N/A')}")
     if job.get('endedAt'):
         lines.append(f"Ended: {job['endedAt']}")
@@ -97,6 +93,10 @@ def format_job(job: Dict[str, Any]) -> str:
 def format_job_list(result: Dict[str, Any]) -> str:
     """Text-mode rendering of a job listing."""
     items = result.get('Items', []) if isinstance(result, dict) else []
+    token = result.get('NextToken') if isinstance(result, dict) else None
+    if not items and token:
+        return ("No jobs on this page, but more results exist (the API filters each page after reading it). "
+                f"Next page: --starting-token {token}")
     if not items:
         return "No jobs found."
     lines = []

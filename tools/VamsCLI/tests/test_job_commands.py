@@ -59,6 +59,19 @@ class TestList:
             result = _invoke(cli_runner, "list")
             assert "J1" in result.output and "--starting-token tok" in result.output
 
+    def test_empty_page_with_a_token_says_more_follow(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].list_jobs.return_value = {"Items": [], "NextToken": "tok"}
+            result = _invoke(cli_runner, "list")
+            assert "No jobs found" not in result.output
+            assert "more results exist" in result.output and "--starting-token tok" in result.output
+
+    def test_empty_page_without_a_token_says_no_jobs(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].list_jobs.return_value = {"Items": []}
+            result = _invoke(cli_runner, "list")
+            assert "No jobs found." in result.output
+
     @pytest.mark.parametrize("argv", [["--state", "NOPE"], ["--page-size", "0"], ["--page-size", "101"]])
     def test_bad_options_are_refused_by_click(self, cli_runner, generic_command_mocks, argv):
         with generic_command_mocks("job") as mocks:
@@ -101,6 +114,14 @@ class TestGet:
             result = _invoke(cli_runner, "get", "-j", "J1")
             assert "Outputs: 2" in result.output
             assert "Output ID: out-1  (a.zip)" in result.output and "Output ID: out-2" in result.output
+
+    def test_text_lists_each_output_once(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("job") as mocks:
+            mocks["api_client"].get_job.return_value = {
+                **JOB, "outputs": [{"id": "out-1", "name": "a.zip"}, {"id": "out-2"}]}
+            result = _invoke(cli_runner, "get", "-j", "J1")
+            assert result.output.count("Output ID: out-1") == 1
+            assert result.output.count("Output ID: out-2") == 1
 
 
 class TestCreate:
