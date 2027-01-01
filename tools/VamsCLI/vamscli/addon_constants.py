@@ -96,11 +96,13 @@ API_ADDON_DATA_CATALOG_DATABASE_QUERIES = "/addon/data-catalog/database/{databas
 API_ADDON_DATA_CATALOG_QUERY = "/addon/data-catalog/queries/{queryId}"
 API_ADDON_DATA_CATALOG_QUERY_RESULTS = "/addon/data-catalog/queries/{queryId}/results"
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = "/addon/data-catalog/queries/{queryId}/resolve"
-# The ROS 2 job routes (deployed while a ROS 2 compute sub-switch is on; switch FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS).
-API_ADDON_DATA_CATALOG_ROS2_JOBS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs"
-API_ADDON_DATA_CATALOG_ROS2_JOB = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}"
-API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE = (
-    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote")
+# The ROS 2 job actions only the add-on has (deployed while a ROS 2 compute sub-switch is on; switch
+# FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS). Start, list, read and cancel are the core job routes (`vamscli job`), with
+# the kinds DATA_CATALOG_ROS2_JOB_KIND_IDS.
+API_ADDON_DATA_CATALOG_JOB_OUTPUTS = (
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs")
+API_ADDON_DATA_CATALOG_JOB_PROMOTE = (
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote")
 
 # The query limits the `data-catalog query start` shorthand checks before it sends anything. The API is the
 # authority: backend/backend/models/addon/assetDataCatalog.py holds each value, and
@@ -120,7 +122,7 @@ DATA_CATALOG_ADDON_DISABLED_MESSAGE = (
     "logged in, run 'vamscli auth login' again to refresh the feature switches."
 )
 
-# The refusal a `data-catalog ros2` command or ROS 2 MCP tool answers when the job routes are not deployed.
+# The refusal a `data-catalog job` command or ROS 2 MCP tool answers when the job routes are not deployed.
 DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE = (
     "ROS 2 jobs are not enabled for this deployment (no ROS 2 compute sub-switch is on). If they were enabled "
     "after you logged in, run 'vamscli auth login' again to refresh the feature switches."
@@ -128,6 +130,8 @@ DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE = (
 # The kinds a ROS 2 job runs and the states it reports: backend/backend/models/addon/assetDataCatalogRos2.py
 # (ROS2_JOB_KINDS, ACTIVE_STATES, TERMINAL_STATES); tests/addon/test_data_catalog_ros2.py compares them.
 DATA_CATALOG_ROS2_JOB_KINDS = ("camera", "pointCloud", "conversion")
+# The core job kind of each (backend handlers/addon/assetDataCatalog/dataCatalogJobKinds.py KIND_IDS).
+DATA_CATALOG_ROS2_JOB_KIND_IDS = {kind: f"addon.assetDataCatalog.ros2.{kind}" for kind in DATA_CATALOG_ROS2_JOB_KINDS}
 DATA_CATALOG_ROS2_ACTIVE_STATES = ("submitted", "running")
 DATA_CATALOG_ROS2_TERMINAL_STATES = ("succeeded", "capped", "failed", "cancelled")
 # The 429 of a ROS 2 job start on an asset that has its most active jobs (models MESSAGE_TOO_MANY_ACTIVE): a

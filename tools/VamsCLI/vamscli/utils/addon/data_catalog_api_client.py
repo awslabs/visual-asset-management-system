@@ -20,7 +20,7 @@ from ...addon_constants import (
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_QUERY, API_ADDON_DATA_CATALOG_QUERY_RESULTS, API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
-    API_ADDON_DATA_CATALOG_ROS2_JOB, API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE, API_ADDON_DATA_CATALOG_ROS2_JOBS,
+    API_ADDON_DATA_CATALOG_JOB_OUTPUTS, API_ADDON_DATA_CATALOG_JOB_PROMOTE,
 )
 from ..exceptions import APIError, GlobalInfrastructureError, RateLimitExceededError
 from ..request_paths import route_path
@@ -143,41 +143,25 @@ class DataCatalogAPIClientMixin:
         return self._data_catalog_request(
             "post", route_path(API_ADDON_DATA_CATALOG_QUERY_RESOLVE, queryId=query_id), json=body)
 
-    # ROS 2 jobs ------------------------------------------------------------------------------------------------
+    # ROS 2 jobs: start, list, read and cancel are the core job routes (APIClient job methods) -----------------
 
-    def start_data_catalog_ros2_job(self, database_id: str, asset_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        """Start a ROS 2 job on a bag of the asset (POST .../assets/{assetId}/ros2-jobs). Answers the job (202)."""
-        return self._data_catalog_request(
-            "post", route_path(API_ADDON_DATA_CATALOG_ROS2_JOBS, databaseId=database_id, assetId=asset_id), json=body)
-
-    def list_data_catalog_ros2_jobs(self, database_id: str, asset_id: str) -> Dict[str, Any]:
-        """The asset's ROS 2 jobs, newest first (GET .../assets/{assetId}/ros2-jobs)."""
-        return self._data_catalog_request(
-            "get", route_path(API_ADDON_DATA_CATALOG_ROS2_JOBS, databaseId=database_id, assetId=asset_id))
-
-    def get_data_catalog_ros2_job(self, database_id: str, asset_id: str, job_id: str,
-                                  outputs_start: Optional[int] = None,
-                                  outputs_page_size: Optional[int] = None) -> Dict[str, Any]:
-        """A ROS 2 job with one page of its outputs (GET .../ros2-jobs/{jobId})."""
+    def get_data_catalog_job_outputs(self, database_id: str, asset_id: str, job_id: str,
+                                     outputs_start: Optional[int] = None,
+                                     outputs_page_size: Optional[int] = None) -> Dict[str, Any]:
+        """A ROS 2 job's report and one page of its outputs (GET .../assets/{assetId}/jobs/{jobId}/outputs)."""
         params: Dict[str, Any] = {}
         if outputs_start is not None:
             params["outputsStart"] = outputs_start
         if outputs_page_size is not None:
             params["outputsPageSize"] = outputs_page_size
         return self._data_catalog_request(
-            "get", route_path(API_ADDON_DATA_CATALOG_ROS2_JOB, databaseId=database_id, assetId=asset_id, jobId=job_id),
-            params=params)
+            "get", route_path(API_ADDON_DATA_CATALOG_JOB_OUTPUTS, databaseId=database_id, assetId=asset_id,
+                              jobId=job_id), params=params)
 
-    def cancel_data_catalog_ros2_job(self, database_id: str, asset_id: str, job_id: str) -> Dict[str, Any]:
-        """Cancel an active ROS 2 job (DELETE .../ros2-jobs/{jobId})."""
-        return self._data_catalog_request(
-            "delete", route_path(API_ADDON_DATA_CATALOG_ROS2_JOB, databaseId=database_id, assetId=asset_id,
-                                 jobId=job_id))
-
-    def promote_data_catalog_ros2_job(self, database_id: str, asset_id: str, job_id: str,
-                                      body: Dict[str, Any], start: Optional[int] = None) -> Dict[str, Any]:
-        """Copy one batch of a job's outputs into a folder of the asset (POST .../ros2-jobs/{jobId}/promote)."""
+    def promote_data_catalog_job(self, database_id: str, asset_id: str, job_id: str,
+                                 body: Dict[str, Any], start: Optional[int] = None) -> Dict[str, Any]:
+        """Copy one batch of a job's outputs into a folder of the asset (POST .../jobs/{jobId}/promote)."""
         params: Dict[str, Any] = {} if start is None else {"start": start}
         return self._data_catalog_request(
-            "post", route_path(API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE, databaseId=database_id, assetId=asset_id,
+            "post", route_path(API_ADDON_DATA_CATALOG_JOB_PROMOTE, databaseId=database_id, assetId=asset_id,
                                jobId=job_id), json=body, params=params)

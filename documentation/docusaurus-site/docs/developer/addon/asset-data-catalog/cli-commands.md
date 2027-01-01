@@ -15,10 +15,10 @@ An AI agent can run the same operations through the VAMS MCP server; see [MCP to
 
 The feature switch is read from the deployment at `vamscli auth login` and stored in the profile, so an add-on enabled after you logged in becomes visible only after another `vamscli auth login`. Check with `vamscli features check ASSET_DATA_CATALOG_ADDON`.
 
-| Feature                        | Description                                                             |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| `ASSET_DATA_CATALOG_ADDON`     | Asset Data Catalog add-on (catalog status, schemas, queries, reprocess) |
-| `ASSET_DATA_CATALOG_ROS2_JOBS` | ROS 2 jobs (`data-catalog ros2 ...`): a ROS 2 compute sub-switch is on  |
+| Feature                        | Description                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `ASSET_DATA_CATALOG_ADDON`     | Asset Data Catalog add-on (catalog status, schemas, queries, reprocess)      |
+| `ASSET_DATA_CATALOG_ROS2_JOBS` | ROS 2 job actions (`data-catalog job ...`): a ROS 2 compute sub-switch is on |
 
 ---
 
@@ -149,48 +149,26 @@ The resolved `files` are downloaded through the asset download route, which take
 
 ---
 
-### data-catalog ros2 start
+### ROS 2 jobs
 
-Start a ROS 2 job on one bag of an asset: camera topics to images (`camera`), PointCloud2 topics to LAS point clouds (`pointCloud`), or a conversion, split or merge to MCAP (`conversion`). The job runs on the add-on's isolated batch compute, is billed for the compute it uses, and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. Needs `ASSET_DATA_CATALOG_ROS2_JOBS` as well as `ASSET_DATA_CATALOG_ADDON`.
-
-| Option                | Description                                                                                |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| `-d`, `--database-id` | Database ID (required)                                                                     |
-| `-a`, `--asset-id`    | Asset ID (required)                                                                        |
-| `--kind`              | `camera`, `pointCloud` or `conversion` (required unless `--json-input`)                    |
-| `--file`              | The bag's path in the asset (`.mcap`, `.db3`, `.db3.zstd`; required unless `--json-input`) |
-| `--version-id`        | The bag's S3 version (default: its current version)                                        |
-| `--topic`             | A topic to process (repeatable; default every topic)                                       |
-| `--operation`         | Conversion only: `convert`, `split` or `merge` (required for a conversion)                 |
-| `--merge-with`        | Merge only: another bag of the same asset (repeatable, 1 to 15)                            |
-| `--start-ns`          | Split only: the first log time, in nanoseconds                                             |
-| `--end-ns`            | Split only: the end log time (exclusive), in nanoseconds                                   |
-| `--segment-seconds`   | Split only: one file per window of this many seconds                                       |
-| `--interval-seconds`  | Point cloud only: one cloud per interval (0: one per message)                              |
-| `--cap`               | Lower one of the deployment's caps for this job, `NAME=NUMBER` (repeatable)                |
-| `--json-input`        | The whole request body as JSON or a JSON file path (not combined with the options above)   |
-| `--wait`              | Poll until the job ends; exits 1 for a failed or cancelled job                             |
-| `--timeout`           | Seconds `--wait` polls before it gives up (default 3600; the job keeps running)            |
+A ROS 2 job turns camera topics of one bag into images (`camera`), PointCloud2 topics into LAS point clouds (`pointCloud`), or converts, splits or merges bags to MCAP (`conversion`). It runs on the add-on's isolated batch compute, is billed for the compute it uses, and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. ROS 2 jobs are job kinds of the core Jobs framework: start, list, follow and cancel them with [`vamscli job`](../../../cli/commands/jobs.md), using the kinds `addon.assetDataCatalog.ros2.camera`, `addon.assetDataCatalog.ros2.pointCloud` and `addon.assetDataCatalog.ros2.conversion`. A kind is offered while its sub-switch is on (`vamscli job kinds` lists it with its parameters).
 
 ```bash
-vamscli data-catalog ros2 start -d my-db -a my-asset --kind camera --file /recordings/run_0.mcap --topic /camera/front --wait
-vamscli data-catalog ros2 start -d my-db -a my-asset --kind conversion --file /recordings/run_0.db3 --operation convert
-vamscli data-catalog ros2 start -d my-db -a my-asset --kind conversion --file /recordings/a.mcap --operation merge --merge-with /recordings/b.mcap
+vamscli job create --kind addon.assetDataCatalog.ros2.camera --param databaseId=my-db --param assetId=my-asset \
+    --param relativeFileKey=/recordings/run_0.mcap
+vamscli job create --kind addon.assetDataCatalog.ros2.conversion --params-file split.json
+vamscli job list -d my-db -a my-asset
+vamscli job get JOB_ID
+vamscli job cancel JOB_ID
 ```
 
-A kind whose sub-switch is off is refused with `ROS2_KIND_NOT_ENABLED`; an asset with 4 active jobs is refused with `ROS2_ACTIVE_JOB_LIMIT` (wait for one to end, the CLI does not retry it).
+`split.json` holds the whole params object, for example `{"databaseId": "my-db", "assetId": "my-asset", "relativeFileKey": "/recordings/run_0.db3", "params": {"operation": "split", "topics": ["/imu"], "segmentSeconds": 60}, "caps": {"maxSecondsPerRun": 1800}}`. The inner `params`: camera takes `topics`; pointCloud takes `topics` and `intervalSeconds`; conversion needs `operation` (`convert`, `split` or `merge`), split takes `topics`, `startNs`, `endNs` and `segmentSeconds`, merge takes `mergeWith`. `caps` can only lower the deployment's caps. An asset with 4 active jobs is refused with `ROS2_ACTIVE_JOB_LIMIT` (wait for one to end; the CLI does not retry it).
 
-### data-catalog ros2 list
+The two commands below are the add-on's own job actions. They need `ASSET_DATA_CATALOG_ROS2_JOBS` as well as `ASSET_DATA_CATALOG_ADDON`, and only the user who started the job, or a user who may also update the asset, reaches it; for anyone else the job is not found (exit 1).
 
-List an asset's ROS 2 jobs, newest first.
+### data-catalog job outputs
 
-```bash
-vamscli data-catalog ros2 list -d my-db -a my-asset
-```
-
-### data-catalog ros2 status
-
-Show a job, its reason code, its counters and a page of its outputs. Exits 1 for a `failed` or `cancelled` job; a `capped` job (a cap stopped it, its files so far are kept) exits 0.
+Show a job's report (kind, bag, reason code, counters, statistics, promotions) and a page of its outputs. Exits 1 for a `failed` or `cancelled` job; a `capped` job (a cap stopped it, its files so far are kept) exits 0.
 
 | Option                | Description                               |
 | --------------------- | ----------------------------------------- |
@@ -198,34 +176,24 @@ Show a job, its reason code, its counters and a page of its outputs. Exits 1 for
 | `-a`, `--asset-id`    | Asset ID (required)                       |
 | `--outputs-start`     | The first output of the page              |
 | `--outputs-page-size` | Outputs per page (1 to 1000, default 100) |
-| `--wait`              | Poll until the job ends                   |
-| `--timeout`           | Seconds `--wait` polls (default 3600)     |
 
 ```bash
-vamscli data-catalog ros2 status -d my-db -a my-asset JOB_ID --wait
+vamscli data-catalog job outputs -d my-db -a my-asset JOB_ID
 ```
 
-### data-catalog ros2 cancel
+### data-catalog job promote
 
-Cancel an active job. What it wrote stays in its output folder and cannot be promoted. Only the user who started the job, or a user who may also update the asset, can cancel it; for anyone else the job is not found (exit 1).
+Copy a succeeded or capped job's outputs into a folder of the asset as ordinary file copies, so they get versions and file indexing like any copied file. The default folder is beside the bag. The API copies up to 200 files a call; the command repeats until every output is copied. A folder that already holds a file is refused before anything is copied; an output skipped for its name, size or a clash is listed with its reason, and the command then exits 1.
 
-```bash
-vamscli data-catalog ros2 cancel -d my-db -a my-asset JOB_ID
-```
-
-### data-catalog ros2 promote
-
-Copy a succeeded or capped job's outputs into a folder of the asset as ordinary file copies, so they get versions and file indexing like any copied file. The default folder is beside the bag. The API copies up to 200 files a call; the command repeats until every output is copied. A folder that already holds a file is refused before anything is copied; an output skipped for its name, size or a clash is listed with its reason, and the command then exits 1. Only the user who started the job, or a user who may also update the asset, can promote it; for anyone else the job is not found.
-
-| Option                 | Description                                                 |
-| ---------------------- | ----------------------------------------------------------- |
-| `-d`, `--database-id`  | Database ID (required)                                      |
-| `-a`, `--asset-id`     | Asset ID (required)                                         |
-| `--destination-folder` | A folder of the asset, starting and ending with `/`         |
-| `--key`                | Promote only this output, as `status` lists it (repeatable) |
+| Option                 | Description                                                  |
+| ---------------------- | ------------------------------------------------------------ |
+| `-d`, `--database-id`  | Database ID (required)                                       |
+| `-a`, `--asset-id`     | Asset ID (required)                                          |
+| `--destination-folder` | A folder of the asset, starting and ending with `/`          |
+| `--key`                | Promote only this output, as `outputs` lists it (repeatable) |
 
 ```bash
-vamscli data-catalog ros2 promote -d my-db -a my-asset JOB_ID --destination-folder /recordings/run_0-images/
+vamscli data-catalog job promote -d my-db -a my-asset JOB_ID --destination-folder /recordings/run_0-images/
 ```
 
 ## Scripting a query
