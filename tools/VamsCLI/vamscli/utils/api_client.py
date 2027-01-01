@@ -468,7 +468,7 @@ from ..constants import (
     ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE, ZIP_DOWNLOAD_ACTIVE_STATUSES, ADDON_BUSINESS_REFUSAL_429_MESSAGES,
     ZIP_DOWNLOAD_TERMINAL_STATUSES, ZIP_DOWNLOAD_STREAM_TIMEOUT, ZIP_DOWNLOAD_STREAM_CHUNK_BYTES,
     ZIP_DOWNLOAD_INTENT_PARAM, ZIP_DOWNLOAD_CANCEL_INTENT,
-    API_JOBS, API_JOBS_KINDS, API_JOBS_ALL_USERS, API_JOB_BY_ID, API_JOB_CANCEL,
+    API_JOBS, API_JOBS_KINDS, API_JOBS_ALL_USERS, API_JOB_BY_ID, API_JOB_CANCEL, API_JOB_OUTPUT_URL,
     JOB_KIND_NOT_FOUND_API_MESSAGE, JOB_LIMIT_API_MESSAGE,
     API_COMPLIANCE_SCHEMAS, API_COMPLIANCE_SCHEMA_BY_NAME,
     API_COMPLIANCE_BIND_DATABASE, API_COMPLIANCE_BIND_ASSET,
@@ -8863,6 +8863,47 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         return self._job_request('POST', route_path(API_JOB_CANCEL, jobId=job_id),
                                  "cancel the job", json={})
+
+    def get_job_output_url(self, job_id: str, output_id: str) -> Dict[str, Any]:
+        """
+        Get a short-lived link to one output of a job with POST /jobs/{jobId}/outputs/{outputId}/url.
+
+        The API decides who may ask (the owner, or a reader with the shared view) and the job's kind
+        re-checks the output itself. The link is a bearer credential: anyone holding it can fetch the
+        output until it expires.
+
+        Returns:
+            {"jobId", "outputId", "url", "expiresInSeconds"}
+
+        Raises:
+            JobNotFoundError: Unknown or unreadable job, a kind without outputs, or an unknown output
+                (one answer for all of them)
+            InvalidJobRequestError: When the kind refuses the request (400)
+            APIError: A state the output cannot be linked in (409), a kind's own refusal, or any other
+                failure (a role the API does not allow gets PermissionDeniedError)
+        """
+        endpoint = route_path(API_JOB_OUTPUT_URL, jobId=job_id, outputId=output_id)
+        try:
+            response = self._make_request('POST', endpoint, include_auth=True,
+                                          raise_http_errors=True, json={})
+            return response.json()
+        except requests.exceptions.HTTPError as e:
+            status = e.response.status_code
+            message = _api_error_message(e.response, "no reason was given")
+            if status == 400:
+                raise _json_as_api_error(e, InvalidJobRequestError(f"Job request refused: {message}"))
+            if status == 404:
+                raise _json_as_api_error(e, JobNotFoundError(
+                    "Job output not found (no such job or output, or it is not available to you)"))
+            if status == 409:
+                raise APIError(f"The output link is not available: {message}")
+            raise _generic_api_error(e, "Failed to get the output link: ")
+        except GlobalInfrastructureError:
+            raise
+        except JobError:
+            raise
+        except Exception as e:
+            raise APIError(f"Failed to get the output link: {e}")
 
     # ------------------------------------------------------------------
     # Audit log search (core feature): groups, start, read, stop, export

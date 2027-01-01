@@ -123,3 +123,15 @@ def format_kind_list(result: Dict[str, Any]) -> str:
             f"max open per user: {kind.get('maxOpenPerUser', 'N/A')}  "
             f"retention: {kind.get('retentionDays', 'N/A')} day(s)")
     return "\n".join(lines)
+
+
+def format_output_url(result: Dict[str, Any]) -> str:
+    """Text-mode rendering of an output link. The URL is shown once; it is a bearer credential."""
+    if not isinstance(result, dict):
+        return str(result)
+    return "\n".join([
+        f"Job ID: {result.get('jobId', 'N/A')}",
+        f"Output ID: {result.get('outputId', 'N/A')}",
+        f"Expires in: {result.get('expiresInSeconds', 'N/A')} seconds",
+        f"URL: {result.get('url', 'N/A')}",
+    ])

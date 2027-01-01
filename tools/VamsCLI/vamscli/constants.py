@@ -64,6 +64,7 @@ API_JOBS_KINDS = "/jobs/kinds"
 API_JOBS_ALL_USERS = "/jobs/all-users"
 API_JOB_BY_ID = "/jobs/{jobId}"
 API_JOB_CANCEL = "/jobs/{jobId}/cancel"
+API_JOB_OUTPUT_URL = "/jobs/{jobId}/outputs/{outputId}/url"
 
 # Asset Version API Endpoints
 API_CREATE_ASSET_VERSION = "/database/{databaseId}/assets/{assetId}/createVersion"

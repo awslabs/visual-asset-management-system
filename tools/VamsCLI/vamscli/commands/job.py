@@ -7,6 +7,7 @@ A job is a unit of asynchronous work of a registered kind, run by the VAMS core 
     job get -j JOB_ID
     job create --kind K [--params-file F] [--param KEY=VALUE ...]
     job cancel -j JOB_ID --confirm
+    job output-url JOB_ID OUTPUT_ID
 
 The API decides what the caller may see, create and cancel; these commands never filter, derive or
 infer a permission on their own. A job of another user is never readable by id: the answer is the
@@ -31,7 +32,7 @@ from ..utils.exceptions import (
     JobNotCancellableError,
     JobNotFoundError,
 )
-from ..utils.jobs import build_params, format_job, format_job_list, format_kind_list
+from ..utils.jobs import build_params, format_job, format_job_list, format_kind_list, format_output_url
 from ..utils.json_output import output_error, output_result, output_status, output_warning
 
 # The domain errors every command reports, most specific first: (class, heading, hint).
@@ -243,6 +244,37 @@ def cancel(ctx: click.Context, job_id: str, confirm: bool, json_output: bool):
         result = api_client.cancel_job(job_id)
         output_result(result, json_output, success_message="✓ Job cancel accepted!",
                       cli_formatter=format_job)
+        return result
+    except _HANDLED_ERRORS as e:
+        _report(e, json_output)
+
+
+@job.command(name='output-url')
+@click.argument('job_id')
+@click.argument('output_id')
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+def output_url(ctx: click.Context, job_id: str, output_id: str, json_output: bool):
+    """Get a short-lived download link for one output of a job.
+
+    The output ids are in the job's 'outputs' (see 'job get --json-output'). The API decides who may
+    ask, and the job's kind checks the output again when the link is requested. The link is a bearer
+    credential: anyone holding it can download the output until it expires, so do not share it or
+    paste it into a ticket or log.
+
+    Examples:
+        vamscli job output-url <job-id> <output-id>
+        vamscli job output-url <job-id> <output-id> --json-output
+    """
+    # Setup/auth already validated by decorator
+    api_client = _api_client(ctx)
+
+    output_status(f"Requesting the link for output '{output_id}' of job '{job_id}'...", json_output)
+    try:
+        result = api_client.get_job_output_url(job_id, output_id)
+        output_result(result, json_output, success_message="✓ Output link ready!",
+                      cli_formatter=format_output_url)
         return result
     except _HANDLED_ERRORS as e:
         _report(e, json_output)
