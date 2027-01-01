@@ -1112,6 +1112,18 @@ class TestAuditDetail:
             service.create_job_audited(ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1"})
         assert calls == []
 
+    def test_a_create_detail_reads_the_full_params_above_the_stored_cap(self, table):
+        # In-development defect D1 (wave 2): the stored copy is cut to a marker above 4 KB, so a kind with a
+        # larger params cap lost what its audit detail records.
+        kind = make_kind(max_params_bytes=MAX_PARAMS_BYTES_CEILING, redact_params=PARAMS_NOT_SENSITIVE,
+                         audit_detail=lambda job, params: {"note": params.get("note")})
+        service = make_service(table, [kind])
+        note = "n" * 6000
+        job, _, detail = service.create_job_audited(
+            ctx(), "core.Test", {"databaseId": "db1", "assetId": "a1", "note": note})
+        assert detail == {"note": note}
+        assert json.loads(table.get_item(Key={"jobId": job["jobId"]})["Item"]["paramsJson"]) == {"truncated": True}
+
     def test_a_hook_that_is_not_callable_fails_at_import(self):
         with pytest.raises(JobKindError) as error:
             validate_kind(make_kind(audit_detail="nope"))
