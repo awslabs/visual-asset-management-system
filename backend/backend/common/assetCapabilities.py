@@ -292,6 +292,17 @@ def validate_capability_id_list(value: Optional[List[str]]) -> Optional[List[str
     return value
 
 
+def validate_search_capability_filter(ids: Optional[List[str]]) -> None:
+    """The ids of a search ``assetCapabilities`` filter. An id the registry knows passes, retired or switched
+    off included, so an administrator can still find assets that carry a stale capability. An id it does not
+    know raises CAPABILITY_NOT_AVAILABLE with the one generic message, without echoing the id. Reads the
+    registry only, never the ids available in this deployment."""
+    for capability_id in ids or []:
+        if capability_by_id(capability_id) is None:
+            _refuse(capability_id, CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_MESSAGE,
+                    f"Search capability filter refused: unknown id {capability_id}")
+
+
 def database_allowed_ids(database_item: Optional[dict]) -> FrozenSet[str]:
     """What the asset's database allows: its ``allowedAssetCapabilities``. A missing database, a record
     without the attribute and an empty list all allow nothing."""
