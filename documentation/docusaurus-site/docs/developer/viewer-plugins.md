@@ -371,6 +371,16 @@ Dataset mode (`mode="dataset"` on `DynamicViewer`) opens up to `datasetMode.maxF
 -   **Refusals.** The API decides. A refused mint shows the API's own message (for example a quarantine refusal), the shared 403 text, or the network failure message; the viewer renders a per-file unavailable state instead of failing the whole dataset.
 -   **Video Player.** Plays one file at a time with previous and next. It mints links for the block of 25 files around the opened one. A decode error, or an error on a link that is not due for renewal, shows a file error; any other error on a link that is due saves the position, reports the link expired and resumes on the fresh link. With a time window in `datasetContext` it seeks to the window start inside each file and pauses at the end.
 
+## Trajectory overlay (optional)
+
+A viewer that draws 3D scenes can draw a recorded path over its scene. The contract lives in `web/src/visualizerPlugin/overlays/`, has no network access and derives no permission, and a viewer that never uses it is unchanged.
+
+-   `trajectoryOverlay.ts` holds one published `TrajectoryPath`: `frameId` (one frame, never mixed), `upAxis` (`z` for ROS frames, `y`), `xyz` (metres, three numbers per point), `timesNs` (strictly ascending nanoseconds since the epoch, `BigInt64Array`), optional `quat` (x, y, z, w per point, NaN for unknown) and `breaks` (indexes where data is missing before the point). At most 5,000 points; `setTrajectory` refuses anything else and keeps the old path. A publisher (the Data Catalog add-on reads the path from authorized catalog queries) calls `setTrajectory`; a viewer calls `getTrajectory`, `isTrajectoryVisible` and `subscribeTrajectory`.
+-   `trajectoryPlayhead.ts` is the one file that supplies the time cursor: the page's shared playhead when one is registered with `setSharedPlayhead` (current time in epoch nanoseconds plus subscribe), else the overlay's own cursor.
+-   `trajectoryScene.ts` draws the path into a three.js scene: `attachTrajectoryOverlay(THREE, scene)` returns a handle whose `dispose()` removes everything it added. The Three.js scene viewer calls it once the scene is ready (`ThreeJSViewerComponent.tsx`) and shows `TrajectoryOverlayControl`, which renders nothing until a path is published. Every node it adds carries `userData.vamsOverlay`, which the viewer's material library and scene statistics skip.
+
+To add the overlay to another viewer, call `attachTrajectoryOverlay` with that viewer's `THREE` and scene (or read the contract and draw with its own library), dispose it with the viewer, and render `TrajectoryOverlayControl` where the viewer shows its controls (it is Cloudscape components in a flow layout, a checkbox, a text summary and a slider, and only its place over the canvas is set by the viewer). Draw coordinates relative to the first point so a far map frame keeps its precision. ([#3190](https://github.com/awslabs/visual-asset-management-system/issues/3190))
+
 ## Shared playhead
 
 Viewers that show data over time can follow one clock, so a page that hosts several of them (a time-series chart, an image set and a point cloud, for example) moves them together. The contract is optional: a viewer that ignores it works unchanged, and a page with no clock gives a viewer none.

@@ -278,4 +278,3 @@ def test_a_union_start_of_a_user_at_the_cap_is_refused_before_the_union_is_plann
     response = world.run(a6(ROWS))
     assert response["statusCode"] == 429 and response["headers"]["Retry-After"] == "5"
     assert body_of(response)["code"] == "DATA_CATALOG_CONCURRENCY_LIMIT"
-

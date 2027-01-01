@@ -23,6 +23,8 @@ import { applySceneEnvironment, applySceneLighting, SceneEnvironment } from "./u
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
 import { readAssetLocationKey } from "../../../common/assetPaths";
+import TrajectoryOverlayControl from "../../overlays/TrajectoryOverlayControl";
+import { attachTrajectoryOverlay } from "../../overlays/trajectoryScene";
 import {
     applySelectionHighlight,
     createHighlightMaterial,
@@ -178,7 +180,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
 
         // Scan scene for unique materials
         scene.traverse((obj: any) => {
-            if (obj.material) {
+            if (obj.material && !obj.userData?.vamsOverlay) {
                 if (!discoveredMaterials.has(obj.material)) {
                     discoveredMaterials.set(obj.material, new Set());
                 }
@@ -213,6 +215,17 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
         materialCounterRef.current = counter;
 
         console.log(`Material library initialized with ${library.size} materials`);
+    }, [sceneReady]);
+
+    // The trajectory overlay (a recorded path published by the Data Catalog add-on) draws into the
+    // scene while one is published and does nothing otherwise. Declared after the material library
+    // above so its nodes are never offered as materials.
+    useEffect(() => {
+        if (!sceneReady || !viewerInstanceRef.current?.scene) return;
+        const THREE = (window as any).THREE;
+        if (!THREE) return;
+        const overlay = attachTrajectoryOverlay(THREE, viewerInstanceRef.current.scene);
+        return () => overlay.dispose();
     }, [sceneReady]);
 
     // Handle highlighting at parent level to persist across tab switches. Highlight clones are
@@ -1541,6 +1554,8 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 </button>
             )}
 
+            {sceneReady && viewerInstanceRef.current && <TrajectoryOverlayControl />}
+
             {sceneReady && viewerInstanceRef.current && (
                 <div
                     ref={infoBoxRef}
@@ -1567,6 +1582,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                         let totalVertices = 0;
 
                         scene.traverse((obj: any) => {
+                            if (obj.userData?.vamsOverlay) return;
                             if (
                                 obj.type !== "Scene" &&
                                 !obj.type.includes("Camera") &&
