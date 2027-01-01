@@ -76,6 +76,7 @@ const sidebars: SidebarsConfig = {
                 "user-guide/upload-first-asset",
                 "user-guide/asset-management",
                 "user-guide/zip-downloads",
+                "user-guide/jobs",
                 "user-guide/search-and-discovery",
                 "user-guide/metadata-management",
                 "user-guide/pipelines-and-workflows",

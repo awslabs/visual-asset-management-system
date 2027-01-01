@@ -3966,6 +3966,136 @@ export const deleteZipDownload = async ({ databaseId, assetId, requestId, intent
     }
 };
 
+// ===== Jobs (the core job framework, `/jobs`) =====
+// Every function answers `[true, data]` or `[false, message, status?]`. A job is owned by the
+// signed-in user: the API keys each call on the authenticated identity, so another user's job reads
+// as not found (404). The shared view (`/jobs/all-users`) is per asset. Contract:
+// documentation/docusaurus-site/docs/api/jobs.md.
+
+const jobListQuery = ({
+    kind,
+    state,
+    databaseId,
+    assetId,
+    pageSize,
+    startingToken,
+}: any): Record<string, string> => {
+    const query: Record<string, string> = {};
+    if (kind) query.kind = `${kind}`;
+    if (state) query.state = `${state}`;
+    if (databaseId) query.databaseId = `${databaseId}`;
+    if (assetId) query.assetId = `${assetId}`;
+    if (pageSize) query.pageSize = `${pageSize}`;
+    if (startingToken) query.startingToken = startingToken;
+    return query;
+};
+
+/** Lists the kinds the caller may use (`GET /jobs/kinds`). */
+export const fetchJobKinds = async () => {
+    try {
+        const response = await apiClient.get("jobs/kinds");
+        if (response?.success === false) {
+            return [false, response?.message ?? "Failed to load job kinds"];
+        }
+        return [true, { Items: response?.Items ?? [] }];
+    } catch (error: any) {
+        return zipFailure(error, "Failed to load job kinds");
+    }
+};
+
+/**
+ * Lists the caller's own jobs, newest first, one page (`GET /jobs`). With `databaseId` and
+ * `assetId` together, the caller's jobs on that asset.
+ * @returns {Promise<[boolean, {Items, NextToken} | string, number?]>}
+ */
+export const fetchJobs = async ({
+    kind,
+    state,
+    databaseId,
+    assetId,
+    pageSize,
+    startingToken,
+}: any = {}) => {
+    try {
+        const response = await apiClient.get("jobs", {
+            queryStringParameters: jobListQuery({
+                kind,
+                state,
+                databaseId,
+                assetId,
+                pageSize,
+                startingToken,
+            }),
+        });
+        if (response?.success === false) {
+            return [false, response?.message ?? "Failed to load jobs"];
+        }
+        return [true, { Items: response?.Items ?? [], NextToken: response?.NextToken ?? null }];
+    } catch (error: any) {
+        return zipFailure(error, "Failed to load jobs");
+    }
+};
+
+/** Lists one asset's jobs of every user, where the caller may read them (`GET /jobs/all-users`). */
+export const fetchJobsAllUsers = async ({
+    databaseId,
+    assetId,
+    kind,
+    state,
+    pageSize,
+    startingToken,
+}: any) => {
+    try {
+        const response = await apiClient.get("jobs/all-users", {
+            queryStringParameters: jobListQuery({
+                kind,
+                state,
+                databaseId,
+                assetId,
+                pageSize,
+                startingToken,
+            }),
+        });
+        if (response?.success === false) {
+            return [false, response?.message ?? "Failed to load jobs"];
+        }
+        return [true, { Items: response?.Items ?? [], NextToken: response?.NextToken ?? null }];
+    } catch (error: any) {
+        return zipFailure(error, "Failed to load jobs");
+    }
+};
+
+/** Reads one of the caller's own jobs (`GET /jobs/{jobId}`). */
+export const fetchJob = async ({ jobId }: any) => {
+    try {
+        const response = await apiClient.get(`jobs/${encodeURIComponent(jobId)}`);
+        if (response?.success === false) {
+            return [false, response?.message ?? "Failed to load the job"];
+        }
+        return [true, response];
+    } catch (error: any) {
+        return zipFailure(error, "Failed to load the job");
+    }
+};
+
+/**
+ * Stops one of the caller's own jobs (`POST /jobs/{jobId}/cancel`). A `409` means the job already
+ * ended, has no cancel, or the kind refused.
+ */
+export const cancelJob = async ({ jobId }: any) => {
+    try {
+        const response = await apiClient.post(`jobs/${encodeURIComponent(jobId)}/cancel`, {
+            body: {},
+        });
+        if (response?.success === false) {
+            return [false, response?.message ?? "Failed to cancel the job"];
+        }
+        return [true, response];
+    } catch (error: any) {
+        return zipFailure(error, "Failed to cancel the job", true);
+    }
+};
+
 // ---------------------------------------------------------------------------------------------
 // Audit-log search (`/audit/*`). Five routes, one function each. Every function answers
 // `[true, data]` or `[false, message, status?]`; the page shows `message` as is (the API's

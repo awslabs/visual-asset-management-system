@@ -651,6 +651,10 @@ API route constraints match a route by its path, and the asset zip download rout
 
 A Database User role from an earlier template can create a zip download that it cannot cancel or delete. To give such a role the full feature, add the `api-routes-zip-downloads` and `api-routes-zip-downloads-list` constraints and the `/zipdownloads` web route criterion from the current template, or import the current template again. To keep a role from creating zip downloads, add an `api` `deny` constraint on `POST` for paths that end with `/download/zip` (the create route only). To keep a role from seeing every user's jobs, add an `api` `deny` constraint on `GET` for paths that end with `/download/zip-all-users`; to keep it from downloading other users' archives while it keeps its own, withhold the file download route (`POST` on paths that end with `/download`), which also withholds single-file downloads.
 
+#### Jobs page web route
+
+The Jobs page (`#/jobs` and `#/jobs/<job ID>`) is a web route check on `/jobs`. The Database Admin, Database User, Database Read-Only and Global Read-Only templates list `/jobs` with their other web routes. A role imported from an earlier template does not reach the page until you add a `web` `starts_with` criterion for `/jobs` or import the current template again. The page lists only the caller's own jobs; the API decides every call, and the asset tab's **Show all users** view also needs the `job` object constraint.
+
 ### Applying templates
 
 You can apply templates using the CLI tool or the `POST /auth/constraintsTemplateImport` API endpoint.

@@ -35,6 +35,7 @@ import { customNavSections } from "../custom/customNavigation";
 import { isApiRouteAllowed } from "../common/constants/authRoutes";
 import { featuresEnabled } from "../common/constants/featuresEnabled";
 import { DOWNLOAD_QUEUE_PAGE_TITLE } from "../components/zipDownloads/zipDownloads";
+import { JOBS_PAGE_HREF, JOBS_PAGE_TITLE } from "../components/jobs/jobs";
 import type { WebRouteCheck } from "../services/webRoutesCheck";
 import { API_KEYS_ADMIN_NAV_HREF, API_KEYS_USER_NAV_HREF } from "./activeNavHref";
 
@@ -184,6 +185,14 @@ function coreProfileNavEntries(): NavEntry[] {
                     text: DOWNLOAD_QUEUE_PAGE_TITLE,
                     href: "#/zipdownloads/",
                     featuresEnabledRestriction: [featuresEnabled.ZIPDOWNLOADS],
+                },
+                {
+                    // Jobs (core job framework): served in every deployment; shown only when the
+                    // API's allowed-routes listing allows GET /jobs (advisory; the API enforces)
+                    type: "link",
+                    text: JOBS_PAGE_TITLE,
+                    href: JOBS_PAGE_HREF,
+                    requiresApiRoute: { method: "GET", path: "/jobs" },
                 },
                 {
                     type: "link",
