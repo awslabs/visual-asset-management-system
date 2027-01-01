@@ -16,7 +16,7 @@ from pydantic import BaseModel, Extra
 from common.jobs import states
 from common.jobs.kinds import (
     CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE,
-    JobActionRejected,
+    JobActionRejected, LaunchContext,
     JobContext, JobKind, JobKindError, JobLaunchRejected, validate_kind,
 )
 from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
@@ -59,7 +59,7 @@ class FakeEnforcer:
 def make_kind(kind_id="core.Test", **overrides):
     values = dict(
         id=kind_id, version=1, display_name_key="jobs.test", params_model=Params,
-        launch=lambda job: {"backendRef": {"type": "internal", "id": "run-1"}},
+        launch=lambda job, caller: {"backendRef": {"type": "internal", "id": "run-1"}},
         authorize=lambda ctx, p: [({"object__type": "pipeline", "databaseId": p.databaseId}, "GET")],
         authorize_read=NO_EXTRA_CHECKS,
         redact_params=lambda p: {k: v for k, v in p.items() if k != "note"},
@@ -182,7 +182,7 @@ class TestRegistry:
     def test_a_kind_cannot_leave_out_an_authorization_or_redaction_hook(self, hook):
         # No permissive default: the constructor needs every hook (a TypeError at import).
         values = dict(id="core.A", version=1, display_name_key="k", params_model=Params,
-                      launch=lambda job: {}, authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS,
+                      launch=lambda job, caller: {}, authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS,
                       redact_params=PARAMS_NOT_SENSITIVE)
         del values[hook]
         with pytest.raises(TypeError):
@@ -438,7 +438,7 @@ class TestCreate:
         assert error.value.status_code == 400
 
     def test_a_failing_launch_is_a_generic_500(self, table):
-        def boom(job):
+        def boom(job, caller):
             raise RuntimeError("secret detail")
         service = make_service(table, [make_kind(launch=boom)])
         with pytest.raises(JobError) as error:
@@ -453,7 +453,7 @@ class TestRowFirstAndIdempotency:
     def test_the_row_exists_before_the_backend_is_called_and_the_job_id_is_the_token(self, table):
         seen = {}
 
-        def launch(job):
+        def launch(job, caller):
             row = JobStore(table).get(job["jobId"])
             seen.update(row=row, token=job["idempotencyToken"], jobId=job["jobId"])
             return {"backendRef": {"type": "internal", "id": "r"}}
@@ -464,7 +464,7 @@ class TestRowFirstAndIdempotency:
 
     def test_a_failed_row_write_starts_no_backend_run(self, table, monkeypatch):
         calls = []
-        service = make_service(table, [make_kind(launch=lambda job: calls.append(1) or {})])
+        service = make_service(table, [make_kind(launch=lambda job, caller: calls.append(1) or {})])
 
         def fail(item):
             raise RuntimeError("throttled")
@@ -474,7 +474,7 @@ class TestRowFirstAndIdempotency:
         assert calls == []
 
     def test_a_rejected_launch_ends_the_row_hidden_and_returns_the_status(self, table):
-        def full(job):
+        def full(job, caller):
             raise JobLaunchRejected("Queue is full", 429)
         service = make_service(table, [make_kind(launch=full)])
         with pytest.raises(JobError) as error:
@@ -494,7 +494,7 @@ class TestRowFirstAndIdempotency:
 class TestLaunchRefusals:
     @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
     def test_a_refusal_answers_with_its_status_message_and_code(self, table, status):
-        def refuse(job):
+        def refuse(job, caller):
             raise JobLaunchRejected("Kind not enabled", status, code="KIND_NOT_ENABLED")
         service = make_service(table, [make_kind(launch=refuse)])
         with pytest.raises(JobError) as error:
@@ -504,7 +504,7 @@ class TestLaunchRefusals:
 
     @pytest.mark.parametrize("status", [200, 201, 302, 401, 403, 500, 418])
     def test_a_refusal_with_any_other_status_is_a_generic_500(self, table, status):
-        def refuse(job):
+        def refuse(job, caller):
             raise JobLaunchRejected("nope", status)
         service = make_service(table, [make_kind(launch=refuse)])
         with pytest.raises(JobError) as error:
@@ -514,7 +514,7 @@ class TestLaunchRefusals:
 
     @pytest.mark.parametrize("code", ["lower", "A", "HAS SPACE", "X" * 80, 7])
     def test_a_malformed_code_is_dropped(self, table, code):
-        def refuse(job):
+        def refuse(job, caller):
             raise JobLaunchRejected("Queue is full", 429, code=code)
         service = make_service(table, [make_kind(launch=refuse)])
         with pytest.raises(JobError) as error:
@@ -814,6 +814,129 @@ class TestScopeLevels:
         with pytest.raises(JobError) as error:
             service.output_url(ctx("alice", deny), job["jobId"], "report")
         assert (error.value.status_code, error.value.message) == (404, "Job not found")
+
+
+FULL_ROLES = ["editor", "mfa-admin"]
+# What the authorizer passes for a session without MFA: the role that needs MFA is dropped.
+MFA_LESS_CLAIMS = {"tokens": ["alice"], "roles": ["editor"], "mfaEnabled": False}
+# An API key session: the key's own, narrower roles and its id.
+API_KEY_CLAIMS = {"tokens": ["alice"], "roles": ["reader"], "mfaEnabled": False, "apiKeyId": "key-1",
+                  "authMethod": "apiKey"}
+
+
+class TestLaunchContext:
+    def _capture(self, table, **kind_overrides):
+        seen = {}
+
+        def launch(job, caller):
+            seen["job"] = job
+            seen["caller"] = caller
+            return {"backendRef": {"type": "internal", "id": "r"}}
+        service = make_service(table, [make_kind(launch=launch, **kind_overrides)])
+        return service, seen
+
+    @pytest.mark.parametrize("claims", [MFA_LESS_CLAIMS, API_KEY_CLAIMS], ids=["mfa-less", "api-key"])
+    def test_launch_gets_the_callers_effective_roles_not_the_owners_full_roles(self, table, claims):
+        service, seen = self._capture(table)
+        enforcer = FakeEnforcer()
+        caller_ctx = JobContext(user_id="alice", enforcer=enforcer, claims=dict(claims))
+        service.create_job(caller_ctx, "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        caller = seen["caller"]
+        assert isinstance(caller, LaunchContext)
+        assert list(caller.roles) == claims["roles"] and set(caller.roles) != set(FULL_ROLES)
+        assert caller.mfa_enabled is False and caller.user_id == "alice"
+        assert caller.api_key_id == claims.get("apiKeyId")
+        # The same enforcer the create was decided with: built from these claims, not re-derived.
+        assert caller.enforcer is enforcer
+        # The scope record the framework loaded.
+        assert caller.asset["assetName"] == "a1" and caller.database is None
+
+    def test_a_database_job_launch_gets_the_database_record(self, table):
+        seen = {}
+
+        def launch(job, caller):
+            seen["caller"] = caller
+            return {}
+        service = make_service(table, [database_kind(launch=launch)])
+        service.create_job(JobContext("alice", FakeEnforcer(), claims=dict(MFA_LESS_CLAIMS)),
+                           "core.DbTest", {"databaseId": "db1"})
+        assert seen["caller"].database["databaseId"] == "db1" and seen["caller"].asset is None
+
+    def test_the_context_is_read_only_and_not_serializable(self, table):
+        service, seen = self._capture(table)
+        service.create_job(JobContext("alice", FakeEnforcer(), claims=dict(API_KEY_CLAIMS)), "core.Test",
+                           {"databaseId": "db1", "assetId": "a1"})
+        caller = seen["caller"]
+        with pytest.raises(AttributeError):
+            caller.roles = ("admin",)
+        with pytest.raises(TypeError):
+            caller.claims["roles"] = ["admin"]
+        import pickle
+        with pytest.raises(TypeError):
+            pickle.dumps(caller)
+        assert caller.claims_dict() == API_KEY_CLAIMS
+        assert "reader" not in repr(caller) and "key-1" not in str(caller)
+
+    def test_the_context_never_reaches_the_stored_row_or_the_job_passed_to_launch(self, table):
+        service, seen = self._capture(table)
+        view = service.create_job(JobContext("alice", FakeEnforcer(), claims=dict(API_KEY_CLAIMS)),
+                                  "core.Test", {"databaseId": "db1", "assetId": "a1"})[0]
+        stored = JobStore(table).get(view["jobId"])
+        for text in (json.dumps(stored, default=str), json.dumps(seen["job"], default=str),
+                     json.dumps(view, default=str)):
+            for secret in ("key-1", "apiKeyId", "authMethod", "mfaEnabled", '"roles"', "reader"):
+                assert secret not in text, secret
+
+    def test_the_context_is_not_logged_when_the_launch_fails(self, table, caplog):
+        def boom(job, caller):
+            raise RuntimeError(f"failed for {caller!r}")
+        service = make_service(table, [make_kind(launch=boom)])
+        with caplog.at_level("DEBUG"):
+            with pytest.raises(JobError):
+                service.create_job(JobContext("alice", FakeEnforcer(), claims=dict(API_KEY_CLAIMS)),
+                                   "core.Test", {"databaseId": "db1", "assetId": "a1"})
+        logged = caplog.text + "".join(str(r.exc_info) for r in caplog.records if r.exc_info)
+        assert "key-1" not in logged and "reader" not in logged
+
+    def test_reconcile_cancel_outputs_and_links_get_no_caller(self, table):
+        args = {}
+
+        def reconcile(*a):
+            args["reconcile"] = a
+            return {"state": states.SUCCEEDED}
+
+        def cancel(*a):
+            args["cancel"] = a
+            return CANCEL_ACCEPTED
+
+        def outputs(*a):
+            args["outputs"] = a
+            return [{"id": "o1"}]
+
+        def output_url(*a):
+            args["output_url"] = a
+            return {"url": "https://example.com/o1", "expiresInSeconds": 60}
+        clock = Clock()
+        service = make_service(table, [make_kind(reconcile=reconcile, cancel=cancel, outputs=outputs,
+                                                 output_url=output_url)], clock)
+        claims_ctx = JobContext("alice", FakeEnforcer(), claims=dict(API_KEY_CLAIMS))
+        first = service.create_job(claims_ctx, "core.Test", {"databaseId": "db1", "assetId": "a1"})[0]
+        second = service.create_job(claims_ctx, "core.Test", {"databaseId": "db1", "assetId": "a1"})[0]
+        service.cancel_job(ctx(), second["jobId"])
+        clock.now += 100
+        service.get_job(ctx(), first["jobId"])
+        service.output_url(ctx(), first["jobId"], "o1")
+        assert len(args["reconcile"]) == 1 and isinstance(args["reconcile"][0], dict)
+        assert len(args["cancel"]) == 1 and len(args["outputs"]) == 1
+        # output_url gets the reading caller's JobContext, not a LaunchContext.
+        assert not any(isinstance(a, LaunchContext) for hook in args.values() for a in hook)
+        for hook in args.values():
+            assert "key-1" not in json.dumps([a for a in hook if isinstance(a, dict)], default=str)
+
+    def test_a_kind_whose_launch_takes_only_the_job_fails_at_import(self):
+        with pytest.raises(JobKindError) as error:
+            validate_kind(make_kind(launch=lambda job: {}))
+        assert "launch takes (job, caller)" in str(error.value)
 
 
 class TestOpenJobCap:
