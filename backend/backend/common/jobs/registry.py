@@ -7,8 +7,10 @@
 lanes once per process. A kind registers under its lane's prefix only (``core.``, ``addon.``,
 ``custom.``); a repeated id, a malformed entry or a kind in the wrong lane raises at import, so a
 bad lane entry fails the build and never serves a request. An add-on kind is left out while its
-feature switch is off, which hides its jobs and refuses its creates; an unset ``ADDON_FEATURES_ENABLED``
-counts as off (:func:`addon_kind_switch_is_on`).
+feature switch is off (``common/addonFeatures.py``), which hides its jobs and refuses its creates.
+The shipped registry fails closed: it offers an add-on kind only when the deployment's switch list
+(``ADDON_FEATURES_ENABLED``, set on the jobs service by the core stack) names its switch, so a
+function that was not told the switches offers no add-on kind.
 """
 
 from typing import Callable, Dict, Iterable, Optional
@@ -18,16 +20,17 @@ from common.jobs.kinds import LANE_ADDON, LANE_CORE, LANE_CUSTOM, JobKind, JobKi
 _UNSET = object()
 
 
-def addon_kind_switch_is_on(feature: Optional[str]) -> bool:
-    """Whether an add-on kind's switch is on in this deployment. FAILS CLOSED.
+def switch_listed(feature: Optional[str]) -> bool:
+    """Whether the deployment's switch list names ``feature``; false when the list is absent.
 
     ``common.addonFeatures.addon_feature_deployed`` answers True for every switch when the
-    ``ADDON_FEATURES_ENABLED`` variable is absent (the local server, a listing of routes). For a job
-    kind that reading would offer and accept every add-on kind of a deployment that did not turn the
-    add-on on, so here an absent variable means no add-on is on. The deployment sets the variable on
-    the jobs function (``infra/lib/core-stack.ts``); ``infra/test/jobs`` pins it.
+    ``ADDON_FEATURES_ENABLED`` variable is absent (the local server, a route listing). For a job kind
+    that reading would offer and accept every add-on kind of a deployment that did not turn the add-on
+    on, so here an absent variable means no add-on is on. The core stack sets the variable on the jobs
+    service; ``infra/test/addon/addonFeatureListings.test.ts`` and ``infra/test/jobs`` pin it.
     """
     from common.addonFeatures import deployed_addon_features
+
     deployed = deployed_addon_features()
     return bool(feature) and deployed is not None and feature in deployed
 
@@ -72,7 +75,7 @@ def get_registry() -> Dict[str, JobKind]:
         from common.jobKinds import CORE_JOB_KINDS
         from custom.customJobKinds import CUSTOM_JOB_KINDS
         _registry_cache = build_registry(CORE_JOB_KINDS, ADDON_JOB_KINDS, CUSTOM_JOB_KINDS,
-                                         addon_kind_switch_is_on)
+                                         switch_listed)
     return _registry_cache
 
 

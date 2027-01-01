@@ -63,10 +63,10 @@ export interface ApiBuilder3NestedStackProps {
  */
 export class ApiBuilder3NestedStack extends NestedStack {
     /**
-     * The functions that need ADDON_FEATURES_ENABLED (core-stack.ts sets it): the jobs function registers
-     * an add-on job kind only while its switch is listed, and with no variable none is registered.
+     * The core jobs service. core-stack.ts gives it ADDON_FEATURES_ENABLED: it registers an add-on job kind
+     * only while the kind's switch is listed, and with no variable none is registered.
      */
-    public addonFeatureListingFunctions: lambda.Function[] = [];
+    public readonly jobsService: lambda.Function;
 
     constructor(parent: Construct, name: string, props: ApiBuilder3NestedStackProps) {
         super(parent, name);
@@ -74,15 +74,14 @@ export class ApiBuilder3NestedStack extends NestedStack {
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
 
         // The core Jobs framework's service: every deployment, no switch (inert until a kind registers).
-        const jobsService = buildJobsService(
+        const jobsService = (this.jobsService = buildJobsService(
             this,
             lambdaCommonBaseLayer,
             storageResources,
             config,
             vpc,
             subnets
-        );
-        this.addonFeatureListingFunctions.push(jobsService);
+        ));
         for (const route of JOB_ROUTES) {
             attachFunctionToApi(this, jobsService, {
                 routePath: route.routePath,

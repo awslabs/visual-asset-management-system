@@ -18,7 +18,7 @@ from common.jobs.kinds import (
     CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE,
     JobContext, JobKind, JobKindError, JobLaunchRejected, validate_kind,
 )
-from common.jobs.registry import addon_kind_switch_is_on, build_registry, get_registry, reset_registry_cache
+from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
 from common.jobs.service import (
     JobError, JobService, RECONCILE_MAX_PER_LIST, RECONCILE_MIN_AGE_SECONDS, RECONCILE_TIME_BUDGET_SECONDS,
 )
@@ -191,18 +191,18 @@ class TestAddonSwitchFailsClosed:
 
     def test_unset_means_no_addon_kind(self, monkeypatch):
         monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
-        assert addon_kind_switch_is_on("SWITCH") is False
+        assert switch_listed("SWITCH") is False
         assert "addon.Thing" not in build_registry(
-            [], [make_kind("addon.Thing", feature="SWITCH")], [], addon_kind_switch_is_on)
+            [], [make_kind("addon.Thing", feature="SWITCH")], [], switch_listed)
 
     def test_set_without_the_switch_means_no_addon_kind(self, monkeypatch):
         monkeypatch.setenv("ADDON_FEATURES_ENABLED", "OTHER")
-        assert addon_kind_switch_is_on("SWITCH") is False
+        assert switch_listed("SWITCH") is False
 
     def test_set_with_the_switch_registers_the_kind(self, monkeypatch):
         monkeypatch.setenv("ADDON_FEATURES_ENABLED", "OTHER,SWITCH")
         assert "addon.Thing" in build_registry(
-            [], [make_kind("addon.Thing", feature="SWITCH")], [], addon_kind_switch_is_on)
+            [], [make_kind("addon.Thing", feature="SWITCH")], [], switch_listed)
 
     def test_the_merged_registry_of_the_shipped_lanes_reads_the_variable(self, monkeypatch):
         import common.addonJobKinds as lane
@@ -221,7 +221,7 @@ class TestAddonSwitchFailsClosed:
     def test_a_create_of_an_addon_kind_that_is_off_is_the_same_404(self, table, monkeypatch):
         monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
         registry = build_registry([], [make_kind("addon.Thing", feature="SWITCH")], [],
-                                  addon_kind_switch_is_on)
+                                  switch_listed)
         service = JobService(JobStore(table), lambda: registry, asset_loader=load_asset)
         with pytest.raises(JobError) as error:
             service.create_job(ctx(), "addon.Thing", {"databaseId": "db1", "assetId": "a1"})
@@ -480,6 +480,68 @@ class TestRowFirstAndIdempotency:
         assert gone.value.status_code == 404
         # It does not count against the cap.
         assert JobStore(table).open_job_ids("alice", "core.Test", 10) == []
+
+
+class TestLaunchRefusals:
+    @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
+    def test_a_refusal_answers_with_its_status_message_and_code(self, table, status):
+        def refuse(job):
+            raise JobLaunchRejected("Kind not enabled", status, code="KIND_NOT_ENABLED")
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert (error.value.status_code, error.value.message, error.value.code) == (
+            status, "Kind not enabled", "KIND_NOT_ENABLED")
+
+    @pytest.mark.parametrize("status", [200, 201, 302, 401, 403, 500, 418])
+    def test_a_refusal_with_any_other_status_is_a_generic_500(self, table, status):
+        def refuse(job):
+            raise JobLaunchRejected("nope", status)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert (error.value.status_code, error.value.message, error.value.code) == (
+            500, "Internal Server Error", None)
+
+    @pytest.mark.parametrize("code", ["lower", "A", "HAS SPACE", "X" * 80, 7])
+    def test_a_malformed_code_is_dropped(self, table, code):
+        def refuse(job):
+            raise JobLaunchRejected("Queue is full", 429, code=code)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.code is None and error.value.status_code == 429
+
+
+class TestTheAssetOnTheContext:
+    def test_the_kind_checks_receive_the_asset_the_framework_loaded(self, table):
+        seen = {}
+
+        def authorize(c, p):
+            seen["create"] = c.asset
+            return [({**c.asset, "object__type": "asset"}, "POST")]
+
+        def authorize_read(c, job):
+            seen["read"] = c.asset
+            return []
+        service = make_service(table, [make_kind(authorize=authorize, authorize_read=authorize_read)])
+        enforcer = FakeEnforcer()
+        create(service, enforcer=enforcer)
+        assert seen["create"]["assetName"] == "a1"
+        assert ({**ASSET, "object__type": "asset"}, "POST") in enforcer.calls
+        service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db1", "a1")
+        assert seen["read"]["assetName"] == "a1"
+
+    def test_a_job_without_an_asset_has_none_on_the_context(self, table):
+        seen = {}
+
+        def authorize(c, p):
+            seen["asset"] = c.asset
+            return []
+        service = make_service(table, [make_kind(authorize=authorize, scope=lambda p: (None, None))],
+                               asset_loader=None)
+        create(service)
+        assert seen["asset"] is None
 
 
 class TestOpenJobCap:

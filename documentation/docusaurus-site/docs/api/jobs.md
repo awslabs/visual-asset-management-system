@@ -52,6 +52,8 @@ The backend reference of a job is never returned.
 
 `GET /jobs` takes `kind`, `state`, `databaseId` with `assetId` (the caller's jobs of one asset), `pageSize` (1 to 100, default 25) and `startingToken`. The response is `{ "Items": [...], "NextToken": "..." }`. A `NextToken` is bound to the caller, the route and the filters, and expires after 24 hours. A page can hold fewer items than `pageSize` and still carry a `NextToken`.
 
+A kind may also refuse the launch with `400`, `404` or `409` (for example a file the kind cannot use, or a state the asset is in). A refusal body can carry a `code` beside the `message`, such as `{"message": "...", "code": "ACTIVE_JOB_LIMIT"}`; a client branches on `code`, never on the message text.
+
 A create writes the job record first and then starts the backend, passing the job id as the backend's idempotency token, so a retried launch starts nothing twice.
 
 `GET /jobs/{jobId}` returns `404 Job not found` for an unknown id, a malformed id and another user's job. An open job idle for 30 seconds is checked against its backend when it is read. A get checks one job, a list at most 3 per request, all inside a 2-second budget, and a kind that fails or times out is not called again on every read.

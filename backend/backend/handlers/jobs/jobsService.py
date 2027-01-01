@@ -88,9 +88,13 @@ def _tier1(event: Dict[str, Any]) -> Optional[CasbinEnforcer]:
 def _error(error: JobError, event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
     if error.status_code == 403:
         return authorization_error(event=event)
+    body: Dict[str, Any] = {'message': error.message}
+    if error.code:
+        # A kind's refusal code (common/jobs/kinds.py ERROR_CODE_PATTERN), for clients that branch on it.
+        body['code'] = error.code
     if error.status_code == 400:
-        return validation_error(body={'message': error.message}, event=event)
-    return general_error(status_code=error.status_code, body={'message': error.message}, event=event)
+        return validation_error(body=body, event=event)
+    return general_error(status_code=error.status_code, body=body, event=event)
 
 
 def _page_size(params: Dict[str, Any]) -> int:

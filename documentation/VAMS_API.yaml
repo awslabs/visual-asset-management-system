@@ -13775,7 +13775,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "404":
-                    description: Job kind not found.
+                    description: "Job kind not found, or the kind refused the launch with 404 (the body can carry a `code`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: "The kind refused the launch in the job's current state (the body can carry a `code`)."
                     content:
                         application/json:
                             schema:
@@ -17000,6 +17006,9 @@ components:
             properties:
                 message:
                     type: string
+                code:
+                    type: string
+                    description: "Present only on a job launch a kind refused (POST /jobs): a machine-readable reason, ^[A-Z][A-Z0-9_]{1,63}$."
             required:
                 - message
         initializeUploadError:

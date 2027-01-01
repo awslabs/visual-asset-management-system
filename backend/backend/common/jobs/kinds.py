@@ -75,26 +75,41 @@ class JobKindError(Exception):
     """A kind is malformed. Raised at import so a bad lane entry fails the build, never a request."""
 
 
+# The statuses a launch refusal may answer with. Anything else is answered 500 (and logged), so a
+# kind cannot make the create answer 200, 401, 403 or a redirect.
+LAUNCH_REJECTED_STATUSES = frozenset({400, 404, 409, 429, 503})
+# A machine-readable refusal code a client may branch on (for example a CLI exit code).
+ERROR_CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+
+
 class JobLaunchRejected(Exception):
-    """The backend refused the launch (queue full, throttled).
+    """The backend refused the launch (a full queue, a limit, a state the params do not allow).
 
     The job row, written before the launch, is ended as ``FAILED`` with the reason ``launchRejected``
-    and is hidden from every route. ``status_code`` is the HTTP status the create returns (429 or 503);
-    ``message`` is shown to the caller, so it must be generic.
+    and is hidden from every route. ``status_code`` is the HTTP status the create returns, one of
+    :data:`LAUNCH_REJECTED_STATUSES`; ``message`` is shown to the caller, so it must be generic; ``code``
+    (optional, :data:`ERROR_CODE_PATTERN`) is returned beside it for clients that branch on the refusal.
     """
 
-    def __init__(self, message: str, status_code: int = 429):
+    def __init__(self, message: str, status_code: int = 429, code: Optional[str] = None):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.code = code
 
 
 @dataclass(frozen=True)
 class JobContext:
-    """What a kind hook may read about the call. ``enforcer`` is the caller's Casbin enforcer."""
+    """What a kind hook may read about the call. ``enforcer`` is the caller's Casbin enforcer.
+
+    ``asset`` is the live asset record the framework loaded and checked GET on, for a job that has an
+    asset (``authorize`` of a create and ``authorize_read`` of the shared view receive it), so a kind can
+    build its own ``asset`` object check (for example POST) without reading the asset table itself.
+    """
 
     user_id: str
     enforcer: Any = None
+    asset: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
