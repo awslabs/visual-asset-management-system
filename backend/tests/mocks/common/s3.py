@@ -491,7 +491,7 @@ UPLOAD_EXECUTABLE_REFUSAL = _real_constant("UPLOAD_EXECUTABLE_REFUSAL")
 UPLOAD_HEADER_UNREADABLE_REFUSAL = _real_constant("UPLOAD_HEADER_UNREADABLE_REFUSAL")
 
 
-def uploadHeaderIsExecutable(bucket, key, size=None):
+def uploadHeaderIsExecutable(bucket, key, size=None, version_id=None):
     """Mock: never an executable header."""
     return False
 

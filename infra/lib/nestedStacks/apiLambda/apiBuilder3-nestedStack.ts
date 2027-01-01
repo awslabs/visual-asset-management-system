@@ -6,7 +6,7 @@
 import { Construct } from "constructs";
 import { NestedStack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
-import { LayerVersion } from "aws-cdk-lib/aws-lambda";
+import { Function as LambdaFunction, LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
@@ -17,6 +17,7 @@ import {
 } from "../../lambdaBuilder/bucketFunctions";
 import {
     buildUploadSessionCleanup,
+    buildUploadSessionFinaliser,
     buildUploadSessionService,
     UPLOAD_SESSION_ROUTES,
 } from "../../lambdaBuilder/uploadSessionFunctions";
@@ -32,6 +33,8 @@ export interface ApiBuilder3NestedStackProps {
     registry: RouteRegistry;
     storageResources: storageResources;
     lambdaCommonBaseLayer: LayerVersion;
+    /** The subscription email function (built in ApiBuilder) the upload session finaliser invokes. */
+    sendEmailFunction: LambdaFunction;
     vpc: ec2.IVpc;
     subnets: ec2.ISubnet[];
     // Which services this stack builds: audit log search (app.auditLogging.search.enabled) and the
@@ -72,7 +75,15 @@ export class ApiBuilder3NestedStack extends NestedStack {
     constructor(parent: Construct, name: string, props: ApiBuilder3NestedStackProps) {
         super(parent, name);
 
-        const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
+        const {
+            config,
+            registry,
+            storageResources,
+            lambdaCommonBaseLayer,
+            vpc,
+            subnets,
+            sendEmailFunction,
+        } = props;
 
         if (props.auditSearchEnabled) {
             const auditLogService = buildAuditLogService(
@@ -151,6 +162,16 @@ export class ApiBuilder3NestedStack extends NestedStack {
                 lambdaCommonBaseLayer,
                 storageResources,
                 uploadSessionQueues,
+                config,
+                vpc,
+                subnets
+            );
+            buildUploadSessionFinaliser(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                uploadSessionQueues,
+                sendEmailFunction,
                 config,
                 vpc,
                 subnets

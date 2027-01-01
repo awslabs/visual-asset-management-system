@@ -423,11 +423,17 @@ The response payload is still written to stdout first, so a `--json-output` cons
 failed under `failed_file_errors` (`relative_key` and `error`), as `failed_downloads` does for a
 download, and the plain output prints each failed file with its reason.
 
-A transfer records an AWS WAF block or a permission denial against the file or upload sequence it
-struck, as it records any other failure: the error keeps its message, which for a block names the web
-ACL, but carries no heading, `error_type`, `blockedBy` or `requestId`. The one exception is
-`sync file push`, which stops with the global error when archiving or deleting a file or creating the
-asset version fails that way (see [sync file push](commands/sync.md#sync-file-push)).
+An upload that meets a global error at the initialize or complete step, such as an AWS WAF block, a
+permission denial or an expired or invalid sign-in, stops with that error: the command exits
+non-zero with the error's heading, `error_type` and fields (`blockedBy` and `requestId` for a block),
+cancels the upload sequences that have not reached their complete call (complete calls already sent finish), and with `--json-output` prints that error document in
+place of the transfer report. The document adds `files_stored_before_error`, the number of files
+stored before the run stopped, counting those complete calls. A connection failure during an upload is not a global error and is still reported per sequence. `file upload` and `sync file push` behave this way. An ordinary
+per-file error, and any error while a file's parts go to Amazon S3, is recorded against the file or
+upload sequence it struck as before, with its message and no heading. A download records a block or a
+denial against the file it struck. `sync file push` also stops with the global error when archiving or
+deleting a file or creating the asset version fails that way (see
+[sync file push](commands/sync.md#sync-file-push)).
 
 ```bash
 if ! RESULT=$(vamscli sync file push ./models -d my-db -a my-asset --allow-modify --json-output); then
@@ -472,7 +478,7 @@ Both shapes add the machine-readable fields the error carries, beside `error` an
 
 Add-on command groups can add fields of their own; each group's page lists them.
 
-Global errors are kept through every `APIClient` method, so a web ACL block, a permission denial or an expired token keeps its heading and fields wherever a command lets it through to the global handler; file upload and download transfers record one per file or upload sequence instead (see [Partial Transfers Exit Non-Zero](#partial-transfers-exit-non-zero)). An error the CLI did not expect reports `error` as `Unexpected error: <message>`, with `traceback` under `--debug`.
+Global errors are kept through every `APIClient` method, so a web ACL block, a permission denial or an expired token keeps its heading and fields wherever a command lets it through to the global handler; file downloads, and the per-file errors of an upload, record one per file or upload sequence instead (see [Partial Transfers Exit Non-Zero](#partial-transfers-exit-non-zero)). An error the CLI did not expect reports `error` as `Unexpected error: <message>`, with `traceback` under `--debug`.
 
 In text mode, a global error's `✗ <Heading>: <message>` line goes to stderr and its follow-up lines to stdout, and a command error writes its `✗` line and any hint to stderr; the exit code is `1` in both cases.
 
@@ -517,6 +523,22 @@ fi
 vamscli auth refresh --json-output 2>/dev/null || \
     printenv VAMS_PASSWORD | vamscli auth login -u "$VAMS_USER" --password-stdin --json-output
 ```
+
+### Resumable Uploads
+
+On a deployment with upload sessions, `file upload` and `sync file push` run in a session that can be resumed. A script reads three additive fields of the `--json-output` result (or error document) when an upload stops: `failure_class` (`auth`, `network`, `expired` or `changed_file`), `resumable`, and `resume_command`. Every earlier key is unchanged.
+
+```bash
+RESULT=$(vamscli file upload ./data/ -d my-db -a my-asset --recursive --json-output) || {
+    if [ "$(echo "$RESULT" | jq -r '.resumable')" = "true" ]; then
+        SESSION=$(echo "$RESULT" | jq -r '.upload_session_id')
+        # An expired sign-in needs `vamscli auth login` first; a network failure can be resumed as it is.
+        vamscli upload-session resume "$SESSION" --json-output
+    fi
+}
+```
+
+An expired sign-in saves the session state and exits 1 with `failure_class` `auth`. The default for `file upload` is always a new upload and it never prompts; resuming is explicit. A connector or CI job that stops a command on a timeout leaves the session open, so the next run can resume it. See [Upload Session Commands](commands/upload-sessions.md).
 
 ## Verbose Mode
 

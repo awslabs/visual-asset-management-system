@@ -60,7 +60,7 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 bucket, tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, upload-session
 ```
 
 `zip-download` (`create`, `list`, `get`, `download`, `cancel`, `delete`) drives the Download as Zip API. It is
@@ -93,6 +93,8 @@ MCP mirrors it as `get_bucket` and `get_bucket_access_policy` (read) and `regist
 the tools answer the CLI's `runtime_buckets_off_message` sentence without the switch, and the bucket registration
 tools' descriptions have all but used up their 700-character budget (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), so a new
 word needs a cut. Command file `vamscli/commands/bucket.py`.
+
+`upload-session` (`list`, `get`, `resume`, `cancel`) and the `--resume`, `--session-id`, `--part-size`, `--slow-network`, `--restart-changed` and `--verify` options of `file upload` (and `--resume`, `--session-id` of `sync file push`) drive resumable upload sessions (#1528). A profile with the `UPLOADSESSIONS` switch uploads through `SessionUploader` (`vamscli/utils/upload_session_manager.py`) with an append-only local journal (`vamscli/utils/upload_journal.py`: no URLs or tokens, bound to profile, user and API); a profile without it keeps the one-shot `UploadManager`. A fresh upload is the default and never prompts. `--json-output` only gains `upload_session_id`, `session_status`, `resumable`, `resume_command` and `failure_class` (`auth`, `network`, `expired`, `changed_file`); `tests/test_upload_session_commands.py` snapshots the earlier keys the Isaac Sim connector reads. Cancel and skip-file are POST routes, and resume and cancel follow the API's `canResume` and `canAbort`. See `tools/VamsCLI/CLAUDE.md`. A session this machine has no journal for is continued with `resume <id> --root <dir>` (state built from the API and the root); a `<id>.lock` file stops two processes driving one session.
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).
 
@@ -1563,7 +1565,7 @@ Before anything is sent, `_make_request` refuses an endpoint whose path has an e
 
 A global error's `--json-output` document (`_global_error_data`) is `{"error": "<Heading>: <message>", "error_type", ...json_fields, "additional_info"?}` on stdout; in text mode its `✗ <Heading>: <message>` line goes to stderr and its `additional_info` lines to stdout. Both exit 1.
 
-Every broad handler that raises in an `APIClient` method -- a bare `except`, or one naming `Exception`, `BaseException` or `VamsCLIError` -- is preceded by `except GlobalInfrastructureError: raise` in the same `try`, and a handler naming `GlobalInfrastructureError` or a subclass re-raises with a bare `raise`; a handler that swallows the error or returns a value is exempt. The ratchet `tests/test_api_client_global_error_guards.py` fails otherwise, for every class in `APIClient.__mro__`. This keeps a web ACL block, a permission denial or an expired token typed through every `APIClient` method; `utils/upload_manager.py`, `utils/download_manager.py` and a few command wrappers still record one per file, upload sequence or item, with its message but without its heading or `json_fields`.
+Every broad handler that raises in an `APIClient` method -- a bare `except`, or one naming `Exception`, `BaseException` or `VamsCLIError` -- is preceded by `except GlobalInfrastructureError: raise` in the same `try`, and a handler naming `GlobalInfrastructureError` or a subclass re-raises with a bare `raise`; a handler that swallows the error or returns a value is exempt. The ratchet `tests/test_api_client_global_error_guards.py` fails otherwise, for every class in `APIClient.__mro__`. This keeps a web ACL block, a permission denial or an expired token typed through every `APIClient` method; `utils/upload_manager.py` lets a global error from the initialize and complete steps stop the run (it stops starting new work, cancels the sequences that have not reached their complete call, lets complete calls already sent finish, and adds `files_stored_before_error`, the files they stored, to the first error's `json_fields`; a connection failure stays a per-sequence `APIError`), while `utils/download_manager.py` and a few command wrappers still record one per file or item, with its message but without its heading or `json_fields`.
 
 ##### **Command-Specific Business Logic Exceptions (handled in commands):**
 

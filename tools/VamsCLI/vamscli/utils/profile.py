@@ -560,9 +560,22 @@ class ProfileManager:
         auth_profile['reports_runtime_bucket_registration'] = (
             SECURE_CONFIG_RUNTIME_BUCKET_REGIONS in feature_switches_data)
         
+        # Upload session limits (only when the deployment advertises them)
+        limits = feature_switches_data.get('uploadSessionLimits')
+        if isinstance(limits, dict) and limits:
+            auth_profile['upload_session_limits'] = limits
+        else:
+            auth_profile.pop('upload_session_limits', None)
+
         # Save updated auth profile
         self.save_auth_profile(auth_profile)
-    
+
+    def get_upload_session_limits(self) -> Optional[Dict[str, Any]]:
+        """The upload session limits stored from /secure-config (`uploadSessionLimits`), or None."""
+        auth_profile = self.load_auth_profile() or {}
+        limits = auth_profile.get('upload_session_limits')
+        return limits if isinstance(limits, dict) else None
+
     def get_feature_switches(self) -> List[str]:
         """
         Get parsed feature switches list from authentication profile.

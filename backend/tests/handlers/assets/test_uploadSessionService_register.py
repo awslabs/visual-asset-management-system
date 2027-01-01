@@ -4,6 +4,7 @@
 """Register files: idempotency, per-file rejections, caps and the time budget (#1528, R3 R4)."""
 
 import os
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -82,26 +83,46 @@ class TestRegister:
         assert again[0]["status"] == "conflict"
         assert env.head(session)["totalBytesDeclared"] == 100
 
-    @pytest.mark.parametrize("key,reason", [
-        ("/preview/x.txt", "reservedPath"),
-        ("/temp-uploads/x.txt", "reservedPath"),
+    @pytest.mark.parametrize("key", [
+        "/preview/x.txt",
+        "/temp-uploads/x.txt",
+        "/3dRecon/src/pipeline/pipeline.py",
+        "/a/workspace/b.txt",
     ])
-    def test_rejected_files_get_a_per_file_reason_and_cost_nothing(self, env, key, reason):
+    def test_a_reserved_folder_name_inside_the_asset_is_ordinary_asset_data(self, env, key):
+        """Inside an asset any folder name is fine (#1528, #650): registered, no notice, nothing else on the row."""
         session = _session(env)
         result = env.register(session, [{"relativeKey": key, "sizeBytes": 5}])
-        assert result[0]["status"] == "rejected" and result[0]["reason"] == reason
-        assert env.head(session)["fileCount"] == 0
-        assert env.files.scan()["Items"] == []
+        assert result[0]["status"] == "registered"
+        assert "notices" not in result[0]
+        assert "notices" not in env.file_item(session, result[0]["fileId"])
+
+    def test_a_refusal_for_a_system_folder_at_the_bucket_root_names_the_folder(self, env, monkeypatch):
+        """The bucket's base prefix is ``assets/`` here: an asset located under ``assets/pipelines/`` is refused,
+        and the result names the reserved folder, never the key."""
+        monkeypatch.setattr(svc, "object_key_for_request", lambda base, rel: "assets/pipelines/x/a.txt")
+        monkeypatch.setattr(svc, "check_session_file", lambda *a, **k: ("reservedPath", None))
+        session = _session(env)
+        result = env.register(session, [small_file("a.txt")])
+        assert result[0]["status"] == "rejected" and result[0]["reason"] == "reservedPath"
+        assert result[0]["segment"] == "pipelines"
+
+    def test_a_plain_path_carries_no_notice(self, env):
+        session = _session(env)
+        result = env.register(session, [small_file("a.txt")])
+        assert "notices" not in result[0]
 
     def test_a_blocked_file_type_is_rejected(self, env, monkeypatch):
-        monkeypatch.setattr(svc, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)
+        checks = sys.modules[svc.check_session_file.__module__]
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)
         session = _session(env)
         result = env.register(session, [small_file("a.txt")])
         assert result[0]["status"] == "rejected" and result[0]["reason"] == "blockedFileType"
 
     def test_a_blocked_register_logs_no_key_or_file_name(self, env, monkeypatch):
         logger = MagicMock()
-        monkeypatch.setattr(svc, "validateUnallowedFileExtensionAndContentType", _real_blocklist_validator(logger))
+        checks = sys.modules[svc.check_session_file.__module__]
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", _real_blocklist_validator(logger))
         session = _session(env)
         result = env.register(session, [{"relativeKey": "/secret-dir/tool.exe", "sizeBytes": 5,
                                          "clientFileId": "cf-1"},
