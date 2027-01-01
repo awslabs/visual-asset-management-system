@@ -121,10 +121,10 @@ AUTH_RECORD_CASES = [
       "changes": {"apiKeyName": "n", "userId": "bob", "description": "d", "expiresAt": None}},
      "apiKeyCreate", {"type": "apiKey", "id": "k1"}),
     ("log_auth_changes", "apiKeyCreate", "/auth/user/api-keys", "POST", {},
-     {"apiKeyId": "k2", "apiKeyName": "n", "userId": "alice", "expiresAt": "2027-01-01T00:00:00Z",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+     {"apiKeyId": "k2", "apiKeyName": "n", "userId": "alice", "expiresAt": "2099-01-01T00:00:00Z",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
       "operation": "create", "scope": "user"},
      {"entity_id": "k2", "ids": {"targetUserId": "alice"},
-      "changes": {"apiKeyName": "n", "userId": "alice", "description": "d", "expiresAt": "2027-01-01T00:00:00Z"}},
+      "changes": {"apiKeyName": "n", "userId": "alice", "description": "d", "expiresAt": "2099-01-01T00:00:00Z"}},
      "apiKeyCreate", {"type": "apiKey", "id": "k2"}),
     ("log_auth_changes", "apiKeyUpdate", "/auth/api-keys/k1", "PUT", {"apiKeyId": "k1"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
      {"apiKeyId": "k1", "updatedFields": ["updatedAt", "isActive"], "operation": "update"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
