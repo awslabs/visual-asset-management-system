@@ -1405,8 +1405,8 @@ def _start_body(query_id: str, status: str, catalog_status: Optional[str], warni
 
 
 # A logical-table union's refusal details (the reason a table does not join, the summary limit and the assets in
-# scope). The function answers them; the core job create's 400 carries the message and code only, and the message
-# says the same in words.
+# scope). The function answers them beside message and code; the query kind passes them on as the job refusal's
+# ``details`` (core Jobs contract item 37).
 UNION_REFUSAL_FIELDS = ("reason", "maxAssetsPerSummary", "assetsInScope")
 
 # The counts a logical-table union stores on its record and every status read returns (counts, never identities).

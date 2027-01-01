@@ -87,13 +87,17 @@ def _retry_after_seconds(response) -> Optional[int]:
 
 
 def _error_reason(response) -> Optional[str]:
-    """The `reason` an error body carries beside its `code` (for example `tableNotJoinable` on a
+    """The `reason` an error body carries beside its `code`, in its `details` on a query job refusal (for example
+    `tableNotJoinable` on a
     DATA_CATALOG_QUERY_INVALID answer), or None. Never raises."""
     try:
         data = response.json() if getattr(response, "content", None) else None
     except Exception:
         return None
-    reason = data.get("reason") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    details = data.get("details") if isinstance(data.get("details"), dict) else {}
+    reason = details.get("reason", data.get("reason"))
     return reason if isinstance(reason, str) and reason else None
 
 

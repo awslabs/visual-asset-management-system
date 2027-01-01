@@ -19,6 +19,8 @@ export interface DataCatalogApiFailure {
     /** A summary across assets above one statement: the limit and the readable holders in range. */
     maxAssetsPerSummary?: number;
     assetsInScope?: number;
+    /** Why a DATA_CATALOG_QUERY_INVALID answer refused, when the API says (for example `tableNotJoinable`). */
+    reason?: string;
 }
 export type DataCatalogResult<T> = [true, T] | [false, DataCatalogApiFailure];
 export type DataCatalogQueryBody = Record<string, unknown>;
@@ -111,10 +113,15 @@ export function toDataCatalogFailure(error: unknown): DataCatalogApiFailure {
         if (typeof body?.retryAfterSeconds === "number") {
             failure.retryAfterSeconds = body.retryAfterSeconds;
         }
-        if (typeof body?.maxAssetsPerSummary === "number") {
-            failure.maxAssetsPerSummary = body.maxAssetsPerSummary;
-        }
-        if (typeof body?.assetsInScope === "number") failure.assetsInScope = body.assetsInScope;
+        // A query job's refusal carries the summary limit in its `details` (core Jobs contract item 37).
+        const details =
+            body?.details && typeof body.details === "object" ? (body.details as any) : {};
+        const maxAssets = details.maxAssetsPerSummary ?? body?.maxAssetsPerSummary;
+        const inScope = details.assetsInScope ?? body?.assetsInScope;
+        if (typeof maxAssets === "number") failure.maxAssetsPerSummary = maxAssets;
+        if (typeof inScope === "number") failure.assetsInScope = inScope;
+        const reason = details.reason ?? body?.reason;
+        if (typeof reason === "string") failure.reason = reason;
         if (failure.blocked && typeof body?.requestId === "string") {
             failure.requestId = body.requestId;
         }

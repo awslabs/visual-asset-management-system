@@ -58,6 +58,27 @@ beforeEach(() => {
 });
 
 describe("scope too large refusal", () => {
+    test("a query job's refusal carries the limit and the reason in its details", async () => {
+        const { ApiError } = jest.requireMock("../../../services/apiClient");
+        const failure = toDataCatalogFailure(
+            new ApiError("A summary across assets reads at most 2 assets", 400, {
+                message: "A summary across assets reads at most 2 assets",
+                code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+                details: { maxAssetsPerSummary: 2, assetsInScope: 3 },
+            })
+        );
+        expect(failure.maxAssetsPerSummary).toBe(2);
+        expect(failure.assetsInScope).toBe(3);
+        const joinable = toDataCatalogFailure(
+            new ApiError("This table reads files in place", 400, {
+                message: "This table reads files in place",
+                code: "DATA_CATALOG_QUERY_INVALID",
+                details: { reason: "tableNotJoinable" },
+            })
+        );
+        expect(joinable.reason).toBe("tableNotJoinable");
+    });
+
     test("the limit and the assets in scope are kept", () => {
         const error = new ApiError("refused", 400, {
             code: "DATA_CATALOG_SCOPE_TOO_LARGE",

@@ -388,3 +388,29 @@ def test_a_logical_table_querys_asset_counts_reach_the_jobs_progress(world):
     _stale(world)
     progress = world.service.get_job(ctx(), job["jobId"])["progress"]
     assert "assetsIncluded" not in progress and "assetsReadable" not in progress
+
+
+
+@pytest.mark.parametrize("refusal,details", [
+    ({"statusCode": 400, "code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable",
+      "message": "This table reads files in place and cannot be queried across assets. Query it from its asset."},
+     {"reason": "tableNotJoinable"}),
+    ({"statusCode": 400, "code": "DATA_CATALOG_SCOPE_TOO_LARGE", "maxAssetsPerSummary": 2, "assetsInScope": 3,
+      "message": "A summary across assets reads at most 2 assets, and 3 readable assets hold this table."},
+     {"maxAssetsPerSummary": 2, "assetsInScope": 3}),
+])
+def test_a_union_refusal_keeps_its_reason_and_numbers_as_the_job_refusals_details(world, refusal, details):
+    """Core Jobs contract item 37: the union refusal's reason and summary numbers reach the caller as details."""
+    world.answers["launch"] = {"refusal": refusal}
+    with pytest.raises(JobError) as raised:
+        create(world, {"databaseId": "db1", "query": dict(QUERY, table="imu")})
+    assert raised.value.status_code == 400 and raised.value.code == refusal["code"]
+    assert raised.value.details == details
+
+
+def test_a_refusal_without_union_fields_has_no_details(world):
+    world.answers["launch"] = {"refusal": {"statusCode": 429, "code": "DATA_CATALOG_CONCURRENCY_LIMIT",
+                                           "message": "Too many queries", "retryAfterSeconds": 5}}
+    with pytest.raises(JobError) as raised:
+        create(world, {"databaseId": "db1", "assetId": "a1", "query": QUERY})
+    assert raised.value.details is None and raised.value.retry_after_seconds == 5

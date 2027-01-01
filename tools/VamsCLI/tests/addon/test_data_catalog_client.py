@@ -287,3 +287,18 @@ def test_a_query_jobs_union_counts_reach_the_query_shape():
     assert body["assetsExcluded"] == {"outOfTimeRange": 1}
     plain = query_from_job({"jobId": "J", "state": "RUNNING", "progress": {"assetsIncluded": True}})
     assert "assetsIncluded" not in plain and "assetsExcluded" not in plain
+
+
+
+def test_a_query_jobs_refusal_reason_is_read_from_its_details():
+    """Core Jobs contract item 37: a job refusal carries the reason under `details`."""
+    from unittest.mock import Mock
+    from vamscli.utils.addon.data_catalog_api_client import _error_reason
+    response = Mock(content=b"x")
+    response.json.return_value = {"message": "m", "code": "DATA_CATALOG_QUERY_INVALID",
+                                  "details": {"reason": "tableNotJoinable"}}
+    assert _error_reason(response) == "tableNotJoinable"
+    response.json.return_value = {"message": "m", "code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+    assert _error_reason(response) == "tableNotJoinable"
+    response.json.return_value = {"message": "m", "details": {"reason": 3}}
+    assert _error_reason(response) is None

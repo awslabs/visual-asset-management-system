@@ -89,6 +89,9 @@ MAX_OPEN_PER_USER = 50
 # One synchronous call of the function: an observation (Athena reads, the terminal write) under its own 6 s budget.
 RECONCILE_TIMEOUT_SECONDS = 9.0
 REFUSAL_STATUSES = (400, 404, 409, 429, 503)
+# The refusal fields the query function answers beside message and code (dataCatalogQueryService
+# UNION_REFUSAL_FIELDS), passed on as the job refusal's details.
+REFUSAL_DETAIL_FIELDS = ("reason", "maxAssetsPerSummary", "assetsInScope")
 # What the function answers as a query status, in framework states.
 _STATES = {"QUEUED": states.QUEUED, "RUNNING": states.RUNNING, "SUCCEEDED": states.SUCCEEDED,
            "FAILED": states.FAILED, "CANCELLED": states.CANCELLED}
@@ -249,7 +252,10 @@ def _refused(answer: Dict[str, Any]) -> JobLaunchRejected:
     if status in REFUSAL_STATUSES and isinstance(message, str) and message:
         retry = refusal.get("retryAfterSeconds")
         retry = retry if isinstance(retry, (int, float)) and not isinstance(retry, bool) else None
-        return JobLaunchRejected(message, status, code, retry_after_seconds=retry)
+        # A logical-table union's refusal says why (reason tableNotJoinable) or how far over the summary limit it
+        # is (maxAssetsPerSummary, assetsInScope): the framework answers them as the refusal's details.
+        details = {name: refusal[name] for name in REFUSAL_DETAIL_FIELDS if refusal.get(name) is not None}
+        return JobLaunchRejected(message, status, code, retry_after_seconds=retry, details=details or None)
     raise RuntimeError("The query function refused the launch without a reason")
 
 

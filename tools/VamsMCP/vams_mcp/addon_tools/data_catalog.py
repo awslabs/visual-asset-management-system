@@ -136,8 +136,8 @@ def register(
         never SQL. `table` is `file_index` or one table name read across every readable asset that holds it (names
         from get_database_data_catalog_schema): rows add `asset_id` and `asset_name`, and get_data_catalog_query adds
         `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Only extracted tables join:
-        `unsupportedSource` counts assets whose table reads files in place, and DATA_CATALOG_QUERY_INVALID saying so
-        (`tableNotJoinable`) means every readable holder's does, so query that table per asset with
+        `unsupportedSource` counts assets whose table reads files in place, and DATA_CATALOG_QUERY_INVALID with
+        `reason` `tableNotJoinable` means every readable holder's does, so query that table per asset with
         query_asset_data_catalog. Returns `queryId` (the job id) and `status`: poll get_data_catalog_query, then read
         get_data_catalog_query_results (or resolve_data_catalog_query_files in `files` mode). A warning withholds
         no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
