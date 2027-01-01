@@ -20,14 +20,21 @@ work:
   of a create carries.
 * ``launch``: start the backend run and return its reference. The job record is written first, so
   ``job["jobId"]`` is the idempotency token for the backend (pass it as a client request token or a
-  run name; a retried launch of the same job then starts nothing twice). May raise
+  run name). A create MUST be idempotent on the job id: a second launch with the same ``jobId`` returns
+  the reference of the first run and never starts a second one; the kind implements that in ``launch``
+  (the framework does not retry a launch today, but a Lambda retry or a future retry may). May raise
   :class:`JobLaunchRejected` (for example a full queue).
 * ``reconcile``: read the backend run and report the job's current state. Idempotent, bounded by
   ``reconcile_timeout_seconds``, no side effects beyond the job's own row.
 * ``cancel``: stop the backend run on a best-effort basis.
-* ``outputs``: RESERVED. Not called by the framework and not part of any route yet; the first kind
-  that has outputs adds the output route together with it, and that route re-checks eligibility when a
-  link is requested. A job's ``outputs`` field is shown to its owner only.
+* ``outputs`` and ``output_url``: a pair, both or neither. ``outputs(job)`` lists the job's output
+  references (``[{"id": ..., ...}]``, no payloads) for every reader the framework lets see the job, the
+  shared view included, so the kind decides what another reader may learn. ``output_url(ctx, job,
+  output_id)`` answers ``POST /jobs/{jobId}/outputs/{outputId}/url``: a short-lived link
+  (``{"url": "https://...", "expiresInSeconds": n}``) after the kind re-checks, at that moment, that the
+  caller may fetch that output; ``None`` is ``404``. The framework re-runs its own checks first (owner, or the
+  shared-view checks; GET on the asset of a scoped job). A kind with neither lists the ``outputs`` its
+  reconcile stored, to the owner only, and the link route answers ``404``.
 
 Hooks that are not authorization (``reconcile``, ``cancel``, ``visible``, ``scope``) may be left out.
 """
@@ -82,7 +89,19 @@ LAUNCH_REJECTED_STATUSES = frozenset({400, 404, 409, 429, 503})
 ERROR_CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
 
-class JobLaunchRejected(Exception):
+class JobActionRejected(Exception):
+    """A kind refused an action (a launch, an output link). ``status_code`` is one of
+    :data:`LAUNCH_REJECTED_STATUSES`, ``message`` is shown to the caller, so it must be generic, and
+    ``code`` is an optional machine-readable reason (:data:`ERROR_CODE_PATTERN`)."""
+
+    def __init__(self, message: str, status_code: int = 409, code: Optional[str] = None):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+
+
+class JobLaunchRejected(JobActionRejected):
     """The backend refused the launch (a full queue, a limit, a state the params do not allow).
 
     The job row, written before the launch, is ended as ``FAILED`` with the reason ``launchRejected``
@@ -110,6 +129,8 @@ class JobContext:
     user_id: str
     enforcer: Any = None
     asset: Optional[Dict[str, Any]] = None
+    # The live database record the framework loaded and checked GET on, for a database-level job.
+    database: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -125,10 +146,14 @@ class JobKind:
     redact_params: Callable[[Dict[str, Any]], Dict[str, Any]]
     reconcile: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None
     cancel: Optional[Callable[[Dict[str, Any]], str]] = None
-    # RESERVED: see the module docstring. Not called.
+    # A pair, both or neither (see the module docstring): the output references of a job, and the link
+    # to one of them, re-authorized when it is requested.
     outputs: Optional[Callable[[Dict[str, Any]], List[Dict[str, Any]]]] = None
-    # The (databaseId, assetId) of validated params. A job with an asset is checked by the framework:
-    # GET on that asset on create, and on the shared view.
+    output_url: Optional[Callable[[JobContext, Dict[str, Any], str], Optional[Dict[str, Any]]]] = None
+    # The (databaseId, assetId) of validated params: three levels. (db, asset) is an asset job, checked by
+    # the framework with GET on the asset; (db, None) is a database job, checked with GET on the database;
+    # (None, None) is a deployment-level job: only the owner binding and the kind's own authorize apply.
+    # (None, asset) is refused.
     scope: Callable[[Any], Tuple[Optional[str], Optional[str]]] = lambda params: (None, None)
     # Whether the caller is offered the kind in GET /jobs/kinds (and may try to create it).
     visible: Callable[[JobContext], bool] = lambda ctx: True
@@ -173,6 +198,12 @@ def validate_kind(kind: Any) -> JobKind:
         raise JobKindError(
             f"Job kind {kind.id} reconcile_timeout_seconds must be above 0 and at most "
             f"{MAX_RECONCILE_TIMEOUT_SECONDS:g}")
+    if (kind.outputs is None) != (kind.output_url is None):
+        raise JobKindError(f"Job kind {kind.id}: outputs and output_url go together")
+    for hook in ("outputs", "output_url"):
+        value = getattr(kind, hook)
+        if value is not None and not callable(value):
+            raise JobKindError(f"Job kind {kind.id}: {hook} must be callable")
     if kind.lane != LANE_ADDON and kind.feature:
         raise JobKindError(f"Job kind {kind.id}: only an add-on kind names a feature switch")
     if kind.lane == LANE_ADDON and not kind.feature:

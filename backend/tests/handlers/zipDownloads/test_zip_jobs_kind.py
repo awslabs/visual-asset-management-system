@@ -314,42 +314,63 @@ class TestRowsFromBeforeTheUpgrade:
         assert env.jobs.items == {}
 
 
+def _framework(env, monkeypatch):
+    import sys
+    service_module = sys.modules["common.jobs.service"]
+    kinds_module = sys.modules["common.jobs.kinds"]
+    zjk = env.svc.zjk
+
+    def invoke(event):
+        # The zip service's lambda_handler, as the direct invoke reaches it (the JSON round trip
+        # of the payload is part of the contract).
+        return json.loads(json.dumps(env.svc.lambda_handler(json.loads(json.dumps(event)), None)))
+
+    monkeypatch.setattr(zjk, "_invoke", invoke)
+    monkeypatch.setenv("ZIPDOWNLOADS_ENABLED", "true")
+    registry = {zjk.KIND_ID: zjk.ZIP_DOWNLOAD_JOB_KIND}
+
+    def load_asset(database_id, asset_id):
+        item = env.assets.items.get((database_id, asset_id))
+        return dict(item) if item else None
+
+    service = service_module.JobService(env.svc.jobs_store, lambda: registry, asset_loader=load_asset)
+
+    class Routes:
+        def __init__(self):
+            self.allow = True
+            self.checked = []
+
+        def enforce(self, obj, action):
+            self.checked.append((obj["route__path"], action))
+            return self.allow
+
+    class Enforcer:
+        def __init__(self):
+            self.allow = True
+            self.job_grant = True
+            self.checked = []
+            self.service_object = Routes()
+
+        def enforce(self, obj, action):
+            self.checked.append((obj["object__type"], obj.get("assetId"), action))
+            if obj["object__type"] == "job":
+                return self.job_grant
+            return self.allow
+
+        def policy_has_object_type(self, name):
+            return True
+
+    return types_ns(env=env, service=service, ctx=kinds_module.JobContext, enforcer=Enforcer(), zjk=zjk,
+                    errors=service_module.JobError)
+
+
 class TestTheKindThroughTheFramework:
     """POST /jobs to /jobs/{id}/cancel with the real framework service and the real zip service."""
 
     @pytest.fixture
     def framework(self, env, monkeypatch):
-        import sys
-        service_module = sys.modules["common.jobs.service"]
-        kinds_module = sys.modules["common.jobs.kinds"]
-        zjk = env.svc.zjk
+        return _framework(env, monkeypatch)
 
-        def invoke(event):
-            # The zip service's lambda_handler, as the direct invoke reaches it (the JSON round trip
-            # of the payload is part of the contract).
-            return json.loads(json.dumps(env.svc.lambda_handler(json.loads(json.dumps(event)), None)))
-
-        monkeypatch.setattr(zjk, "_invoke", invoke)
-        monkeypatch.setenv("ZIPDOWNLOADS_ENABLED", "true")
-        registry = {zjk.KIND_ID: zjk.ZIP_DOWNLOAD_JOB_KIND}
-
-        def load_asset(database_id, asset_id):
-            item = env.assets.items.get((database_id, asset_id))
-            return dict(item) if item else None
-
-        service = service_module.JobService(env.svc.jobs_store, lambda: registry, asset_loader=load_asset)
-
-        class Enforcer:
-            def __init__(self):
-                self.allow = True
-                self.checked = []
-
-            def enforce(self, obj, action):
-                self.checked.append((obj["object__type"], obj.get("assetId"), action))
-                return self.allow
-
-        return types_ns(env=env, service=service, ctx=kinds_module.JobContext, enforcer=Enforcer(), zjk=zjk,
-                        errors=service_module.JobError)
 
     def _ctx(self, f, user="alice"):
         return f.ctx(user_id=user, enforcer=f.enforcer)
@@ -523,3 +544,116 @@ class TestKindPieces:
         source = open(os.path.join(h.BACKEND, "common", "zipJobKind.py")).read()
         top = source.split("_clients: Dict")[0]
         assert "import boto3" not in top
+
+
+class TestTheArchiveLink:
+    """outputs / output_url: a /jobs-only client downloads the archive with the download URL route's own
+    checks, signing code and audit record."""
+
+    @pytest.fixture
+    def framework(self, env, monkeypatch):
+        return _framework(env, monkeypatch)
+
+    def _finished(self, f, user="alice"):
+        job, _ = f.service.create_job(f.ctx(user_id=user, enforcer=f.enforcer), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        request_id = f.env.jobs.items[job["jobId"]]["backendRef"]["requestId"]
+        row = f.env.zip.items[(user, request_id)]
+        row.update(status="SUCCEEDED", archiveSizeBytes=4242, archiveFileName="engine.zip")
+        f.env.s3.add(row["archiveKey"], size=4242, bucket=h.AUX)
+        h.write_resolved_manifest(f.env, row)
+        f.env.jobs.items[job["jobId"]].update(updatedAt=1, reconciledAt=1)
+        return job, row
+
+    def _ctx(self, f, user="alice"):
+        return f.ctx(user_id=user, enforcer=f.enforcer)
+
+    def test_the_owner_gets_a_link_from_the_zip_signing_code(self, framework):
+        f = framework
+        job, row = self._finished(f)
+        seen = f.service.get_job(self._ctx(f), job["jobId"])
+        assert seen["outputs"] == [{"id": "archive", "type": "archive", "fileName": "engine.zip",
+                                    "sizeBytes": 4242}]
+        f.env.audit.reset_mock()
+        link = f.service.output_url(self._ctx(f), job["jobId"], "archive")
+        assert link["url"].startswith("https://") and link["outputId"] == "archive"
+        assert 1 <= link["expiresInSeconds"] <= 3600 and link["expiresInSeconds"] == 900
+        op, params, expires = f.env.s3.presigned[-1]
+        assert params["Key"] == row["archiveKey"] and expires == 900
+        assert params["ResponseContentDisposition"].startswith("attachment; filename=")
+        issued = [c.kwargs for c in f.env.audit.call_args_list if c.args[1] == "zipDownloadUrl"]
+        assert len(issued) == 1 and issued[0]["bytes"] == 4242 and issued[0]["on_behalf_of"] == "alice"
+        assert issued[0]["details"] == {"via": "jobs"}
+        assert "X-Amz-Signature" not in json_dumps(f.env.audit.call_args_list)
+
+    def test_another_reader_needs_the_file_download_route(self, framework):
+        f = framework
+        job, _row = self._finished(f)
+        f.enforcer.service_object.allow = False
+        with pytest.raises(f.errors) as hidden:
+            f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
+        assert hidden.value.status_code == 404
+        assert f.enforcer.service_object.checked[-1] == ("/database/db1/assets/asset1/download", "POST")
+        f.enforcer.service_object.allow = True
+        f.env.audit.reset_mock()
+        link = f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
+        assert link["url"].startswith("https://")
+        issued = [c.kwargs for c in f.env.audit.call_args_list if c.args[1] == "zipDownloadUrl"]
+        assert issued[0]["details"] == {"shared": True, "requestedBy": "alice", "downloadedBy": "bob",
+                                        "via": "jobs"}
+
+    def test_another_reader_without_the_job_grant_gets_404(self, framework):
+        f = framework
+        job, _row = self._finished(f)
+        f.enforcer.job_grant = False
+        with pytest.raises(f.errors) as hidden:
+            f.service.output_url(self._ctx(f, "bob"), job["jobId"], "archive")
+        assert hidden.value.status_code == 404
+        assert f.env.s3.presigned == []
+
+    def test_a_member_no_longer_downloadable_is_refused_as_on_the_route(self, framework):
+        f = framework
+        job, _row = self._finished(f)
+        f.env.s3.objects.pop((h.ASSET_BUCKET, "xasset1/a.glb"))
+        with pytest.raises(f.errors) as refused:
+            f.service.output_url(self._ctx(f), job["jobId"], "archive")
+        assert (refused.value.status_code, refused.value.message) == (400, f.env.zd.MSG_ARCHIVE_FILE_UNAVAILABLE)
+        assert f.env.s3.presigned == []
+
+    def test_a_job_not_finished_is_409_and_lists_no_output(self, framework):
+        f = framework
+        job, _ = f.service.create_job(self._ctx(f), "core.ZipDownload",
+                                      {"databaseId": "db1", "assetId": "asset1", **FILE_SELECTION})
+        assert f.service.get_job(self._ctx(f), job["jobId"])["outputs"] == []
+        with pytest.raises(f.errors) as busy:
+            f.service.output_url(self._ctx(f), job["jobId"], "archive")
+        assert busy.value.status_code == 409
+
+    def test_a_gone_archive_is_404_not_410(self, framework):
+        f = framework
+        job, row = self._finished(f)
+        f.env.s3.objects.pop((h.AUX, row["archiveKey"]))
+        with pytest.raises(f.errors) as gone:
+            f.service.output_url(self._ctx(f), job["jobId"], "archive")
+        assert gone.value.status_code == 404
+
+    def test_an_unknown_output_is_404(self, framework):
+        f = framework
+        job, _row = self._finished(f)
+        with pytest.raises(f.errors) as missing:
+            f.service.output_url(self._ctx(f), job["jobId"], "manifest")
+        assert missing.value.status_code == 404
+
+    def test_the_link_lifetime_stays_inside_the_contract(self, env):
+        assert 1 <= env.svc.JOB_OUTPUT_LINK_SECONDS <= 3600
+
+    def test_the_action_refuses_another_users_archive_without_the_route_decision(self, env):
+        request_id = h.body_of(_create(env))["requestId"]
+        answer = _internal(env, "jobOutputUrl", userId="alice", requestId=request_id, callerUserId="bob",
+                           mayDownloadFromAsset=False)
+        assert answer == {"result": "notFound"}
+        assert _internal(env, "jobOutputUrl", userId="alice", requestId=request_id) == {"result": "notFound"}
+
+
+def json_dumps(calls):
+    return json.dumps([c.kwargs for c in calls], default=str)

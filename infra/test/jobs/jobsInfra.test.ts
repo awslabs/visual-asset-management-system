@@ -126,12 +126,17 @@ describe.each(PARTITIONS)("the jobs function (%s)", (template) => {
         expect(text(onJobsTable)).not.toMatch(/dynamodb:(Delete|Scan|\*)/);
     });
 
-    test("reads the live asset table with GetItem only, for the framework's asset check", () => {
-        const onAssets = statements.filter((st) => text(st.Resource).includes("AssetStorageTable"));
-        const grants = onAssets.flatMap((st) => ([] as string[]).concat(st.Action));
-        expect(grants).toContain("dynamodb:GetItem");
-        expect(grants.filter((a) => /Put|Update|Delete|Query|Scan/.test(a))).toEqual([]);
-    });
+    test.each(["AssetStorageTable", "DatabaseStorageTable"])(
+        "reads %s with GetItem only, for the framework's scope check",
+        (table) => {
+            const onTable = statements.filter((st) =>
+                ([] as any[]).concat(st.Resource).some((r) => text(r).includes(table))
+            );
+            const grants = onTable.flatMap((st) => ([] as string[]).concat(st.Action));
+            expect(grants).toContain("dynamodb:GetItem");
+            expect(grants.filter((a) => /Put|Update|Delete|Query|Scan/.test(a))).toEqual([]);
+        }
+    );
 
     test("holds no other data service", () => {
         const services = new Set(
@@ -145,7 +150,7 @@ describe.each(PARTITIONS)("the jobs function (%s)", (template) => {
         }
     });
 
-    test("serves the five job routes and only those", () => {
+    test("serves the job routes and only those", () => {
         const paths = JOB_ROUTES.map((r) => `${r.method} ${r.routePath}`).sort();
         expect(paths).toEqual([
             "GET /jobs",
@@ -154,6 +159,7 @@ describe.each(PARTITIONS)("the jobs function (%s)", (template) => {
             "GET /jobs/{jobId}",
             "POST /jobs",
             "POST /jobs/{jobId}/cancel",
+            "POST /jobs/{jobId}/outputs/{outputId}/url",
         ]);
     });
 });

@@ -13696,13 +13696,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - name: databaseId
                   in: query
                   required: false
-                  description: "With assetId: only the caller's jobs of that asset."
+                  description: "With assetId: the caller's jobs of that asset. Alone: the caller's database-level jobs of that database."
                   schema:
                       type: string
                 - name: assetId
                   in: query
                   required: false
-                  description: "With databaseId: only the caller's jobs of that asset."
+                  description: "With databaseId: the caller's jobs of that asset. Needs databaseId."
                   schema:
                       type: string
                 - name: pageSize
@@ -13828,7 +13828,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /jobs/all-users:
         get:
             summary: "List one asset's jobs of every user."
-            description: "The shared view. Needs GET on the asset (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state only: no params, progress or outputs. databaseId and assetId are required; there is no deployment-wide list."
+            description: "The shared view of one asset (databaseId and assetId) or one database (databaseId alone). Needs GET on the asset, or on the database (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state only: no params, progress or outputs. databaseId is required; there is no deployment-wide list."
             parameters:
                 - name: databaseId
                   in: query
@@ -13839,7 +13839,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - name: assetId
                   in: query
                   required: false
-                  description: "Required."
+                  description: "Optional. Without it, the database's database-level jobs are listed."
                   schema:
                       type: string
                 - name: kind
@@ -13921,6 +13921,55 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
                 "404":
                     description: Job not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/{jobId}/outputs/{outputId}/url:
+        post:
+            summary: "Get a short-lived link to one output of a job."
+            description: "The owner, or a reader who passes the shared view's checks, may ask. GET on the job's asset, the kind's read checks and the kind's own check of that output run again now. An unknown job, a job the caller may not read, a kind without downloadable outputs and an unknown output are the same 404. A kind may refuse with 409 and a `code`. The link is https and valid for at most 3600 seconds."
+            parameters:
+                - name: jobId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: outputId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            responses:
+                "200":
+                    description: The link.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobOutputUrl"
+                "403":
+                    description: Not authorized (route).
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job or output not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: "The kind refused the link for now (the body can carry a `code`)."
                     content:
                         application/json:
                             schema:
@@ -16960,6 +17009,21 @@ components:
                     properties:
                         canCancel:
                             type: boolean
+        jobOutputUrl:
+            type: object
+            required: [jobId, outputId, url, expiresInSeconds]
+            properties:
+                jobId:
+                    type: string
+                outputId:
+                    type: string
+                url:
+                    type: string
+                    description: "An https link; do not log or share it."
+                expiresInSeconds:
+                    type: integer
+                    minimum: 1
+                    maximum: 3600
         jobList:
             type: object
             properties:

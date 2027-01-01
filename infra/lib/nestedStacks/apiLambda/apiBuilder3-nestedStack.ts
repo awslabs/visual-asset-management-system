@@ -35,9 +35,6 @@ export interface ApiBuilder3NestedStackProps {
     // stack builds the stack only when at least one is on.
     auditSearchEnabled: boolean;
     runtimeBucketsEnabled: boolean;
-    // The zip download service built in ApiBuilder2, given only with app.pipelines.useZipDownloads on:
-    // the jobs service invokes it for the core zip job kind (jobsFunctions.ts grantJobsServiceZipKind).
-    zipDownloadServiceFunctionName?: string;
 }
 
 /**
@@ -83,8 +80,7 @@ export class ApiBuilder3NestedStack extends NestedStack {
             storageResources,
             config,
             vpc,
-            subnets,
-            props.zipDownloadServiceFunctionName
+            subnets
         ));
         for (const route of JOB_ROUTES) {
             attachFunctionToApi(this, jobsService, {

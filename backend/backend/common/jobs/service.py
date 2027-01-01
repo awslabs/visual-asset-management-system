@@ -10,8 +10,9 @@ status and a generic message. Authorization rules:
 * An own job is decided by the route and the owner binding. The owner is the authenticated user,
   never a request field. A job of another user, an unknown job and a malformed id are the same
   ``404 Job not found``.
-* A create runs the kind's ``authorize`` checks, and for a job with an asset the framework itself
-  checks GET on that asset first (the kind cannot forget it). A denial is a generic ``403``. An
+* A create runs the kind's ``authorize`` checks after the framework's own check of the job's scope
+  (GET on the asset of an asset job, GET on the database of a database job, nothing for a
+  deployment-level job); the kind cannot forget it. A denial is a generic ``403``. An
   unknown or hidden kind is a ``404 Job kind not found``.
 * The shared view (``GET /jobs/all-users``) lists one asset's jobs: the framework checks GET on the
   asset, then a ``job`` GET grant per job and the kind's ``authorize_read``. A job the caller may not
@@ -27,6 +28,7 @@ ends the row as FAILED with a short retention; a refused one is hidden from ever
 
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -35,12 +37,13 @@ from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, JobActionRejected, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
     JobContext, JobKind, JobLaunchRejected,
 )
 from common.jobs.store import (
     REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
-    is_valid_job_id, is_valid_scope_id, new_job_id, now_epoch, scope_key, terminal_expiry,
+    SCOPE_ASSET, SCOPE_DATABASE, is_valid_job_id, is_valid_scope_id, new_job_id, now_epoch, scope_key,
+    scope_level, terminal_expiry,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,12 +70,23 @@ MESSAGE_NOT_AUTHORIZED = "Not Authorized"
 MESSAGE_NOT_CANCELLABLE = "Job cannot be cancelled"
 MESSAGE_LIMIT = "Too many open jobs of this kind"
 MESSAGE_INTERNAL = "Internal Server Error"
+MESSAGE_OUTPUT_NOT_FOUND = "Output not found"
+
+OUTPUT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# A link the kind returns must be https and short-lived.
+MAX_OUTPUT_URL_SECONDS = 3600
+MAX_OUTPUT_URL_LENGTH = 8192
+
+
+def _is_output_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(OUTPUT_ID_PATTERN.match(value))
 
 # A stored row can name a kind the registry no longer offers. An add-on kind whose switch is off is
 # hidden; any other unknown kind is shown to its owner as "unknown", with no params.
 UNKNOWN_KIND = "unknown"
 
 AssetLoader = Callable[[str, str], Optional[Dict[str, Any]]]
+DatabaseLoader = Callable[[str], Optional[Dict[str, Any]]]
 
 
 class JobError(Exception):
@@ -124,6 +138,7 @@ def _validation_message(error: Exception, kind: JobKind) -> str:
 class JobService:
     def __init__(self, store: JobStore, registry_getter: Callable[[], Dict[str, JobKind]],
                  clock: Callable[[], int] = now_epoch, asset_loader: Optional[AssetLoader] = None,
+                 database_loader: Optional[DatabaseLoader] = None,
                  monotonic: Callable[[], float] = time.monotonic):
         self.store = store
         self._registry = registry_getter
@@ -132,6 +147,7 @@ class JobService:
         # Loads the live asset record so the framework can check GET on it. Without a loader every
         # scoped job is refused (fail closed).
         self._asset_loader = asset_loader
+        self._database_loader = database_loader
         self._monotonic = monotonic
 
     # ----- views -----
@@ -158,11 +174,12 @@ class JobService:
             "expiresAt": _iso(job.get("expiresAt")),
             "databaseId": job.get("databaseId"),
             "assetId": job.get("assetId"),
-            # Another user's job shows its state only: a kind may put names in params, progress or
-            # outputs, and the shared view has no kind hook that could filter them.
+            # Another user's job shows no params or progress: a kind may put names in them. Outputs come
+            # from the kind's `outputs` hook for every reader (the kind decides what another reader may
+            # learn), or, for a kind without it, the stored references for the owner only.
             "params": _load_params(job) if (kind and owner) else {},
             "progress": (job.get("progress") or {}) if owner else {},
-            "outputs": (job.get("outputs") or []) if owner else [],
+            "outputs": self._outputs_of(job, kind, owner),
             "cancelRequestedAt": _iso(job.get("cancelRequestedAt")),
             # Advisory only: the cancel route decides again.
             "capabilities": {"canCancel": bool(owner and kind and kind.cancellable
@@ -171,6 +188,21 @@ class JobService:
         if include_owner:
             view["ownerUserId"] = job.get("ownerUserId")
         return view
+
+    def _outputs_of(self, job: Dict[str, Any], kind: Optional[JobKind], owner: bool) -> List[Dict[str, Any]]:
+        if kind is not None and kind.outputs is not None:
+            try:
+                listed = kind.outputs(dict(job))
+            except Exception:
+                logger.exception("Job kind outputs failed")
+                return []
+            if (not isinstance(listed, list) or len(listed) > MAX_OUTPUTS
+                    or not all(isinstance(o, dict) and _is_output_id(o.get("id")) for o in listed)
+                    or len(json.dumps(listed, default=str)) > MAX_OUTPUTS_BYTES):
+                logger.error("Job kind outputs answer is outside the contract")
+                return []
+            return json.loads(json.dumps(listed, default=str))
+        return (job.get("outputs") or []) if owner else []
 
     # ----- asset check -----
 
@@ -191,6 +223,37 @@ class JobService:
         except Exception:
             logger.exception("Asset read check failed")
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+
+    def _require_database_read(self, ctx: JobContext, database_id: str) -> Dict[str, Any]:
+        """GET on the database, decided by the framework, and the database record. Any failure is the
+        same generic 403."""
+        try:
+            database = self._database_loader(database_id) if self._database_loader else None
+            if not database or ctx.enforcer is None:
+                raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            obj = dict(database)
+            obj["object__type"] = "database"
+            if not ctx.enforcer.enforce(obj, "GET"):
+                raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            return database
+        except JobError:
+            raise
+        except Exception:
+            logger.exception("Database read check failed")
+            raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+
+    def _require_scope_read(self, ctx: JobContext, database_id: Optional[str],
+                            asset_id: Optional[str]) -> JobContext:
+        """The framework's own check of a job's scope, and the context the kind hooks get: GET on the
+        asset of an asset job, GET on the database of a database job, nothing for a deployment-level job."""
+        level = scope_level(database_id, asset_id)
+        if level == SCOPE_ASSET:
+            asset = self._require_asset_read(ctx, database_id, asset_id)
+            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        if level == SCOPE_DATABASE:
+            database = self._require_database_read(ctx, database_id)
+            return JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, database=database)
+        return ctx
 
     # ----- reconcile -----
 
@@ -301,9 +364,11 @@ class JobService:
                   database_id: Optional[str] = None, asset_id: Optional[str] = None
                   ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         self._check_filters(kind, state, database_id, asset_id)
-        if bool(asset_id) != bool(database_id):
-            raise JobError(400, "databaseId and assetId go together")
+        if asset_id and not database_id:
+            raise JobError(400, "assetId needs databaseId")
         size = max(1, min(page_size, MAX_PAGE_SIZE))
+        # databaseId and assetId: the caller's jobs of that asset; databaseId alone: the caller's jobs of
+        # that database (database-level jobs, not the jobs of its assets).
         scope = scope_key(database_id, asset_id)
         if scope:
             items, key = self.store.list_by_scope(scope, size, start_key, owner=ctx.user_id,
@@ -318,17 +383,17 @@ class JobService:
                        database_id: Optional[str], asset_id: Optional[str],
                        kind: Optional[str] = None, state: Optional[str] = None
                        ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        """One asset's jobs, every user's. The caller needs GET on the asset (checked here, once), a
-        ``job`` GET grant per job and the kind's own read checks. The route needs both ids: there is
-        no deployment-wide list."""
-        if not database_id or not asset_id:
-            raise JobError(400, "databaseId and assetId are required")
+        """One asset's or one database's jobs, every user's. The caller needs GET on the asset (with
+        ``assetId``) or on the database (``databaseId`` alone), checked here once, a ``job`` GET grant per
+        job and the kind's own read checks. ``databaseId`` is required: there is no deployment-wide list, so
+        deployment-level jobs are never shared."""
+        if not database_id:
+            raise JobError(400, "databaseId is required")
         self._check_filters(kind, state, database_id, asset_id)
         has_type = getattr(ctx.enforcer, "policy_has_object_type", None)
         if ctx.enforcer is None or has_type is None or not has_type("job"):
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
-        asset = self._require_asset_read(ctx, database_id, asset_id)
-        ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        ctx = self._require_scope_read(ctx, database_id, asset_id)
         size = max(1, min(page_size, MAX_PAGE_SIZE))
         items, key = self.store.list_by_scope(scope_key(database_id, asset_id), size, start_key,
                                               kind=kind, state=state)
@@ -351,6 +416,16 @@ class JobService:
         try:
             if not ctx.enforcer.enforce(job_object, "GET"):
                 return False
+            for obj, action in kind.authorize_read(ctx, job):
+                if not ctx.enforcer.enforce(obj, action):
+                    return False
+        except Exception:
+            logger.exception("Job read authorization failed")
+            return False
+        return True
+
+    def _passes_read_checks(self, ctx: JobContext, job: Dict[str, Any], kind: JobKind) -> bool:
+        try:
             for obj, action in kind.authorize_read(ctx, job):
                 if not ctx.enforcer.enforce(obj, action):
                     return False
@@ -424,13 +499,16 @@ class JobService:
         except Exception:
             logger.exception("Job kind scope failed")
             raise JobError(400, "Invalid params")
-        if database_id or asset_id:
-            if not (is_valid_scope_id(database_id) and is_valid_scope_id(asset_id)):
+        # None means absent; an empty string is a malformed id, not a missing one.
+        if asset_id is not None and database_id is None:
+            raise JobError(400, "Invalid databaseId or assetId")
+        for value in (database_id, asset_id):
+            if value is not None and not is_valid_scope_id(value):
                 raise JobError(400, "Invalid databaseId or assetId")
-            # The framework checks the asset itself; a kind cannot forget it. The kind's own checks get
-            # the record, so it can add an asset check of its own (POST, say) without reading the table.
-            asset = self._require_asset_read(ctx, database_id, asset_id)
-            ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
+        # The framework checks the scope itself (asset GET, or database GET); a kind cannot forget it.
+        # The kind's own checks get the record, so it can add a check of its own (POST, say) without
+        # reading the table. A deployment-level job has only the owner binding and the kind's authorize.
+        ctx = self._require_scope_read(ctx, database_id, asset_id)
         try:
             for obj, action in kind.authorize(ctx, params):
                 if not ctx.enforcer.enforce(obj, action):
@@ -484,6 +562,62 @@ class JobService:
                 # Cancelled or reconciled in the instant since the row was written: show what is stored.
                 record = self.store.get(job_id) or record
         return self.view(record, ctx.user_id), kind
+
+    # ----- output links -----
+
+    def output_url(self, ctx: JobContext, job_id: str, output_id: str) -> Dict[str, Any]:
+        """A short-lived link to one output of a job.
+
+        The owner, or a reader who passes the shared-view checks (the ``job`` grant), may ask; the kind's
+        ``authorize_read`` runs again for both. For a job with an asset, GET on the asset is checked again now, and
+        the kind's ``output_url`` re-checks that the caller may fetch that output at this moment. An unknown
+        job, a job the caller may not read, a kind without outputs and an unknown output are the same 404.
+        """
+        job = self.store.get(job_id) if is_valid_job_id(job_id) else None
+        if not job or self._is_hidden(job) or not _is_output_id(output_id):
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        kind = self._registry().get(job.get("kind", ""))
+        if kind is None:
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        owner = job.get("ownerUserId") == ctx.user_id
+        if not callable(getattr(ctx.enforcer, "enforce", None)):
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        try:
+            ctx = self._require_scope_read(ctx, job.get("databaseId"), job.get("assetId"))
+        except JobError:
+            # A reader who may no longer read the asset or database learns nothing about the job.
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        # The kind's read authorization runs again for every caller (the owner too); another reader also
+        # needs the shared-view `job` grant.
+        allowed = self._may_read_shared(ctx, job, kind) if not owner else self._passes_read_checks(ctx, job, kind)
+        if not allowed:
+            raise JobError(404, MESSAGE_NOT_FOUND)
+        if kind.output_url is None:
+            raise JobError(404, MESSAGE_OUTPUT_NOT_FOUND)
+        try:
+            link = kind.output_url(ctx, dict(job), output_id)
+        except JobActionRejected as rejected:
+            if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
+                logger.error("Job kind refused an output link with a status it may not use")
+                raise JobError(500, MESSAGE_INTERNAL)
+            code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(
+                rejected.code) else None
+            message = rejected.message if isinstance(rejected.message, str) and 0 < len(
+                rejected.message) <= 256 else "Output not available"
+            raise JobError(rejected.status_code, message, code)
+        except Exception:
+            logger.exception("Job kind output link failed")
+            raise JobError(500, MESSAGE_INTERNAL)
+        if link is None:
+            raise JobError(404, MESSAGE_OUTPUT_NOT_FOUND)
+        url = link.get("url") if isinstance(link, dict) else None
+        seconds = link.get("expiresInSeconds") if isinstance(link, dict) else None
+        if (not isinstance(url, str) or not url.startswith("https://") or len(url) > MAX_OUTPUT_URL_LENGTH
+                or not isinstance(seconds, int) or isinstance(seconds, bool)
+                or not 0 < seconds <= MAX_OUTPUT_URL_SECONDS):
+            logger.error("Job kind output link is outside the contract")
+            raise JobError(500, MESSAGE_INTERNAL)
+        return {"jobId": job["jobId"], "outputId": output_id, "url": url, "expiresInSeconds": seconds}
 
     # ----- cancel -----
 

@@ -40,7 +40,8 @@ from pydantic import Extra
 
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, JobContext, JobKind, JobLaunchRejected,
+    CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, JobActionRejected, JobContext, JobKind,
+    JobLaunchRejected,
 )
 from common.jobs.store import JobNotUpdated, build_record, now_epoch, terminal_expiry
 from models.assetsV3 import CreateZipDownloadRequestModel
@@ -58,6 +59,11 @@ MAX_OPEN_PER_USER = 50
 ACTION_CREATE = "jobCreate"
 ACTION_RECONCILE = "jobReconcile"
 ACTION_CANCEL = "jobCancel"
+ACTION_OUTPUT_URL = "jobOutputUrl"
+
+OUTPUT_ARCHIVE = "archive"
+# The shipped file download route: another user's archive needs it (Tier 1), as on the zip URL route.
+FILE_DOWNLOAD_ROUTE = "/database/{databaseId}/assets/{assetId}/download"
 
 # Generic state reasons (the contract allows a short code, never error text).
 REASON_FAILED = "failed"
@@ -255,6 +261,51 @@ def cancel(job: Dict[str, Any]) -> str:
     return CANCEL_CANCELLED if result.get("result") == "cancelled" else CANCEL_NOT_CANCELLABLE
 
 
+def outputs(job: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The archive of a SUCCEEDED job, as its reconcile stored it (file name and size), for every reader the
+    framework lets see the job: the shipped shared view shows another user's archive name and size too."""
+    if job.get("state") != states.SUCCEEDED:
+        return []
+    stored = [o for o in (job.get("outputs") or []) if isinstance(o, dict) and o.get("id") == OUTPUT_ARCHIVE]
+    if stored:
+        return [{key: stored[0].get(key) for key in ("id", "type", "fileName", "sizeBytes")}]
+    return [{"id": OUTPUT_ARCHIVE, "type": "archive"}]
+
+
+def _may_download_from_asset(ctx: JobContext, job: Dict[str, Any]) -> bool:
+    """Tier 1 on the asset's file download route, the check the zip URL route makes for another user's
+    archive. Fails closed when the enforcer cannot answer."""
+    service = getattr(ctx.enforcer, "service_object", None)
+    if service is None or not callable(getattr(service, "enforce", None)):
+        return False
+    path = (FILE_DOWNLOAD_ROUTE.replace("{databaseId}", str(job.get("databaseId", "")))
+            .replace("{assetId}", str(job.get("assetId", ""))))
+    try:
+        return bool(service.enforce({"object__type": "api", "route__path": path}, "POST"))
+    except Exception:
+        return False
+
+
+def output_url(ctx: JobContext, job: Dict[str, Any], output_id: str) -> Optional[Dict[str, Any]]:
+    """The link to the archive, signed by the zip service with the download URL route's own checks."""
+    if output_id != OUTPUT_ARCHIVE:
+        return None
+    backend = job.get("backendRef") or {}
+    if not backend.get("userId") or not backend.get("requestId"):
+        return None
+    shared = ctx.user_id != job.get("ownerUserId")
+    result = _invoke({
+        "action": ACTION_OUTPUT_URL, "userId": backend["userId"], "requestId": backend["requestId"],
+        "callerUserId": ctx.user_id,
+        "mayDownloadFromAsset": bool(shared and _may_download_from_asset(ctx, job))})
+    if result.get("result") == "url":
+        return {"url": result.get("url"), "expiresInSeconds": result.get("expiresInSeconds")}
+    if result.get("result") == "refused":
+        code = int(result.get("status") or 500)
+        raise JobActionRejected(str(result.get("message") or "Output not available"), code)
+    return None
+
+
 def scope(params: ZipDownloadJobParams) -> Tuple[Optional[str], Optional[str]]:
     return params.databaseId, params.assetId
 
@@ -268,5 +319,5 @@ ZIP_DOWNLOAD_JOB_KIND = JobKind(
     params_model=ZipDownloadJobParams, launch=launch,
     # The framework checks GET on the job's asset (create and shared view): the zip routes' Tier 2 check.
     authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS, redact_params=redact_params,
-    reconcile=reconcile, cancel=cancel, scope=scope, visible=visible, retention_days=RETENTION_DAYS,
+    reconcile=reconcile, cancel=cancel, outputs=outputs, output_url=output_url, scope=scope, visible=visible, retention_days=RETENTION_DAYS,
     max_open_per_user=MAX_OPEN_PER_USER, reconcile_timeout_seconds=RECONCILE_TIMEOUT_SECONDS)

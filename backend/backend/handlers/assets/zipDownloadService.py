@@ -1557,32 +1557,55 @@ def job_url(event, database_id, asset_id, request_id):
     row = _reconcile(row)
     if not shared:
         _sync_job(row)
-    if row.get("status") != zd.STATUS_SUCCEEDED:
+    outcome, value = _sign_finished_archive(asset, row, PRESIGNED_URL_TIMEOUT_SECONDS)
+    audit = {"database_id": database_id, "asset_id": asset_id, "entity_id": request_id, "details": users}
+    if outcome == "notReady":
         return general_error(status_code=409, body={"message": zd.MSG_NOT_READY}, event=event)
+    if outcome == "bucket":
+        # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return bucket_not_connected_error(value, event)
+    if outcome == "incomplete":
+        # AUDIT LOG: the members could not all be confirmed in time; the caller may try again.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="internal", **audit)
+        return general_error(status_code=503, body={"message": zd.MSG_ARCHIVE_CHECK_INCOMPLETE},
+                             event=event)
+    if outcome == "unavailable":
+        # AUDIT LOG: the archive refused because a member is no longer downloadable.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return general_error(status_code=400, body={"message": zd.MSG_ARCHIVE_FILE_UNAVAILABLE},
+                             event=event)
+    if outcome == "expired":
+        return general_error(status_code=410, body={"message": zd.MSG_EXPIRED}, event=event)
+    url, size, file_name = value
+    # AUDIT LOG: a download URL was issued (the URL itself is never logged).
+    log_action(event, "zipDownloadUrl", bytes=size, **audit)
+    return success(body={"url": url, "expiresIn": PRESIGNED_URL_TIMEOUT_SECONDS,
+                         "archiveFileName": file_name, "archiveSizeBytes": size})
+
+
+def _sign_finished_archive(asset, row, expires_in):
+    """The one signing path of a finished archive, for the download URL route and the Jobs framework's
+    output link (``_job_output_url``). The caller has already decided the caller may download it and
+    that the asset is distributable; ``row`` is reconciled. Returns ``(outcome, value)``: ``notReady``
+    (the job is not SUCCEEDED), ``bucket`` (the BucketNotConnectedError), ``incomplete`` (the member
+    recheck ran out of time), ``unavailable`` (a member is no longer downloadable), ``expired`` (the
+    archive object is gone) or ``ok`` with ``(url, size, file_name)``."""
+    if row.get("status") != zd.STATUS_SUCCEEDED:
+        return "notReady", None
     try:
         members_ok = _recheck_members(asset, row)
     except BucketNotConnectedError as e:
-        # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
-        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
-                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
-        return bucket_not_connected_error(e, event)
+        return "bucket", e
     except MemberCheckIncomplete:
-        logger.warning(f"Zip download {request_id}: member check did not finish within "
+        logger.warning(f"Zip download {row.get('requestId')}: member check did not finish within "
                        f"{SHARED_RECHECK_MAX_SECONDS} s; nothing signed")
-        # AUDIT LOG: the members could not all be confirmed in time; the caller may try again.
-        log_action(event, "zipDownloadUrl", outcome="failed", reason="internal",
-                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
-        return general_error(status_code=503, body={"message": zd.MSG_ARCHIVE_CHECK_INCOMPLETE},
-                             event=event)
+        return "incomplete", None
     if not members_ok:
-        # AUDIT LOG: the archive refused because a member is no longer downloadable.
-        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
-                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
-        return general_error(status_code=400, body={"message": zd.MSG_ARCHIVE_FILE_UNAVAILABLE},
-                             event=event)
+        return "unavailable", None
     exists, size = zd.archive_head(s3, aux_bucket_name, row.get("archiveKey", ""))
     if not exists:
-        return general_error(status_code=410, body={"message": zd.MSG_EXPIRED}, event=event)
+        return "expired", None
     file_name = row.get("archiveFileName", "archive.zip")
     ascii_name = file_name.encode("ascii", "replace").decode("ascii").replace("?", "_").replace('"', "_")
     disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(file_name)}"
@@ -1590,12 +1613,8 @@ def job_url(event, database_id, asset_id, request_id):
         "get_object",
         Params={"Bucket": aux_bucket_name, "Key": row["archiveKey"],
                 "ResponseContentDisposition": disposition},
-        ExpiresIn=PRESIGNED_URL_TIMEOUT_SECONDS)
-    # AUDIT LOG: a download URL was issued (the URL itself is never logged).
-    log_action(event, "zipDownloadUrl", database_id=database_id, asset_id=asset_id,
-               entity_id=request_id, bytes=size, details=users)
-    return success(body={"url": url, "expiresIn": PRESIGNED_URL_TIMEOUT_SECONDS,
-                         "archiveFileName": file_name, "archiveSizeBytes": size})
+        ExpiresIn=expires_in)
+    return "ok", (url, size, file_name)
 
 
 def _ended_answer(event, database_id, asset_id, request_id, status):
@@ -1772,8 +1791,66 @@ def _job_cancel(event):
     return {"result": "cancelled"}
 
 
+# The output link's lifetime: the download URL route's, inside the Jobs framework's 1 to 3600 s.
+JOB_OUTPUT_LINK_SECONDS = max(1, min(PRESIGNED_URL_TIMEOUT_SECONDS, 3600))
+
+
+def _job_output_url(event):
+    """The Jobs framework's link to a finished archive (``POST /jobs/{jobId}/outputs/archive/url``).
+
+    The jobs service has decided, for the caller: the route, GET on the asset, and (for another user's
+    job) the shared-view ``job`` grant plus the asset's file download route (``mayDownloadFromAsset``), the
+    same decisions the download URL route makes. This action makes the rest of that route's checks (the
+    asset distributable and not quarantined, the job reconciled and SUCCEEDED, every member still
+    downloadable, the archive present), signs with the same code and writes the same ``zipDownloadUrl``
+    record, naming both users for another user's archive."""
+    row = _job_owner_row(event)
+    caller = event.get("callerUserId")
+    if not row or not isinstance(caller, str) or not caller:
+        return {"result": "notFound"}
+    shared = caller != row.get("userId")
+    if shared and event.get("mayDownloadFromAsset") is not True:
+        return {"result": "notFound"}
+    database_id, asset_id, request_id = row.get("databaseId"), row.get("assetId"), row.get("requestId")
+    asset = _get_asset(database_id, asset_id)
+    if not asset:
+        return {"result": "notFound"}
+    users = ({"shared": True, "requestedBy": row.get("userId", ""), "downloadedBy": caller, "via": "jobs"}
+             if shared else {"via": "jobs"})
+    audit = {"database_id": database_id, "asset_id": asset_id, "entity_id": request_id, "details": users,
+             "on_behalf_of": caller}
+    try:
+        require_distributable_asset(asset, check_quarantine=check_quarantine_block,
+                                    database_id=database_id, asset_id=asset_id)
+    except QuarantineBlockedResponse as refusal:
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return _job_refused(400, str(refusal))
+    except VAMSGeneralErrorResponse as e:
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return _job_refused(getattr(e, "status_code", 400), _refusal_message(e))
+    row = _reconcile(row)
+    outcome, value = _sign_finished_archive(asset, row, JOB_OUTPUT_LINK_SECONDS)
+    if outcome == "ok":
+        url, size, _file_name = value
+        # AUDIT LOG: a download URL was issued (the URL itself is never logged).
+        log_action(event, "zipDownloadUrl", bytes=size, **audit)
+        return {"result": "url", "url": url, "expiresInSeconds": JOB_OUTPUT_LINK_SECONDS}
+    answers = {
+        "notReady": (409, zd.MSG_NOT_READY, None),
+        "bucket": (409, getattr(value, "user_message", "") or "The storage bucket is not connected", "validation"),
+        "incomplete": (503, zd.MSG_ARCHIVE_CHECK_INCOMPLETE, "internal"),
+        "unavailable": (400, zd.MSG_ARCHIVE_FILE_UNAVAILABLE, "validation"),
+        # The framework's statuses have no 410: a gone archive is a missing output.
+        "expired": (404, zd.MSG_EXPIRED, None),
+    }
+    status, message, reason = answers[outcome]
+    if reason:
+        log_action(event, "zipDownloadUrl", outcome="failed", reason=reason, **audit)
+    return _job_refused(status, message)
+
+
 _JOB_ACTIONS = {zjk.ACTION_CREATE: _job_create, zjk.ACTION_RECONCILE: _job_reconcile,
-                zjk.ACTION_CANCEL: _job_cancel}
+                zjk.ACTION_CANCEL: _job_cancel, zjk.ACTION_OUTPUT_URL: _job_output_url}
 
 
 def handle_job_action(event) -> dict:

@@ -703,6 +703,8 @@ API_JOBS_KINDS = ApiRoute("/jobs/kinds", (GET,), "jobs")
 API_JOBS_ALL_USERS = ApiRoute("/jobs/all-users", (GET,), "jobs")
 API_JOB_BY_ID = ApiRoute("/jobs/{jobId}", (GET,), "jobs")
 API_JOB_CANCEL = ApiRoute("/jobs/{jobId}/cancel", (POST,), "jobs")
+# A short-lived link to one output of a job (a POST because it signs a URL, like the file download).
+API_JOB_OUTPUT_URL = ApiRoute("/jobs/{jobId}/outputs/{outputId}/url", (POST,), "jobs")
 
 JOB_ROUTES: Tuple[ApiRoute, ...] = (
     API_JOBS,
@@ -710,6 +712,7 @@ JOB_ROUTES: Tuple[ApiRoute, ...] = (
     API_JOBS_ALL_USERS,
     API_JOB_BY_ID,
     API_JOB_CANCEL,
+    API_JOB_OUTPUT_URL,
 )
 
 # ---------------------------------------------------------------------------

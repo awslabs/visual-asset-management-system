@@ -1957,7 +1957,7 @@ function inVpc(config: Config.Config): boolean {
  * actions the handler calls, the read-time reconcile's and the sweep's included), the asset data read the way downloadAsset
  * reads it, and the execution row read by GetItem only (read-time reconcile). It also serves the
  * core Jobs framework's zip kind through three direct-invoke actions (create, reconcile, cancel) that
- * only the jobs service's role may send (`grantJobsServiceZipKind` in jobsFunctions.ts).
+ * only the jobs service's role may send (the `core.ZipDownload` entry of `CORE_JOB_KIND_DEPLOYMENTS`, infra/common/jobKinds.ts).
  */
 export function buildZipDownloadServiceFunction(
     scope: Construct,
