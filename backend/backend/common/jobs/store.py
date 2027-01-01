@@ -24,7 +24,7 @@ import json
 import secrets
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
@@ -48,6 +48,10 @@ MAX_PARAMS_JSON_BYTES = 4096
 MAX_SCOPE_ID_LENGTH = 256
 
 REASON_LAUNCH_REJECTED = "launchRejected"
+# A list read evaluates at least this many index rows (twice the page when larger), at most five times per page,
+# so rows a filter or the caller drops (another kind, a state, a row the reader may not see) do not leave short
+# pages after a handful of reads.
+MIN_ROWS_PER_READ = 50
 REASON_LAUNCH_FAILED = "launchFailed"
 
 
@@ -182,7 +186,7 @@ class JobStore:
         return item
 
     def update(self, job_id: str, expected_states: Iterable[str], values: Dict[str, Any],
-               expected_version: Optional[int] = None) -> Dict[str, Any]:
+               expected_version: Optional[int] = None, remove: Iterable[str] = ()) -> Dict[str, Any]:
         """Set ``values`` while the stored state is one of ``expected_states`` (and, when given, the
         stored ``version`` is ``expected_version``). ``updatedAt`` is always set and ``version`` is
         incremented. A write that ends the job also removes its open-index key. Raises
@@ -197,8 +201,12 @@ class JobStore:
             attrs[f":v{index}"] = value
             sets.append(f"#v{index} = :v{index}")
         expression = "SET " + ", ".join(sets)
-        if values.get("state") in states.TERMINAL_STATES:
-            expression += " REMOVE ownerOpenKey"
+        removed = ["ownerOpenKey"] if values.get("state") in states.TERMINAL_STATES else []
+        for index, name in enumerate(n for n in remove if n not in values):
+            names[f"#r{index}"] = name
+            removed.append(f"#r{index}")
+        if removed:
+            expression += " REMOVE " + ", ".join(removed)
         in_list = []
         for index, state in enumerate(expected):
             attrs[f":e{index}"] = state
@@ -218,14 +226,25 @@ class JobStore:
             raise
         return result.get("Attributes", {})
 
-    def end_refused(self, job_id: str, reason: str) -> None:
+    def end_refused(self, job_id: str, reason: str, owner: Optional[str] = None) -> None:
         """End a job whose launch did not happen as FAILED with a short retention. Best effort: a job
-        that already moved is left as it is."""
+        that already moved is left as it is.
+
+        A refused launch (``launchRejected``) is hidden from every route, so its row also leaves the listing
+        indexes in the same write: ``ownerUserId`` and ``scopeKey`` are removed (the owner is kept as
+        ``refusedOwnerUserId``), as ``ownerOpenKey`` is for every ended job. Otherwise a burst of refused
+        creates fills the owner's and the asset's index pages with rows no list shows."""
         now = self._clock()
+        values: Dict[str, Any] = {
+            "state": states.FAILED, "stateReason": reason, "endedAt": now,
+            "expiresAt": now + REFUSED_LAUNCH_RETENTION_SECONDS}
+        remove: List[str] = []
+        if reason == REASON_LAUNCH_REJECTED:
+            remove = ["ownerUserId", "scopeKey"]
+            if owner:
+                values["refusedOwnerUserId"] = owner
         try:
-            self.update(job_id, states.OPEN_STATES, {
-                "state": states.FAILED, "stateReason": reason, "endedAt": now,
-                "expiresAt": now + REFUSED_LAUNCH_RETENTION_SECONDS})
+            self.update(job_id, states.OPEN_STATES, values, remove=remove)
         except JobNotUpdated:
             pass
 
@@ -244,27 +263,33 @@ class JobStore:
                 raise
 
     def _query(self, index: str, key_condition, filters: List[Any], limit: int,
-               start_key: Optional[Dict[str, Any]], max_reads: int = 5
+               start_key: Optional[Dict[str, Any]], max_reads: int = 5,
+               keep: Optional[Callable[[Dict[str, Any]], bool]] = None
                ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Newest first. A filter is applied after the read, so up to ``max_reads`` reads fill a page;
         the key to resume from is returned when more may follow. Rows past their ``expiresAt`` that
-        DynamoDB has not deleted yet are never returned (the same rule as :meth:`get`)."""
+        DynamoDB has not deleted yet are never returned (the same rule as :meth:`get`), nor rows of a refused
+        launch (which leave the index when they end, but a row written before that rule may still be in it).
+        ``keep`` is the caller's own test of a row (hidden kinds, read checks); a row it drops does not count
+        toward the page, so the reads go on until the page is full or the index is exhausted within the budget."""
         items: List[Dict[str, Any]] = []
         key = start_key
         reads = 0
-        filter_expression = Attr("expiresAt").gt(self._clock())
+        filter_expression = Attr("expiresAt").gt(self._clock()) & (
+            Attr("stateReason").not_exists() | Attr("stateReason").ne(REASON_LAUNCH_REJECTED))
         for condition in filters:
             filter_expression = filter_expression & condition
         while reads < max_reads and len(items) < limit:
             args: Dict[str, Any] = {
                 "IndexName": index, "KeyConditionExpression": key_condition,
-                "ScanIndexForward": False, "Limit": limit * 2, "FilterExpression": filter_expression,
+                "ScanIndexForward": False, "Limit": max(limit * 2, MIN_ROWS_PER_READ),
+                "FilterExpression": filter_expression,
             }
             if key:
                 args["ExclusiveStartKey"] = key
             response = self.table.query(**args)
             reads += 1
-            items.extend(response.get("Items", []))
+            items.extend(item for item in response.get("Items", []) if keep is None or keep(item))
             if "LastEvaluatedKey" not in response:
                 key = None
                 break
@@ -280,7 +305,7 @@ class JobStore:
 
     def list_by_owner(self, owner: str, limit: int, start_key: Optional[Dict[str, Any]] = None,
                       kind: Optional[str] = None, state: Optional[str] = None,
-                      scope: Optional[str] = None):
+                      scope: Optional[str] = None, keep: Optional[Callable[[Dict[str, Any]], bool]] = None):
         filters = []
         if kind:
             filters.append(Attr("kind").eq(kind))
@@ -288,11 +313,11 @@ class JobStore:
             filters.append(Attr("state").eq(state))
         if scope:
             filters.append(Attr("scopeKey").eq(scope))
-        return self._query(OWNER_INDEX, Key("ownerUserId").eq(owner), filters, limit, start_key)
+        return self._query(OWNER_INDEX, Key("ownerUserId").eq(owner), filters, limit, start_key, keep=keep)
 
     def list_by_scope(self, scope: str, limit: int, start_key: Optional[Dict[str, Any]] = None,
                       owner: Optional[str] = None, kind: Optional[str] = None,
-                      state: Optional[str] = None):
+                      state: Optional[str] = None, keep: Optional[Callable[[Dict[str, Any]], bool]] = None):
         filters = []
         if owner:
             filters.append(Attr("ownerUserId").eq(owner))
@@ -301,7 +326,7 @@ class JobStore:
         if state:
             filters.append(Attr("state").eq(state))
         return self._query(SCOPE_INDEX, Key("scopeKey").eq(scope),
-                           filters, limit, start_key)
+                           filters, limit, start_key, keep=keep)
 
     def open_job_ids(self, owner: str, kind: str, limit: int) -> List[str]:
         """The ids of the owner's open jobs of one kind, at most ``limit``: one read of the sparse

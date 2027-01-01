@@ -185,23 +185,81 @@ def _load_params(job: Dict[str, Any]) -> Dict[str, Any]:
         return {}
 
 
+_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+# A dotted field path in a kind's own validator text ("a conversion needs params.operation"), read only when the
+# text says something is needed, required or missing, and only when its first segment is a declared field.
+_PATH_IN_TEXT = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z][A-Za-z0-9_]{0,63}(?:\.[A-Za-z][A-Za-z0-9_]{0,63}){0,4})")
+_NEEDS_WORDS = re.compile(r"\b(need|needs|required|requires|missing)\b", re.I)
+
+
+def _model_of(field: Any) -> Any:
+    """The pydantic model a field holds (directly or in a list), or None."""
+    candidate = getattr(field, "type_", None)
+    return candidate if isinstance(candidate, type) and hasattr(candidate, "__fields__") else None
+
+
+def _declared_path(model: Any, loc: Tuple[Any, ...]) -> List[str]:
+    """The part of an error location that names declared fields (and list indexes) of the params model, walked
+    from the top; it stops at the first part that is not declared, so a key the caller sent is never named."""
+    parts: List[str] = []
+    current = model
+    for part in loc:
+        if isinstance(part, int) and not isinstance(part, bool):
+            parts.append(f"[{part}]")
+            continue
+        fields = getattr(current, "__fields__", None) if current is not None else None
+        if not isinstance(part, str) or not fields or part not in fields:
+            break
+        parts.append(part if not parts else f".{part}")
+        current = _model_of(fields[part])
+    # A trailing index with no field after it adds nothing.
+    while parts and parts[-1].startswith("["):
+        parts.pop()
+    return parts
+
+
+def _validation_part(entry: Dict[str, Any], kind: JobKind) -> str:
+    model = kind.params_model
+    declared = set(getattr(model, "__fields__", {}))
+    loc = tuple(entry.get("loc") or ())
+    kind_of_error = str(entry.get("type", ""))
+    if kind_of_error.endswith("extra"):
+        return "unknown field"
+    if kind_of_error.endswith("missing"):
+        # A missing field is always a declared one (of the params model or of a model nested in it), so its
+        # name can be given even where the path above it cannot be walked (a model a root validator parses).
+        path = _declared_path(model, loc)
+        last = loc[-1] if loc else None
+        if isinstance(last, str) and _NAME.match(last):
+            text = "".join(path)
+            if not path or not text.endswith(last):
+                text = f"{text}.{last}" if text else last
+            return f"{text}: required"
+        return f"{''.join(path)}: required" if path else "invalid"
+    if loc and loc[0] == "__root__":
+        if len(loc) == 1:
+            message = str(entry.get("msg", ""))
+            if _NEEDS_WORDS.search(message):
+                for candidate in _PATH_IN_TEXT.findall(message):
+                    if candidate.split(".")[0] in declared:
+                        return f"{candidate}: required"
+        return "invalid"
+    path = _declared_path(model, loc)
+    if path:
+        return f"{path[0]}: invalid"
+    return "unknown field" if loc and loc[0] not in declared else "invalid"
+
+
 def _validation_message(error: Exception, kind: JobKind) -> str:
-    """Names declared fields only and never echoes a value or an unknown key the caller sent."""
+    """Names declared fields only and never echoes a value or an unknown key the caller sent. A missing field is
+    named by its path (``params.operation: required``), also when a root validator reports it."""
     errors = getattr(error, "errors", None)
     if not callable(errors):
         return "Invalid params"
-    declared = set(getattr(kind.params_model, "__fields__", {}))
     parts: List[str] = []
     try:
         for entry in errors():
-            loc = entry.get("loc") or ()
-            name = str(loc[0]) if loc else ""
-            if name not in declared:
-                part = "unknown field"
-            elif str(entry.get("type", "")).endswith("missing"):
-                part = f"{name}: required"
-            else:
-                part = f"{name}: invalid"
+            part = _validation_part(entry, kind)
             if part not in parts:
                 parts.append(part)
     except Exception:
@@ -454,12 +512,15 @@ class JobService:
         # databaseId and assetId: the caller's jobs of that asset; databaseId alone: the caller's jobs of
         # that database (database-level jobs, not the jobs of its assets).
         scope = scope_key(database_id, asset_id)
+        # A hidden row does not count toward the page: the store reads on until the page is full.
+        def keep(job: Dict[str, Any]) -> bool:
+            return not self._is_hidden(job)
         if scope:
             items, key = self.store.list_by_scope(scope, size, start_key, owner=ctx.user_id,
-                                                  kind=kind, state=state)
+                                                  kind=kind, state=state, keep=keep)
         else:
-            items, key = self.store.list_by_owner(ctx.user_id, size, start_key, kind=kind, state=state)
-        items = [job for job in items if not self._is_hidden(job)]
+            items, key = self.store.list_by_owner(ctx.user_id, size, start_key, kind=kind, state=state,
+                                                  keep=keep)
         items = self.reconcile_page(items)
         return [self.view(job, ctx.user_id) for job in items], key
 
@@ -479,15 +540,15 @@ class JobService:
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
         ctx = self._require_scope_read(ctx, database_id, asset_id)
         size = max(1, min(page_size, MAX_PAGE_SIZE))
-        items, key = self.store.list_by_scope(scope_key(database_id, asset_id), size, start_key,
-                                              kind=kind, state=state)
-        visible = []
-        for job in items:
+        def keep(job: Dict[str, Any]) -> bool:
+            # A row the caller may not see does not count toward the page: the store reads on until the page is
+            # full or the index is exhausted within its read budget.
             registered = self._registry().get(job.get("kind", ""))
             if registered is None or self._is_hidden(job) or not registered.shared_view:
-                continue  # hidden or unknown kinds, and kinds that keep their jobs creator-bound, are never shared
-            if self._may_read_shared(ctx, job, registered):
-                visible.append(job)
+                return False  # hidden or unknown kinds, and kinds that keep their jobs creator-bound, are never shared
+            return self._may_read_shared(ctx, job, registered)
+        visible, key = self.store.list_by_scope(scope_key(database_id, asset_id), size, start_key,
+                                                kind=kind, state=state, keep=keep)
         # S-9 (decided): the shared view reconciles within the same per-request budget as a list (3 rows,
         # 2 s), through the kind's own hook, and its writes are the same conditional state moves (exact state
         # and version) plus the reconciledAt marker; it never writes another field of another user's row.
@@ -640,7 +701,7 @@ class JobService:
         open_now = set(self.store.open_job_ids(ctx.user_id, kind.id, cap + 1))
         open_now.add(job_id)
         if len(open_now) > cap:
-            self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
+            self.store.end_refused(job_id, REASON_LAUNCH_REJECTED, owner=ctx.user_id)
             raise JobError(429, MESSAGE_LIMIT)
         try:
             # The caller's context goes to launch only, as a separate argument: it is never on the record.
@@ -649,7 +710,7 @@ class JobService:
             launched = kind.launch({**record, "params": plain_params, "idempotencyToken": job_id},
                                    caller) or {}
         except JobLaunchRejected as rejected:
-            self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
+            self.store.end_refused(job_id, REASON_LAUNCH_REJECTED, owner=ctx.user_id)
             raise _rejection(rejected, "Job could not be started", "a launch")
         except Exception:
             logger.exception("Job launch failed")
