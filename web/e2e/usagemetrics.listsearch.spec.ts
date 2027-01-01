@@ -368,7 +368,7 @@ test.describe("Usage metrics: round 2, keyword search", () => {
         await openSearch(page);
         await openFilters(page);
         await page.getByTestId("search-usage-downloads-toggle").locator("input").check();
-        await page.getByLabel("Total Downloads", { exact: true }).fill("5");
+        await page.getByPlaceholder("Downloads", { exact: true }).fill("5");
         await expect
             .poll(() =>
                 seen.searchBodies.some((b) =>
