@@ -5,8 +5,7 @@
 
 /**
  * Asset Data Catalog helpers for the T1 synth harness (test/support/templateSynth.ts): a config
- * hybrid that turns the add-on on in any shipped template (the commercial template ships it on, the
- * GovCloud and EU Sovereign templates off), and a synth wrapper that composes a further mutation with it.
+ * hybrid that turns the add-on on in any shipped template (every shipped template has it off), and a synth wrapper that composes a further mutation with it.
  */
 
 import { SynthResult, TemplateName, synthTemplate } from "../../../support/templateSynth";
