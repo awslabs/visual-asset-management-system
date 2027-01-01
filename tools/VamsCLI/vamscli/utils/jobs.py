@@ -8,7 +8,6 @@ import json
 import os
 from typing import Any, Dict, Optional, Tuple
 
-from ..constants import JOB_PARAMS_MAX_BYTES
 from .exceptions import InvalidJobRequestError
 
 
@@ -27,14 +26,9 @@ def parse_param(text: str) -> Tuple[str, Any]:
 
 
 def load_params_file(path: str) -> Dict[str, Any]:
-    """Read a params object from a JSON file (an object, at most JOB_PARAMS_MAX_BYTES)."""
-    try:
-        size = os.path.getsize(path)
-    except OSError:
+    """Read a params object from a JSON file (an object). The size limit is the kind's; the API names it."""
+    if not os.path.isfile(path):
         raise InvalidJobRequestError(f"Cannot read the params file '{path}'")
-    if size > JOB_PARAMS_MAX_BYTES:
-        raise InvalidJobRequestError(
-            f"The params file is larger than the {JOB_PARAMS_MAX_BYTES} byte limit")
     try:
         with open(path, 'r', encoding='utf-8') as handle:
             data = json.load(handle)
@@ -51,9 +45,6 @@ def build_params(params_file: Optional[str], param_options: Tuple[str, ...]) -> 
     for option in param_options:
         key, value = parse_param(option)
         params[key] = value
-    size = len(json.dumps(params, separators=(',', ':')).encode('utf-8'))
-    if size > JOB_PARAMS_MAX_BYTES:
-        raise InvalidJobRequestError(f"The params are larger than the {JOB_PARAMS_MAX_BYTES} byte limit")
     return params
 
 
@@ -84,6 +75,14 @@ def format_job(job: Dict[str, Any]) -> str:
     outputs = job.get('outputs') or []
     if outputs:
         lines.append(f"Outputs: {len(outputs)}")
+        for output in outputs:
+            if isinstance(output, dict):
+                label = output.get('name') or output.get('fileName') or output.get('label')
+                lines.append(f"  Output ID: {output.get('id', 'N/A')}" + (f"  ({label})" if label else ""))
+        for output in outputs:
+            if isinstance(output, dict):
+                label = output.get('name') or output.get('fileName') or output.get('label')
+                lines.append(f"  Output ID: {output.get('id', 'N/A')}" + (f"  ({label})" if label else ""))
     lines.append(f"Created: {job.get('createdAt', 'N/A')}")
     if job.get('endedAt'):
         lines.append(f"Ended: {job['endedAt']}")

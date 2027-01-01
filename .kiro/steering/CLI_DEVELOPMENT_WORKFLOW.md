@@ -72,9 +72,9 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
 
 `job` (`kinds`, `list`, `get`, `create`, `cancel`, `output-url`) drives the core Jobs API (`/jobs`, no feature switch). `list --all-users`
-(with `-d` and `-a`) calls `/jobs/all-users`; `create` takes `--params-file` and repeatable `--param KEY=VALUE` (8 KB cap);
+(with `-d`, optionally `-a`) calls `/jobs/all-users`; `create` takes `--params-file` and repeatable `--param KEY=VALUE` (no client size cap; the kind sets it);
 `cancel` needs `--confirm`. Job-related 404s all read `JobNotFoundError` (or `JobKindNotFoundError` for a kind), and the CLI
-never derives a permission. Command file `vamscli/commands/job.py`, helpers `vamscli/utils/jobs.py`.
+never derives a permission. Errors are mapped by route (a 409 or kind 404 on create is a request refusal; 429 and 503 are `JobLimitError`; body `code` and `retryAfterSeconds` are kept, and a coded 429 is not retried). Command file `vamscli/commands/job.py`, helpers `vamscli/utils/jobs.py`.
 
 `bucket` (`list`, `get`, `register`, `update`, `enable`, `disable`, `validate`, `delete`, `access-policy`) drives the asset bucket
 registration routes. `list` reads `GET /buckets` (every deployment; `--show-inactive` sends `showInactive` and

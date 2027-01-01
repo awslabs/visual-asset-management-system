@@ -38,22 +38,22 @@ The list is empty until a kind registers. A kind of a disabled add-on is not lis
 
 ## job list
 
-List jobs, newest first: your own jobs, your own jobs of one asset, or (`--all-users`) every user's jobs of one asset.
+List jobs, newest first: your own jobs, your own jobs of one database or asset, or (`--all-users`) every user's jobs of one database or asset.
 
 ```bash
 vamscli job list [OPTIONS]
 ```
 
-| Option              | Type   | Required | Description                                                                                                                                        |
-| ------------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--kind`            | TEXT   | No       | Only jobs of this kind                                                                                                                             |
-| `--state`           | CHOICE | No       | Only jobs in this state: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`                                                      |
-| `-d, --database-id` | TEXT   | No       | Database ID. Give it with `-a`, or neither                                                                                                         |
-| `-a, --asset-id`    | TEXT   | No       | Asset ID. Give it with `-d`, or neither                                                                                                            |
-| `--all-users`       | FLAG   | No       | List every user's jobs of the asset. Needs `-d` and `-a`. The API allows it only for a role with that permission, and lists only jobs you may read |
-| `--page-size`       | INT    | No       | Jobs per page, 1 to 100 (default 25)                                                                                                               |
-| `--starting-token`  | TEXT   | No       | The `NextToken` of the previous page                                                                                                               |
-| `--json-output`     | FLAG   | No       | Output raw JSON response                                                                                                                           |
+| Option              | Type   | Required | Description                                                                                                                                           |
+| ------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--kind`            | TEXT   | No       | Only jobs of this kind                                                                                                                                |
+| `--state`           | CHOICE | No       | Only jobs in this state: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `EXPIRED`                                                         |
+| `-d, --database-id` | TEXT   | No       | Database ID. Alone it lists that database's jobs; with `-a`, one asset's                                                                              |
+| `-a, --asset-id`    | TEXT   | No       | Asset ID. Needs `-d`                                                                                                                                  |
+| `--all-users`       | FLAG   | No       | List every user's jobs of the database or asset. Needs `-d`. The API allows it only for a role with that permission, and lists only jobs you may read |
+| `--page-size`       | INT    | No       | Jobs per page, 1 to 100 (default 25)                                                                                                                  |
+| `--starting-token`  | TEXT   | No       | The `NextToken` of the previous page                                                                                                                  |
+| `--json-output`     | FLAG   | No       | Output raw JSON response                                                                                                                              |
 
 ```bash
 vamscli job list
@@ -69,7 +69,7 @@ A page can hold fewer jobs than the page size and still carry a `NextToken`. The
 
 ## job get
 
-Show one of your jobs, with its state, progress and outputs. The API brings an open job up to date with its backend when it was not touched for 30 seconds.
+Show one of your jobs, with its state, progress and outputs. Text output lists each output's ID, which `job output-url` takes. The API brings an open job up to date with its backend when it was not touched for 30 seconds.
 
 ```bash
 vamscli job get -j <jobId> [OPTIONS]
@@ -108,7 +108,7 @@ vamscli job create --kind core.Example --params-file params.json
 vamscli job create --kind core.Example --params-file params.json --param limit=10
 ```
 
-The params object is at most 8 KB and is checked by the kind. A refused request lists up to five `field: reason` pairs. A kind that is unknown, belongs to an add-on that is off, or is not offered to your role answers `Job kind not found`. A `429` means you hold the most open jobs of the kind, or the backend refused the launch; no job was created.
+The kind checks the params object and names its size limit when a request is too large. A refused request lists up to five `field: reason` pairs. A kind that is unknown, belongs to an add-on that is off, or is not offered to your role answers `Job kind not found`. A `429` or `503` means you hold the most open jobs of the kind, or the kind refused the launch for now; no job was created. A `409` or a kind's own `404` on create is a refusal of the request, not a missing or finished job. When the API sends a machine-readable `code` and `retryAfterSeconds`, the error message carries them and `--json-output` returns them as `code` and `retryAfterSeconds`. A refused create is never re-sent by the CLI: a `429` that carries a `code` is a refusal, not throttling, so rerun the command yourself after the wait.
 
 ---
 
