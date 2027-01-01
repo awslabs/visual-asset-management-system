@@ -4,7 +4,7 @@ sidebar_label: Resources
 
 # Asset Data Catalog Add-on Resources
 
-This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the setting the shipped commercial templates use for a new installation. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, eight alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The two subscriber mappings are enabled, so the file and asset queues are read as events arrive and an asset given the capability is cataloged. The asset sync mapping carries a concurrency cap of 5, except where `govCloud.enabled` is true.
+This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the setting an operator turns on; every shipped template has it off. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, eight alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The two subscriber mappings are enabled, so the file and asset queues are read as events arrive and an asset given the capability is cataloged. The asset sync mapping carries a concurrency cap of 5, except where `govCloud.enabled` is true.
 
 ## Resources the add-on deploys
 
