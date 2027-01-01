@@ -56,7 +56,7 @@ from common.addonFeatures import (
 from common.jobs import states
 from common.jobs.kinds import (
     CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE, JobActionRejected, JobContext,
-    JobKind, JobLaunchRejected,
+    JobKind, JobLaunchRejected, LaunchContext,
 )
 from models.addon.assetDataCatalogRos2 import ROS2_JOB_PARAMS_MODELS
 
@@ -134,7 +134,9 @@ def _authorize(ctx: JobContext, params: Any) -> List:
 
 
 def _launch_for(ros2_kind: str):
-    def launch(job: Dict[str, Any]) -> Dict[str, Any]:
+    def launch(job: Dict[str, Any], caller: LaunchContext) -> Dict[str, Any]:
+        # The ROS 2 function decides nothing from the caller: Tier 2 (asset POST) was decided in ``authorize``,
+        # and the slot is the asset's, not the user's. ``caller`` is not forwarded.
         answer = _call("launch", {"kind": ros2_kind, "jobId": job.get("idempotencyToken") or job["jobId"],
                                   "ownerUserId": job["ownerUserId"], "params": job.get("params") or {}})
         if answer.get("backendRef"):
