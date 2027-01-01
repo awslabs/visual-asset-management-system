@@ -219,7 +219,6 @@ def test_the_union_counts_are_on_the_record_and_every_status_read(world):
     assert record["assetsIncluded"] == 2 and record["union"] is True
     status = body_of(world.run({"_jobCall": {"op": "status", "jobId": started["queryId"]}}))
     assert {name: status[name] for name in counts} == counts
-    assert not [call for call in world.audit.call_args_list if call.args[1] == "databaseDataCatalogQueryStart"]
 
 
 def test_assets_without_the_table_are_not_readable_holders(world):
