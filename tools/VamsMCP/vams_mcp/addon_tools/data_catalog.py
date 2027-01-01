@@ -121,8 +121,8 @@ def register(
         Returns `queryId` (the query's job id) and `status`: poll get_data_catalog_query, which also carries the
         `warnings`, then read get_data_catalog_query_results (or resolve_data_catalog_query_files for `files`
         mode). A warning describes what the scope left out and withholds no row the tool returns. Errors:
-        DATA_CATALOG_CONCURRENCY_LIMIT means retry in a few seconds; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait
-        for the next hour."""
+        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means
+        wait for the next hour."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_asset_data_catalog(database_id, asset_id, query)
 
@@ -136,7 +136,7 @@ def register(
         get_database_data_catalog_schema. Returns `queryId` (the query's job id) and `status`: poll
         get_data_catalog_query, which also carries the `warnings`, then read get_data_catalog_query_results (or
         resolve_data_catalog_query_files for `files` mode). A warning describes what the scope left out and
-        withholds no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry in a few seconds;
+        withholds no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
         DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means
         narrow the query."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)

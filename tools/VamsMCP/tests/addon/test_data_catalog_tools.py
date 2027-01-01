@@ -319,8 +319,7 @@ def test_descriptions(client, tools):
             "DSL",
             "SQL",
             "billed for the data it scans",
-            # The core jobs create carries the catalog's code but no retry hint.
-            "retry in a few seconds",
+            "retryAfterSeconds",
             "next hour",
             "DATA_CATALOG_CONCURRENCY_LIMIT",
             "DATA_CATALOG_BYTES_BUDGET_EXCEEDED",

@@ -31,8 +31,13 @@ Results and file resolution stay on the add-on routes, ``/addon/data-catalog/que
 
 ``authorize`` adds nothing (``NO_EXTRA_CHECKS``): the framework checks asset GET or database GET, which is what a
 query start needs, and the function checks the asset (capability, distribution, quarantine) or builds the
-caller's database scope again at launch. The stored params keep the scope and the query's table, mode and limit only
-(``redact_params``): the filters hold the caller's search literals, which the row does not need.
+caller's database scope again at launch. The params may be as large as the old start body (``max_params_bytes``
+64 KB). The stored params keep the scope, the query's table, mode and limit, and the literal texts the caller typed
+under ``searchText`` (``redact_params``, bounded to fit the job record; the log redaction writes that key as
+``<redacted>``), never the filters themselves. ``audit_detail`` puts those texts in the ``jobCreate`` and
+``jobCancel`` records the way the add-on's start record held them (``search_text_parameters``), so the audit
+"contains text" search finds a query by a literal. A slot or budget refusal carries its retry hint
+(``retryAfterSeconds`` and ``Retry-After``: 5 s for the slots, the seconds to the next hour for the budget).
 
 A query starts on the kind's two create routes (``common/addonJobKinds.py`` ``ADDON_JOB_CREATE_ROUTES``):
 ``POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries`` and
@@ -46,7 +51,7 @@ This module imports nothing that reads the add-on's tables at import, so the cor
 
 import json
 import os
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from aws_lambda_powertools.utilities.parser import BaseModel
 from pydantic import Field, StrictStr, validator
@@ -60,6 +65,14 @@ from common.jobs.kinds import (
 
 FUNCTION_NAME_ENV = "ADDON_DATA_CATALOG_QUERY_FUNCTION_NAME"
 KIND_ID = "addon.assetDataCatalog.query"
+# The query body may be as large as before the move (the framework's ceiling).
+MAX_PARAMS_BYTES = 65536
+# The literal texts the job record keeps for the audit search: the record's params hold at most 4 KB of JSON
+# (common/jobs/store.py), so the texts are cut to this many characters and this many entries, and flagged.
+MAX_STORED_LITERAL_CHARS = 2048
+MAX_STORED_LITERALS = 64
+# The stored params' own budget, under the store's 4 KB cap.
+MAX_STORED_PARAMS_JSON_BYTES = 3584
 # A finished query's job row is kept as long as its results are by default (query.resultsRetentionDays, 7).
 RETENTION_DAYS = 7
 # The framework's per-user cap is its ceiling: the function's user slots (query.maxConcurrentQueriesPerUser, at most
@@ -156,11 +169,53 @@ def _scope(params: DataCatalogQueryJobParamsModel) -> Tuple[Optional[str], Optio
     return params.databaseId, params.assetId
 
 
+def _literal_texts(query: Dict[str, Any]) -> List[str]:
+    from models.addon.assetDataCatalog import parse_query_body, request_literal_texts
+
+    request, _ = parse_query_body(json.dumps(query))
+    return [text for text in request_literal_texts(request) if isinstance(text, str) and text]
+
+
 def _redact(params: Dict[str, Any]) -> Dict[str, Any]:
     query = params.get("query") or {}
     kept = {name: query[name] for name in ("table", "mode", "limit") if name in query}
-    return {"databaseId": params.get("databaseId"), **({"assetId": params["assetId"]} if params.get("assetId") else {}),
-            "query": kept}
+    stored: Dict[str, Any] = {"databaseId": params.get("databaseId"),
+                              **({"assetId": params["assetId"]} if params.get("assetId") else {}), "query": kept}
+    literals, used, truncated = [], 0, False
+    for text in _literal_texts(query):
+        if len(literals) >= MAX_STORED_LITERALS or used >= MAX_STORED_LITERAL_CHARS:
+            truncated = True
+            break
+        piece = text[:MAX_STORED_LITERAL_CHARS - used]
+        truncated = truncated or len(piece) < len(text)
+        literals.append(piece)
+        used += len(piece)
+    # The record's params are capped as JSON bytes (an escaped character takes up to six), so the texts are cut
+    # again until the stored copy fits with room to spare.
+    while literals and len(json.dumps({**stored, "searchText": {"literals": literals},
+                                       "searchTextTruncated": True})) > MAX_STORED_PARAMS_JSON_BYTES:
+        truncated = True
+        last = literals.pop()
+        if len(last) > 1:
+            literals.append(last[:len(last) // 2])
+    if literals:
+        stored["searchText"] = {"literals": literals}
+        if truncated:
+            stored["searchTextTruncated"] = True
+    return stored
+
+
+def _audit_detail(job: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+    """The ``jobCreate`` / ``jobCancel`` detail: the table and mode and the typed literals under ``searchText``, as
+    the add-on's start record held them. ``params`` is the stored copy, so nothing ``_redact`` dropped is here."""
+    from common.auditSearchText import search_text_parameters
+
+    query = params.get("query") if isinstance(params.get("query"), dict) else {}
+    shape = {name: query[name] for name in ("table", "mode") if name in query}
+    if params.get("searchTextTruncated"):
+        shape["searchTextTruncated"] = True
+    search = params.get("searchText") if isinstance(params.get("searchText"), dict) else {}
+    return search_text_parameters(shape, {"literals": search.get("literals")})
 
 
 def _refused(answer: Dict[str, Any]) -> JobLaunchRejected:
@@ -172,7 +227,9 @@ def _refused(answer: Dict[str, Any]) -> JobLaunchRejected:
         # between, or a database scope the caller may not build) names nothing.
         return JobLaunchRejected("Not found", 404)
     if status in REFUSAL_STATUSES and isinstance(message, str) and message:
-        return JobLaunchRejected(message, status, code)
+        retry = refusal.get("retryAfterSeconds")
+        retry = retry if isinstance(retry, (int, float)) and not isinstance(retry, bool) else None
+        return JobLaunchRejected(message, status, code, retry_after_seconds=retry)
     raise RuntimeError("The query function refused the launch without a reason")
 
 
@@ -240,6 +297,8 @@ ASSET_DATA_CATALOG_QUERY_JOB_KIND = JobKind(
     authorize=NO_EXTRA_CHECKS,
     authorize_read=NO_EXTRA_CHECKS,
     redact_params=_redact,
+    audit_detail=_audit_detail,
+    max_params_bytes=MAX_PARAMS_BYTES,
     reconcile=_reconcile,
     cancel=_cancel,
     scope=_scope,

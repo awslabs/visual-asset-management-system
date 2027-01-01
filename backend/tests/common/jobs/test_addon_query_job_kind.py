@@ -167,13 +167,53 @@ def test_a_database_query_is_a_database_level_job(world):
     assert "assetId" not in world.calls[-1] or world.calls[-1]["assetId"] is None
 
 
-def test_the_stored_params_keep_the_scope_and_the_shape_not_the_filters(world):
+def test_the_stored_params_keep_the_scope_the_shape_and_the_typed_texts_not_the_filters(world):
     query = {**QUERY, "where": {"kind": "cmp", "ref": {"column": "file_name"}, "op": "eq", "literal": "needle-3f"}}
     job = create(world, {"databaseId": "db1", "assetId": "a1", "query": query})
     assert world.calls[-1]["query"] == query  # the launch gets the whole query
-    stored = json.dumps(world.table.get_item(Key={"jobId": job["jobId"]})["Item"], default=str)
-    assert "needle-3f" not in stored
-    assert job["params"] == {"databaseId": "db1", "assetId": "a1", "query": {"table": "file_index", "limit": 10}}
+    stored = world.table.get_item(Key={"jobId": job["jobId"]})["Item"]
+    # The literal text is kept under searchText (the key the log redaction writes as <redacted>), for the audit
+    # search; the filter itself (its column, operator and structure) is not.
+    assert "where" not in json.dumps(stored, default=str) and '"cmp"' not in json.dumps(stored, default=str)
+    assert job["params"] == {"databaseId": "db1", "assetId": "a1", "query": {"table": "file_index", "limit": 10},
+                             "searchText": {"literals": ["needle-3f"]}}
+
+
+def test_the_create_and_cancel_audit_carry_the_typed_texts_as_the_start_record_did():
+    job = {"jobId": "x"}
+    params = {"databaseId": "db1", "query": {"table": "file_index", "mode": "rows"},
+              "searchText": {"literals": ["needle-3f", "needle-9a"]}}
+    detail = kinds.ASSET_DATA_CATALOG_QUERY_JOB_KIND.audit_detail(job, params)
+    assert detail == {"table": "file_index", "mode": "rows", "searchText": {"literals": ["needle-3f", "needle-9a"]},
+                      "searchTextFields": ["literals"], "searchTextLength": 18}
+    assert kinds.ASSET_DATA_CATALOG_QUERY_JOB_KIND.audit_detail(job, {"query": {"table": "t"}}) == {"table": "t"}
+
+
+def test_many_or_wide_texts_are_cut_to_fit_the_job_record_and_flagged():
+    _load_query_models()
+    literals = ["\u00e9" * 300 for _ in range(20)]  # escaped JSON takes six bytes a character
+    where = {"kind": "in", "ref": {"column": "file_name"}, "literals": literals}
+    stored = kinds._redact({"databaseId": "db1", "query": {**QUERY, "where": where}})
+    assert stored["searchTextTruncated"] is True
+    assert len(json.dumps(stored)) <= kinds.MAX_STORED_PARAMS_JSON_BYTES
+    assert stored["searchText"]["literals"] and stored["searchText"]["literals"][0].startswith("\u00e9")
+
+
+def test_the_kind_takes_a_query_as_large_as_the_old_start_body():
+    assert kinds.ASSET_DATA_CATALOG_QUERY_JOB_KIND.max_params_bytes == 65536
+
+
+def test_a_slot_or_budget_refusal_passes_its_retry_hint_on(world):
+    world.answers["launch"] = {"refusal": {"statusCode": 429, "message": "Too many concurrent queries. Retry later.",
+                                           "code": "DATA_CATALOG_CONCURRENCY_LIMIT", "retryAfterSeconds": 5}}
+    with pytest.raises(JobError) as raised:
+        create(world, {"databaseId": "db1", "assetId": "a1", "query": QUERY})
+    assert raised.value.status_code == 429 and raised.value.retry_after_seconds == 5
+    world.answers["launch"] = {"refusal": {"statusCode": 429, "message": "Hourly budget used.",
+                                           "code": "DATA_CATALOG_BYTES_BUDGET_EXCEEDED", "retryAfterSeconds": 1234}}
+    with pytest.raises(JobError) as raised:
+        create(world, {"databaseId": "db1", "assetId": "a1", "query": QUERY})
+    assert raised.value.retry_after_seconds == 900  # the framework's cut
 
 
 @pytest.mark.parametrize("query", [{}, {"table": "Bad Name"}, {"table": "file_index", "limit": 0}])
