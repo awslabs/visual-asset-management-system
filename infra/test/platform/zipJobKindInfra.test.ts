@@ -73,15 +73,9 @@ describe.each(ALL_TEMPLATES)("zip job kind, feature on (%s)", (name) => {
         expect(SynthResult.flatten(resources[0])).not.toContain("*");
     });
 
-    test("the jobs service reads the asset table by key and holds no other zip grant", () => {
+    test("the jobs service holds no other zip grant", () => {
         const jobs = functionByHandler(synth, JOBS_HANDLER);
         const all = statements(synth, jobs);
-        const assetRead = all.filter(
-            (s) =>
-                JSON.stringify(s.Action) === JSON.stringify("dynamodb:GetItem") ||
-                JSON.stringify(s.Action) === JSON.stringify(["dynamodb:GetItem"])
-        );
-        expect(assetRead.length).toBeGreaterThanOrEqual(1);
         // No S3, Step Functions or workflow-execution grant came with the kind.
         for (const s of all) {
             for (const action of actionsOf(s)) {

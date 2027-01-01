@@ -16,6 +16,7 @@ import { IAMArn } from "../helper/service-helper";
 import {
     storageResources,
     JOBS_OWNER_INDEX,
+    JOBS_OWNER_OPEN_INDEX,
     JOBS_SCOPE_INDEX,
 } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import {
@@ -26,6 +27,7 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import * as Config from "../../config/config";
+import { mergeJobKindDeployments } from "../../common/jobKinds";
 
 /**
  * The routes the jobs service serves (backend common/apiRoutes.py JOB_ROUTES, one entry per route and
@@ -96,12 +98,30 @@ export function buildJobsService(
                 jobsTable.tableArn,
                 `${jobsTable.tableArn}/index/${JOBS_OWNER_INDEX}`,
                 `${jobsTable.tableArn}/index/${JOBS_SCOPE_INDEX}`,
+                `${jobsTable.tableArn}/index/${JOBS_OWNER_OPEN_INDEX}`,
             ],
         })
     );
 
+    // The framework checks GET on the asset of a job that has one (on create and on the shared view),
+    // so it reads the live asset record. One table, one action.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem"],
+            resources: [storageResources.dynamo.assetStorageTable.tableArn],
+        })
+    );
+
+    // The deploy side of each registered job kind (core, add-on, custom lanes): its grants and
+    // environment. Empty until a kind registers; an add-on kind's grant tests its own switch.
+    for (const deployment of mergeJobKindDeployments()) {
+        deployment.grant(fun, { config, storageResources });
+    }
+    // The core zip kind needs the zip download service's generated name, which the lane context
+    // (JobKindDeploymentContext) does not carry, so its grant is applied here (#3342).
     if (zipDownloadServiceFunctionName) {
-        grantJobsServiceZipKind(fun, storageResources, zipDownloadServiceFunctionName);
+        grantJobsServiceZipKind(fun, zipDownloadServiceFunctionName);
     }
 
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
@@ -117,15 +137,13 @@ export function buildJobsService(
  * The jobs service creates, reconciles and cancels a zip job by invoking the zip download service
  * directly (a synchronous invoke of its job actions), so the zip service stays the only code that
  * resolves a selection, launches the run, finalizes a job and stops one, and the jobs service holds
- * no zip table, bucket or workflow permission. It needs two things only: `lambda:InvokeFunction` on
- * that one function, named exactly (no `:*`), and GetItem on the asset table, which the kind's
- * authorization reads to evaluate the caller's asset GET (the same item the zip route reads). The
- * function name crosses the nested stack boundary as a plain string, as for the other
+ * no zip table, bucket or workflow permission. It needs one grant: `lambda:InvokeFunction` on that one
+ * function, named exactly (no `:*`). The asset read the caller's asset GET needs is the framework's own
+ * grant. The function name crosses the nested stack boundary as a plain string, as for the other
  * function-to-function invokes built in another nested stack.
  */
 export function grantJobsServiceZipKind(
     jobsService: lambda.Function,
-    storageResources: storageResources,
     zipDownloadServiceFunctionName: string
 ): void {
     jobsService.addEnvironment("ZIPDOWNLOADS_ENABLED", "true");
@@ -138,13 +156,6 @@ export function grantJobsServiceZipKind(
             effect: iam.Effect.ALLOW,
             actions: ["lambda:InvokeFunction"],
             resources: [IAMArn(zipDownloadServiceFunctionName).lambda],
-        })
-    );
-    jobsService.addToRolePolicy(
-        new iam.PolicyStatement({
-            effect: iam.Effect.ALLOW,
-            actions: ["dynamodb:GetItem"],
-            resources: [storageResources.dynamo.assetStorageTable.tableArn],
         })
     );
 }

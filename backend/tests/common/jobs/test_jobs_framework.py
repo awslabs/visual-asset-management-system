@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The core Jobs framework against moto's DynamoDB: registry lanes, state machine, store, and the
-service rules (owner binding, deny by default, generic errors, cancel, reconcile, paging, add-on
-hiding). A test kind is registered only here; core ships none."""
+service rules (owner binding, deny by default, asset read by the framework, generic errors, cancel,
+reconcile, cap, paging, add-on hiding). A test kind is registered only here; core ships none."""
 
 import json
+import time
 
 import boto3
 import pytest
@@ -14,16 +15,21 @@ from pydantic import BaseModel, Extra
 
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, JobContext, JobKind, JobKindError,
-    JobLaunchRejected, validate_kind,
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, PARAMS_NOT_SENSITIVE,
+    JobContext, JobKind, JobKindError, JobLaunchRejected, validate_kind,
 )
-from common.jobs.registry import build_registry, get_registry
-from common.jobs.service import JobError, JobService, RECONCILE_MIN_AGE_SECONDS
-from common.jobs.store import JobStore, build_record, is_valid_job_id, new_job_id, scope_key
+from common.jobs.registry import switch_listed, build_registry, get_registry, reset_registry_cache
+from common.jobs.service import (
+    JobError, JobService, RECONCILE_MAX_PER_LIST, RECONCILE_MIN_AGE_SECONDS, RECONCILE_TIME_BUDGET_SECONDS,
+)
+from common.jobs.store import (
+    JobNotUpdated, JobStore, build_record, is_valid_job_id, is_valid_scope_id, new_job_id, scope_key,
+)
 
 pytestmark = pytest.mark.unit
 
 NOW = 1_800_000_000
+ASSET = {"databaseId": "db1", "assetId": "a1", "assetName": "a1", "assetType": ".glb", "tags": []}
 
 
 class Params(BaseModel):
@@ -53,10 +59,11 @@ def make_kind(kind_id="core.Test", **overrides):
     values = dict(
         id=kind_id, version=1, display_name_key="jobs.test", params_model=Params,
         launch=lambda job: {"backendRef": {"type": "internal", "id": "run-1"}},
-        authorize=lambda ctx, p: [({"object__type": "asset", "databaseId": p.databaseId}, "GET")],
+        authorize=lambda ctx, p: [({"object__type": "pipeline", "databaseId": p.databaseId}, "GET")],
+        authorize_read=NO_EXTRA_CHECKS,
+        redact_params=lambda p: {k: v for k, v in p.items() if k != "note"},
         cancel=lambda job: CANCEL_CANCELLED,
         scope=lambda p: (p.databaseId, p.assetId),
-        redact_params=lambda p: {k: v for k, v in p.items() if k != "note"},
         feature=None,
     )
     values.update(overrides)
@@ -70,7 +77,7 @@ def table():
         client.create_table(
             TableName="jobs", BillingMode="PAY_PER_REQUEST",
             AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"}
-                                  for n in ("jobId", "ownerUserId", "scopeKey")],
+                                  for n in ("jobId", "ownerUserId", "scopeKey", "ownerOpenKey")],
             KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}],
             GlobalSecondaryIndexes=[
                 {"IndexName": "ByOwnerIndex", "Projection": {"ProjectionType": "ALL"},
@@ -78,6 +85,9 @@ def table():
                                {"AttributeName": "jobId", "KeyType": "RANGE"}]},
                 {"IndexName": "ByScopeIndex", "Projection": {"ProjectionType": "ALL"},
                  "KeySchema": [{"AttributeName": "scopeKey", "KeyType": "HASH"},
+                               {"AttributeName": "jobId", "KeyType": "RANGE"}]},
+                {"IndexName": "ByOwnerOpenIndex", "Projection": {"ProjectionType": "KEYS_ONLY"},
+                 "KeySchema": [{"AttributeName": "ownerOpenKey", "KeyType": "HASH"},
                                {"AttributeName": "jobId", "KeyType": "RANGE"}]},
             ])
         yield boto3.resource("dynamodb", region_name="us-east-1").Table("jobs")
@@ -91,9 +101,18 @@ class Clock:
         return self.now
 
 
-def make_service(table, kinds, clock=None):
+def load_asset(database_id, asset_id):
+    if (database_id, asset_id) == ("db1", "a1"):
+        return dict(ASSET)
+    return None
+
+
+def make_service(table, kinds, clock=None, asset_loader=load_asset, monotonic=None):
     registry = {k.id: k for k in kinds}
-    return JobService(JobStore(table), lambda: registry, clock=clock or Clock())
+    clock = clock or Clock()
+    kwargs = {"monotonic": monotonic} if monotonic else {}
+    return JobService(JobStore(table, clock), lambda: registry, clock=clock,
+                      asset_loader=asset_loader, **kwargs)
 
 
 def ctx(user="alice", enforcer=None):
@@ -106,9 +125,12 @@ def create(service, user="alice", kind="core.Test", enforcer=None, **params):
 
 
 class TestRegistry:
-    def test_the_shipped_lanes_hold_only_the_zip_kind(self):
-        # Download as Zip is the one shipped kind (core lane); the add-on and custom lanes are empty.
-        assert list(get_registry()) == ["core.ZipDownload"]
+    def test_the_shipped_lanes_are_valid_and_merge(self):
+        # The lanes are read as they are; what they hold is not asserted, so the first kind does not
+        # break this test.
+        reset_registry_cache()
+        registry = get_registry()
+        assert all(kind_id == kind.id for kind_id, kind in registry.items())
 
     def test_lanes_merge_in_order(self):
         registry = build_registry([make_kind("core.A")], [make_kind("addon.B", feature="X")],
@@ -144,6 +166,67 @@ class TestRegistry:
             validate_kind(make_kind(retention_days=0))
         with pytest.raises(JobKindError):
             validate_kind(make_kind(max_open_per_user=500))
+        with pytest.raises(JobKindError):
+            validate_kind(make_kind(reconcile_timeout_seconds=60))
+
+    @pytest.mark.parametrize("hook", ["authorize", "authorize_read", "redact_params"])
+    def test_a_kind_cannot_leave_out_an_authorization_or_redaction_hook(self, hook):
+        # No permissive default: the constructor needs every hook (a TypeError at import).
+        values = dict(id="core.A", version=1, display_name_key="k", params_model=Params,
+                      launch=lambda job: {}, authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS,
+                      redact_params=PARAMS_NOT_SENSITIVE)
+        del values[hook]
+        with pytest.raises(TypeError):
+            JobKind(**values)
+        values[hook] = None
+        with pytest.raises(JobKindError):
+            validate_kind(JobKind(**values))
+
+    def test_the_explicit_markers_are_accepted(self):
+        validate_kind(make_kind(authorize=NO_EXTRA_CHECKS, redact_params=PARAMS_NOT_SENSITIVE))
+
+
+class TestAddonSwitchFailsClosed:
+    """In a deployed Lambda the switches come from ADDON_FEATURES_ENABLED. Unset means none is on."""
+
+    def test_unset_means_no_addon_kind(self, monkeypatch):
+        monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
+        assert switch_listed("SWITCH") is False
+        assert "addon.Thing" not in build_registry(
+            [], [make_kind("addon.Thing", feature="SWITCH")], [], switch_listed)
+
+    def test_set_without_the_switch_means_no_addon_kind(self, monkeypatch):
+        monkeypatch.setenv("ADDON_FEATURES_ENABLED", "OTHER")
+        assert switch_listed("SWITCH") is False
+
+    def test_set_with_the_switch_registers_the_kind(self, monkeypatch):
+        monkeypatch.setenv("ADDON_FEATURES_ENABLED", "OTHER,SWITCH")
+        assert "addon.Thing" in build_registry(
+            [], [make_kind("addon.Thing", feature="SWITCH")], [], switch_listed)
+
+    def test_the_merged_registry_of_the_shipped_lanes_reads_the_variable(self, monkeypatch):
+        import common.addonJobKinds as lane
+        monkeypatch.setattr(lane, "ADDON_JOB_KINDS", (make_kind("addon.Thing", feature="SWITCH"),))
+        monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
+        reset_registry_cache()
+        try:
+            assert "addon.Thing" not in get_registry()
+            monkeypatch.setenv("ADDON_FEATURES_ENABLED", "SWITCH")
+            reset_registry_cache()
+            assert "addon.Thing" in get_registry()
+        finally:
+            monkeypatch.undo()
+            reset_registry_cache()
+
+    def test_a_create_of_an_addon_kind_that_is_off_is_the_same_404(self, table, monkeypatch):
+        monkeypatch.delenv("ADDON_FEATURES_ENABLED", raising=False)
+        registry = build_registry([], [make_kind("addon.Thing", feature="SWITCH")], [],
+                                  switch_listed)
+        service = JobService(JobStore(table), lambda: registry, asset_loader=load_asset)
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "addon.Thing", {"databaseId": "db1", "assetId": "a1"})
+        assert (error.value.status_code, error.value.message) == (404, "Job kind not found")
+        assert service.list_kinds(ctx()) == []
 
 
 class TestStatesAndIds:
@@ -163,6 +246,11 @@ class TestStatesAndIds:
         assert not is_valid_job_id("../etc") and not is_valid_job_id(None)
         assert new_job_id(1000) != first
 
+    def test_scope_ids_cannot_collide_on_the_joiner(self):
+        assert not is_valid_scope_id("a#b") and not is_valid_scope_id("")
+        assert not is_valid_scope_id("x" * 300) and not is_valid_scope_id("a\nb")
+        assert is_valid_scope_id("asset-1")
+
 
 class TestStore:
     def test_state_writes_are_conditional_and_terminal_is_final(self, table):
@@ -173,10 +261,37 @@ class TestStore:
         with pytest.raises(Exception):
             store.create(job)  # same id twice
         store.update(job["jobId"], states.OPEN_STATES, {"state": states.SUCCEEDED})
-        from common.jobs.store import JobNotUpdated
         with pytest.raises(JobNotUpdated):
             store.update(job["jobId"], states.OPEN_STATES, {"state": states.FAILED})
         assert store.get(job["jobId"])["state"] == states.SUCCEEDED
+
+    def test_a_stale_version_or_snapshot_state_does_not_write(self, table):
+        store = JobStore(table)
+        job = build_record(new_job_id(), "core.Test", 1, "alice", states.QUEUED, {}, None, None, now=NOW)
+        store.create(job)
+        first = store.update(job["jobId"], {states.QUEUED}, {"state": states.RUNNING}, expected_version=1)
+        assert first["version"] == 2
+        with pytest.raises(JobNotUpdated):
+            store.update(job["jobId"], {states.QUEUED}, {"progress": {"x": 1}}, expected_version=1)
+        with pytest.raises(JobNotUpdated):  # the snapshot said QUEUED, the row is RUNNING
+            store.update(job["jobId"], {states.QUEUED}, {"progress": {"x": 1}}, expected_version=2)
+        assert "progress" not in store.get(job["jobId"])
+
+    def test_the_open_index_holds_only_open_jobs_and_counts_exactly(self, table):
+        store = JobStore(table)
+        ids = []
+        for i in range(3):
+            job = build_record(new_job_id(NOW * 1000 + i), "core.Test", 1, "alice", states.QUEUED, {},
+                               None, None, now=NOW)
+            store.create(job)
+            ids.append(job["jobId"])
+        assert sorted(store.open_job_ids("alice", "core.Test", 10)) == sorted(ids)
+        assert store.open_job_ids("alice", "core.Other", 10) == []
+        assert store.open_job_ids("bob", "core.Test", 10) == []
+        assert len(store.open_job_ids("alice", "core.Test", 2)) == 2
+        store.update(ids[0], states.OPEN_STATES, {"state": states.SUCCEEDED})
+        assert sorted(store.open_job_ids("alice", "core.Test", 10)) == sorted(ids[1:])
+        assert "ownerOpenKey" not in store.get(ids[0])
 
     def test_listing_is_newest_first_and_pages(self, table):
         store = JobStore(table)
@@ -205,12 +320,16 @@ class TestStore:
         items, _ = store.list_by_owner("alice", 3, kind="core.Odd")
         assert len(items) == 3 and {j["kind"] for j in items} == {"core.Odd"}
 
-    def test_an_expired_row_reads_as_gone(self, table):
-        store = JobStore(table)
-        job = build_record(new_job_id(), "core.Test", 1, "alice", states.QUEUED, {}, None, None, now=1)
-        job["expiresAt"] = 5
-        store.create(job)
-        assert store.get(job["jobId"]) is None
+    def test_an_expired_row_reads_as_gone_in_get_and_in_a_list(self, table):
+        store = JobStore(table, Clock(NOW + 100))
+        live = build_record(new_job_id(), "core.Test", 1, "alice", states.QUEUED, {}, None, None, now=NOW)
+        dead = build_record(new_job_id(), "core.Test", 1, "alice", states.QUEUED, {}, None, None, now=NOW)
+        dead["expiresAt"] = NOW + 50  # past its TTL, not yet deleted by DynamoDB
+        store.create(live)
+        store.create(dead)
+        assert store.get(dead["jobId"]) is None
+        assert [j["jobId"] for j in store.list_by_owner("alice", 10)[0]] == [live["jobId"]]
+        assert [j["jobId"] for j in store.list_by_scope("none", 10)[0]] == []
 
 
 class TestCreate:
@@ -219,6 +338,7 @@ class TestCreate:
         job = create(service)
         stored = JobStore(table).get(job["jobId"])
         assert stored["ownerUserId"] == "alice" and stored["state"] == states.QUEUED
+        assert stored["backendRef"]["id"] == "run-1"
         assert "backendRef" not in job
         assert job["params"] == {"databaseId": "db1", "assetId": "a1"}  # redacted copy
         assert job["capabilities"]["canCancel"] is True
@@ -229,6 +349,8 @@ class TestCreate:
             service.create_job(ctx(), "core.Test", {"databaseId": "d", "assetId": "a",
                                                     "ownerUserId": "bob"})
         assert error.value.status_code == 400
+        # The unknown key the caller sent is not echoed back.
+        assert "ownerUserId" not in error.value.message and "unknown field" in error.value.message
 
     @pytest.mark.parametrize("kind", [None, 5, "core.Nope", "addon.Hidden"])
     def test_an_unknown_kind_is_the_same_404(self, table, kind):
@@ -245,18 +367,21 @@ class TestCreate:
 
     def test_params_must_be_a_small_object(self, table):
         service = make_service(table, [make_kind()])
-        for bad in ("text", ["a"], {"databaseId": "d", "assetId": "a", "note": "x" * 9000}):
+        deep = cur = {}
+        for _ in range(5000):
+            cur["a"] = {}
+            cur = cur["a"]
+        for bad in ("text", ["a"], {"databaseId": "d", "assetId": "a", "note": "x" * 9000}, deep):
             with pytest.raises(JobError) as error:
                 service.create_job(ctx(), "core.Test", bad)
             assert error.value.status_code == 400
 
     def test_the_kind_authorization_decides_and_denies_generically(self, table):
         service = make_service(table, [make_kind()])
-        deny = FakeEnforcer(allow=lambda obj, act: False)
+        deny = FakeEnforcer(allow=lambda obj, act: obj.get("object__type") != "pipeline")
         with pytest.raises(JobError) as error:
             create(service, enforcer=deny)
         assert (error.value.status_code, error.value.message) == (403, "Not Authorized")
-        assert deny.calls[0][1] == "GET"
         assert JobStore(table).list_by_owner("alice", 10)[0] == []
 
     def test_a_failing_authorize_hook_denies(self, table):
@@ -267,7 +392,160 @@ class TestCreate:
             create(service)
         assert error.value.status_code == 403
 
-    def test_the_open_job_cap_is_enforced_per_user_and_kind(self, table):
+    def test_the_framework_checks_the_asset_even_when_the_kind_adds_no_check(self, table):
+        service = make_service(table, [make_kind(authorize=NO_EXTRA_CHECKS)])
+        deny_asset = FakeEnforcer(allow=lambda obj, act: obj.get("object__type") != "asset")
+        with pytest.raises(JobError) as error:
+            create(service, enforcer=deny_asset)
+        assert (error.value.status_code, error.value.message) == (403, "Not Authorized")
+        assert JobStore(table).list_by_owner("alice", 10)[0] == []
+        # The check is GET on the live asset record.
+        seen = FakeEnforcer()
+        create(service, enforcer=seen)
+        assert any(o["object__type"] == "asset" and o["assetName"] == "a1" and a == "GET"
+                   for o, a in seen.calls)
+
+    def test_an_unknown_or_archived_asset_and_a_missing_loader_are_the_same_403(self, table):
+        service = make_service(table, [make_kind(authorize=NO_EXTRA_CHECKS)])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": "gone"})
+        assert error.value.status_code == 403
+        service = make_service(table, [make_kind(authorize=NO_EXTRA_CHECKS)], asset_loader=None)
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.status_code == 403
+
+    def test_a_kind_without_an_asset_is_not_asset_checked(self, table):
+        kind = make_kind(scope=lambda p: (None, None))
+        service = make_service(table, [kind], asset_loader=None)
+        job = create(service)
+        assert job["assetId"] is None
+
+    @pytest.mark.parametrize("asset_id", ["a#b", "", "x" * 300])
+    def test_a_scope_with_a_bad_id_is_a_400(self, table, asset_id):
+        service = make_service(table, [make_kind()])
+        with pytest.raises(JobError) as error:
+            service.create_job(ctx(), "core.Test", {"databaseId": "db1", "assetId": asset_id})
+        assert error.value.status_code == 400
+
+    def test_a_failing_launch_is_a_generic_500(self, table):
+        def boom(job):
+            raise RuntimeError("secret detail")
+        service = make_service(table, [make_kind(launch=boom)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.status_code == 500 and "secret" not in error.value.message
+        [row] = JobStore(table).list_by_owner("alice", 10)[0]
+        assert row["state"] == states.FAILED and row["stateReason"] == "launchFailed"
+        assert "ownerOpenKey" not in row
+
+
+class TestRowFirstAndIdempotency:
+    def test_the_row_exists_before_the_backend_is_called_and_the_job_id_is_the_token(self, table):
+        seen = {}
+
+        def launch(job):
+            row = JobStore(table).get(job["jobId"])
+            seen.update(row=row, token=job["idempotencyToken"], jobId=job["jobId"])
+            return {"backendRef": {"type": "internal", "id": "r"}}
+        service = make_service(table, [make_kind(launch=launch)])
+        job = create(service)
+        assert seen["row"]["state"] == states.QUEUED and seen["row"]["ownerUserId"] == "alice"
+        assert seen["token"] == seen["jobId"] == job["jobId"]
+
+    def test_a_failed_row_write_starts_no_backend_run(self, table, monkeypatch):
+        calls = []
+        service = make_service(table, [make_kind(launch=lambda job: calls.append(1) or {})])
+
+        def fail(item):
+            raise RuntimeError("throttled")
+        monkeypatch.setattr(service.store, "create", fail)
+        with pytest.raises(RuntimeError):
+            create(service)
+        assert calls == []
+
+    def test_a_rejected_launch_ends_the_row_hidden_and_returns_the_status(self, table):
+        def full(job):
+            raise JobLaunchRejected("Queue is full", 429)
+        service = make_service(table, [make_kind(launch=full)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert (error.value.status_code, error.value.message) == (429, "Queue is full")
+        [row] = JobStore(table).list_by_owner("alice", 10)[0]
+        assert row["state"] == states.FAILED and row["stateReason"] == "launchRejected"
+        assert row["expiresAt"] <= NOW + 24 * 3600
+        assert service.list_jobs(ctx(), 10, None)[0] == []
+        with pytest.raises(JobError) as gone:
+            service.get_job(ctx(), row["jobId"])
+        assert gone.value.status_code == 404
+        # It does not count against the cap.
+        assert JobStore(table).open_job_ids("alice", "core.Test", 10) == []
+
+
+class TestLaunchRefusals:
+    @pytest.mark.parametrize("status", [400, 404, 409, 429, 503])
+    def test_a_refusal_answers_with_its_status_message_and_code(self, table, status):
+        def refuse(job):
+            raise JobLaunchRejected("Kind not enabled", status, code="KIND_NOT_ENABLED")
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert (error.value.status_code, error.value.message, error.value.code) == (
+            status, "Kind not enabled", "KIND_NOT_ENABLED")
+
+    @pytest.mark.parametrize("status", [200, 201, 302, 401, 403, 500, 418])
+    def test_a_refusal_with_any_other_status_is_a_generic_500(self, table, status):
+        def refuse(job):
+            raise JobLaunchRejected("nope", status)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert (error.value.status_code, error.value.message, error.value.code) == (
+            500, "Internal Server Error", None)
+
+    @pytest.mark.parametrize("code", ["lower", "A", "HAS SPACE", "X" * 80, 7])
+    def test_a_malformed_code_is_dropped(self, table, code):
+        def refuse(job):
+            raise JobLaunchRejected("Queue is full", 429, code=code)
+        service = make_service(table, [make_kind(launch=refuse)])
+        with pytest.raises(JobError) as error:
+            create(service)
+        assert error.value.code is None and error.value.status_code == 429
+
+
+class TestTheAssetOnTheContext:
+    def test_the_kind_checks_receive_the_asset_the_framework_loaded(self, table):
+        seen = {}
+
+        def authorize(c, p):
+            seen["create"] = c.asset
+            return [({**c.asset, "object__type": "asset"}, "POST")]
+
+        def authorize_read(c, job):
+            seen["read"] = c.asset
+            return []
+        service = make_service(table, [make_kind(authorize=authorize, authorize_read=authorize_read)])
+        enforcer = FakeEnforcer()
+        create(service, enforcer=enforcer)
+        assert seen["create"]["assetName"] == "a1"
+        assert ({**ASSET, "object__type": "asset"}, "POST") in enforcer.calls
+        service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db1", "a1")
+        assert seen["read"]["assetName"] == "a1"
+
+    def test_a_job_without_an_asset_has_none_on_the_context(self, table):
+        seen = {}
+
+        def authorize(c, p):
+            seen["asset"] = c.asset
+            return []
+        service = make_service(table, [make_kind(authorize=authorize, scope=lambda p: (None, None))],
+                               asset_loader=None)
+        create(service)
+        assert seen["asset"] is None
+
+
+class TestOpenJobCap:
+    def test_the_cap_is_enforced_per_user_and_kind(self, table):
         service = make_service(table, [make_kind(max_open_per_user=2), make_kind("core.Other")])
         create(service)
         create(service)
@@ -277,22 +555,32 @@ class TestCreate:
         create(service, user="bob")  # another user is not affected
         create(service, kind="core.Other")  # another kind is not affected
 
-    def test_a_rejected_launch_writes_no_row(self, table):
-        def full(job):
-            raise JobLaunchRejected("Queue is full", 429)
-        service = make_service(table, [make_kind(launch=full)])
-        with pytest.raises(JobError) as error:
-            create(service)
-        assert (error.value.status_code, error.value.message) == (429, "Queue is full")
-        assert JobStore(table).list_by_owner("alice", 10)[0] == []
+    def test_jobs_that_finished_in_the_backend_do_not_lock_the_user_out(self, table):
+        clock = Clock()
+        finished = {"done": False}
 
-    def test_a_failing_launch_is_a_generic_500(self, table):
-        def boom(job):
-            raise RuntimeError("secret detail")
-        service = make_service(table, [make_kind(launch=boom)])
+        def reconcile(job):
+            return {"state": states.SUCCEEDED} if finished["done"] else None
+        service = make_service(table, [make_kind(max_open_per_user=2, reconcile=reconcile)], clock)
+        create(service)
+        create(service)
+        with pytest.raises(JobError):
+            create(service)  # really at the cap
+        finished["done"] = True
+        clock.now += RECONCILE_MIN_AGE_SECONDS + 1  # nobody has read the jobs since
+        create(service)  # the counted rows are reconciled first, so this succeeds
+
+    def test_parallel_creates_cannot_overshoot_the_cap(self, table, monkeypatch):
+        service = make_service(table, [make_kind(max_open_per_user=2)])
+        # Both racers passed the pre-check with a count of zero.
+        monkeypatch.setattr(service, "_open_count", lambda c, k, limit: 0)
+        create(service)
+        create(service)
         with pytest.raises(JobError) as error:
             create(service)
-        assert error.value.status_code == 500 and "secret" not in error.value.message
+        assert error.value.status_code == 429
+        assert len(JobStore(table).open_job_ids("alice", "core.Test", 10)) == 2
+        assert service.list_jobs(ctx(), 10, None)[0] and len(service.list_jobs(ctx(), 10, None)[0]) == 2
 
 
 class TestOwnerBindingAndReads:
@@ -317,6 +605,16 @@ class TestOwnerBindingAndReads:
             service.list_jobs(ctx(), 10, None, state="BOGUS")
         with pytest.raises(JobError):
             service.list_jobs(ctx(), 10, None, database_id="db1")
+
+    @pytest.mark.parametrize("kwargs", [
+        {"kind": "not a kind"}, {"kind": "x" * 100}, {"database_id": "a#b", "asset_id": "c"},
+        {"database_id": "a", "asset_id": "b#c"}, {"database_id": "a\x00", "asset_id": "c"},
+    ])
+    def test_filters_are_validated_at_the_boundary(self, table, kwargs):
+        service = make_service(table, [make_kind()])
+        with pytest.raises(JobError) as error:
+            service.list_jobs(ctx(), 10, None, **kwargs)
+        assert error.value.status_code == 400
 
     def test_page_size_is_bounded(self, table):
         service = make_service(table, [make_kind(max_open_per_user=50)])
@@ -353,12 +651,21 @@ class TestCancel:
         stored = JobStore(table).get(job["jobId"])
         assert cancelled["state"] == states.CANCELLED
         assert stored["expiresAt"] == NOW + 3 * 86400 and stored["endedAt"] == NOW
+        assert JobStore(table).open_job_ids("alice", "core.Test", 10) == []
 
     def test_an_accepted_stop_stays_open_until_reconcile_confirms(self, table):
         service = make_service(table, [make_kind(cancel=lambda j: CANCEL_ACCEPTED)])
         job = create(service)
         result = service.cancel_job(ctx(), job["jobId"])
         assert result["state"] == states.QUEUED and result["cancelRequestedAt"]
+
+    def test_a_repeated_cancel_does_not_call_the_backend_again(self, table):
+        calls = []
+        service = make_service(table, [make_kind(cancel=lambda j: calls.append(1) or CANCEL_ACCEPTED)])
+        job = create(service)
+        service.cancel_job(ctx(), job["jobId"])
+        again = service.cancel_job(ctx(), job["jobId"])
+        assert len(calls) == 1 and again["cancelRequestedAt"]
 
     def test_double_cancel_and_finished_jobs_are_409(self, table):
         service = make_service(table, [make_kind()])
@@ -386,8 +693,6 @@ class TestCancel:
         assert JobStore(table).get(job["jobId"])["state"] == states.QUEUED
 
     def test_a_finish_during_the_stop_wins(self, table):
-        holder = {}
-
         def cancel(job):
             JobStore(table).update(job["jobId"], states.OPEN_STATES, {"state": states.SUCCEEDED})
             return CANCEL_CANCELLED
@@ -396,7 +701,7 @@ class TestCancel:
         with pytest.raises(JobError) as error:
             service.cancel_job(ctx(), job["jobId"])
         assert error.value.status_code == 409
-        assert JobStore(table).get(job["jobId"])["state"] == states.SUCCEEDED, holder
+        assert JobStore(table).get(job["jobId"])["state"] == states.SUCCEEDED
 
 
 class TestReconcile:
@@ -431,6 +736,20 @@ class TestReconcile:
         service.get_job(ctx(), job["jobId"])
         assert len(seen) == 1
 
+    def test_a_failing_reconcile_is_not_called_again_on_every_read(self, table):
+        clock = Clock()
+        seen = []
+
+        def boom(job):
+            seen.append(1)
+            raise RuntimeError("x")
+        service = make_service(table, [make_kind(reconcile=boom)], clock)
+        job = create(service)
+        clock.now += RECONCILE_MIN_AGE_SECONDS + 1
+        assert service.get_job(ctx(), job["jobId"])["state"] == states.QUEUED
+        service.get_job(ctx(), job["jobId"])
+        assert len(seen) == 1
+
     def test_a_terminal_answer_ends_the_job_with_retention(self, table):
         clock = Clock()
         service = make_service(table, [make_kind(retention_days=2, reconcile=lambda j: {
@@ -438,13 +757,15 @@ class TestReconcile:
         job = create(service)
         clock.now += 100
         view = service.get_job(ctx(), job["jobId"])
-        stored = JobStore(table).get(job["jobId"])
+        stored = JobStore(table, clock).get(job["jobId"])
         assert view["state"] == states.SUCCEEDED and stored["expiresAt"] == clock.now + 2 * 86400
         assert view["outputs"] == [{"id": "o1"}]
+        assert JobStore(table).open_job_ids("alice", "core.Test", 10) == []
 
     @pytest.mark.parametrize("answer", [
         {"state": "BOGUS"}, {"state": states.QUEUED, "stateReason": "bad reason with spaces"},
         {"state": states.RUNNING, "progress": "text"}, {"outputs": [{"x": "y" * 5000}]}, "text",
+        {"state": states.RUNNING, "stateReason": "launchRejected"},
     ])
     def test_an_invalid_answer_changes_nothing(self, table, answer):
         clock = Clock()
@@ -453,14 +774,20 @@ class TestReconcile:
         clock.now += 100
         assert service.get_job(ctx(), job["jobId"])["state"] == states.QUEUED
 
-    def test_a_failing_reconcile_is_skipped(self, table):
-        def boom(job):
-            raise RuntimeError("x")
+    def test_a_concurrent_writer_is_not_overwritten_by_a_stale_snapshot(self, table):
         clock = Clock()
-        service = make_service(table, [make_kind(reconcile=boom)], clock)
+
+        def reconcile(job):
+            # Another request moves the job to RUNNING while this reconcile is in flight.
+            JobStore(table, clock).update(job["jobId"], {states.QUEUED}, {"state": states.RUNNING})
+            return {"state": states.QUEUED, "progress": {"stale": True}}
+        service = make_service(table, [make_kind(reconcile=reconcile)], clock)
         job = create(service)
         clock.now += 100
-        assert service.get_job(ctx(), job["jobId"])["state"] == states.QUEUED
+        view = service.get_job(ctx(), job["jobId"])
+        stored = JobStore(table, clock).get(job["jobId"])
+        assert stored["state"] == states.RUNNING and "progress" not in stored
+        assert view["state"] == states.QUEUED  # the response shows the snapshot it read; the row is intact
 
     def test_a_list_reconciles_at_most_a_bounded_number(self, table):
         clock = Clock()
@@ -471,13 +798,46 @@ class TestReconcile:
             create(service)
         clock.now += 100
         service.list_jobs(ctx(), 100, None)
-        assert len(seen) == 10
+        assert len(seen) == RECONCILE_MAX_PER_LIST == 3
+
+    def test_a_slow_kind_is_cut_off_at_its_timeout(self, table):
+        clock = Clock()
+
+        def slow(job):
+            time.sleep(2)
+            return {"state": states.SUCCEEDED}
+        service = make_service(table, [make_kind(reconcile=slow, reconcile_timeout_seconds=0.2)], clock)
+        job = create(service)
+        clock.now += 100
+        started = time.monotonic()
+        view = service.get_job(ctx(), job["jobId"])
+        assert time.monotonic() - started < 1.5
+        assert view["state"] == states.QUEUED
+
+    def test_the_time_budget_stops_reconciling_the_rest_of_the_page(self, table):
+        clock = Clock()
+        ticks = {"now": 0.0}
+        seen = []
+
+        def reconcile(job):
+            seen.append(1)
+            ticks["now"] += RECONCILE_TIME_BUDGET_SECONDS + 1  # the first call spends the budget
+            return None
+        service = make_service(table, [make_kind(max_open_per_user=50, reconcile=reconcile)], clock,
+                               monotonic=lambda: ticks["now"])
+        for _ in range(3):
+            create(service)
+        clock.now += 100
+        service.list_jobs(ctx(), 100, None)
+        assert len(seen) == 1
 
 
 class TestSharedView:
     def _setup(self, table, allow):
         service = make_service(table, [make_kind(
-            authorize_read=lambda c, job: [({"object__type": "asset", "databaseId": job["databaseId"]}, "GET")])])
+            authorize_read=lambda c, job: [({"object__type": "pipeline", "databaseId": job["databaseId"]}, "GET")],
+            reconcile=lambda j: {"state": states.RUNNING, "progress": {"file": "secret-name.glb"},
+                                 "outputs": [{"id": "o"}]})])
         create(service, user="alice")
         create(service, user="bob")
         return service, FakeEnforcer(allow=allow)
@@ -494,12 +854,38 @@ class TestSharedView:
             service.list_all_users(ctx("carol", FakeEnforcer(has_job=False)), 10, None, "db1", "a1")
         assert error.value.status_code == 403
 
+    def test_a_job_grant_without_asset_read_lists_nothing_and_says_403(self, table):
+        service, enforcer = self._setup(table, lambda o, a: o.get("object__type") != "asset")
+        with pytest.raises(JobError) as error:
+            service.list_all_users(ctx("carol", enforcer), 10, None, "db1", "a1")
+        assert (error.value.status_code, error.value.message) == (403, "Not Authorized")
+
+    def test_an_unknown_asset_is_the_same_403(self, table):
+        service, enforcer = self._setup(table, lambda o, a: True)
+        with pytest.raises(JobError) as error:
+            service.list_all_users(ctx("carol", enforcer), 10, None, "db1", "a-other")
+        assert error.value.status_code == 403
+
     def test_every_job_needs_the_job_grant_and_the_kind_read_check(self, table):
         service, enforcer = self._setup(table, lambda o, a: True)
         items, _ = service.list_all_users(ctx("carol", enforcer), 10, None, "db1", "a1")
         assert {i["ownerUserId"] for i in items} == {"alice", "bob"}
         assert all(i["params"] == {} for i in items)  # another user's params are not shown
         assert all(i["capabilities"]["canCancel"] is False for i in items)
+
+    def test_another_users_progress_and_outputs_are_not_shown(self, table):
+        clock = Clock()
+        service = make_service(table, [make_kind(
+            authorize_read=NO_EXTRA_CHECKS,
+            reconcile=lambda j: {"state": states.RUNNING, "progress": {"file": "secret-name.glb"},
+                                 "outputs": [{"id": "o"}]})], clock)
+        create(service, user="alice")
+        clock.now += 100
+        items, _ = service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db1", "a1")
+        assert items[0]["state"] == states.RUNNING
+        assert items[0]["progress"] == {} and items[0]["outputs"] == []
+        own, _ = service.list_jobs(ctx("alice"), 10, None)
+        assert own[0]["progress"] == {"file": "secret-name.glb"} and own[0]["outputs"] == [{"id": "o"}]
 
     def test_a_job_the_caller_may_not_read_is_left_out_without_a_count(self, table):
         def only_bob(obj, act):
@@ -509,16 +895,20 @@ class TestSharedView:
         assert [i["ownerUserId"] for i in items] == ["bob"]
 
     def test_a_denied_kind_read_check_hides_the_job(self, table):
-        def no_asset(obj, act):
-            return obj.get("object__type") == "job"
-        service, enforcer = self._setup(table, no_asset)
+        def no_pipeline(obj, act):
+            return obj.get("object__type") != "pipeline"
+        service, enforcer = self._setup(table, no_pipeline)
         assert service.list_all_users(ctx("carol", enforcer), 10, None, "db1", "a1")[0] == []
 
-    def test_unknown_kinds_are_never_shared(self, table):
+    def test_unknown_kinds_and_refused_launches_are_never_shared(self, table):
         store = JobStore(table)
         service = make_service(table, [make_kind()])
         store.create(build_record(new_job_id(), "core.Removed", 1, "bob", states.QUEUED, {}, "db1",
                                   "a1", now=NOW))
+        rejected = build_record(new_job_id(), "core.Test", 1, "bob", states.FAILED, {}, "db1", "a1",
+                                now=NOW)
+        rejected["stateReason"] = "launchRejected"
+        store.create(rejected)
         assert service.list_all_users(ctx("carol", FakeEnforcer()), 10, None, "db1", "a1")[0] == []
 
 

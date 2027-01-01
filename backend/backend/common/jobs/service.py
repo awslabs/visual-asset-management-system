@@ -10,25 +10,37 @@ status and a generic message. Authorization rules:
 * An own job is decided by the route and the owner binding. The owner is the authenticated user,
   never a request field. A job of another user, an unknown job and a malformed id are the same
   ``404 Job not found``.
-* A create runs the kind's ``authorize`` checks; a denial is a generic ``403``. An unknown or hidden
-  kind is a ``404 Job kind not found``.
-* The shared view (``GET /jobs/all-users``) needs a ``job`` GET grant per job, plus the kind's own
-  read checks, and lists one asset's jobs only. A job the caller may not read is left out without a
-  count.
-* The response never carries the backend reference, and never carries another user's params.
+* A create runs the kind's ``authorize`` checks, and for a job with an asset the framework itself
+  checks GET on that asset first (the kind cannot forget it). A denial is a generic ``403``. An
+  unknown or hidden kind is a ``404 Job kind not found``.
+* The shared view (``GET /jobs/all-users``) lists one asset's jobs: the framework checks GET on the
+  asset, then a ``job`` GET grant per job and the kind's ``authorize_read``. A job the caller may not
+  read is left out without a count.
+* The response never carries the backend reference. Another user's job shows its state only: no
+  params, progress or outputs.
+
+Create order (the row comes first, so a backend run never exists without a row):
+cap check, write the QUEUED row, check the cap again (the row counts itself), launch with the job id
+as the backend's idempotency token, then record the backend reference. A refused or failed launch
+ends the row as FAILED with a short retention; a refused one is hidden from every route.
 """
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
-from common.jobs.kinds import CANCEL_ACCEPTED, CANCEL_CANCELLED, JobContext, JobKind, JobLaunchRejected
+from common.jobs.kinds import (
+    CANCEL_ACCEPTED, CANCEL_CANCELLED, ERROR_CODE_PATTERN, KIND_ID_PATTERN, LAUNCH_REJECTED_STATUSES,
+    JobContext, JobKind, JobLaunchRejected,
+)
 from common.jobs.store import (
-    JobNotUpdated, JobStore, build_record, is_valid_job_id, new_job_id, now_epoch, scope_key,
-    terminal_expiry,
+    REASON_LAUNCH_FAILED, REASON_LAUNCH_REJECTED, JobNotUpdated, JobStore, build_record,
+    is_valid_job_id, is_valid_scope_id, new_job_id, now_epoch, scope_key, terminal_expiry,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,9 +48,14 @@ logger = logging.getLogger(__name__)
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 MAX_PARAMS_REQUEST_BYTES = 8192
-# Reconcile bounds: only open rows not touched for this long, at most this many per request.
+# Reconcile bounds. Only open rows idle this long; at most this many rows per request (a list, and
+# the cap check of a create) or one (a get); all of it inside one wall-clock budget, each kind call
+# inside the kind's own timeout.
 RECONCILE_MIN_AGE_SECONDS = 30
-RECONCILE_MAX_PER_REQUEST = 10
+RECONCILE_MAX_PER_LIST = 3
+RECONCILE_MAX_PER_CAP_CHECK = 10
+RECONCILE_MAX_PER_GET = 1
+RECONCILE_TIME_BUDGET_SECONDS = 2.0
 MAX_STATE_REASON_LENGTH = 64
 MAX_PROGRESS_BYTES = 1024
 MAX_OUTPUTS = 20
@@ -55,12 +72,15 @@ MESSAGE_INTERNAL = "Internal Server Error"
 # hidden; any other unknown kind is shown to its owner as "unknown", with no params.
 UNKNOWN_KIND = "unknown"
 
+AssetLoader = Callable[[str, str], Optional[Dict[str, Any]]]
+
 
 class JobError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, code: Optional[str] = None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.code = code
 
 
 def _iso(epoch: Any) -> Optional[str]:
@@ -77,30 +97,49 @@ def _load_params(job: Dict[str, Any]) -> Dict[str, Any]:
         return {}
 
 
-def _validation_message(error: Exception) -> str:
+def _validation_message(error: Exception, kind: JobKind) -> str:
+    """Names declared fields only and never echoes a value or an unknown key the caller sent."""
     errors = getattr(error, "errors", None)
-    if callable(errors):
-        try:
-            parts = [f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg', 'invalid')}"
-                     for e in errors()[:5]]
-            return "Invalid params: " + "; ".join(parts)
-        except Exception:
-            pass
-    return "Invalid params"
+    if not callable(errors):
+        return "Invalid params"
+    declared = set(getattr(kind.params_model, "__fields__", {}))
+    parts: List[str] = []
+    try:
+        for entry in errors():
+            loc = entry.get("loc") or ()
+            name = str(loc[0]) if loc else ""
+            if name not in declared:
+                part = "unknown field"
+            elif str(entry.get("type", "")).endswith("missing"):
+                part = f"{name}: required"
+            else:
+                part = f"{name}: invalid"
+            if part not in parts:
+                parts.append(part)
+    except Exception:
+        return "Invalid params"
+    return "Invalid params: " + "; ".join(parts[:5]) if parts else "Invalid params"
 
 
 class JobService:
     def __init__(self, store: JobStore, registry_getter: Callable[[], Dict[str, JobKind]],
-                 clock: Callable[[], int] = now_epoch):
+                 clock: Callable[[], int] = now_epoch, asset_loader: Optional[AssetLoader] = None,
+                 monotonic: Callable[[], float] = time.monotonic):
         self.store = store
         self._registry = registry_getter
         self._hidden_prefix = kinds_module.LANE_ADDON + "."
         self._clock = clock
+        # Loads the live asset record so the framework can check GET on it. Without a loader every
+        # scoped job is refused (fail closed).
+        self._asset_loader = asset_loader
+        self._monotonic = monotonic
 
     # ----- views -----
 
     def _is_hidden(self, job: Dict[str, Any]) -> bool:
         kind_id = job.get("kind", "")
+        if job.get("stateReason") == REASON_LAUNCH_REJECTED:
+            return True
         return kind_id not in self._registry() and kind_id.startswith(self._hidden_prefix)
 
     def view(self, job: Dict[str, Any], viewer: str, include_owner: bool = False) -> Dict[str, Any]:
@@ -119,9 +158,11 @@ class JobService:
             "expiresAt": _iso(job.get("expiresAt")),
             "databaseId": job.get("databaseId"),
             "assetId": job.get("assetId"),
+            # Another user's job shows its state only: a kind may put names in params, progress or
+            # outputs, and the shared view has no kind hook that could filter them.
             "params": _load_params(job) if (kind and owner) else {},
-            "progress": job.get("progress") or {},
-            "outputs": job.get("outputs") or [],
+            "progress": (job.get("progress") or {}) if owner else {},
+            "outputs": (job.get("outputs") or []) if owner else [],
             "cancelRequestedAt": _iso(job.get("cancelRequestedAt")),
             # Advisory only: the cancel route decides again.
             "capabilities": {"canCancel": bool(owner and kind and kind.cancellable
@@ -131,9 +172,29 @@ class JobService:
             view["ownerUserId"] = job.get("ownerUserId")
         return view
 
+    # ----- asset check -----
+
+    def _require_asset_read(self, ctx: JobContext, database_id: str, asset_id: str) -> Dict[str, Any]:
+        """GET on the asset, decided by the framework, and the asset record. Any failure is the same
+        generic 403."""
+        try:
+            asset = self._asset_loader(database_id, asset_id) if self._asset_loader else None
+            if not asset or ctx.enforcer is None:
+                raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            obj = dict(asset)
+            obj["object__type"] = "asset"
+            if not ctx.enforcer.enforce(obj, "GET"):
+                raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+            return asset
+        except JobError:
+            raise
+        except Exception:
+            logger.exception("Asset read check failed")
+            raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+
     # ----- reconcile -----
 
-    def _valid_update(self, job: Dict[str, Any], update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _valid_update(self, job: Dict[str, Any], update: Any) -> Optional[Dict[str, Any]]:
         """Reduce a kind's reconcile answer to the fields the framework accepts, or None."""
         if not isinstance(update, dict):
             return None
@@ -146,7 +207,8 @@ class JobService:
         reason = update.get("stateReason")
         if reason is not None:
             if (not isinstance(reason, str) or not 0 < len(reason) <= MAX_STATE_REASON_LENGTH
-                    or not all(c.isalnum() or c in "_.-" for c in reason)):
+                    or not all(c.isalnum() or c in "_.-" for c in reason)
+                    or reason == REASON_LAUNCH_REJECTED):
                 return None
             values["stateReason"] = reason
         progress = update.get("progress")
@@ -162,17 +224,25 @@ class JobService:
             values["outputs"] = json.loads(json.dumps(outputs, default=str))
         return values or None
 
-    def _reconcile_one(self, job: Dict[str, Any]) -> Dict[str, Any]:
+    def _reconcile_one(self, job: Dict[str, Any], deadline: float) -> Dict[str, Any]:
         kind = self._registry().get(job.get("kind", ""))
         if kind is None or kind.reconcile is None or not states.is_open(job.get("state", "")):
             return job
+        remaining = deadline - self._monotonic()
+        if remaining <= 0:
+            return job  # out of budget: the row stays stale and the next read tries again
+        update: Any = None
         try:
-            update = kind.reconcile(job)
+            update = call_with_deadline(kind.reconcile, min(kind.reconcile_timeout_seconds, remaining),
+                                        dict(job))
+        except DeadlineExceeded:
+            logger.warning("Job kind reconcile timed out")
         except Exception:
             logger.exception("Job kind reconcile failed")
-            return job
         values = self._valid_update(job, update) if update else None
         if not values:
+            # Nothing to write, or the kind failed or timed out: note the attempt so a failing kind
+            # is not called again on every read.
             self.store.touch_reconciled(job["jobId"], self._clock())
             return job
         if values.get("state") in states.TERMINAL_STATES:
@@ -180,21 +250,26 @@ class JobService:
             values["endedAt"] = ended
             values["expiresAt"] = terminal_expiry(ended, kind.retention_days)
         try:
-            return self.store.update(job["jobId"], states.OPEN_STATES, values,
-                                     expected_updated_at=int(job["updatedAt"]))
+            # Conditioned on the exact state and version this call read, so a concurrent writer
+            # (cancel, another reader's reconcile) is never overwritten with a stale snapshot.
+            return self.store.update(job["jobId"], {job["state"]}, values,
+                                     expected_version=job.get("version"))
         except JobNotUpdated:
             return job  # another writer moved it; the next read sees that
 
-    def reconcile_page(self, jobs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Reconcile the open, stale rows of one page, at most RECONCILE_MAX_PER_REQUEST of them."""
+    def reconcile_page(self, jobs: List[Dict[str, Any]], max_rows: int = RECONCILE_MAX_PER_LIST
+                       ) -> List[Dict[str, Any]]:
+        """Reconcile the open, stale rows of one page: at most ``max_rows`` of them, inside one
+        wall-clock budget, each kind call inside the kind's own timeout."""
         now = self._clock()
-        budget = RECONCILE_MAX_PER_REQUEST
+        deadline = self._monotonic() + RECONCILE_TIME_BUDGET_SECONDS
+        budget = max_rows
         result = []
         for job in jobs:
             last = max(int(job.get("updatedAt", 0)), int(job.get("reconciledAt", 0)))
             if budget > 0 and states.is_open(job.get("state", "")) and now - last >= RECONCILE_MIN_AGE_SECONDS:
                 budget -= 1
-                job = self._reconcile_one(job)
+                job = self._reconcile_one(job, deadline)
             result.append(job)
         return result
 
@@ -208,14 +283,24 @@ class JobService:
 
     def get_job(self, ctx: JobContext, job_id: str) -> Dict[str, Any]:
         job = self._own_job(ctx, job_id)
-        return self.view(self.reconcile_page([job])[0], ctx.user_id)
+        return self.view(self.reconcile_page([job], RECONCILE_MAX_PER_GET)[0], ctx.user_id)
+
+    @staticmethod
+    def _check_filters(kind: Optional[str], state: Optional[str], database_id: Optional[str],
+                       asset_id: Optional[str]) -> None:
+        if state and state not in states.ALL_STATES:
+            raise JobError(400, "Invalid state filter")
+        if kind and not (len(kind) <= kinds_module.KIND_ID_MAX_LENGTH and KIND_ID_PATTERN.match(kind)):
+            raise JobError(400, "Invalid kind filter")
+        for value in (database_id, asset_id):
+            if value and not is_valid_scope_id(value):
+                raise JobError(400, "Invalid databaseId or assetId")
 
     def list_jobs(self, ctx: JobContext, page_size: int, start_key: Optional[Dict[str, Any]],
                   kind: Optional[str] = None, state: Optional[str] = None,
                   database_id: Optional[str] = None, asset_id: Optional[str] = None
                   ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        if state and state not in states.ALL_STATES:
-            raise JobError(400, "Invalid state filter")
+        self._check_filters(kind, state, database_id, asset_id)
         if bool(asset_id) != bool(database_id):
             raise JobError(400, "databaseId and assetId go together")
         size = max(1, min(page_size, MAX_PAGE_SIZE))
@@ -233,22 +318,24 @@ class JobService:
                        database_id: Optional[str], asset_id: Optional[str],
                        kind: Optional[str] = None, state: Optional[str] = None
                        ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        """One asset's jobs, every user's, each one only where the caller holds a ``job`` GET grant
-        and the kind's own read checks. The route needs both ids: there is no deployment-wide list."""
+        """One asset's jobs, every user's. The caller needs GET on the asset (checked here, once), a
+        ``job`` GET grant per job and the kind's own read checks. The route needs both ids: there is
+        no deployment-wide list."""
         if not database_id or not asset_id:
             raise JobError(400, "databaseId and assetId are required")
-        if state and state not in states.ALL_STATES:
-            raise JobError(400, "Invalid state filter")
+        self._check_filters(kind, state, database_id, asset_id)
         has_type = getattr(ctx.enforcer, "policy_has_object_type", None)
-        if ctx.enforcer is None or (has_type is not None and not has_type("job")):
+        if ctx.enforcer is None or has_type is None or not has_type("job"):
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
+        asset = self._require_asset_read(ctx, database_id, asset_id)
+        ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
         size = max(1, min(page_size, MAX_PAGE_SIZE))
         items, key = self.store.list_by_scope(scope_key(database_id, asset_id), size, start_key,
                                               kind=kind, state=state)
         visible = []
         for job in items:
             registered = self._registry().get(job.get("kind", ""))
-            if registered is None:
+            if registered is None or self._is_hidden(job):
                 continue  # hidden or unknown kinds are never shared
             if self._may_read_shared(ctx, job, registered):
                 visible.append(job)
@@ -292,6 +379,19 @@ class JobService:
 
     # ----- create -----
 
+    def _open_count(self, ctx: JobContext, kind: JobKind, limit: int) -> int:
+        """Open jobs of this kind the caller holds, at most ``limit``. When the count reaches the cap,
+        the counted rows are reconciled first (bounded), so jobs that already finished in their
+        backend, and that nobody has read since, do not lock the user out."""
+        ids = self.store.open_job_ids(ctx.user_id, kind.id, limit)
+        if len(ids) < kind.max_open_per_user:
+            return len(ids)
+        rows = [job for job in (self.store.get(job_id) for job_id in ids) if job]
+        rows = self.reconcile_page(rows, RECONCILE_MAX_PER_CAP_CHECK)
+        still_open = sum(1 for job in rows if states.is_open(job.get("state", "")))
+        # A row that vanished from the table between the index read and the get is not open.
+        return still_open
+
     def create_job(self, ctx: JobContext, kind_id: Any, raw_params: Any
                    ) -> Tuple[Dict[str, Any], JobKind]:
         kind = self._registry().get(kind_id) if isinstance(kind_id, str) else None
@@ -306,13 +406,31 @@ class JobService:
             raise JobError(404, MESSAGE_KIND_NOT_FOUND)
         if raw_params is None:
             raw_params = {}
-        if (not isinstance(raw_params, dict)
-                or len(json.dumps(raw_params, default=str)) > MAX_PARAMS_REQUEST_BYTES):
+        try:
+            too_big = (not isinstance(raw_params, dict)
+                       or len(json.dumps(raw_params, default=str)) > MAX_PARAMS_REQUEST_BYTES)
+        except (RecursionError, ValueError, TypeError):
+            too_big = True
+        if too_big:
             raise JobError(400, "params must be an object of at most 8 KB")
         try:
             params = kind.params_model.parse_obj(raw_params)
+        except RecursionError:
+            raise JobError(400, "params must be an object of at most 8 KB")
         except Exception as error:
-            raise JobError(400, _validation_message(error))
+            raise JobError(400, _validation_message(error, kind))
+        try:
+            database_id, asset_id = kind.scope(params)
+        except Exception:
+            logger.exception("Job kind scope failed")
+            raise JobError(400, "Invalid params")
+        if database_id or asset_id:
+            if not (is_valid_scope_id(database_id) and is_valid_scope_id(asset_id)):
+                raise JobError(400, "Invalid databaseId or assetId")
+            # The framework checks the asset itself; a kind cannot forget it. The kind's own checks get
+            # the record, so it can add an asset check of its own (POST, say) without reading the table.
+            asset = self._require_asset_read(ctx, database_id, asset_id)
+            ctx = JobContext(user_id=ctx.user_id, enforcer=ctx.enforcer, asset=asset)
         try:
             for obj, action in kind.authorize(ctx, params):
                 if not ctx.enforcer.enforce(obj, action):
@@ -322,26 +440,50 @@ class JobService:
         except Exception:
             logger.exception("Job kind authorization failed")
             raise JobError(403, MESSAGE_NOT_AUTHORIZED)
-        if self.store.count_open(ctx.user_id, kind.id, kind.max_open_per_user) >= kind.max_open_per_user:
+        cap = kind.max_open_per_user
+        if self._open_count(ctx, kind, cap) >= cap:
             raise JobError(429, MESSAGE_LIMIT)
-        database_id, asset_id = kind.scope(params)
+
         plain_params = json.loads(params.json())
-        draft = build_record(new_job_id(), kind.id, kind.version, ctx.user_id,
-                             states.QUEUED, kind.redact_params(dict(plain_params)), database_id,
-                             asset_id, now=self._clock())
+        job_id = new_job_id()
+        record = build_record(job_id, kind.id, kind.version, ctx.user_id, states.QUEUED,
+                              kind.redact_params(dict(plain_params)), database_id, asset_id,
+                              now=self._clock())
+        # The row first: a backend run never exists without one, and the job id is the run's
+        # idempotency token.
+        self.store.create(record)
+        # The row counts itself: more than the cap open now means parallel creates overshot.
+        if len(self.store.open_job_ids(ctx.user_id, kind.id, cap + 1)) > cap:
+            self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
+            raise JobError(429, MESSAGE_LIMIT)
         try:
-            launched = kind.launch({**draft, "params": plain_params}) or {}
+            launched = kind.launch({**record, "params": plain_params, "idempotencyToken": job_id}) or {}
         except JobLaunchRejected as rejected:
-            raise JobError(rejected.status_code, rejected.message)
+            self.store.end_refused(job_id, REASON_LAUNCH_REJECTED)
+            if rejected.status_code not in LAUNCH_REJECTED_STATUSES:
+                logger.error("Job kind refused a launch with a status it may not use")
+                raise JobError(500, MESSAGE_INTERNAL)
+            code = rejected.code if isinstance(rejected.code, str) and ERROR_CODE_PATTERN.match(
+                rejected.code) else None
+            message = rejected.message if isinstance(rejected.message, str) and 0 < len(
+                rejected.message) <= 256 else "Job could not be started"
+            raise JobError(rejected.status_code, message, code)
         except Exception:
             logger.exception("Job launch failed")
+            self.store.end_refused(job_id, REASON_LAUNCH_FAILED)
             raise JobError(500, MESSAGE_INTERNAL)
+        values: Dict[str, Any] = {}
         if launched.get("backendRef"):
-            draft["backendRef"] = launched["backendRef"]
+            values["backendRef"] = launched["backendRef"]
         if launched.get("state") == states.RUNNING:
-            draft["state"] = states.RUNNING
-        self.store.create(draft)
-        return self.view(draft, ctx.user_id), kind
+            values["state"] = states.RUNNING
+        if values:
+            try:
+                record = self.store.update(job_id, {states.QUEUED}, values, expected_version=1)
+            except JobNotUpdated:
+                # Cancelled or reconciled in the instant since the row was written: show what is stored.
+                record = self.store.get(job_id) or record
+        return self.view(record, ctx.user_id), kind
 
     # ----- cancel -----
 
@@ -350,6 +492,9 @@ class JobService:
         kind = self._registry().get(job.get("kind", ""))
         if kind is None or kind.cancel is None or not states.is_open(job.get("state", "")):
             raise JobError(409, MESSAGE_NOT_CANCELLABLE)
+        if job.get("cancelRequestedAt"):
+            # A stop was already requested: repeating the call does not call the backend again.
+            return self.view(job, ctx.user_id)
         try:
             outcome = kind.cancel(job)
         except Exception:

@@ -23,8 +23,10 @@ signs a download. This module is the kind's adapter:
 * Reconcile and cancel are invokes of the zip service (``jobReconcile``, ``jobCancel``), so the one
   finalizer and the one cancel of the zip feature decide, and the jobs service holds no zip table,
   bucket or workflow permission. Authorization of the caller is decided in the jobs service: the
-  route, then an asset GET in ``authorize``. The zip service trusts the invoke only because IAM lets
-  the jobs service alone send it.
+  route, then the framework's own GET on the job's asset (a scoped job), which is the zip routes'
+  Tier 2 check, so the kind adds none (``NO_EXTRA_CHECKS``). The zip service trusts the invoke only
+  because IAM lets the jobs service alone send it.
+* The framework writes the job row before ``launch``; the zip create stores that ``jobId`` on its row.
 
 No import-time AWS or environment dependency: the clients are created on first use.
 """
@@ -38,7 +40,7 @@ from pydantic import Extra
 
 from common.jobs import states
 from common.jobs.kinds import (
-    CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, JobContext, JobKind, JobLaunchRejected,
+    CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE, NO_EXTRA_CHECKS, JobContext, JobKind, JobLaunchRejected,
 )
 from common.jobs.store import JobNotUpdated, build_record, now_epoch, terminal_expiry
 from models.assetsV3 import CreateZipDownloadRequestModel
@@ -76,6 +78,9 @@ LAUNCH_REJECTION_STATUSES = (400, 404, 409, 429, 503)
 PREVIEW_ENTRIES = 10
 PREVIEW_PATH_CHARS = 200
 INVOKE_READ_TIMEOUT_SECONDS = 60
+# A reconcile invokes the zip service, which may check the run and abort uploads: the framework's
+# ceiling for one reconcile.
+RECONCILE_TIMEOUT_SECONDS = 10.0
 
 
 class ZipDownloadJobParams(CreateZipDownloadRequestModel, extra=Extra.forbid):
@@ -184,8 +189,6 @@ def sync_job_row(store: Any, row: Dict[str, Any], now: Optional[int] = None) -> 
 
 _clients: Dict[str, Any] = {}
 
-# The asset table read: the shared Rule 6 config.
-retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 # The zip service create is not safe to repeat (a second send starts a second run), so the invoke is not
 # retried; its read timeout bounds a slow create (a bounded, exactly-once client, as the zip service's own).
 invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=INVOKE_READ_TIMEOUT_SECONDS,
@@ -197,14 +200,6 @@ def _lambda_client():
         import boto3
         _clients["lambda"] = boto3.client("lambda", config=invoke_config)
     return _clients["lambda"]
-
-
-def _asset_table():
-    if "asset" not in _clients:
-        import boto3
-        from common.resourceNames import ResourceKeys, get_table_name
-        _clients["asset"] = boto3.resource("dynamodb", config=retry_config).Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
-    return _clients["asset"]
 
 
 def _enabled() -> bool:
@@ -225,27 +220,6 @@ def _invoke(event: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(result, dict):
         raise RuntimeError("The zip download service answered an unexpected shape")
     return result
-
-
-def _asset_object(database_id: str, asset_id: str) -> Dict[str, Any]:
-    item = _asset_table().get_item(Key={"databaseId": database_id, "assetId": asset_id}).get("Item")
-    if not item:
-        # The framework answers a failing authorize with the one generic 403.
-        raise LookupError("asset")
-    obj = dict(item)
-    obj["object__type"] = "asset"
-    return obj
-
-
-def authorize(ctx: JobContext, params: ZipDownloadJobParams) -> List[Tuple[Dict[str, Any], str]]:
-    """Tier 2: GET on the asset, the download path's action. A missing asset and one the caller may not
-    read answer alike (the framework's generic 403)."""
-    return [(_asset_object(params.databaseId, params.assetId), "GET")]
-
-
-def authorize_read(ctx: JobContext, job: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
-    """The shared view needs GET on the job's asset, as the shipped all-users list does."""
-    return [(_asset_object(job.get("databaseId", ""), job.get("assetId", "")), "GET")]
 
 
 def launch(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -291,6 +265,8 @@ def visible(ctx: JobContext) -> bool:
 
 ZIP_DOWNLOAD_JOB_KIND = JobKind(
     id=KIND_ID, version=KIND_VERSION, display_name_key=DISPLAY_NAME_KEY,
-    params_model=ZipDownloadJobParams, launch=launch, authorize=authorize, reconcile=reconcile,
-    cancel=cancel, authorize_read=authorize_read, redact_params=redact_params, scope=scope,
-    visible=visible, retention_days=RETENTION_DAYS, max_open_per_user=MAX_OPEN_PER_USER)
+    params_model=ZipDownloadJobParams, launch=launch,
+    # The framework checks GET on the job's asset (create and shared view): the zip routes' Tier 2 check.
+    authorize=NO_EXTRA_CHECKS, authorize_read=NO_EXTRA_CHECKS, redact_params=redact_params,
+    reconcile=reconcile, cancel=cancel, scope=scope, visible=visible, retention_days=RETENTION_DAYS,
+    max_open_per_user=MAX_OPEN_PER_USER, reconcile_timeout_seconds=RECONCILE_TIMEOUT_SECONDS)

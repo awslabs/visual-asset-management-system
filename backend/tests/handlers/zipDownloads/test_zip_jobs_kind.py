@@ -313,11 +313,13 @@ class TestTheKindThroughTheFramework:
 
         monkeypatch.setattr(zjk, "_invoke", invoke)
         monkeypatch.setenv("ZIPDOWNLOADS_ENABLED", "true")
-        asset = dict(env.assets.items[("db1", "asset1")])
-        monkeypatch.setattr(zjk, "_asset_object", lambda d, a: {**asset, "object__type": "asset"}
-                            if (d, a) == ("db1", "asset1") else (_ for _ in ()).throw(LookupError("asset")))
         registry = {zjk.KIND_ID: zjk.ZIP_DOWNLOAD_JOB_KIND}
-        service = service_module.JobService(env.svc.jobs_store, lambda: registry)
+
+        def load_asset(database_id, asset_id):
+            item = env.assets.items.get((database_id, asset_id))
+            return dict(item) if item else None
+
+        service = service_module.JobService(env.svc.jobs_store, lambda: registry, asset_loader=load_asset)
 
         class Enforcer:
             def __init__(self):
@@ -340,6 +342,7 @@ class TestTheKindThroughTheFramework:
         assert (job["kind"], job["state"], job["databaseId"], job["assetId"]) == (
             "core.ZipDownload", "QUEUED", "db1", "asset1")
         assert "backendRef" not in job and "requestId" not in json.dumps(job)
+        # The framework's own asset GET is the only Tier 2 check (the kind adds none).
         assert f.enforcer.checked == [("asset", "asset1", "GET")]
         stored = f.env.jobs.items[job["jobId"]]
         request_id = stored["backendRef"]["requestId"]
@@ -358,6 +361,7 @@ class TestTheKindThroughTheFramework:
         row = f.env.zip.items[("alice", request_id)]
         row.update(status="SUCCEEDED", archiveSizeBytes=9, archiveFileName="a.zip")
         f.env.jobs.items[job["jobId"]]["updatedAt"] = 1
+        f.env.jobs.items[job["jobId"]]["reconciledAt"] = 1
         seen = f.service.get_job(self._ctx(f), job["jobId"])
         assert seen["state"] == "SUCCEEDED"
         assert seen["outputs"] == [{"id": "archive", "type": "archive", "fileName": "a.zip", "sizeBytes": 9}]
@@ -373,7 +377,7 @@ class TestTheKindThroughTheFramework:
             f.service.create_job(self._ctx(f), "core.ZipDownload",
                                  {"databaseId": "db1", "assetId": "nope", **FILE_SELECTION})
         assert missing.value.status_code == 403, "a missing asset answers as a denied one"
-        assert f.env.zip.items == {} and f.env.jobs.items == {}
+        assert f.env.zip.items == {} and f.env.jobs.items == {}, "refused before any row"
 
     def test_the_caps_and_refusals_come_back_with_their_status(self, framework):
         f = framework
@@ -383,7 +387,8 @@ class TestTheKindThroughTheFramework:
         with pytest.raises(f.errors) as capped:
             f.service.create_job(self._ctx(f), "core.ZipDownload", body)
         assert (capped.value.status_code, capped.value.message) == (429, f.env.zd.MSG_CAP_REACHED)
-        assert len(f.env.jobs.items) == 5
+        # The framework writes the row first and ends a refused one FAILED (hidden).
+        assert [j["state"] for j in f.env.jobs.items.values()].count("QUEUED") == 5
 
     def test_an_owner_field_and_unknown_fields_are_refused(self, framework):
         f = framework

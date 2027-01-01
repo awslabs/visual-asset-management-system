@@ -14,7 +14,7 @@ import io
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -47,10 +47,13 @@ EVENT = {
 REFUSAL = "API keys cannot be created or updated with a temporary session key"
 RESERVED_NAME_REFUSAL = ("API key names starting with the temporary session key prefix are reserved. "
                          "Please choose a different name.")
+# A key expiry the service accepts whenever the suite runs (a fixed date passes one day).
+FUTURE_EXPIRY = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 # The key routes a desktop holding its session key is refused: (method, path, body).
 KEY_WRITES = [
     ("POST", "/auth/api-keys", {"apiKeyName": "forever", "userId": USER, "description": "x"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
-    ("POST", "/auth/user/api-keys", {"apiKeyName": "mine", "description": "x", "expiresAt": "2027-01-01T00:00:00Z"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+    ("POST", "/auth/user/api-keys", {"apiKeyName": "mine", "description": "x", "expiresAt": FUTURE_EXPIRY}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     ("PUT", f"/auth/api-keys/{TARGET_KEY_ID}", {"description": "changed"}),
     ("PUT", f"/auth/user/api-keys/{TARGET_KEY_ID}", {"description": "changed"}),
 ]
@@ -179,7 +182,7 @@ class TestTheRealApiKeyServiceHoldsTheEdhSessionKey:
     def test_a_signed_in_user_cannot_create_a_key_under_a_session_key_name(self, monkeypatch, name):
         table, _audit = _real_service(monkeypatch, {})
         event = _gateway_event("POST", "/auth/user/api-keys",
-                               {"apiKeyName": name, "description": "x", "expiresAt": "2027-01-01T00:00:00Z"})
+                               {"apiKeyName": name, "description": "x", "expiresAt": FUTURE_EXPIRY})
         response = apiKeyService.lambda_handler(event, {})
         assert response["statusCode"] == 400
         assert _message(response) == RESERVED_NAME_REFUSAL

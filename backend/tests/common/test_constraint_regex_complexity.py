@@ -80,6 +80,7 @@ SHIPPED_CRITERION_VALUES = [
     '/auth/user/api-keys',
     '/buckets',
     '/jobs',
+    '/jobs/',
     '/check-subscription',
     '/comments',
     '/compliance',

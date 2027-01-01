@@ -32,6 +32,7 @@ def _register(name, relative, package=False):
 
 
 _register("common.addonFeatures", ("common", "addonFeatures.py"))
+_register("common.boundedCall", ("common", "boundedCall.py"))
 _register("common.jobs", ("common", "jobs", "__init__.py"), package=True)
 _register("common.jobs.states", ("common", "jobs", "states.py"))
 _register("common.jobs.kinds", ("common", "jobs", "kinds.py"))

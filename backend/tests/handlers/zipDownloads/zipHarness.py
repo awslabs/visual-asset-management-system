@@ -180,8 +180,9 @@ class FakeTable:
 
 
 class FakeJobsTable:
-    """The jobs table as common.jobs.store.JobStore writes it: a conditional create, and an update that
-    sets fields while the stored state is one of the expected ones."""
+    """The jobs table as common.jobs.store.JobStore writes it: a conditional create, an update that sets
+    fields while the stored state is one of the expected ones (and the version matches, when given),
+    and the open-jobs index query."""
 
     def __init__(self):
         self.items = {}
@@ -201,12 +202,35 @@ class FakeJobsTable:
         names, values = ExpressionAttributeNames, ExpressionAttributeValues
         allowed = [values[t.strip()] for t in
                    re.search(r"#s IN \(([^)]*)\)", ConditionExpression).group(1).split(",")]
-        if row is None or row.get("state") not in allowed:
+        ok = row is not None and row.get("state") in allowed
+        if ok and "version = :ver" in ConditionExpression:
+            ok = int(row.get("version", 0)) == values[":ver"]
+        if ok and "#s IN (:q, :r)" in ConditionExpression and ":q" in values:
+            ok = row.get("state") in (values[":q"], values[":r"])
+        if not ok:
             raise _client_error("ConditionalCheckFailedException", "UpdateItem")
-        for assignment in UpdateExpression.replace("SET ", "", 1).split(","):
-            left, right = [p.strip() for p in assignment.split("=")]
+        expression = UpdateExpression
+        removes = []
+        if " REMOVE " in expression:
+            expression, removed = expression.split(" REMOVE ", 1)
+            removes = [r.strip() for r in removed.split(",")]
+        version_clause = "version = if_not_exists(version, :zero) + :one"
+        if version_clause in expression:
+            row["version"] = int(row.get("version", 0)) + 1
+            expression = expression.replace(version_clause + ", ", "").replace(version_clause, "")
+        for assignment in expression.replace("SET ", "", 1).split(","):
+            if not assignment.strip():
+                continue
+            left, right = [p.strip() for p in assignment.split("=", 1)]
             row[names.get(left, left)] = json.loads(json.dumps(values[right]))
+        for name in removes:
+            row.pop(name, None)
         return {"Attributes": json.loads(json.dumps(row))}
+
+    def query(self, IndexName, KeyConditionExpression, Limit=None, **_):
+        value = _key_value(KeyConditionExpression)
+        rows = [r for r in self.items.values() if r.get("ownerOpenKey") == value]
+        return {"Items": json.loads(json.dumps(rows[:Limit] if Limit else rows))}
 
 
 # ---------------------------------------------------------------------------
@@ -458,6 +482,7 @@ def _register_jobs_modules():
     that is not a package, so they are registered by path, as tests/handlers/jobs/conftest.py does)."""
     for name, rel in (("common.jobs", "common/jobs/__init__.py"), ("common.jobs.states", "common/jobs/states.py"),
                       ("common.jobs.kinds", "common/jobs/kinds.py"), ("common.jobs.store", "common/jobs/store.py"),
+                      ("common.boundedCall", "common/boundedCall.py"),
                       ("common.jobs.service", "common/jobs/service.py")):
         existing = sys.modules.get(name)
         if existing is not None and getattr(existing, "__file__", None):
@@ -546,10 +571,6 @@ def load_handlers(enabled=True, env=None):
     svc.buckets_table = env_obj.buckets
     svc.executions_table = env_obj.executions
     svc.jobs_store = svc.JobStore(env_obj.jobs)
-    # The owner index query of the framework's open-job cap, answered from the dict.
-    svc.jobs_store.count_open = lambda owner, kind, cap: min(cap, sum(
-        1 for j in env_obj.jobs.items.values() if j["ownerUserId"] == owner and j["kind"] == kind
-        and j["state"] in ("QUEUED", "RUNNING")))
     svc.log_action = env_obj.audit
     svc.validateUnallowedFileExtensionAndContentType = blocklist
     env_obj.zd = svc.zd
