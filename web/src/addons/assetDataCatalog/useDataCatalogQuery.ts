@@ -8,6 +8,8 @@ import { useToast } from "../../features/orchestration/components/ToastProvider"
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { onPresignedUrlCacheCleared } from "../../visualizerPlugin/core/presignedUrlCache";
 import Synonyms from "../../synonyms";
+import { readAssetsExcluded } from "./assetCoverage";
+import type { AssetsExcluded } from "./assetCoverage";
 import {
     DATA_CATALOG_BYTES_BUDGET_EXCEEDED,
     DATA_CATALOG_CONCURRENCY_LIMIT,
@@ -17,7 +19,7 @@ import {
     startDatabaseDataCatalogQuery,
     type DataCatalogApiFailure,
 } from "./api/assetDataCatalogAPIService";
-import { nextPollDelayMs } from "./constants";
+import { nextPollDelayMs, DATA_CATALOG_SCOPE_TOO_LARGE, scopeTooLargeMessage } from "./constants";
 import { DslSerializationError, toRequestBody } from "./dslTypes";
 import type { DataCatalogQueryRequest } from "./dslTypes";
 
@@ -38,6 +40,10 @@ export interface DataCatalogQueryState {
     mode?: string;
     warnings: string[];
     dataScannedInBytes?: number;
+    assetsIncluded?: number;
+    assetsExcluded?: AssetsExcluded;
+    /** The assets the caller may read that hold the table, when the API says. */
+    assetsReadable?: number;
     error?: string;
     refreshError?: string;
     retryAt?: number;
@@ -303,6 +309,14 @@ export function useDataCatalogQuery(
             }
             return;
         }
+        if (failure.code === DATA_CATALOG_SCOPE_TOO_LARGE) {
+            fail(
+                id,
+                "failed",
+                scopeTooLargeMessage(failure.maxAssetsPerSummary, failure.assetsInScope)
+            );
+            return;
+        }
         if (failure.status === 403) {
             fail(
                 id,
@@ -354,11 +368,23 @@ export function useDataCatalogQuery(
                     startedAt: new Date().toISOString(),
                 });
             }
+            // A logical-table query's asset counts come with the start answer only; the status
+            // route does not repeat them.
+            const counts = result as {
+                assetsIncluded?: unknown;
+                assetsExcluded?: unknown;
+                assetsReadable?: unknown;
+            };
             update({
                 phase: "running",
                 queryId: result.queryId,
                 warnings: result.warnings ?? [],
                 error: undefined,
+                assetsIncluded:
+                    typeof counts.assetsIncluded === "number" ? counts.assetsIncluded : undefined,
+                assetsExcluded: readAssetsExcluded(counts.assetsExcluded),
+                assetsReadable:
+                    typeof counts.assetsReadable === "number" ? counts.assetsReadable : undefined,
             });
             poll(id, result.queryId, 0);
         })();
