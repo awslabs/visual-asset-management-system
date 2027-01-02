@@ -2110,7 +2110,9 @@ export function resolveExecutionQueueConfig(config: { app: any }): void {
     if ((filled.maxQueueWaitHours as number) > EXECUTION_QUEUE_MAX_WAIT_HOURS) {
         throw new Error(
             `Configuration Error: app.workflows.executionQueue.maxQueueWaitHours must be ` +
-                `${EXECUTION_QUEUE_MAX_WAIT_HOURS} or less, not ${JSON.stringify(filled.maxQueueWaitHours)}.`
+                `${EXECUTION_QUEUE_MAX_WAIT_HOURS} or less, not ${JSON.stringify(
+                    filled.maxQueueWaitHours
+                )}.`
         );
     }
     if (!(EXECUTION_QUEUE_FAIRNESS_MODES as readonly unknown[]).includes(filled.fairness)) {
